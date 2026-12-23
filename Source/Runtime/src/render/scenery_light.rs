@@ -15,7 +15,9 @@
 //! Every part of an object (body, the weapon in its hands) takes the light at its feet, so the
 //! parts agree. Over the legs the ground's own light right there counts most at the feet and less
 //! the higher up (`LEG_ROWS`), so a hard painted shadow darkens the boots and fades up the shins.
-//! All on the CPU: a few dozen cells a draw, no GPU pass.
+//! An object much wider than a person (`WIDE`: the dinghy, large monsters) has its light gathered
+//! over a wider place and no light of its own at the legs, and who stands in the dinghy takes the
+//! dinghy's. All on the CPU: a few dozen cells a draw (a few hundred for a wide one), no GPU pass.
 //!
 //! **The rim light** (`--no-rim-light`; solid bodies only): a stylised back-light along a
 //! character's outline, from the one side where the scenery is brightest (`Cells::surroundings`, `rim`),
@@ -96,6 +98,15 @@ const LEG_PRIOR: f32 = 0.02;
 const LEG_CONTRAST: f32 = 2.0;
 /// And they may get darker than the body: the least brightness factor at the feet.
 const LEG_LOW: f32 = 0.1;
+
+/// An object drawn wider than this (game pixels; a character with its weapon is about as wide) has
+/// its light gathered over a wider place, as many times as it is wider (`Last::wide`), and less of
+/// the legs' light, none from twice as wide on: their few pixels stand for the ground under a
+/// person, and each glint on the water there flashed over half the dinghy.
+const WIDE: f32 = 60.0;
+/// The party arrives in this actor, a dinghy: who stands in it takes its light (`Dinghy::holds`),
+/// not that of the water painted under their feet.
+const DINGHY: &[u8] = b"ponton";
 
 /// The scenery around a body, for the rim light: gathered in `RIM_WAYS` directions on screen (the
 /// first right, then clockwise) around the body's outline, taken as an ellipse `RIM_ACROSS` of
@@ -253,6 +264,8 @@ struct Last {
     /// in this one (game pixels).
     height: f32,
     reached: f32,
+    /// The widest any of its draws has been (game pixels; kept, so a pose doesn't change its light).
+    wide: f32,
     /// The side its rim light is for, 1 right, -1 left (`side_of`); where that light stands on its
     /// way there (`light_angle`), and how fast it swings (radians a second).
     side: f32,
@@ -263,6 +276,23 @@ struct Last {
     walk: [f32; 2],
     left: Option<f32>,
     pace: f32,
+}
+
+/// The dinghy as last drawn: for which frame, where on the map, its size (game pixels) and light.
+struct Dinghy {
+    frame: u64,
+    place: [f32; 2],
+    size: [f32; 2],
+    light: [f32; 3],
+}
+
+impl Dinghy {
+    /// How much of someone standing at map pixel `feet` is in it: 1 well inside, 0 at its edge and
+    /// beyond, so its light gives way softly as they step out.
+    fn holds(&self, feet: [f32; 2]) -> f32 {
+        let [x, y]: [f32; 2] = std::array::from_fn(|k| (feet[k] - self.place[k]) / (self.size[k] / 2.0));
+        1.0 - smoothstep((0.6, 1.0), x.hypot(y))
+    }
 }
 
 /// A rim light: its colour (linear) and where it stands, right and down on screen (a unit vector).
@@ -298,6 +328,7 @@ struct State {
     /// Each object's last light: for the other parts of it drawn in the same frame, and for
     /// zoomed frames.
     last: HashMap<WorldObject, Last>,
+    dinghy: Option<Dinghy>,
 }
 
 thread_local! {
@@ -328,6 +359,7 @@ pub fn new_location() {
     STATE.with_borrow_mut(|s| {
         s.reset = true;
         s.last.clear();
+        s.dinghy = None;
     });
     FEET.with_borrow_mut(|f| f.clear());
 }
@@ -427,10 +459,14 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
         let place = [camera.x().get() as f32 + at[0], camera.y().get() as f32 + at[1]];
         let top = vertices.iter().fold(0.0f32, |t, v| t.max(at[1] - v.y));
         let before = object.and_then(|o| st.last.get_mut(&o));
+        let (left_end, right_end) = vertices.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v.x), b.max(v.x)));
+        let wide = before.as_ref().map_or(0.0, |l| l.wide).max(right_end - left_end);
+        let spread = spread_of(wide);
         let mut height = HEIGHT;
         if let Some(l) = before {
             if l.frame == st.frame {
                 l.reached = l.reached.max(top);
+                l.wide = wide;
                 if l.place == place {
                     return Some(l.light);
                 }
@@ -468,7 +504,7 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
             let ease = |a: f32, b: f32| a + (b - a) * st.follow;
             lit = Rim { colour: std::array::from_fn(|k| ease(from.colour[k], now.colour[k])), from: now.from, width: ease(from.width, now.width), tall: ease(from.tall, height) };
         }
-        let body = shown(cells.gather(place, sigma, mean, &BODY_WINDOW));
+        let body = shown(cells.gather(place, sigma, mean, &BODY_WINDOW, spread));
         let ground = cells.ground(place);
         let patch = Patch::read(cells.legs_part(place), &cells.shown);
         let legs: [[f32; 3]; LEG_COLUMNS * LEG_ROWS] = std::array::from_fn(|i| {
@@ -476,13 +512,23 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
             let at = [place[0] + (column as f32 - (LEG_COLUMNS - 1) as f32 / 2.0) * LEG_SPACING.0, place[1] - row as f32 * LEG_SPACING.1];
             let (local, share) = pixels(&patch, at, ground, sigma, mean);
             let own = if debug == 2 { [share; 3] } else { factor(local, mean, (strength * LEG_CONTRAST).min(1.0), LEG_LOW) };
-            let strength = 1.0 - row as f32 / LEG_ROWS as f32;
+            let strength = (2.0 - spread).max(0.0) * (1.0 - row as f32 / LEG_ROWS as f32);
             std::array::from_fn(|k| body[k] + (own[k] - body[k]) * strength)
         });
+        let is_dinghy = object.is_some_and(|o| o.is_named(DINGHY));
+        let aboard = st.dinghy.as_ref().filter(|d| !is_dinghy && d.frame + 1 >= st.frame).map(|d| (d.holds(place), d.light));
+        let (body, legs) = aboard.map_or((body, legs), |(share, light)| {
+            let toward = |own: [f32; 3]| std::array::from_fn(|k| own[k] + (light[k] - own[k]) * share);
+            (toward(body), legs.map(toward))
+        });
+        if is_dinghy {
+            let (top, bottom) = vertices.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v.y), b.max(v.y)));
+            st.dinghy = Some(Dinghy { frame: st.frame, place, size: [right_end - left_end, bottom - top], light: body });
+        }
         let (body, legs) = if s.scenery_light { (body, legs) } else { ([1.0; 3], [[1.0; 3]; LEG_COLUMNS * LEG_ROWS]) };
         if let Some(o) = object {
             if st.last.len() < 256 || st.last.contains_key(&o) {
-                st.last.insert(o, Last { frame: st.frame, place, light: (body, legs, lit), height, reached: top, side, angle, speed, walk: walking, left, pace });
+                st.last.insert(o, Last { frame: st.frame, place, light: (body, legs, lit), height, reached: top, wide, side, angle, speed, walk: walking, left, pace });
             }
         }
         Some((body, legs, lit))
@@ -704,14 +750,15 @@ impl Cells {
     /// counting more, each as much as its Z is within `sigma` of the ground's under the feet;
     /// where little scenery is near in depth, `mean` makes up the rest. Also the share of the
     /// weight the scenery gave (for `--scenery-light-debug 2`).
-    fn gather(&self, feet: [f32; 2], sigma: f32, mean: [f32; 3], window: &Window) -> ([f32; 3], f32) {
+    fn gather(&self, feet: [f32; 2], sigma: f32, mean: [f32; 3], window: &Window, spread: f32) -> ([f32; 3], f32) {
         let at = [feet[0] / CELL as f32, feet[1] / CELL as f32];
         let under = self.sample(at);
         let ground = (under[3] > 0.001).then(|| under[4] / under[3]);
         let (mut sum, mut weight, mut near_all) = ([0.0f32; 3], 0.0f32, 0.0f32);
-        for j in window.rows.0..=window.rows.1 {
-            for i in -window.across..=window.across {
-                let (x, y) = (i as f32, j as f32 - window.centre);
+        let wider = |taps: i32| (taps as f32 * spread).round() as i32;
+        for j in wider(window.rows.0)..=wider(window.rows.1) {
+            for i in -wider(window.across)..=wider(window.across) {
+                let (x, y) = (i as f32 / spread, j as f32 / spread - window.centre);
                 let near = (-0.5 * (x * x + y * y) / (window.reach * window.reach)).exp();
                 near_all += near;
                 let c = self.sample([at[0] + i as f32 * window.step, at[1] + j as f32 * window.step]);
@@ -729,6 +776,12 @@ impl Cells {
         let prior = window.prior * near_all;
         (std::array::from_fn(|k| (sum[k] + prior * mean[k]) / (weight + prior)), weight / (weight + prior))
     }
+}
+
+/// Over how much more of the scenery the light of an object drawn `wide` game pixels wide is
+/// gathered (`WIDE`).
+fn spread_of(wide: f32) -> f32 {
+    (wide / WIDE).max(1.0)
 }
 
 /// The game's 8-bit colour values in linear light.
@@ -1041,6 +1094,26 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_object_hardly_changes_over_a_glint() {
+        // Dark water with one bright 24-pixel patch, all at one depth.
+        let (w, h) = (512, 512);
+        let colours: Vec<u16> = (0..w * h).map(|i| if (244..268).contains(&(i % w)) && (236..260).contains(&(i / w)) { 0xffff } else { 0x4208 }).collect();
+        let mut cells = Cells::new(1, w, h);
+        cells.shrink(&Patch { rect: [0, 0, w, h], colours, depths: vec![30000; w * h] });
+        let over = |spread: f32| luminance(cells.gather([256.0, 256.0], 0.05, [0.05; 3], &BODY_WINDOW, spread).0);
+        let beside = |spread: f32| luminance(cells.gather([100.0, 256.0], 0.05, [0.05; 3], &BODY_WINDOW, spread).0);
+        let (narrow, wide) = (over(1.0) / beside(1.0), over(spread_of(3.0 * WIDE)) / beside(spread_of(3.0 * WIDE)));
+        assert!(wide - 1.0 < 0.25 * (narrow - 1.0), "{wide} {narrow}");
+    }
+
+    #[test]
+    fn the_dinghy_holds_who_stands_in_it_and_lets_go_at_its_edge() {
+        let dinghy = Dinghy { frame: 0, place: [100.0, 100.0], size: [160.0, 100.0], light: [1.0; 3] };
+        assert_eq!([[124.0, 116.0], [180.0, 100.0], [100.0, 160.0]].map(|feet| dinghy.holds(feet)), [1.0, 0.0, 0.0]);
+        assert!((0.1..0.9).contains(&dinghy.holds([164.0, 100.0])));
+    }
+
+    #[test]
     fn scenery_far_behind_the_feet_gives_no_light() {
         // A 32 × 32 map: dark ground at Z 0.5 below a bright wall at Z 0.9 (the top 8 rows).
         let (w, h) = (32, 32);
@@ -1049,8 +1122,8 @@ mod tests {
         let mut cells = Cells::new(1, w, h);
         cells.shrink(&Patch { rect: [0, 0, w, h], colours, depths });
         let mean = [0.05; 3];
-        let (gated, _) = cells.gather([16.0, 28.0], 0.05, mean, &BODY_WINDOW);
-        let (open, _) = cells.gather([16.0, 28.0], 100.0, mean, &BODY_WINDOW);
+        let (gated, _) = cells.gather([16.0, 28.0], 0.05, mean, &BODY_WINDOW, 1.0);
+        let (open, _) = cells.gather([16.0, 28.0], 100.0, mean, &BODY_WINDOW, 1.0);
         assert!(luminance(gated) < luminance(open) * 0.5, "{gated:?} {open:?}");
     }
 }
