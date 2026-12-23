@@ -507,19 +507,9 @@ impl Launcher {
                 _ => game::check_soundtrack(&self.soundtrack_folder()),
             };
             match check {
-                // Its lines a little apart: closer than an empty line, wider than wrapped text.
-                Ok(note) => {
-                    for (i, line) in note.lines().enumerate() {
-                        if i > 0 {
-                            ui.add_space(3.0);
-                        }
-                        ui.colored_label(egui::Color32::from_rgb(120, 200, 120), line);
-                    }
-                }
-                Err(e) => {
-                    ui.colored_label(ui.visuals().error_fg_color, e);
-                }
-            }
+                Ok(note) => ui.colored_label(egui::Color32::from_rgb(120, 200, 120), note),
+                Err(e) => ui.colored_label(ui.visuals().error_fg_color, e),
+            };
             if entry.name == "game-folder" {
                 self.installer_ui(ui);
             }
