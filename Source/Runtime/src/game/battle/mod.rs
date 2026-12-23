@@ -1,5 +1,5 @@
 //! The battle interface: aiming (no attack on empty ground) and its damage preview, units' info as cards beside them (the targets' during an attack), the enemies' turn (their moves at the same time, their aim at flammable heroes), its deaths, their health, their attacks' damage and double blows, the heroes' flame and Ion Rifle beam from the gun, the battle panel's portraits and item list,
-//! the hidden HUD's return, Space hiding the whole interface, the frozen state in the label over a character, faster turning.
+//! the hidden HUD's return, Space hiding the whole interface, the frozen state in the label over a character, smoother, faster turning.
 
 pub mod aim;
 pub mod aim_ahead;

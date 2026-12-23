@@ -415,6 +415,6 @@ mod tests {
         assert_eq!(value(&args, "--boss-health", |v| v.parse::<f32>().ok()), 1.0);
         let msaa = |v: &str| v.parse::<u32>().ok().filter(|v| [1, 2, 4, 8].contains(v));
         assert_eq!(value(&args, "--msaa", msaa), 4, "a value that isn't valid gives the default");
-        assert_eq!(value(&args, "--turn-speed", |v| v.parse::<u32>().ok()), 150, "a value its kind refuses gives the default");
+        assert_eq!(value(&args, "--turn-speed", |v| v.parse::<u32>().ok()), 125, "a value its kind refuses gives the default");
     }
 }

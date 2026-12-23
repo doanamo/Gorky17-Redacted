@@ -632,9 +632,16 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         section: "Battle pace",
         name: "turn-speed",
-        default: "150",
+        default: "125",
         kind: Kind::Integer { min: 100, max: 400 },
         description: "How fast characters turn round in battles, in percent of the original's speed, 100-400 (100: as the original).",
+    },
+    Setting {
+        section: "Battle pace",
+        name: "smooth-turning",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Characters turning round in battles gather speed and slow down gently. Off: as the original, they turn at one speed, starting and stopping at once.",
     },
     Setting {
         section: "Battle pace",

@@ -137,7 +137,7 @@ group_smoke() {
     set +e
     GORKY_OBJECTS="$root/Build/Objects" cargo test --release --offline --quiet --manifest-path Source/Runtime/Cargo.toml > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "295 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "297 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -779,7 +779,7 @@ group_cards() {
     run "$d/cards.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAttackCards.txt --quit-after-frames 2500 \
         --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/CardsLoad"
     expect "cards: the targets' cards, both attacks" "$(grep -E '^gorky17: attack cards: ' "$d/cards.txt" | sed 's/^gorky17: attack cards: //' | paste -sd'|' -)" \
-        "1 target(s) from 6,6 at 2,6|shown after 0.08 s|over after 3.18 s shown|1 target(s) from 4,5 at 6,6|shown after 2.04 s|over after 2.98 s shown"
+        "1 target(s) from 6,6 at 2,6|shown after 0.15 s|over after 3.18 s shown|1 target(s) from 4,5 at 6,6|shown after 2.07 s|over after 2.98 s shown"
     # attack_cards.rs: BattleInvisibleAttack.txt ends the heroes' turn in the Invisibles' lab; an
     # Invisible's plan is made while others are planned, its walk's steps held back
     # (enemy_moves.rs), and the hero it attacks gets a card from its wait to the hit on. It fades

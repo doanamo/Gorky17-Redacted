@@ -193,8 +193,11 @@ pub struct State {
     /// length (default 33; enemy_turn.rs); 100 is the original.
     pub enemy_pauses: u32,
     /// `--turn-speed PERCENT`: characters turn round at that share of their speed in a battle
-    /// (default 150; turn_speed.rs); 100 is the original.
+    /// (default 125; turn_speed.rs); 100 is the original.
     pub turn_speed: u32,
+    /// --no-smooth-turning: characters turn at one speed from start to end in a battle, as the
+    /// original (turn_speed.rs; by default they gather speed and slow down).
+    pub smooth_turning: bool,
     /// `--enemy-gap PERCENT`: the pause after an attacking enemy, before the next one starts,
     /// cut to that share of its 80 ticks, and the Invisible's wait once it has faded out
     /// (default 0: none; enemy_turn.rs); 100 is the original.
@@ -1014,6 +1017,7 @@ fn game() {
         original_popup_slide: !on("--smooth-popups"),
         enemy_pauses: setting("--enemy-pauses", |v| v.parse().ok().filter(|v: &u32| (1..=100).contains(v))),
         turn_speed: setting("--turn-speed", |v| v.parse().ok().filter(|v: &u32| (100..=400).contains(v))),
+        smooth_turning: on("--smooth-turning"),
         enemy_gap: setting("--enemy-gap", |v| v.parse().ok().filter(|v: &u32| *v <= 100)),
         aggressive_enemies: on("--aggressive-enemies"),
         short_stuns: on("--short-stuns"),

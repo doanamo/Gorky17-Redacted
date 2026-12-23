@@ -1,43 +1,139 @@
-//! turn_speed.rs: characters turn round faster in a battle.
+//! turn_speed.rs: characters turn round smoothly, and a little faster, in a battle.
 //!
 //! **The original** (`RUNTIME.md`, "Turning"): a character turns at its script's rotSpeed, a
 //! fixed angle each tick (0.1 or 0.18 radians in the hotel entrance's battle), so a half turn
-//! takes 0.6 to 1 s. A turn on the spot (action 0x12) is queued before every attack,
-//! among others; the walk (0x11) also turns toward each next square as it goes. Both step the
-//! angle through `character_turn_step` (f_00424d30) once a tick.
+//! takes 0.6 to 1 s, starting and stopping at once. A turn on the spot (action 0x12) is queued
+//! before every attack, among others; the walk (0x11) also turns toward each next square as it
+//! goes. Both step the angle through `character_turn_step` (f_00424d30) once a tick.
 //!
 //! **The hook** (`replace` on `character_turn_step`): while a battle runs, the character's turn
-//! speed is scaled to the share for the one call of the original, then put back, so the step
-//! (and its snap to the target once within a step) works as it does, only with a larger step.
-//! The model's turning animation is the game's. `--turn-speed PERCENT` sets the share (default
-//! 150; 100 is the original speed). Each turn on the spot logs `turn speed: …`.
+//! speed is set for the one call of the original, then put back, so the step (and its snap to
+//! the target once within a step) works as it does, only with another step:
+//! - `--turn-speed PERCENT` sets the full speed's share of the original's (100 is the original).
+//! - The turn gathers speed over `RAMP` ticks and slows down as evenly to its target (`eased`);
+//!   a walk's turn whose target moves on the same way keeps its speed. `--no-smooth-turning`
+//!   turns at the full speed from the first tick to the last, as the original.
+//!
+//! The model's turning animation is the game's. Each turn on the spot logs `turn speed: …`.
 
-use bridge::Flow;
 use bridge::battle::{self, ACTION_TURN};
 use bridge::characters::{self, Character};
+use bridge::{Flow, program};
+use std::f32::consts::TAU;
 use std::sync::Mutex;
+
+/// How many ticks a turn takes to reach its full speed, and to stop from it.
+const RAMP: f32 = 3.0;
 
 /// The character and target of the last turn on the spot logged.
 static LOGGED: Mutex<Option<(Character, u32)>> = Mutex::new(None);
 
-/// Hook on `character_turn_step`: one tick of the character's turn, faster in a battle.
+/// A turn under way.
+struct Turn {
+    character: Character,
+    /// The game's tick count at its last step.
+    tick: u32,
+    /// Its last step (radians, signed).
+    step: f32,
+}
+
+/// The eased turns stepped on the last tick or this one.
+static TURNS: Mutex<Vec<Turn>> = Mutex::new(Vec::new());
+
+/// Hook on `character_turn_step`: one tick of the character's turn, in a battle at the set
+/// speed and eased.
 pub fn step(this: Character) -> Flow<u32> {
-    let share = crate::state().turn_speed;
-    if share == 100 || battle::BATTLE_RUNNING.get() == 0 {
+    let (share, smooth) = (crate::state().turn_speed, crate::state().smooth_turning);
+    if (share == 100 && !smooth) || battle::BATTLE_RUNNING.get() == 0 {
         return Flow::RunOriginal;
     }
     let speed = this.turn_speed().get();
-    let faster = speed * share as f32 / 100.0;
+    let full = speed * share as f32 / 100.0;
     if this.action().get().is_some_and(|action| action.kind().get() == ACTION_TURN) {
         let turn = Some((this, this.turn_target().get().to_bits()));
         let mut logged = LOGGED.lock().unwrap();
         if *logged != turn {
             *logged = turn;
-            eprintln!("gorky17: turn speed: {} -> {} radians a tick", speed.abs(), faster.abs());
+            eprintln!("gorky17: turn speed: {} -> {} radians a tick", speed.abs(), full.abs());
         }
     }
-    this.turn_speed().set(faster);
+    let step = match this.angle().get() {
+        Some(angle) if smooth => {
+            let tick = program::TICKS.get();
+            let mut turns = TURNS.lock().unwrap();
+            turns.retain(|turn| tick.wrapping_sub(turn.tick) <= 1);
+            let last = turns.iter().position(|turn| turn.character == this).map_or(0.0, |at| turns.swap_remove(at).step);
+            let left = distance(angle.get(), this.turn_target().get());
+            // A turn the other way starts from rest.
+            let last = if last * full > 0.0 { last.abs() } else { 0.0 };
+            let step = eased(last, left, full.abs()).copysign(full);
+            if left > step.abs() {
+                turns.push(Turn { character: this, tick, step });
+            }
+            step
+        }
+        _ => full,
+    };
+    this.turn_speed().set(step);
     let done = characters::character_turn_step::original(this);
     this.turn_speed().set(speed);
     Flow::Done(done)
+}
+
+/// The angle between two directions (radians), the shorter way round.
+fn distance(a: f32, b: f32) -> f32 {
+    let d = (a - b).abs() % TAU;
+    d.min(TAU - d)
+}
+
+/// The next step of a turn whose last step was `last`, with `left` to go, at most `full` a tick:
+/// a `RAMP`th of `full` more than the last, but no more than lets the steps shrink as evenly to
+/// the target. A step that reaches the target is a little longer than `left`, so the game's
+/// snap ends the turn on this tick.
+fn eased(last: f32, left: f32, full: f32) -> f32 {
+    let change = full / RAMP;
+    // The longest step s with s + (s - change) + (s - 2 change) + … (down to 0) within `left`.
+    let braking = change * ((1.0 + 8.0 * left / change).sqrt() - 1.0) / 2.0;
+    let step = (last + change).min(full).min(braking.max(change));
+    if left <= step * 1.001 { step * 1.01 } else { step }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RAMP, distance, eased};
+
+    /// The steps of a turn of `angle` from rest.
+    fn turn(angle: f32, full: f32) -> Vec<f32> {
+        let (mut left, mut last, mut steps) = (angle, 0.0, Vec::new());
+        while left > 0.0 {
+            let step = eased(last, left, full);
+            steps.push(step.min(left));
+            left = if left <= step { 0.0 } else { left - step };
+            last = step;
+            assert!(steps.len() < 1000, "a turn of {angle} never ends");
+        }
+        steps
+    }
+
+    #[test]
+    fn a_turn_starts_and_stops_gently() {
+        for full in [0.125, 0.225] {
+            for angle in [0.01, 0.3, 0.785, 1.571, 2.4, 3.1415] {
+                let steps = turn(angle, full);
+                let change = full / RAMP;
+                assert!((steps.iter().sum::<f32>() - angle).abs() < 1e-4);
+                assert!(steps[0] <= change * 1.02 && steps[steps.len() - 1] <= change * 1.02, "{steps:?}");
+                // Few angles are a whole number of even steps: slowing down may take a little more.
+                assert!(steps.windows(2).all(|s| s[1] - s[0] <= change * 1.02 && s[0] - s[1] <= change * 1.25), "{steps:?}");
+                // Only the ramps' length more than at the full speed throughout.
+                assert!(steps.len() as f32 <= angle / full + RAMP + 2.0, "{} steps", steps.len());
+            }
+        }
+    }
+
+    #[test]
+    fn distance_goes_the_shorter_way() {
+        assert!((distance(0.1, 6.2) - (0.1 + std::f32::consts::TAU - 6.2)).abs() < 1e-5);
+        assert!((distance(1.0, 2.5) - 1.5).abs() < 1e-6);
+    }
 }
