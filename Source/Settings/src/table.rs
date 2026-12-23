@@ -684,7 +684,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "smooth-turning",
         default: "true",
         kind: Kind::Switch,
-        description: "Characters turning round in battles gather speed and slow down gently. Off: as the original, they turn at one speed, starting and stopping at once.",
+        description: "Characters turning round in battles gather speed and slow down gently, and those left facing diagonally turn straight when their turn ends. Off: as the original, turns start and stop at once and characters snap straight.",
     },
     Setting {
         section: "Battle pace",

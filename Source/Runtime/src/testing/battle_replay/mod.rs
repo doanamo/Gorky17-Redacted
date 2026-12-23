@@ -401,7 +401,7 @@ pub fn face(unit: Unit, x: i32, y: i32, at_once: u32) -> Flow<()> {
     if hero {
         before_action();
     }
-    battle::fighter_face::original(unit, x, y, at_once);
+    crate::game::battle::turn_speed::face(unit, x, y, at_once);
     if hero {
         note(Action::Face { hero: unit_name(unit), x, y }, seed);
     }

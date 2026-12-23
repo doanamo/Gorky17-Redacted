@@ -305,6 +305,12 @@ pub const ANIMATION_PICK_RAND: crate::Caller = crate::Caller(0x0042_301e);
 #[game_function(0x0042_30c0, untyped, sure)]
 pub fn character_play_animation();
 
+/// Thiscall on a character (kind, unused, loop, 0): plays its current animation set's animation
+/// of a kind (0: `character_pick_animation`); the start of `ACTION_TURN` calls it with
+/// (3, 0, 1, 0) for a turn of more than 0.1 radians.
+#[game_function(0x0042_3620, untyped, sure)]
+pub fn character_play_kind();
+
 /// One tick of a character's walk step toward its point (thiscall; true once there): it moves on
 /// by its speed where the walking grid lets it, near a blocked square along its edge, snapped to
 /// the floor through the screen as `character_walk_path` does; a square it cannot enter holds it,

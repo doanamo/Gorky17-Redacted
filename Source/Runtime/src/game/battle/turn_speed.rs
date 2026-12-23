@@ -14,12 +14,18 @@
 //!   a walk's turn whose target moves on the same way keeps its speed. `--no-smooth-turning`
 //!   turns at the full speed from the first tick to the last, as the original.
 //!
-//! The model's turning animation is the game's. Each turn on the spot logs `turn speed: …`.
+//! **The end of the turn:** `fighter_face` puts each hero (and whoever starts an attack) straight,
+//! its angle set to the nearest quarter turn in one tick. With `--smooth-turning` it is drawn
+//! turning there (`still_to_turn`, added by characters.rs for each drawing). The angle itself is
+//! the original's at once: it decides the side and back bonus, and replays record it.
+//!
+//! The model's turning animation is the game's. Each turn on the spot logs `turn speed: …`,
+//! each unit put straight `turn end: …`.
 
-use bridge::battle::{self, ACTION_TURN};
+use bridge::battle::{self, ACTION_TURN, Unit};
 use bridge::characters::{self, Character};
 use bridge::{Flow, program};
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 use std::sync::Mutex;
 
 /// How many ticks a turn takes to reach its full speed, and to stop from it.
@@ -80,6 +86,68 @@ pub fn step(this: Character) -> Flow<u32> {
     Flow::Done(done)
 }
 
+/// The full speed a unit is drawn put straight at (radians a tick): an eighth of a turn, the most
+/// it can be, takes 9 ticks. The heroes' own rotSpeed (0.8) would do it in 3, still a jerk.
+const STRAIGHTEN_SPEED: f32 = 0.15;
+
+/// A unit put straight at the end of its turn, still drawn turning there.
+struct Straighten {
+    character: Character,
+    /// The game's tick count when its angle was set.
+    tick: u32,
+    /// What is left to turn (radians, signed) after each tick, from that tick's own.
+    left: Vec<f32>,
+}
+
+/// The units put straight in the last ticks.
+static STRAIGHTENED: Mutex<Vec<Straighten>> = Mutex::new(Vec::new());
+
+/// Runs `fighter_face` (for battle_replay's hook on it): a unit it turns at once is drawn turning.
+pub fn face(unit: Unit, x: i32, y: i32, at_once: u32) {
+    let this = unit.character();
+    let angle = || this.angle().get_checked().map(|angle| angle.get());
+    let before = angle();
+    battle::fighter_face::original(unit, x, y, at_once);
+    if at_once == 0 || !crate::state().smooth_turning || battle::BATTLE_RUNNING.get() == 0 {
+        return;
+    }
+    let (Some(before), Some(after)) = (before, angle()) else { return };
+    let tick = program::TICKS.get();
+    // Put straight again while still drawn turning, it goes on from where it is drawn.
+    let turn = signed(after, before + still_to_turn(this, tick));
+    if turn.abs() < 0.01 {
+        return;
+    }
+    let mut straightened = STRAIGHTENED.lock().unwrap();
+    straightened.retain(|s| s.character != this && (tick.wrapping_sub(s.tick) as usize) < s.left.len());
+    straightened.push(Straighten { character: this, tick, left: straighten(turn) });
+    eprintln!("gorky17: turn end: {before} -> {after}");
+}
+
+/// What a unit put straight has still to turn on `tick`, as it is drawn (radians, signed: added
+/// to its angle).
+pub fn still_to_turn(this: Character, tick: u32) -> f32 {
+    let straightened = STRAIGHTENED.lock().unwrap();
+    let left = straightened.iter().find(|s| s.character == this).and_then(|s| s.left.get(tick.wrapping_sub(s.tick) as usize));
+    left.copied().unwrap_or(0.0)
+}
+
+/// What is left of `turn` (radians, signed) after each tick of it, from the tick before its first.
+fn straighten(turn: f32) -> Vec<f32> {
+    let (mut left, mut last, mut lefts) = (turn.abs(), 0.0, Vec::new());
+    while left > 0.0 {
+        lefts.push(left.copysign(turn));
+        last = eased(last, left, STRAIGHTEN_SPEED);
+        left = if left <= last { 0.0 } else { left - last };
+    }
+    lefts
+}
+
+/// The turn from direction `a` to `b` (radians, signed), the shorter way round.
+fn signed(a: f32, b: f32) -> f32 {
+    (b - a + PI).rem_euclid(TAU) - PI
+}
+
 /// The angle between two directions (radians), the shorter way round.
 fn distance(a: f32, b: f32) -> f32 {
     let d = (a - b).abs() % TAU;
@@ -100,7 +168,7 @@ fn eased(last: f32, left: f32, full: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{RAMP, distance, eased};
+    use super::{RAMP, distance, eased, signed, straighten};
 
     /// The steps of a turn of `angle` from rest.
     fn turn(angle: f32, full: f32) -> Vec<f32> {
@@ -129,6 +197,19 @@ mod tests {
                 assert!(steps.len() as f32 <= angle / full + RAMP + 2.0, "{} steps", steps.len());
             }
         }
+    }
+
+    #[test]
+    fn a_unit_is_put_straight_in_even_steps() {
+        for turn in [0.785, -0.785, 0.3, -0.02] {
+            let lefts = straighten(turn);
+            assert_eq!(lefts[0], turn);
+            assert!(lefts.len() <= 9, "{lefts:?}");
+            assert!(lefts.windows(2).all(|l| l[1] * turn > 0.0 && l[1].abs() < l[0].abs() && (l[0] - l[1]).abs() <= 0.16), "{lefts:?}");
+            assert!(lefts[lefts.len() - 1].abs() <= 0.06, "{lefts:?}");
+        }
+        assert!((signed(6.2, 0.1) - (0.1 + std::f32::consts::TAU - 6.2)).abs() < 1e-5);
+        assert!((signed(1.0, 0.5) + 0.5).abs() < 1e-6);
     }
 
     #[test]

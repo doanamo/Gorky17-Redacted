@@ -1,0 +1,17 @@
+# Ends the first battle's turn with Cole Sullivan facing diagonally, so he is put straight
+# (turn_speed.rs): loads the battle repro save, walks into the battle as Battle.txt does, then
+# Sullivan walks one square diagonally and the turn ends. Frames are deterministic-run frames.
+# Usage: INPUT=Source/Verify/Inputs/BattleTurnEnd.txt Source/Verify/Repro/ReproBattle.sh --background
+#   --deterministic --log-camera --quit-after-frames 1560 (he turns from about frame 1514 to 1530;
+#   add --no-smooth-turning for the original's snap)
+50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts; its grid is up by frame 1000
+1050 move 372 330   # a tile diagonally next to Sullivan
+1060 click left     # he walks there
+1500 move 588 445   # end of turn
+1510 click left

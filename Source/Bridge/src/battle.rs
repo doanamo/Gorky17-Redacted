@@ -1068,7 +1068,7 @@ pub fn unit_grid_remove(unit: Unit);
 #[game_function(0x0048_eed0, thiscall, sure)]
 pub fn unit_grid_move(unit: Unit, x: i32, y: i32, unused: u32);
 
-/// Thiscall on a fighter (vtable 0xd4 of the fighter classes), (x, y, at_once): turns it to face the square, its angle toward the square's centre snapped to a quarter turn (its own square: the angle it has); at_once sets the angle, 0 turns it with the turning animation (f_00425150). The facing mode (facing_mode_update) calls it for the active hero with 0; hooked (battle_replay).
+/// Thiscall on a fighter (vtable 0xd4 of the fighter classes), (x, y, at_once): turns it to face the square, its angle toward the square's centre snapped to a quarter turn (its own square: the angle it has); at_once sets the angle, 0 turns it with the turning animation (f_00425150). The facing mode (facing_mode_update) calls it for the active hero with 0; hooked (battle_replay, turn_speed.rs).
 #[game_function(0x0048_f110, thiscall, sure, hook = replace)]
 pub fn fighter_face(this: Unit, x: i32, y: i32, at_once: u32);
 

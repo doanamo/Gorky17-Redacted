@@ -141,7 +141,10 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
                 let Some(at) = character.placement() else { continue };
                 seen.push(here);
                 hold_before_draw(here, character, tick, fraction, blend_now, &mut written);
-                let now = at.map(|v| v.get());
+                let game = at.map(|v| v.get());
+                // A unit the end of its turn has put straight still turns there (turn_speed.rs).
+                let mut now = game;
+                now[3] += crate::game::battle::turn_speed::still_to_turn(character, tick);
                 let t = tracks.entry(here).or_insert(Track { tick, previous: now, current: now });
                 let gap = tick.wrapping_sub(t.tick);
                 if gap == 1 {
@@ -167,9 +170,9 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
                     );
                 }
                 for i in 0..4 {
-                    if shown[i] != now[i] {
+                    if shown[i] != game[i] {
                         at[i].set(shown[i]);
-                        written.push((at[i], shown[i], now[i]));
+                        written.push((at[i], shown[i], game[i]));
                     }
                 }
             }
