@@ -1,5 +1,5 @@
 # The main menu's flare cursor moved along the picture's bottom and right edges, then away to the
-# middle: in the original's look (--start-in-original-look) the frame shown at frame 700 must keep
+# middle: in the original's look (--start-look software) the frame shown at frame 700 must keep
 # its bottom and right lines black (render/empty_locks.rs). Format: input.rs, parse_script. Frames
 # are deterministic-run frames (--deterministic --skip-intro-videos).
 300 move 100 478    # the bottom edge

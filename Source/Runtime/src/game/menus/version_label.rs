@@ -222,7 +222,7 @@ pub fn draw() {
     let frame_width = crate::game::widescreen::wide_menu::frame_width();
     push_blend_mode();
     let texts = &crate::state().texts;
-    let look = texts.get(if original_look::drawing() { "original_look" } else { "improved_look" });
+    let look = texts.get(original_look::drawn().text());
     draw_label(font, &[look, b" - ", texts.get("look_key")].concat(), MARGIN, false);
     draw_label(font, format!("v{}", settings::VERSION).as_bytes(), frame_width as f32 - MARGIN, true);
     pop_blend_mode();

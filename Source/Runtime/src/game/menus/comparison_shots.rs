@@ -2,14 +2,15 @@
 //! the player sees it (the launch settings: Direct3D on Metal, widescreen, the interface, the
 //! Mac's cursor and every improvement), drawn as a 4K 16:9 full screen shows it (`SIZE`: a
 //! narrower frame in the middle with black bars), or (during a fade to it too) the original's
-//! drawing of the moment. F3 saves two pictures of the same moment, for comparing the port with
+//! drawing of the moment. F3 saves three pictures of the same moment, for comparing the port with
 //! the original: the port's frame and that moment drawn again as the original game draws it
-//! (render/original_look.rs: the game's own Software Renderer, 640×480, the port's drawing
-//! features off). Into `Screenshots/` in the saves folder, as `<date>_<time>_improved.bmp` and
-//! `_original.bmp`, with a short message on screen (quick_save.rs' toast). The interface is in
+//! (render/original_look.rs: with Direct3D as on a graphics card, and with the game's own
+//! Software Renderer, 640×480, the port's drawing features off). Into `Screenshots/` in the saves
+//! folder, as `<date>_<time>_improved.bmp`, `_hardware.bmp` and `_software.bmp`, with a short message on screen (quick_save.rs' toast). The interface is in
 //! both pictures unless Space has hidden it (bare_screen.rs).
 //!
-//! F1 switches the window between the port's look and the original's, fading in 0.4 s
+//! F1 switches the window from the port's look to the original software, the original hardware and
+//! back to the port's, fading in 0.4 s
 //! (`original_look::switch`), with a short message saying which.
 //!
 //! The keys come from `window.rs` (real keys) and `user32.rs` (scripted keys) through `key`, which
@@ -18,6 +19,7 @@
 //! pictures need), and the pictures are taken right after it is drawn (ui_mouse.rs' hook on
 //! `draw_screen`, `after_draw`), so both show the moment that frame shows.
 
+use crate::render::original_look::Look;
 use std::sync::atomic::{AtomicBool, Ordering};
 use winit::keyboard::KeyCode;
 
@@ -27,7 +29,7 @@ pub const SIZE: (usize, usize) = (3840, 2160);
 
 /// F2 was pressed: the next frame drawn is saved in the look shown.
 static SINGLE_PRESSED: AtomicBool = AtomicBool::new(false);
-/// F3 was pressed: the next frame drawn is saved twice, in both looks.
+/// F3 was pressed: the next frame drawn is saved in every look.
 static BOTH_PRESSED: AtomicBool = AtomicBool::new(false);
 /// F2's picture awaits the frame being drawn (taken up in `before_draw`).
 static SINGLE: AtomicBool = AtomicBool::new(false);
@@ -63,9 +65,9 @@ pub fn before_draw() {
         BOTH.store(true, Ordering::Relaxed);
     }
     if SWITCH.swap(false, Ordering::Relaxed) {
-        let original = crate::render::original_look::switch();
-        eprintln!("gorky17: the window switches to the {} look", if original { "original's" } else { "port's" });
-        crate::game::menus::quick_save::look_toast(if original { "original_look" } else { "improved_look" });
+        let look = crate::render::original_look::switch();
+        eprintln!("gorky17: the window switches to the {} look", look.name());
+        crate::game::menus::quick_save::look_toast(look.text());
     }
 }
 
@@ -86,7 +88,7 @@ pub fn keep_shown_layers() -> bool {
     crate::state().save_screens.is_some() || pending()
 }
 
-/// After a frame is drawn and shown (ui_mouse.rs): F3 saves it and its original-look twin, F2
+/// After a frame is drawn and shown (ui_mouse.rs): F3 saves it and its twins in the original's looks, F2
 /// the look shown (both at once: F3's pictures alone).
 pub fn after_draw() {
     let single = SINGLE.swap(false, Ordering::Relaxed);
@@ -97,7 +99,7 @@ pub fn after_draw() {
     }
 }
 
-/// Saves the pictures: both looks, or with `shown_only` the one the window shows.
+/// Saves the pictures: every look, or with `shown_only` the one the window shows.
 fn save(shown_only: bool) {
     let s = crate::state();
     let folder = s.files.saves_folder().join("Screenshots");
@@ -107,23 +109,25 @@ fn save(shown_only: bool) {
     }
     let d = crate::platform::clock::mac_local_time();
     let stem = format!("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}-{:03}", d.year, d.month, d.day, d.hour, d.minute, d.second, d.milliseconds);
-    let improved = folder.join(format!("{stem}_improved.bmp"));
-    let original = folder.join(format!("{stem}_original.bmp"));
+    let picture = |look: Look| {
+        let path = folder.join(format!("{stem}_{}.bmp", look.name()));
+        let saved = if look == Look::Improved { crate::platform::ddraw::save_shown_frame(&path) } else { crate::render::original_look::twin_picture(look, path.clone()) };
+        (path, saved)
+    };
     if shown_only {
-        let (path, saved) = if crate::render::original_look::shown() {
-            (&original, crate::render::original_look::twin_picture(original.clone()))
-        } else {
-            (&improved, crate::platform::ddraw::save_shown_frame(&improved))
-        };
+        let (path, saved) = picture(crate::render::original_look::shown_look());
         if saved {
             eprintln!("gorky17: screenshot saved: {}", path.display());
             crate::game::menus::quick_save::toast("screenshot_saved");
         }
         return;
     }
-    let saved = crate::platform::ddraw::save_shown_frame(&improved) && crate::render::original_look::twin_picture(original.clone());
-    if saved {
-        eprintln!("gorky17: comparison shots saved: {} and {}", improved.display(), original.display());
+    // The improved one first: it is the frame just shown.
+    let looks = [Look::Improved, Look::Hardware, Look::Software];
+    let pictures: Vec<_> = looks.into_iter().filter(|&l| l != Look::Hardware || crate::render::original_look::hardware_possible()).map(picture).collect();
+    if pictures.iter().all(|(_, saved)| *saved) {
+        let paths: Vec<String> = pictures.iter().map(|(path, _)| path.display().to_string()).collect();
+        eprintln!("gorky17: comparison shots saved: {}", paths.join(", "));
         crate::game::menus::quick_save::toast("comparison_saved");
     }
 }

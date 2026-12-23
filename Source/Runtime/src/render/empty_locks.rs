@@ -49,7 +49,8 @@ pub static ORIGINAL_BORDER: AtomicBool = AtomicBool::new(false);
 /// read-back, the background before it is the whole picture.
 pub fn lock(_pointer: u32, _pitch: u32, _first_flag: u32, _second_flag: u32) -> Flow<bool> {
     let from = caller();
-    let metal = crate::state().ddraw.metal.is_some();
+    // The original hardware look (original_look.rs) keeps every lock too.
+    let metal = crate::state().ddraw.metal.is_some() && !crate::render::original_look::drawing();
     let skip = if from == LOCK_FOR_MENU_BORDER && metal && !ORIGINAL_BORDER.load(Ordering::Relaxed) {
         true // no border to draw on the GPU's frame
     } else if ORIGINAL_LOCKS.load(Ordering::Relaxed) || !metal {

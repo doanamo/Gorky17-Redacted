@@ -180,6 +180,12 @@ pub struct DirectDraw {
     pub texture_set: u32,
     /// On the Direct3D path: Direct3D's drawing on Metal (render/renderer.rs), made with the device.
     pub metal: Option<crate::render::renderer::Renderer>,
+    /// The port's renderer (`metal`) while one of the original's looks is drawn without it
+    /// (`draw_as`).
+    aside: Option<crate::render::renderer::Renderer>,
+    /// The original hardware look's renderer (render/original_look.rs), made when first drawn;
+    /// `metal` while that look is drawn.
+    hardware: Option<crate::render::renderer::Renderer>,
 }
 
 impl DirectDraw {
@@ -283,6 +289,28 @@ impl DirectDraw {
         if let Some(r) = self.metal.as_mut() {
             r.forget_painted(&mems);
         }
+    }
+
+    /// The renderers there are: the one drawing and those set aside. A texture the game rewrites
+    /// or releases is news to each.
+    fn renderers(&mut self) -> impl Iterator<Item = &mut crate::render::renderer::Renderer> {
+        [&mut self.metal, &mut self.aside, &mut self.hardware].into_iter().flatten()
+    }
+
+    /// Makes the original hardware look's renderer if there is none yet; false if it can't be.
+    fn hardware_ready(&mut self) -> bool {
+        if self.hardware.is_none() {
+            match crate::render::renderer::Renderer::original(crate::state().hardware_look_height) {
+                Ok(r) => self.hardware = Some(r),
+                Err(e) => eprintln!("gorky17: warning: the original hardware look: {e}"),
+            }
+        }
+        self.hardware.is_some()
+    }
+
+    /// Whether the game set up Direct3D on Metal, so the original hardware look can be drawn.
+    pub fn has_direct3d(&self) -> bool {
+        self.metal.is_some() || self.aside.is_some()
     }
 
     /// The render target's and its Z-buffer's memory, for render/renderer.rs.
@@ -607,9 +635,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 eprintln!("  {} object at {this:#x} released", obj.interface.name());
             }
             if refs == 0 {
-                if let Some(r) = dd.metal.as_mut() {
-                    r.forget_texture(this); // a texture's surface: its GPU copy goes too
-                }
+                dd.renderers().for_each(|r| r.forget_texture(this)); // a texture's surface: its GPU copies go too
             }
             c.ret(1, refs);
         }
@@ -845,16 +871,14 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             // unlocked.
             // Direct3D on Metal: what the game drew goes into the GPU's picture (render/renderer.rs);
             // a texture's surface is uploaded again.
-            if dd.metal.is_some() {
-                let mem = dd.mem(this).unwrap_or(crate::render::renderer::Mem { surface: this, pixels: 0, pitch: 0 });
-                if let Some((t, d)) = dd.target_mems() {
-                    let r = dd.metal.as_mut().expect("metal");
-                    if mem.pixels != 0 {
+            match (dd.mem(this), dd.target_mems()) {
+                (Some(mem), Some((t, d))) => {
+                    if let Some(r) = dd.metal.as_mut() {
                         r.unlock(mem, t, d);
-                    } else {
-                        r.texture_rewritten(this);
                     }
                 }
+                (None, _) => dd.renderers().for_each(|r| r.texture_rewritten(this)),
+                _ => {}
             }
             if let Some(surface) = dd.surface(this) {
                 surface.locks = surface.locks.saturating_sub(1);
@@ -1106,13 +1130,19 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 if let Some(b) = dd.surface(back) {
                     let (pixels, pitch) = (b.pixels, b.pitch);
                     match twin {
+                        // The original hardware look: from its renderer.
+                        twin if dd.metal.is_some() => {
+                            if let (Some(b), Some((_, d))) = (dd.mem(back), dd.target_mems()) {
+                                dd.metal.as_mut().expect("metal").original_twin(twin, b, d);
+                            }
+                        }
                         Twin::Save(path) => {
                             save_shown(&path, 0, pixels, pitch, None, crate::game::widescreen::active(), false);
                             eprintln!("gorky17: software twin saved at frame {}: {}", dd.frames, path.display());
                         }
                         Twin::Keep => {
                             let w = crate::game::widescreen::NARROW as usize;
-                            *TWIN_KEPT.lock().unwrap() = Some(crate::platform::mac::display::read_picture_sized(pixels, pitch, w));
+                            *TWIN_KEPT.lock().unwrap() = Some(crate::platform::mac::display::FadePicture::Memory(crate::platform::mac::display::read_picture_sized(pixels, pitch, w)));
                         }
                     }
                 }
@@ -1141,13 +1171,13 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             crate::platform::mac::cursor::frame_finished();
             crate::platform::mac::trap::game_frame();
             crate::render::shadows::map::end_frame();
-            // The original's look shown in the window (render/original_look.rs) draws without
-            // Metal: its frames are shown from the back buffer and nothing swaps, so that the GPU's
+            // The original's looks shown in the window (render/original_look.rs) draw without the
+            // port's renderer: their frames are shown from the back buffer and nothing swaps, so that the GPU's
             // pictures (which swap only with Metal) still belong to the same surfaces when the port's
             // look returns. Swapped, after an odd number of them the port's frames went to the twin
             // of the other surface: the first frame back showed an old picture, and the background
             // was taken for the interface pass (no MetalFX).
-            let keep = dd.metal.is_none() && crate::render::original_look::drawing();
+            let keep = crate::render::original_look::drawing();
             if !keep {
                 let front_pixels = dd.surface(this).expect("front").pixels;
                 let back_pixels = dd.surface(back).map(|b| std::mem::replace(&mut b.pixels, front_pixels));
@@ -1162,7 +1192,19 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             let frame = dd.frames;
             let wanted = PICTURE_WANTED.lock().unwrap().take();
             crate::render::scenery_light::new_frame();
-            if dd.metal.is_some() {
+            if let (true, true, Some(b), Some((_, d))) = (keep, dd.metal.is_some(), dd.mem(back), dd.target_mems()) {
+                // The original hardware look: the picture just drawn, which guest memory gets too, as
+                // the Software Renderer leaves it there (the game copies the screen for its fades).
+                let r = dd.metal.as_mut().expect("metal");
+                r.show_original(b, d);
+                r.sync(b);
+                if let Some(folder) = s.save_screens.as_deref().filter(|_| crate::save_now(s.screens_every, s.screens_from, dd.frames)) {
+                    let path = folder.join(format!("frame_{:06}_hardware.bmp", dd.frames));
+                    if let Err(e) = r.save_original(back, crate::game::widescreen::NARROW as usize, &path) {
+                        eprintln!("gorky17: warning: {}: {e}", path.display());
+                    }
+                }
+            } else if dd.metal.is_some() {
                 // Direct3D on Metal: the GPU's pictures swap too; the front one is shown.
                 if let (Some(f), Some(b), Some((_, d))) = (dd.mem(this), dd.mem(back), dd.target_mems()) {
                     let r = dd.metal.as_mut().expect("metal");
@@ -1306,7 +1348,8 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             }
             c.ret(2, DD_OK);
         }
-        _ if s.direct3d && census_args(interface, method).is_some() => {
+        // (`direct3d` is off while the original hardware look is drawn, with a renderer of its own.)
+        _ if (s.direct3d || dd.metal.is_some()) && census_args(interface, method).is_some() => {
             // The device's other calls: all counted in the census; the primitives drawn on
             // Metal, stage 0's texture, coordinate set and addressing remembered, the rest accepted.
             let n = census_args(interface, method).expect("checked");
@@ -1325,7 +1368,9 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                         if s.log_shadow {
                             crate::testing::studies::log_shadow_draw(kind, &v, indices.as_deref(), &dd.render_states);
                         }
-                        if let Some(z) = d.as_ref() {
+                        // The port's shadows learn nothing from the original hardware look's drawing: its
+                        // draws counted as samples moved the next frames' shadows.
+                        if let Some(z) = d.as_ref().filter(|_| !crate::render::original_look::drawing()) {
                             crate::render::shadows::map::before_draw(z);
                         }
                         crate::render::shadows::map::collect(kind, &v, indices.as_deref(), &dd.render_states);
@@ -1479,14 +1524,50 @@ pub fn save_next_frame(path: std::path::PathBuf) {
 
 /// What the next Flip does with its picture instead of showing it (render/original_look.rs).
 pub enum Twin {
-    /// Saves it as this file (640 × 480).
+    /// Saves it as this file (640 × 480; the original hardware look at its resolution).
     Save(std::path::PathBuf),
-    /// Keeps it (640 × 480 RGB 565) in `TWIN_KEPT`.
+    /// Keeps it in `TWIN_KEPT`.
     Keep,
 }
 pub static TWIN_PICTURE: std::sync::Mutex<Option<Twin>> = std::sync::Mutex::new(None);
 /// The picture of the last `Twin::Keep`.
-pub static TWIN_KEPT: std::sync::Mutex<Option<Vec<u16>>> = std::sync::Mutex::new(None);
+pub static TWIN_KEPT: std::sync::Mutex<Option<crate::platform::mac::display::FadePicture>> = std::sync::Mutex::new(None);
+
+/// Runs `draw` with the renderer of one of the original's looks in place of the port's: none for
+/// the Software Renderer, or the look's own for the original hardware one (`hardware`). The
+/// surfaces' guest memory is another drawing's, so that renderer takes nothing in it for what
+/// it painted (`forget_painted`), and both count the window's frames on from each other. The device's
+/// render states and texture are put back after, as the game's memory of them is
+/// (original_look.rs): out of step, the port's next frames were drawn with the look's. False,
+/// and nothing drawn, when the renderer can't be made.
+pub fn draw_as(hardware: bool, draw: impl FnOnce()) -> bool {
+    let dd = &mut crate::state().ddraw;
+    if hardware && !dd.hardware_ready() {
+        return false;
+    }
+    dd.aside = dd.metal.take();
+    let states = (dd.render_states.clone(), dd.texture0, dd.texture_set);
+    if hardware {
+        dd.metal = dd.hardware.take();
+        let frames = dd.aside.as_ref().map_or(0, |r| r.frames());
+        if let Some(r) = dd.metal.as_mut() {
+            r.go_on_from(frames);
+        }
+        dd.forget_painted();
+    }
+    draw();
+    let dd = &mut crate::state().ddraw;
+    if hardware {
+        dd.hardware = dd.metal.take();
+    }
+    (dd.render_states, dd.texture0, dd.texture_set) = states;
+    let frames = dd.hardware.as_ref().map_or(0, |r| r.frames());
+    dd.metal = dd.aside.take();
+    if let Some(r) = dd.metal.as_mut() {
+        r.go_on_from(frames);
+    }
+    true
+}
 
 /// The width of the frame last flipped onto the screen (`widescreen::active` is the frame being
 /// drawn's, which a frame sets only once it starts drawing).

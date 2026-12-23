@@ -103,6 +103,10 @@ The GPU's work a frame is the frame time where it is GPU-bound (`ProfileTrabant.
 
 Hook dispatch (`rt_replaced`: a binary search over the hooks, a boxed call and two thread-locals per hooked call; `draw_sprite_frame`, `draw_menu_char` and the mesh hooks run thousands of times a frame) stays under the 0.5% self-time cut of the Trabant sample (`ProfileTrabant.sh sample`).
 
+## The original hardware look
+
+`ProfileTrabant.sh bridge NAME --start-look hardware` (`--hardware-look-resolution 1600x1200`), on a busy Mac: 2.3–4.5 ms a frame at 640×480, about 0.4–1.1 ms more at 1600×1200, the game thread waiting 0.4–0.6 and 0.7–1.2 ms of it for the GPU: every Lock reads the picture back, as nothing the game draws is left out. While a switch fades, each frame is drawn in both looks.
+
 ## Render scale
 
 Up to 3× the GPU keeps up and the frame is the CPU's (1.3–1.6 ms); from 3.5× on the GPU sets more of it, and at 4.5× all of it. `TRAB_SCALE=… ProfileTrabant.sh bridge`, two rounds each, ms a frame (busy and span only where the GPU keeps up, "How to measure"):

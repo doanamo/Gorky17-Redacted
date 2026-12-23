@@ -583,6 +583,9 @@ pub struct State {
     /// --metal-scale <1-8>: a fixed resolution for Direct3D's drawing on Metal, 640×480 times it
     /// (fractions allowed), instead of the window's (render/renderer.rs).
     pub direct3d_scale: Option<f32>,
+    /// `--hardware-look-resolution`: the lines the original hardware look is drawn with
+    /// (render/original_look.rs).
+    pub hardware_look_height: u32,
     /// --msaa <1|2|4|8>: multisampling of Direct3D's drawing (default 4; 1 = off).
     pub msaa: u32,
     /// --battery-msaa <1|2|4|8>: at most this multisampling on battery outside Low Power Mode
@@ -684,7 +687,7 @@ fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::Pat
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--rim-light-strength", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--rim-light-strength", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !option_values.contains(i)).map(|(_, a)| a.clone());
     let root = match &exe {
         Some(exe) => {
@@ -918,8 +921,9 @@ fn main() {
     platform::mac::audio::PAUSE_SOUND.store(on("--pause-sound"), Relaxed);
     platform::mac::audio::SOFT_MUSIC_STOP.store(on("--resume-music"), Relaxed);
     game::menus::quick_save::ENABLED.store(on("--quick-save"), Relaxed);
-    if on("--start-in-original-look") {
-        render::original_look::start_live();
+    let look = setting("--start-look", render::original_look::Look::parse);
+    if look != render::original_look::Look::Improved {
+        render::original_look::start_live(look);
     }
     // The game draws the cursor into the picture with --deterministic or --background, so their
     // pictures hold it; --hardware-cursor forces the Mac's even then (tests).
@@ -1150,6 +1154,7 @@ fn game() {
         scenery_light_debug: value("--scenery-light-debug").and_then(|v| v.parse().ok()).unwrap_or(0),
         shadow_light_scale: value("--shadow-light-scale").and_then(|v| v.parse().ok()).filter(|v: &u32| (1..=4).contains(v)).unwrap_or(2),
         texture_scale: if on("--upscale-textures") { setting("--texture-scale", |v| v.parse().ok().filter(|v: &u32| [1, 2, 4].contains(v))) } else { 1 },
+        hardware_look_height: setting("--hardware-look-resolution", |v| v.split_once('x')?.1.parse().ok()),
         direct3d_scale: value("--metal-scale").and_then(|v| v.parse().ok()).filter(|v: &f32| (1.0..=8.0).contains(v)),
         msaa: setting("--msaa", |v| v.parse().ok().filter(|v: &u32| [1, 2, 4, 8].contains(v))),
         battery_msaa: setting("--battery-msaa", |v| v.parse().ok().filter(|v: &u32| [1, 2, 4, 8].contains(v))),

@@ -564,6 +564,9 @@ pub struct Renderer {
     size: (u32, u32),
     /// `--metal-scale`: a fixed size, 640×480 times it (fractions allowed: 3.2 is 2048×1536).
     fixed_scale: Option<f32>,
+    /// The original hardware look's renderer (`original`): its size is `fixed_scale`'s alone, its
+    /// colours the game's 16 bits, on the screen too.
+    plain: bool,
     /// Samples per pixel (multisampling, `--msaa`); 1 = off.
     samples: usize,
     /// What `new` was asked for (`--no-perspective-textures`, `--msaa`, `--filter`), and the power
@@ -635,6 +638,8 @@ pub struct Renderer {
     paint_depth: Pipeline,
     shrink: Pipeline,
     shrink_color: Pipeline,
+    /// A twin's picture in the 16-bit colours of the original's screen (`encode_copy`).
+    sixteen_bit: Pipeline,
     /// The hardware zoom's stretch (`stretch`), and the same from MetalFX's picture.
     stretch: Pipeline,
     /// The shadow maps' pass with `--shadow-debug` (`shadow_pass`): multiplies the twin by the
@@ -783,6 +788,18 @@ impl Renderer {
     /// interpolation; `fixed_scale`: a fixed resolution (1-8); `samples`: multisampling (1 = off;
     /// the largest the GPU supports up to it).
     pub fn new(affine: bool, fixed_scale: Option<f32>, samples: u32, filter: Filter) -> Result<Renderer, String> {
+        Renderer::make(affine, fixed_scale, samples, filter, false)
+    }
+
+    /// The renderer of the original hardware look (render/original_look.rs): Direct3D as a
+    /// graphics card of the time drew it, `height` lines high whatever the window's size: no
+    /// multisampling, no perspective correction (the game turns it off), the game's textures as
+    /// they are, 16-bit colours.
+    pub fn original(height: u32) -> Result<Renderer, String> {
+        Renderer::make(true, Some(height as f32 / H as f32), 1, Filter::Sharp, true)
+    }
+
+    fn make(affine: bool, fixed_scale: Option<f32>, samples: u32, filter: Filter, plain: bool) -> Result<Renderer, String> {
         let samples_asked = samples;
         let metal = crate::platform::mac::display::metal()?;
         let (device, queue) = (metal.device.clone(), metal.queue.clone());
@@ -798,7 +815,11 @@ impl Renderer {
         let library = device
             .newLibraryWithSource_options_error(&NSString::from_str(&source), None)
             .map_err(|e| format!("the Direct3D shader doesn't compile: {e}"))?;
-        let size = wanted_size(fixed_scale);
+        let size = match fixed_scale {
+            // Not lowered by the render scale.
+            Some(s) if plain => ((cols() as f32 * s).round() as u32, (H as f32 * s).round() as u32),
+            _ => wanted_size(fixed_scale),
+        };
         let depth = depth_texture(&device, size, samples)?;
         let pipeline = |vertex: &str, fragment: &str, colors: &[MTLPixelFormat], depth: bool, mask: MTLColorWriteMask| -> Result<Pipeline, String> {
             let d = MTLRenderPipelineDescriptor::new();
@@ -875,6 +896,7 @@ impl Renderer {
         let paint_depth = pipeline("vertex_full", "fragment_paint_depth", &bgra, true, MTLColorWriteMask::None)?;
         let shrink = pipeline("vertex_full", "fragment_shrink", &[MTLPixelFormat::BGRA8Unorm, MTLPixelFormat::RG32Float], false, MTLColorWriteMask::All)?;
         let shrink_color = pipeline("vertex_full", "fragment_shrink_color", &[MTLPixelFormat::BGRA8Unorm], false, MTLColorWriteMask::All)?;
+        let sixteen_bit = pipeline("vertex_full", "fragment_sixteen_bit", &bgra, false, MTLColorWriteMask::All)?;
         let stretch = pipeline("vertex_full", "fragment_stretch", &bgra, true, MTLColorWriteMask::All)?;
         let stretch_upscaled = pipeline("vertex_full", "fragment_stretch_upscaled", &bgra, true, MTLColorWriteMask::All)?;
         let shadow = {
@@ -935,6 +957,7 @@ impl Renderer {
             library,
             size,
             fixed_scale,
+            plain,
             samples,
             asked: (affine, samples_asked, filter),
             power: Power::Standard,
@@ -964,7 +987,7 @@ impl Renderer {
             depth_states: HashMap::new(),
             samplers: HashMap::new(),
             texture_dump: crate::state().dump_textures.clone().map(crate::testing::texture_study::TextureDump::new),
-            texture_upscaler: Some(crate::state().texture_scale).filter(|&s| s > 1).map(crate::render::textures::upscale::TextureUpscaler::new),
+            texture_upscaler: Some(crate::state().texture_scale).filter(|&s| s > 1 && !plain).map(crate::render::textures::upscale::TextureUpscaler::new),
             arrow: None,
             fonts: HashMap::new(),
             clear_pipelines,
@@ -972,6 +995,7 @@ impl Renderer {
             paint_depth,
             shrink,
             shrink_color,
+            sixteen_bit,
             stretch,
             stretch_upscaled,
             shadow,
@@ -1947,6 +1971,9 @@ impl Renderer {
         let mut values: Vec<u32> = key.iter().map(|&p| 0xff00_0000 | widen565(p)).collect();
         for y in y1..y2 {
             let row = y * cols;
+            if self.plain {
+                continue;
+            }
             wide(y, x1, &key[row + x1..row + x2], &mut values[row + x1..row + x2]);
         }
         // The repeated edges take the edge's values.
@@ -2538,6 +2565,18 @@ impl Renderer {
         }
         self.whole_paints.clear();
         self.upscale_key.clear();
+        // Guest memory's depths are another drawing's too: the next Z-buffer Lock paints all.
+        self.depth_newer = true;
+    }
+
+    /// The frames counted so far, which the window's events count on (`Metal`): a renderer that
+    /// takes over goes on from the other's (`go_on_from`).
+    pub fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    pub fn go_on_from(&mut self, frames: u64) {
+        self.frames = self.frames.max(frames);
     }
 
     fn mark_drawn(&mut self, index: usize) {
@@ -2814,7 +2853,7 @@ impl Renderer {
                 let at = texels.len();
                 texels.extend(row.iter().map(|&p| table[p as usize]));
                 // The texture's 8-bit colours where the game narrowed them from its palette.
-                if masks == RGB565 {
+                if masks == RGB565 && !self.plain {
                     full += crate::render::full_colour::refine(t.pixels + r as u32 * t.pitch + 2 * x0 as u32, row, &mut texels[at..]);
                 }
             }
@@ -3630,16 +3669,12 @@ impl Renderer {
         self.end_pass();
         let Some(i) = self.target_index(surface) else { return Ok(None) };
         let source = self.targets[i].color.clone();
-        let copy = texture(&self.device, MTLPixelFormat::BGRA8Unorm, source.width(), source.height(), MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).map_err(std::io::Error::other)?;
+        let copy = texture(&self.device, MTLPixelFormat::BGRA8Unorm, source.width(), source.height(), self.copy_usage(), MTLStorageMode::Shared).map_err(std::io::Error::other)?;
         let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
-        let blit = commands.blitCommandEncoder().expect("Direct3D on Metal: no blit encoder");
-        // SAFETY: same size and format; waited for before the copy is read.
-        unsafe {
-            blit.copyFromTexture_toTexture(&source, &copy);
-            blit.endEncoding();
-            commands.commit();
-            commands.waitUntilCompleted();
-        }
+        self.encode_copy(&commands, &source, &copy);
+        commands.commit();
+        // SAFETY: waited for before the copy is read.
+        unsafe { commands.waitUntilCompleted() };
         Ok(Some(copy))
     }
 
@@ -3713,6 +3748,27 @@ impl Renderer {
             self.end_pass();
         }
         let i = self.target_index(front.surface).expect("front twin");
+        let (shown, frame) = self.copy_for_window(i);
+        self.log_timing();
+        // The frame uses the first `active()` of the twin's columns (widescreen.rs).
+        let columns = crate::platform::mac::display::Columns { width: (crate::game::widescreen::active() as usize).min(cols()), of: cols() };
+        let interface = self.interface_on.then(|| std::mem::replace(&mut self.interface_layer, vec![0; cols() * H]));
+        self.interface_on = false;
+        self.saved_interface = interface.as_ref().filter(|_| crate::game::menus::comparison_shots::keep_shown_layers()).cloned();
+        // The letters the twin shows drawn again (fonts.rs); those drawn into no twin are dropped.
+        let letters = std::sync::Arc::new(self.targets[i].letters.clone());
+        crate::render::fonts::drop_drawn();
+        crate::render::portraits::drop_drawn();
+        crate::render::pictures::drop_drawn();
+        self.saved_letters = Some(letters.clone());
+        crate::platform::mac::display::submit_texture(shown, frame, columns, interface, letters);
+        self.follow_window(front, back, depth);
+        self.follow_power(front, back, depth);
+    }
+
+    /// Target `i`'s picture copied into a texture for the window, which the game's queue signals
+    /// `ready` for with the frame number returned.
+    fn copy_for_window(&mut self, i: usize) -> (Texture, u64) {
         let source = self.targets[i].color.clone();
         let (w, h) = (source.width(), source.height());
         // A copy the window no longer reads (all its frames done), or a new one: the game never
@@ -3729,35 +3785,101 @@ impl Renderer {
                 if self.shown.len() >= 4 {
                     self.shown.remove(0);
                 }
-                texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Private).expect("Direct3D on Metal: no texture")
+                texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, self.copy_usage(), MTLStorageMode::Private).expect("Direct3D on Metal: no texture")
             }
         };
         self.frames += 1;
         let frame = self.frames;
         self.shown.push((shown.clone(), frame));
         let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
-        let blit = commands.blitCommandEncoder().expect("Direct3D on Metal: no blit encoder");
-        // SAFETY: same size and format.
-        unsafe { blit.copyFromTexture_toTexture(&source, &shown) };
-        blit.endEncoding();
+        self.encode_copy(&commands, &source, &shown);
         commands.encodeSignalEvent_value(ProtocolObject::from_ref(&*metal.ready), frame);
         commands.commit();
         self.committed("flip", &commands);
+        (shown, frame)
+    }
+
+    /// What a texture `encode_copy` writes is for.
+    fn copy_usage(&self) -> MTLTextureUsage {
+        if self.plain { MTLTextureUsage::ShaderRead | MTLTextureUsage::RenderTarget } else { MTLTextureUsage::ShaderRead }
+    }
+
+    /// A twin's picture into `to`, of the same size: as it is, or in the original hardware look
+    /// as its 16-bit screen shows it.
+    fn encode_copy(&self, commands: &CommandBuffer, from: &Texture, to: &Texture) {
+        if !self.plain {
+            let blit = commands.blitCommandEncoder().expect("Direct3D on Metal: no blit encoder");
+            // SAFETY: same size and format.
+            unsafe { blit.copyFromTexture_toTexture(from, to) };
+            blit.endEncoding();
+            return;
+        }
+        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        // SAFETY: attachment 0 exists; the textures are live.
+        unsafe {
+            let a = pass.colorAttachments().objectAtIndexedSubscript(0);
+            a.setTexture(Some(to));
+            a.setLoadAction(MTLLoadAction::DontCare);
+            a.setStoreAction(MTLStoreAction::Store);
+        }
+        let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
+        encoder.setRenderPipelineState(&self.sixteen_bit);
+        // SAFETY: texture 0 as the shader declares it; 3 vertices make the triangle.
+        unsafe {
+            encoder.setFragmentTexture_atIndex(Some(from), 0);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        }
+        encoder.endEncoding();
+    }
+
+    /// The original hardware look's frame, drawn into `back`, for the window: a texture and its
+    /// frame number. Nothing swaps (ddraw.rs, Flip).
+    fn original_drawn(&mut self, back: Mem, depth: Option<Mem>) -> (Texture, u64) {
+        self.settle_light();
+        self.end_pass();
+        if self.target_index(back.surface).is_none() {
+            // Nothing drawn on the GPU: the game's own picture.
+            let _ = self.encoder(back, depth);
+            self.end_pass();
+        }
+        let i = self.target_index(back.surface).expect("back twin");
+        self.copy_for_window(i)
+    }
+
+    /// Shows the original hardware look's frame in the window.
+    pub fn show_original(&mut self, back: Mem, depth: Option<Mem>) {
+        let (texture, frame) = self.original_drawn(back, depth);
+        let columns = crate::platform::mac::display::Columns { width: crate::game::widescreen::NARROW as usize, of: cols() };
+        crate::platform::mac::display::submit_original(texture, frame, columns);
         self.log_timing();
-        // The frame uses the first `active()` of the twin's columns (widescreen.rs).
-        let columns = crate::platform::mac::display::Columns { width: (crate::game::widescreen::active() as usize).min(cols()), of: cols() };
-        let interface = self.interface_on.then(|| std::mem::replace(&mut self.interface_layer, vec![0; cols() * H]));
-        self.interface_on = false;
-        self.saved_interface = interface.as_ref().filter(|_| crate::game::menus::comparison_shots::keep_shown_layers()).cloned();
-        // The letters the twin shows drawn again (fonts.rs); those drawn into no twin are dropped.
-        let letters = std::sync::Arc::new(self.targets[i].letters.clone());
-        crate::render::fonts::drop_drawn();
-        crate::render::portraits::drop_drawn();
-        crate::render::pictures::drop_drawn();
-        self.saved_letters = Some(letters.clone());
-        crate::platform::mac::display::submit_texture(shown, frame, columns, interface, letters);
-        self.follow_window(front, back, depth);
-        self.follow_power(front, back, depth);
+    }
+
+    /// The original hardware look's picture of a moment drawn again, saved or kept (ddraw.rs, `Twin`).
+    pub fn original_twin(&mut self, twin: crate::platform::ddraw::Twin, back: Mem, depth: Option<Mem>) {
+        use crate::platform::ddraw::{TWIN_KEPT, Twin};
+        use crate::platform::mac::display::{FadePicture, SharedTexture};
+        let (texture, frame) = self.original_drawn(back, depth);
+        match twin {
+            Twin::Save(path) => match self.save_original(back.surface, crate::game::widescreen::NARROW as usize, &path) {
+                Ok(()) => eprintln!("gorky17: hardware twin saved: {}", path.display()),
+                Err(e) => eprintln!("gorky17: warning: {}: {e}", path.display()),
+            },
+            Twin::Keep => *TWIN_KEPT.lock().unwrap() = Some(FadePicture::Texture(SharedTexture(texture), frame, cols())),
+        }
+    }
+
+    /// Saves the original hardware look's frame drawn into `surface`, `width` game pixels wide, at
+    /// its own resolution (F2's and F3's pictures).
+    pub fn save_original(&mut self, surface: u32, width: usize, path: &std::path::Path) -> std::io::Result<()> {
+        let Some(copy) = self.twin_copy(surface)? else { return Err(std::io::Error::other("no picture drawn")) };
+        let (w, h) = (copy.width(), copy.height());
+        let mut bgra = vec![0u8; w * h * 4];
+        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
+        // SAFETY: the shared copy, finished (`twin_copy` waited), rows of w * 4 bytes.
+        unsafe { copy.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(bgra.as_mut_ptr().cast()).unwrap(), w * 4, region, 0) };
+        let shown = ((width * w) as f32 / cols() as f32).round() as usize;
+        let rows: Vec<u8> = bgra.chunks_exact(w * 4).flat_map(|row| &row[..shown.min(w) * 4]).copied().collect();
+        crate::platform::mac::display::save_bmp_bgra(path, &rows, shown.min(w), h)
     }
 
     /// The power changed (vsync.rs): the renderer is made again for it. In Low Power Mode

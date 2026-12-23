@@ -44,8 +44,8 @@ heal_party  ru  Вылечить отряд
 # letters (the game's own menu texts are lower case too: string.tab 300-311, Polish "zapisz grę",
 # "odczytaj grę", "wolna pozycja"). quick_save is the quick slot's name in the load and save menus,
 # beside the game's 30 slots, and the name its saves get. The others are the toast after the keys
-# (comparison_saved: after F3; screenshot_saved: after F2; improved_look and original_look: after F1, the two looks'
-# names; comparison_shots.rs). The looks' names and look_key also make the menu's label in its bottom left corner
+# (comparison_saved: after F3; screenshot_saved: after F2; improved_look, software_look and hardware_look: after F1,
+# the looks' names; comparison_shots.rs). The looks' names and look_key also make the menu's label in its bottom left corner
 # (version_label.rs): its only capital is F, which it draws itself. "redacted" is the port's own name, never translated.
 quick_save  en  quick save
 quick_save  de  schnellspeicherung
@@ -89,12 +89,18 @@ improved_look  es  redacted mejorado
 improved_look  fr  redacted amélioré
 improved_look  pl  redacted ulepszony
 improved_look  ru  redacted улучшенный
-original_look  en  redacted original
-original_look  de  redacted original
-original_look  es  redacted original
-original_look  fr  redacted original
-original_look  pl  redacted oryginalny
-original_look  ru  redacted оригинальный
+software_look  en  redacted original software
+software_look  de  redacted original software
+software_look  es  redacted original por software
+software_look  fr  redacted original logiciel
+software_look  pl  redacted oryginalny programowy
+software_look  ru  redacted оригинальный программный
+hardware_look  en  redacted original hardware
+hardware_look  de  redacted original hardware
+hardware_look  es  redacted original por hardware
+hardware_look  fr  redacted original matériel
+hardware_look  pl  redacted oryginalny sprzętowy
+hardware_look  ru  redacted оригинальный аппаратный
 look_key  en  toggle with F1
 look_key  de  umschalten mit F1
 look_key  es  cambiar con F1

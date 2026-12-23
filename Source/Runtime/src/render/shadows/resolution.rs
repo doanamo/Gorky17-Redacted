@@ -38,7 +38,9 @@ pub fn parse(text: &str) -> Option<u32> {
 
 /// Hook on `shadow_texture_create`: the original, with our side for the game's.
 pub fn create(side: u32) -> Flow<u32> {
-    let ours = crate::state().shadow_texture;
+    // The port's own shadows (shadow maps) don't use it: the original hardware look draws the
+    // game's shadows with it (original_look.rs), as the game made it.
+    let ours = if crate::state().shadow_maps { ORIGINAL } else { crate::state().shadow_texture };
     if side != ORIGINAL || ours == ORIGINAL {
         return Flow::RunOriginal;
     }

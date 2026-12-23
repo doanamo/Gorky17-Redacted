@@ -215,14 +215,14 @@ pub fn sync_zoom() {
 /// (or, while `SHIFT_PENDING`, the move the location's camera stands for).
 static LOOK_SHIFT: AtomicU32 = AtomicU32::new(0);
 /// The window went to the original's look with no location (F1 in the main menu, or the setting
-/// `start-in-original-look`): a location loaded meanwhile has its camera where the game puts it
+/// `start-look`): a location loaded meanwhile has its camera where the game puts it
 /// for the 640 frame, which `look_switched` never moved, so the way back moves it by the half
 /// extra width of the frame it returns to. Left unmoved, the wide frame kept the 640 one's left
 /// edge, the first frames showed the view off by half the extra width (past the map's edge at
 /// its right side), and the camera then jumped or eased to its place.
 static SHIFT_PENDING: AtomicBool = AtomicBool::new(false);
 
-/// The window shows the original's look from the game's first frame (`start-in-original-look`):
+/// The window shows the original's look from the game's first frame (`start-look`):
 /// no location yet, as after F1 in the main menu.
 pub fn look_started() {
     SHIFT_PENDING.store(true, Ordering::Relaxed);

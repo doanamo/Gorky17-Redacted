@@ -1,6 +1,7 @@
-# Battle.txt, then F1 (comparison_shots.rs) twice as Cole Sullivan walks: the window shows the
-# original's look (original_look.rs) from 1140, the port's again from 1220 (each a 0.4 s fade).
-# F2 saves the look shown: the port's at 1130, the original's at 1210.
+# Battle.txt, then F1 (comparison_shots.rs) three times as Cole Sullivan walks: the window shows
+# the original software look (original_look.rs) from 1140, the original hardware one from 1220,
+# the port's again from 1300 (each a 0.4 s fade). F2 saves the look shown: the port's at 1130, the
+# software one at 1210, the hardware one at 1290.
 50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
 60 click left
 100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
@@ -14,3 +15,5 @@
 1140 key f1
 1210 key f2
 1220 key f1
+1290 key f2
+1300 key f1

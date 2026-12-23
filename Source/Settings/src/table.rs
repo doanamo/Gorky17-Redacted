@@ -225,6 +225,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Picture",
+        name: "hardware-look-resolution",
+        default: "640x480",
+        kind: Kind::Choice(&["640x480", "800x600", "1024x768", "1280x960", "1600x1200"]),
+        description: "Resolution of the 3D in the original hardware look (F1), whatever the screen's size: 640x480 as the original, or higher to compare the improved look with the original at a similar sharpness.",
+    },
+    Setting {
+        section: "Picture",
         name: "upscale-filter",
         default: "bicubic",
         kind: Kind::Choice(&["bicubic", "bilinear"]),
@@ -918,10 +925,10 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Input",
-        name: "start-in-original-look",
-        default: "false",
-        kind: Kind::Switch,
-        description: "Starts the game in the original game's look, as if F1 had been pressed at the start; F1 switches to the port's look.",
+        name: "start-look",
+        default: "improved",
+        kind: Kind::Choice(&["improved", "software", "hardware"]),
+        description: "The look the game starts in: improved, or the original game with its software renderer (software) or a graphics card (hardware). F1 switches between them.",
     },
     Setting {
         section: "Input",

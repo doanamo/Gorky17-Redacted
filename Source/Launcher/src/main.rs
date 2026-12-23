@@ -43,7 +43,7 @@ const HEADINGS: &[(&str, &str)] = &[("Audio", "General"), ("Video", "General"), 
 const FOLDERS: &[&str] = &["game-folder", "soundtrack-folder"];
 
 /// The settings the Start tab shows after the window's full screen, in this order.
-const START: &[&str] = &["skip-intro-videos", "start-in-original-look"];
+const START: &[&str] = &["skip-intro-videos", "start-look"];
 
 /// The Start tab's introduction for players.
 const INTRO: &str = include_str!("intro.txt");

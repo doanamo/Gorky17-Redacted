@@ -13,27 +13,93 @@
 
 use bridge::program::draw_screen as game_draw_screen;
 use crate::platform::ddraw::Twin;
+use crate::platform::mac::display::FadePicture;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 
-/// Set while the moment is drawn again in the original's look.
-static DRAWING: AtomicBool = AtomicBool::new(false);
-/// The window shows the original's look instead of the port's (`live_frame`; F1,
-/// comparison_shots.rs, through `switch` and `fade_frame`).
-static LIVE: AtomicBool = AtomicBool::new(false);
-
-/// Whether the window shows the original's look: then widescreen is off too (widescreen.rs,
-/// `enabled`), so the game lays out, and takes the mouse in, the 640 frame shown.
-pub fn live() -> bool {
-    LIVE.load(Relaxed)
+/// How the window or a picture shows the game; F1 goes through them in this order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Look {
+    /// The original with its Software Renderer.
+    Software,
+    /// The original with Direct3D on a graphics card (`Renderer::original`).
+    Hardware,
+    /// The port's.
+    Improved,
 }
 
-/// The setting `start-in-original-look` (main.rs): the window shows the original's look from the
+impl Look {
+    /// The setting `start-look`'s names.
+    pub fn parse(text: &str) -> Option<Look> {
+        [Look::Software, Look::Hardware, Look::Improved].into_iter().find(|l| l.name() == text)
+    }
+
+    /// Its name in the settings, the log and the screenshots' file names.
+    pub fn name(self) -> &'static str {
+        match self {
+            Look::Software => "software",
+            Look::Hardware => "hardware",
+            Look::Improved => "improved",
+        }
+    }
+
+    /// The key of its name in the player's language (text_localization.txt).
+    pub fn text(self) -> &'static str {
+        match self {
+            Look::Software => "software_look",
+            Look::Hardware => "hardware_look",
+            Look::Improved => "improved_look",
+        }
+    }
+
+    fn original(self) -> bool {
+        self != Look::Improved
+    }
+
+    /// The look F1 goes to from this one; a game without Direct3D (`--no-metal`) has no hardware look.
+    fn next(self) -> Look {
+        match self {
+            Look::Improved => Look::Software,
+            Look::Software if hardware_possible() => Look::Hardware,
+            _ => Look::Improved,
+        }
+    }
+}
+
+/// Whether the original hardware look can be drawn: the game set up Direct3D.
+pub fn hardware_possible() -> bool {
+    crate::state().ddraw.has_direct3d()
+}
+
+/// Set while the moment is drawn again in the original's look.
+static DRAWING: AtomicBool = AtomicBool::new(false);
+/// The look the window's frames are drawn in (`live_frame`; F1, comparison_shots.rs, through
+/// `switch` and `fade_frame`); while a fade runs, the one under the picture that fades.
+static LIVE: std::sync::Mutex<Look> = std::sync::Mutex::new(Look::Improved);
+/// The look being drawn (`drawing`), when not the port's.
+static DRAWN: std::sync::Mutex<Look> = std::sync::Mutex::new(Look::Improved);
+
+fn live_look() -> Look {
+    *LIVE.lock().unwrap()
+}
+
+/// Whether the window shows one of the original's looks: then widescreen is off too (widescreen.rs,
+/// `enabled`), so the game lays out, and takes the mouse in, the 640 frame shown.
+pub fn live() -> bool {
+    live_look().original()
+}
+
+/// The look the picture being drawn is in.
+pub fn drawn() -> Look {
+    if drawing() { *DRAWN.lock().unwrap() } else { Look::Improved }
+}
+
+/// The setting `start-look` (main.rs), one of the original's: the window shows it from the
 /// game's first frame, as after F1 in the main menu, without a fade. Set before the game runs: no
 /// location is loaded yet, so the camera and the projection need no switch (`switch`); the way
 /// back moves the camera of a location loaded meanwhile (`widescreen::look_started`).
-pub fn start_live() {
-    LIVE.store(true, Relaxed);
+pub fn start_live(look: Look) {
+    *LIVE.lock().unwrap() = look;
     crate::game::widescreen::look_started();
 }
 
@@ -41,9 +107,14 @@ pub fn start_live() {
 /// game's own picture, line-doubled with black lines between, without the port's video layer
 /// (ddraw.rs).
 pub fn shown() -> bool {
+    shown_look().original()
+}
+
+/// The look the window shows or is fading to.
+pub fn shown_look() -> Look {
     match *FADE.lock().unwrap() {
-        Some((_, _, to)) => to == 1.0,
-        None => live(),
+        Some(Fade { look, to: 1.0, .. }) => look,
+        _ => live_look(),
     }
 }
 
@@ -118,13 +189,18 @@ pub fn tick(update: impl FnOnce()) {
 /// Set while a tick runs in the original's look (`tick`).
 static TICK: AtomicBool = AtomicBool::new(false);
 
-/// Hook on `renderer_is_software`: yes in a tick in the original's look, so the effects it makes
+/// Whether `look` is drawn by the Software Renderer: also the hardware one without Direct3D.
+fn draws_with_software(look: Look) -> bool {
+    look == Look::Software || (look == Look::Hardware && !hardware_possible())
+}
+
+/// Hook on `renderer_is_software`: yes in a tick in the original software look, so the effects it makes
 /// are the Software Renderer's (with Direct3D's answer a pistol or rifle shot made a see-through
 /// smoke, drawn by the Software Renderer as a big green blotch). Only the answer: the flag itself
 /// set for the tick made a location loaded in it measure its depth table for the Software
 /// Renderer, and back in the port's look its characters were not drawn.
 pub fn renderer_is_software() -> bridge::Flow<u32> {
-    if !TICK.load(Relaxed) {
+    if !TICK.load(Relaxed) || !draws_with_software(live_look()) {
         return bridge::Flow::RunOriginal;
     }
     bridge::Flow::Done(1)
@@ -169,6 +245,7 @@ fn with_original_state(draw: impl FnOnce()) {
         shadow_texture = crate::render::shadows::resolution::ORIGINAL,
         texture_scale = 1,
         smooth_models = false,
+        layered_fades = true,
         tick_mouse = true,
         tick_camera = true,
         tick_characters = true,
@@ -221,11 +298,11 @@ fn draw_with_atomics(draw: impl FnOnce()) {
     }
 }
 
-/// Draws the moment just drawn again in the original's look and saves that picture as `path`
-/// (640×480); false when it could not be drawn.
-pub fn twin_picture(path: std::path::PathBuf) -> bool {
+/// Draws the moment just drawn again in one of the original's looks and saves that picture as `path`
+/// (640×480, the hardware one at its resolution); false when it could not be drawn.
+pub fn twin_picture(look: Look, path: std::path::PathBuf) -> bool {
     SHOT.store(true, Relaxed);
-    let drawn = draw_twin(Twin::Save(path));
+    let drawn = draw_twin(look, Twin::Save(path));
     SHOT.store(false, Relaxed);
     drawn
 }
@@ -234,9 +311,9 @@ pub fn twin_picture(path: std::path::PathBuf) -> bool {
 /// battle's squares take the steady pattern; in the window they pulse, as in the original.
 static SHOT: AtomicBool = AtomicBool::new(false);
 
-/// The moment drawn again in the original's look, kept (640×480 RGB 565) rather than saved.
-fn twin_kept() -> Option<Vec<u16>> {
-    draw_twin(Twin::Keep).then(|| crate::platform::ddraw::TWIN_KEPT.lock().unwrap().take()).flatten()
+/// The moment drawn again in one of the original's looks, kept rather than saved.
+fn twin_kept(look: Look) -> Option<FadePicture> {
+    draw_twin(look, Twin::Keep).then(|| crate::platform::ddraw::TWIN_KEPT.lock().unwrap().take()).flatten()
 }
 
 /// The Software Renderer made ready beside Direct3D (`prepare_alongside`, which does its work
@@ -244,9 +321,8 @@ fn twin_kept() -> Option<Vec<u16>> {
 /// the picture's size; with Metal it read the twin back into memory, which then counted as the
 /// interface's, and the frame's background was painted with the sharp filter instead of MetalFX.
 fn prepare() -> bool {
-    let metal = crate::state().ddraw.metal.take();
-    let ready = bridge::software::prepare_alongside();
-    crate::state().ddraw.metal = metal;
+    let mut ready = false;
+    crate::platform::ddraw::draw_as(false, || ready = bridge::software::prepare_alongside());
     ready
 }
 
@@ -254,9 +330,17 @@ fn prepare() -> bool {
 /// The facing arrows pulse by whole ticks there, as the original's at 30 frames a second
 /// (facing_arrows.rs): left a step per drawn frame, they pulsed two to four times as fast at the
 /// window's refresh rate.
-fn draw_screen_as_original() {
+fn draw_screen_as_original(look: Look) {
     if !crate::state().frame_arrows && bridge::program::CURRENT_SCREEN.get() == bridge::program::SCREEN_LOCATION {
         crate::game::motion::facing_arrows::before_draw(bridge::program::TICKS.get(), 0.0);
+    }
+    *DRAWN.lock().unwrap() = look;
+    if !draws_with_software(look) {
+        // As the game does with Direct3D, whose depth table it has.
+        let states = bridge::software::draw_with_software(false);
+        with_original_look(game_draw_screen::original);
+        bridge::software::restore_states(&states);
+        return;
     }
     with_original_look(|| {
         let software = bridge::software::drawing_with_software();
@@ -291,30 +375,31 @@ fn at_narrow_mouse(draw: impl FnOnce()) {
     bridge::input::MOUSE_Y.set(mouse.1);
 }
 
-/// Draws the moment again in the original's look, its Flip doing `twin` with the picture; false
+/// Draws the moment again in one of the original's looks, its Flip doing `twin` with the picture; false
 /// when it could not be drawn.
-fn draw_twin(twin: Twin) -> bool {
-    if !prepare() {
+fn draw_twin(look: Look, twin: Twin) -> bool {
+    let software = draws_with_software(look);
+    if software && !prepare() {
         eprintln!("gorky17: original look: the render target did not lock");
         return false;
     }
+    use bridge::windows::directx::{DDSCAPS_BACKBUFFER, DDSCAPS_ZBUFFER};
     let s = crate::state();
     let backs: Vec<(u32, Vec<u8>)> = s
         .ddraw
         .surfaces
         .iter()
-        .filter(|s| s.caps & bridge::windows::directx::DDSCAPS_BACKBUFFER != 0)
+        // (The Software Renderer keeps its depths elsewhere.)
+        .filter(|s| s.caps & (DDSCAPS_BACKBUFFER | if software { 0 } else { DDSCAPS_ZBUFFER }) != 0)
         .map(|s| (s.pixels, bridge::software::keep(s.pixels, s.pitch * s.height)))
         .collect();
     let clock = s.clock.mark();
-    let metal = s.ddraw.metal.take();
     *crate::platform::ddraw::TWIN_PICTURE.lock().unwrap() = Some(twin);
     TWIN.store(true, Relaxed);
-    at_narrow_mouse(|| crate::game::widescreen::as_original(draw_screen_as_original));
+    crate::platform::ddraw::draw_as(!software, || at_narrow_mouse(|| crate::game::widescreen::as_original(|| draw_screen_as_original(look))));
     TWIN.store(false, Relaxed);
     let drawn = crate::platform::ddraw::TWIN_PICTURE.lock().unwrap().take().is_none();
     let s = crate::state();
-    s.ddraw.metal = metal;
     for (pixels, kept) in backs {
         bridge::software::put_back(pixels, &kept);
     }
@@ -387,39 +472,47 @@ pub fn depths_written() {
 /// How long the switch between the looks fades.
 const FADE_TIME: Duration = Duration::from_millis(400);
 
-/// The switch between the looks under way: when it started (`Clock::now`), the original's
-/// opacity then, and where it goes (1: the original's look, 0: the port's).
-static FADE: std::sync::Mutex<Option<(Duration, f32, f32)>> = std::sync::Mutex::new(None);
+/// The switch between the looks under way: the picture of `look`, one of the original's, over the
+/// frames of the live one, from `from` opaque at `start` (`Clock::now`) to `to` (1: the window
+/// shows `look` then, 0: the live one alone).
+#[derive(Clone, Copy)]
+struct Fade {
+    look: Look,
+    start: Duration,
+    from: f32,
+    to: f32,
+}
+static FADE: std::sync::Mutex<Option<Fade>> = std::sync::Mutex::new(None);
 
 /// Back from the original's look in the window, its picture stays whole this long before it
 /// fades, over the port's first frames after the switch.
 const RETURN_HOLD: Duration = Duration::from_millis(60);
 
-/// The original's opacity now: 1 while it is shown, 0 while the port's is, between while fading.
-/// The fade goes at one speed, the whole way in FADE_TIME: a fade turned back near its end takes
-/// only the short way back (spread over the whole FADE_TIME, F1 pressed again and again left
-/// the picture hanging between the looks).
-fn opacity(now: Duration) -> f32 {
-    match *FADE.lock().unwrap() {
-        Some((start, from, to)) => from + (to - from).signum() * (now.saturating_sub(start).as_secs_f32() / FADE_TIME.as_secs_f32()).min((to - from).abs()),
-        None if live() => 1.0,
-        None => 0.0,
+impl Fade {
+    /// How opaque its picture is now. The fade goes at one speed, the whole way in FADE_TIME: one
+    /// taken over half-way takes only the way left (spread over the whole FADE_TIME, F1 pressed
+    /// again and again left the picture hanging between the looks).
+    fn opacity(&self, now: Duration) -> f32 {
+        let way = self.to - self.from;
+        self.from + way.signum() * (now.saturating_sub(self.start).as_secs_f32() / FADE_TIME.as_secs_f32()).min(way.abs())
     }
 }
 
-/// F1 (comparison_shots.rs): fades toward the other look, from where a fade under way is; true
-/// when it goes to the original's. Back to the port's, the port's drawing (and widescreen) return
-/// at once, under the original's picture fading out.
-pub fn switch() -> bool {
+/// F1 (comparison_shots.rs): fades to the next look and returns it. Between the port's look and an
+/// original one the original's picture fades, from where a fade under way is (the two original
+/// looks show the same view, so one takes over the other's fade). To the port's, the port's
+/// drawing (and widescreen) return at once, under the original's picture fading out. Between the
+/// original looks the new one's picture fades in over the other's frames.
+pub fn switch() -> Look {
     let now = crate::state().clock.now();
-    let from = opacity(now);
-    let to_original = match *FADE.lock().unwrap() {
-        Some((_, _, to)) => to < 0.5,
-        None => !live(),
-    };
+    let under_way = *FADE.lock().unwrap();
+    let (live, shown) = (live_look(), shown_look());
+    let next = shown.next();
+    let over_port = under_way.filter(|_| live == Look::Improved).map(|f| f.opacity(now));
+    let from = if next.original() { over_port.unwrap_or(0.0) } else { over_port.unwrap_or(1.0) };
     let mut start = now;
-    if !to_original && live() {
-        LIVE.store(false, Relaxed);
+    if !next.original() && live.original() {
+        *LIVE.lock().unwrap() = Look::Improved;
         RECTS_STALE.store(true, Relaxed);
         crate::state().ddraw.forget_painted();
         crate::game::widescreen::look_switched(false);
@@ -428,43 +521,46 @@ pub fn switch() -> bool {
     }
     // The original draws the camera on the game's whole pixel, the port's look up to a pixel off
     // it (camera.rs): the port's picture goes onto it while the original's fades in.
-    crate::game::motion::camera::settle_for_original(to_original);
-    *FADE.lock().unwrap() = Some((start, from, if to_original { 1.0 } else { 0.0 }));
-    to_original
+    crate::game::motion::camera::settle_for_original(next.original());
+    let (look, to) = if next.original() { (next, 1.0) } else { (shown, 0.0) };
+    *FADE.lock().unwrap() = Some(Fade { look, start, from, to });
+    next
 }
 
 /// Before each frame is drawn (ui_mouse.rs): while the looks switch, the original's picture of
 /// this moment over the port's frame at the opacity now (display.rs, `set_fade`); at the end of a
 /// fade to the original's, the window shows it alone (`live`).
 pub fn fade_frame() {
-    let Some((_, _, to)) = *FADE.lock().unwrap() else { return };
-    let alpha = opacity(crate::state().clock.now());
-    if (to == 1.0 && alpha >= 1.0) || (to == 0.0 && alpha <= 0.0) {
+    let Some(fade) = *FADE.lock().unwrap() else { return };
+    let alpha = fade.opacity(crate::state().clock.now());
+    if (fade.to == 1.0 && alpha >= 1.0) || (fade.to == 0.0 && alpha <= 0.0) {
         *FADE.lock().unwrap() = None;
-        if to == 1.0 {
-            LIVE.store(true, Relaxed);
-            RECTS_STALE.store(true, Relaxed);
-            crate::game::widescreen::look_switched(true);
+        if fade.to == 1.0 {
+            let before = std::mem::replace(&mut *LIVE.lock().unwrap(), fade.look);
+            if !before.original() {
+                RECTS_STALE.store(true, Relaxed);
+                crate::game::widescreen::look_switched(true);
+            }
         }
         return;
     }
-    if let Some(picture) = twin_kept() {
+    if let Some(picture) = twin_kept(fade.look) {
         crate::platform::mac::display::set_fade(picture, alpha);
     }
 }
 
 /// The frame drawn in the original's look and shown (instead of the port's drawing, while `live`):
-/// DirectDraw without Metal shows it as with the Software Renderer, flipped and paced as usual.
+/// with the Software Renderer DirectDraw has no Metal and shows guest memory, with the hardware look the
+/// picture of its own renderer; flipped and paced as usual.
 /// The render states are put back for when the port's look returns. False when it could not be
 /// drawn (then the port's drawing runs).
 pub fn live_frame() -> bool {
-    if !prepare() {
+    let look = live_look();
+    let software = draws_with_software(look);
+    if software && !prepare() {
         return false;
     }
-    let metal = crate::state().ddraw.metal.take();
-    at_narrow_mouse(draw_screen_as_original);
-    crate::state().ddraw.metal = metal;
-    true
+    crate::platform::ddraw::draw_as(!software, || at_narrow_mouse(|| draw_screen_as_original(look)))
 }
 /// Hook on `battle_square_draw` (the battle's see-through squares: the move range, the overlays,
 /// the battle modes'): in the original's look for a screenshot drawn in one steady pattern

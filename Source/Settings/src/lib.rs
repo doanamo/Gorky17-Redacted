@@ -67,6 +67,13 @@ pub const RENAMED: &[(&str, &str)] = &[
     ("shots-from-the-gun", "fix-weapon-effects"),
     ("wide-sound", "fix-positional-audio"),
     ("better-decoy", "weaker-decoy"),
+    ("start-in-original-look", "start-look"),
+];
+
+/// Values an old name (`RENAMED`) gave that its new one says otherwise: (old name, value, new value).
+const RENAMED_VALUES: &[(&str, &str, &str)] = &[
+    ("start-in-original-look", "true", "software"),
+    ("start-in-original-look", "false", "improved"),
 ];
 
 /// The player's file's opening comment.
@@ -130,7 +137,7 @@ pub fn parse(text: &str) -> (Vec<(&str, &str)>, Vec<String>) {
         .iter()
         .filter_map(|&(name, value)| match RENAMED.iter().find(|r| r.0 == name) {
             Some(&(_, new)) if given(new) => None,
-            Some(&(_, new)) => Some((new, value)),
+            Some(&(_, new)) => Some((new, RENAMED_VALUES.iter().find(|v| (v.0, v.1) == (name, value)).map_or(value, |v| v.2))),
             None => Some((name, value)),
         })
         .collect();
@@ -380,6 +387,7 @@ mod tests {
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(settings, [("high-quality-soundtrack", "false"), ("weaker-decoy", "true")], "the new name wins when both are given");
         assert!(switches("soundtrack = true\n").0.iter().all(|s| s != "--no-high-quality-soundtrack"), "a replay's old name keeps its feature");
+        assert_eq!(parse("start-in-original-look = true\n").0, [("start-look", "software")], "the old name's value as the new one says it");
     }
 
     #[test]

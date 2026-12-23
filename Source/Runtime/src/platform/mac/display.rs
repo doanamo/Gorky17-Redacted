@@ -80,6 +80,9 @@ enum Frame {
     /// game wrote) drawn at the window's resolution over it (render scale, render/renderer.rs).
     /// And the letters the window draws again over it all (render/fonts.rs).
     Texture(SharedTexture, u64, Columns, Option<Layer>, Option<Vec<u32>>, Arc<Shown>),
+    /// The original hardware look's frame (render/original_look.rs): the texture, its frame number
+    /// and columns, its pixels enlarged as the `Picture`'s are, not smoothed.
+    Original(SharedTexture, u64, Columns),
 }
 
 /// The location's panel as its own layer over a wide frame (widescreen.rs, `draw_scaled`): the
@@ -180,7 +183,7 @@ unsafe impl Send for SendLayer {}
 /// The newest frame from the game thread, waiting for the presenter thread.
 /// With the original's picture to fade over it (`set_fade`), taken when the frame is: a frame
 /// shows the fade set for it, never one set for a later or earlier frame.
-static FRAME: Mutex<Option<(Frame, Option<(Vec<u16>, f32)>)>> = Mutex::new(None);
+static FRAME: Mutex<Option<(Frame, Option<(FadePicture, f32)>)>> = Mutex::new(None);
 /// The width in pixels of the picture's rectangle in the window (`fit`), for the Direct3D
 /// path's choice of resolution (render/renderer.rs).
 pub static PICTURE_WIDTH: AtomicU32 = AtomicU32::new(WIDTH as u32);
@@ -837,14 +840,27 @@ pub fn submit_screen(picture: Vec<u16>, width: usize, video: Option<VideoPicture
     wake_presenter();
 }
 
-/// The original's picture (640 × 480 RGB 565) and how opaque, drawn over the next frame the game
-/// hands over (`set_fade`).
-static FADE: Mutex<Option<(Vec<u16>, f32)>> = Mutex::new(None);
+/// A picture of one of the original's looks, 640 game pixels wide, to fade over a frame.
+pub enum FadePicture {
+    /// The Software Renderer's: 640 × 480 RGB 565.
+    Memory(Vec<u16>),
+    /// Direct3D's (render/renderer.rs, `frame_drawn`): the texture, its frame number, the game
+    /// pixels it covers across.
+    Texture(SharedTexture, u64, usize),
+}
 
-/// Draws the original's picture (640 × 480, RGB 565) over the next frame shown, `alpha` opaque,
+/// What `Gpu::draw` fades over the frame: how opaque, and the texture with its frame number and
+/// the game pixels it covers across (None: the picture in `fade_texture`).
+type Fade<'a> = (f32, Option<(&'a ProtocolObject<dyn MTLTexture>, u64, usize)>);
+
+/// The original's picture and how opaque, drawn over the next frame the game
+/// hands over (`set_fade`).
+static FADE: Mutex<Option<(FadePicture, f32)>> = Mutex::new(None);
+
+/// Draws the original's picture over the next frame shown, `alpha` opaque,
 /// in the middle 640 of a wide frame with black beside it: the switch between the port's look and
 /// the original's fades (render/original_look.rs).
-pub fn set_fade(picture: Vec<u16>, alpha: f32) {
+pub fn set_fade(picture: FadePicture, alpha: f32) {
     *FADE.lock().unwrap() = Some((picture, alpha));
 }
 
@@ -875,6 +891,16 @@ pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: 
     *SHOWN_LAYER.lock().unwrap() = layer.as_ref().map(|l| Layer { pixels: if crate::game::menus::comparison_shots::keep_shown_layers() { l.pixels.clone() } else { Vec::new() }, letters: l.letters.clone(), ..*l });
     let fade = FADE.lock().unwrap().take();
     *FRAME.lock().unwrap() = Some((Frame::Texture(SharedTexture(texture), frame, columns, layer, interface, letters), fade));
+    wake_presenter();
+}
+
+/// Shows a frame of the original hardware look (render/renderer.rs, `frame_drawn`), as
+/// `submit_texture`.
+pub fn submit_original(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: u64, columns: Columns) {
+    *LAST.lock().unwrap() = None;
+    NEXT_LAYER.lock().unwrap().take();
+    let fade = FADE.lock().unwrap().take();
+    *FRAME.lock().unwrap() = Some((Frame::Original(SharedTexture(texture), frame, columns), fade));
     wake_presenter();
 }
 
@@ -1341,16 +1367,19 @@ impl Gpu {
     /// (`upload_interface`) goes over the picture, under the panel layer.
     /// `video`: a video picture the frame shows line-doubled, drawn as the video layer instead
     /// (`draw_video`; not with `--no-enhanced-videos`).
+    /// `original`: `finished` is a frame of the original hardware look (`Frame::Original`).
     /// `letters`: the pixel fonts' letters drawn again over it all but the fade (`draw_letters`).
     #[allow(clippy::too_many_arguments)]
-    fn draw(&self, target: &ProtocolObject<dyn MTLTexture>, finished: Option<(&ProtocolObject<dyn MTLTexture>, u64)>, columns: Columns, layer: Option<usize>, interface: bool, letters: Option<&Shown>, video: Option<&VideoPicture>, fade: Option<f32>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+    fn draw(&self, target: &ProtocolObject<dyn MTLTexture>, finished: Option<(&ProtocolObject<dyn MTLTexture>, u64)>, original: bool, columns: Columns, layer: Option<usize>, interface: bool, letters: Option<&Shown>, video: Option<&VideoPicture>, fade: Option<Fade>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
         if let (Some(video), None) = (video.filter(|_| !ORIGINAL_VIDEO_LINES.load(Ordering::Relaxed)), finished) {
             return self.draw_video(target, columns, video);
         }
         let (x, y, w, h) = fit_picture(columns.width as u32, target.width() as u32, target.height() as u32);
         // The whole number each game pixel is blown up by before the edges are smoothed, and the
         // share of the texture's width the frame uses (the shaders' `Params`).
-        let prescale = ((w as f32 / columns.width as f32).min(h as f32 / HEIGHT as f32)).floor().max(1.0);
+        // The original hardware look's pixels are smaller than the game's at a raised resolution.
+        let lines = finished.filter(|_| original).map_or(HEIGHT, |(t, _)| t.height());
+        let prescale = ((w as f32 / columns.width as f32).min(h as f32 / HEIGHT as f32) * HEIGHT as f32 / lines as f32).floor().max(1.0);
         let params = [prescale, columns.width as f32 / columns.of as f32];
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
         // SAFETY: index 0 always exists; the target is a live texture.
@@ -1362,19 +1391,21 @@ impl Gpu {
             color.setStoreAction(MTLStoreAction::Store);
         }
         let commands = self.queue.commandBuffer()?;
-        if let (Some((_, frame)), Ok(metal)) = (finished, metal()) {
+        // The newest of the textures read: the game's queue signals them in order.
+        let newest = finished.map(|(_, n)| n).max(fade.and_then(|(_, t)| t).map(|(_, n, _)| n));
+        if let (Some(frame), Ok(metal)) = (newest, metal()) {
             commands.encodeWaitForEvent_value(ProtocolObject::from_ref(&*metal.ready), frame);
         }
         let finished = finished.map(|(t, _)| t);
         // A twin smaller than the rectangle (render scale): bicubic, with its own parameters
         // (`UpscaleParams`: the share of the width used, the filter's C).
-        let upscaled = crate::render::scale::bicubic() && finished.is_some_and(|t| (t.height() as u32) < h);
+        let upscaled = !original && crate::render::scale::bicubic() && finished.is_some_and(|t| (t.height() as u32) < h);
         let params = if upscaled { [params[1], crate::render::scale::filter_c()] } else { params };
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
         encoder.setRenderPipelineState(match finished {
             Some(_) if upscaled => &self.upscale_filter,
-            Some(_) => &self.smooth,
-            None => &self.pipeline,
+            Some(_) if !original => &self.smooth,
+            _ => &self.pipeline,
         });
         encoder.setViewport(MTLViewport { originX: x as f64, originY: y as f64, width: w as f64, height: h as f64, znear: 0.0, zfar: 1.0 });
         // SAFETY: texture index 0 is the shader's `picture`, buffer 0 its `Params` (8 bytes);
@@ -1428,17 +1459,18 @@ impl Gpu {
                 self.draw_shown(&encoder, target, letters, frame_place, panel_order..u64::MAX);
             }
         }
-        if let Some(alpha) = fade {
+        if let Some((alpha, texture)) = fade {
             // The original's picture over it all (`set_fade`), in the middle 640 / the frame's
             // width, black beside it. In the picture's rectangle again: the letters are drawn
             // over the whole target, and after them the fade stretched the original's picture
             // across a full screen wider than 4:3.
-            let params = [alpha, crate::game::widescreen::NARROW as f32 / columns.width as f32, (h as f32 / HEIGHT as f32).floor().max(1.0), 0.0];
+            let (picture, of) = texture.map_or((&*self.fade_texture, crate::game::widescreen::WIDEST as usize), |(t, _, of)| (t, of));
+            let params = [alpha, crate::game::widescreen::NARROW as f32 / columns.width as f32, (h as f32 / picture.height() as f32).floor().max(1.0), crate::game::widescreen::NARROW as f32 / of as f32];
             encoder.setViewport(MTLViewport { originX: x as f64, originY: y as f64, width: w as f64, height: h as f64, znear: 0.0, zfar: 1.0 });
             encoder.setRenderPipelineState(&self.fade);
             // SAFETY: as above, with the fade's texture and its 16-byte `FadeParams`.
             unsafe {
-                encoder.setFragmentTexture_atIndex(Some(&self.fade_texture), 0);
+                encoder.setFragmentTexture_atIndex(Some(picture), 0);
                 encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), 16, 0);
                 encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             }
@@ -1931,6 +1963,21 @@ impl Gpu {
     /// would, and `interface` the frame's interface layer over it (`save_shown`).
     #[allow(clippy::too_many_arguments)]
     fn render_offscreen_overlay(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>, twin: Option<(&ProtocolObject<dyn MTLTexture>, usize)>, interface: Option<&[u32]>, letters: Option<&Shown>, overlay: bool, fade: Option<f32>) -> Result<Vec<u8>, String> {
+        let columns = Columns { width: frame_width, of: twin.map_or(crate::game::widescreen::WIDEST as usize, |(_, of)| of) };
+        if let Some(pixels) = interface {
+            self.upload_interface(pixels);
+        }
+        self.render_with(width, height, |target| {
+            let commands = self.draw(target, twin.map(|(t, _)| (t, 0)), false, columns, layer, interface.is_some(), letters, video, fade.map(|alpha| (alpha, None)))?;
+            if overlay {
+                self.draw_overlay_picture(&commands, target);
+            }
+            Some(commands)
+        })
+    }
+
+    /// What `draw` records into a `width` × `height` picture, as BGRA pixels.
+    fn render_with(&self, width: usize, height: usize, draw: impl FnOnce(&ProtocolObject<dyn MTLTexture>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>) -> Result<Vec<u8>, String> {
         // SAFETY: plain descriptor setters.
         let target = unsafe {
             let t = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::BGRA8Unorm, width, height, false);
@@ -1938,14 +1985,7 @@ impl Gpu {
             t.setStorageMode(MTLStorageMode::Shared);
             self.device.newTextureWithDescriptor(&t).ok_or("no texture")?
         };
-        let columns = Columns { width: frame_width, of: twin.map_or(crate::game::widescreen::WIDEST as usize, |(_, of)| of) };
-        if let Some(pixels) = interface {
-            self.upload_interface(pixels);
-        }
-        let commands = self.draw(&target, twin.map(|(t, _)| (t, 0)), columns, layer, interface.is_some(), letters, video, fade).ok_or("cannot record the drawing")?;
-        if overlay {
-            self.draw_overlay_picture(&commands, &target);
-        }
+        let commands = draw(&target).ok_or("cannot record the drawing")?;
         commands.commit();
         let mut pixels = vec![0u8; width * height * 4];
         let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width, height, depth: 1 } };
@@ -2105,17 +2145,22 @@ impl Presenter {
     fn present(&mut self) -> bool {
         PENDING.store(false, Ordering::Release);
         let Some((frame, fade)) = FRAME.lock().unwrap().take() else { return false };
+        let original = matches!(frame, Frame::Original(..));
         let (finished, columns, layer, interface, video, letters) = match frame {
             Frame::Picture(picture, width, layer, video, shown) => {
                 self.gpu.upload_sized(&picture, width);
                 (None, Columns { width, of: crate::game::widescreen::WIDEST as usize }, layer, None, video, shown)
             }
             Frame::Texture(t, n, columns, layer, interface, letters) => (Some((t.0, n)), columns, layer, interface, None, Some(letters)),
+            Frame::Original(t, n, columns) => (Some((t.0, n)), columns, None, None, None, None),
         };
         let interface = interface.map(|pixels| self.gpu.upload_interface(&pixels)).is_some();
-        let fade = fade.map(|(picture, alpha)| {
-            self.gpu.upload_fade(&picture);
-            alpha
+        let fade = fade.map(|(picture, alpha)| match picture {
+            FadePicture::Memory(picture) => {
+                self.gpu.upload_fade(&picture);
+                (alpha, None)
+            }
+            FadePicture::Texture(t, n, of) => (alpha, Some((t.0, n, of))),
         });
         let layer = layer.filter(|l| l.frame_width == columns.width).map(|l| {
             if !l.pixels.is_empty() {
@@ -2126,7 +2171,7 @@ impl Presenter {
             l.width
         });
         let changed = SHOWN_WIDTH.swap(columns.width as u32, Ordering::Relaxed) != columns.width as u32;
-        if finished.is_some() && PICTURE_FOR.swap(columns.width as u32, Ordering::Relaxed) != columns.width as u32 {
+        if finished.is_some() && !original && PICTURE_FOR.swap(columns.width as u32, Ordering::Relaxed) != columns.width as u32 {
             // The rectangle of the Direct3D path's frames in the window changes shape (it sizes
             // its drawing from it). Only its own frames count: the 640 pictures of the original's
             // look (render/original_look.rs) or a video between wide frames left the rectangle of
@@ -2137,7 +2182,7 @@ impl Presenter {
             PICTURE_WIDTH.store(w, Ordering::Relaxed);
             PICTURE_HEIGHT.store(h, Ordering::Relaxed);
         }
-        let number = finished.as_ref().map(|(_, n)| *n);
+        let number = finished.as_ref().map(|(_, n)| *n).max(fade.as_ref().and_then(|(_, t)| t.as_ref()).map(|(_, n, _)| *n));
         let asked = std::time::Instant::now();
         // SAFETY: nextDrawable may return None (window hidden or busy): skip the frame then.
         let drawable = unsafe { self.layer.nextDrawable() };
@@ -2154,7 +2199,7 @@ impl Presenter {
             }
             // SAFETY: the drawable's texture is valid for this frame.
             let target = unsafe { drawable.texture() };
-            let commands = self.gpu.draw(&target, finished.as_ref().map(|(t, n)| (&**t, *n)), columns, layer, interface, letters.as_deref(), video.as_ref(), fade)?;
+            let commands = self.gpu.draw(&target, finished.as_ref().map(|(t, n)| (&**t, *n)), original, columns, layer, interface, letters.as_deref(), video.as_ref(), fade.as_ref().map(|(alpha, t)| (*alpha, t.as_ref().map(|(t, n, of)| (&**t, *n, *of)))))?;
             self.gpu.draw_overlay(&commands, &target);
             commands.presentDrawable(ProtocolObject::from_ref(&*drawable));
             Some(commands)
@@ -2267,6 +2312,39 @@ mod tests {
         assert!(near(rgb(50, 240), (0, 128, 0)), "beside: green half black: {:?}", rgb(50, 240));
         assert!(near(rgb(800, 240), (0, 128, 0)), "and on the right: {:?}", rgb(800, 240));
         assert!(near(rgb(110, 240), (128, 128, 0)), "the middle starts at 107: {:?}", rgb(110, 240));
+    }
+
+    /// The original hardware look's texture (1.25 times the game's size, 960 game pixels across,
+    /// of which the frame has 640: red, blue beyond, one white pixel), as the frame and faded
+    /// over a wide one: its 640 columns fill their place, none beyond show, its pixels are blocks.
+    #[test]
+    fn the_hardware_looks_texture_shows_its_640_columns() {
+        let gpu = Gpu::new().expect("Metal");
+        let (tw, th) = (1200usize, 600usize);
+        let mut texels: Vec<u32> = (0..tw * th).map(|i| if i % tw < 800 { 0xffff_0000 } else { 0xff00_00ff }).collect();
+        texels[100 * tw + 200] = 0xffff_ffff;
+        let texture = new_texture(&gpu.device, MTLPixelFormat::BGRA8Unorm, tw, th, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).expect("texture");
+        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: tw, height: th, depth: 1 } };
+        // SAFETY: a tw x th BGRA texture and as many texels.
+        unsafe { texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, std::ptr::NonNull::new(texels.as_ptr() as *mut _).unwrap(), tw * 4) };
+        let pixel = |p: &[u8], w: usize, x: usize, y: usize| (p[(y * w + x) * 4 + 2], p[(y * w + x) * 4 + 1], p[(y * w + x) * 4]);
+        // Alone, twice its size: 1600 x 1200.
+        let columns = Columns { width: WIDTH, of: 960 };
+        let p = gpu.render_with(1600, 1200, |t| gpu.draw(t, Some((&*texture, 0)), true, columns, None, false, None, None, None)).expect("render");
+        for (x, y) in [(0, 0), (1599, 0), (1599, 1199), (399, 200), (402, 200)] {
+            assert_eq!(pixel(&p, 1600, x, y), (255, 0, 0), "red at {x},{y}");
+        }
+        for (x, y) in [(400, 200), (401, 201)] {
+            assert_eq!(pixel(&p, 1600, x, y), (255, 255, 255), "the white pixel is a 2 x 2 block at {x},{y}");
+        }
+        // Over a green 854 frame at half opacity.
+        gpu.upload_sized(&vec![0x07e0u16; 854 * HEIGHT], 854);
+        let wide = Columns { width: 854, of: crate::game::widescreen::WIDEST as usize };
+        let p = gpu.render_with(854, 480, |t| gpu.draw(t, None, false, wide, None, false, None, None, Some((0.5, Some((&*texture, 0, 960)))))).expect("render");
+        for (x, middle) in [(50, false), (110, true), (744, true), (800, false)] {
+            let (r, g, b) = pixel(&p, 854, x, 240);
+            assert!(r.abs_diff(if middle { 128 } else { 0 }) <= 2 && g.abs_diff(128) <= 2 && b <= 2, "at {x}: {r} {g} {b}");
+        }
     }
 
     /// The test picture in a wide window, twice the size: black bars on both sides, every game

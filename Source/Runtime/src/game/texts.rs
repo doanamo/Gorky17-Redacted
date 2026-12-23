@@ -52,7 +52,7 @@ const KEYS: [&str; 12] = [FROZEN, ATTACK_DAMAGE, ATTACK_HIT, HEAL_PARTY, QUICK_S
 /// The keys drawn with the main menu's font, which has no capital letters (the menu's label draws
 /// its own F, version_label.rs).
 #[cfg(test)]
-const MENU_FONT_KEYS: [&str; 10] = [FROZEN, QUICK_SAVE, QUICK_SAVED, QUICK_LOADED, QUICK_CANNOT_SAVE, QUICK_CANNOT_LOAD, QUICK_NONE, "improved_look", "original_look", "look_key"];
+const MENU_FONT_KEYS: [&str; 11] = [FROZEN, QUICK_SAVE, QUICK_SAVED, QUICK_LOADED, QUICK_CANNOT_SAVE, QUICK_CANNOT_LOAD, QUICK_NONE, "improved_look", "hardware_look", "software_look", "look_key"];
 
 /// The texts, built in.
 const FILE: &str = include_str!("../../../../Data/text_localization.txt");

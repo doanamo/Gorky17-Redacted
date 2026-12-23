@@ -885,6 +885,12 @@ fragment Shrunk fragment_shrink(Plain in [[stage_in]], texture2d<float> color [[
     return o;
 }
 
+// The original hardware look's picture as its 16-bit screen shows it (`encode_copy`).
+fragment float4 fragment_sixteen_bit(Plain in [[stage_in]], texture2d<float> color [[texture(0)]]) {
+    const float3 levels = float3(31.0, 63.0, 31.0);
+    return float4(round(color.read(uint2(in.position.xy)).rgb * levels) / levels, 1.0);
+}
+
 // The same without the depths: a Lock that only needs the colours (the Z-buffer's depths are
 // read back, or painted afresh, at the Z-buffer's own Lock).
 fragment float4 fragment_shrink_color(Plain in [[stage_in]], texture2d<float> color [[texture(0)]],
