@@ -105,6 +105,10 @@ fn texture(ctx: &egui::Context, name: &str, picture: &Picture) -> egui::TextureH
     ctx.load_texture(name, egui::ColorImage::new([picture.width, picture.height], pixels), egui::TextureOptions::LINEAR)
 }
 
+/// A section heading's height, and half the length of its chevron.
+const SECTION_HEIGHT: f32 = 30.0;
+const CHEVRON: f32 = 6.0;
+
 /// What a widget is framed with.
 #[derive(Clone, Copy)]
 pub enum Look {
@@ -255,6 +259,38 @@ impl Skin {
             ui.painter().add(self.tick.shape(Rect::from_min_size(at, self.tick.texture.resolution_vec2()), PLAIN));
         }
         response
+    }
+
+    /// A section's heading, with the steel line under it: a click anywhere on it opens or closes the
+    /// section (the chevron on its left shows which), and with settings `changed` in it a button on
+    /// its right reverts them. Returns whether to toggle the section and whether to revert it.
+    pub fn section(&self, ui: &mut Ui, name: &str, open: bool, changed: usize) -> (bool, bool) {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), SECTION_HEIGHT), egui::Sense::hover());
+        // Under the button, which is added later and so takes its own clicks.
+        let header = ui.interact(rect, ui.scope_id().with(("section", name)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        header.widget_info(|| egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, true, name));
+        ui.ctx().accesskit_node_builder(header.id, |node| node.set_expanded(open));
+        let color = if header.hovered() || header.has_focus() { Color32::WHITE } else { TEXT };
+        let center = pos2(rect.left() + CHEVRON, rect.center().y);
+        let (long, short) = (CHEVRON, CHEVRON / 2.0);
+        let points = if open {
+            vec![center + vec2(-long, -short), center + vec2(0.0, short), center + vec2(long, -short)]
+        } else {
+            vec![center + vec2(-short, -long), center + vec2(short, 0.0), center + vec2(-short, long)]
+        };
+        ui.painter().add(egui::Shape::line(points, egui::Stroke::new(2.0, color)));
+        let title = if changed > 0 { ui.visuals().warn_fg_color } else { color };
+        let font = egui::TextStyle::Heading.resolve(ui.style());
+        ui.painter().text(pos2(rect.left() + 2.0 * CHEVRON + 10.0, center.y), egui::Align2::LEFT_CENTER, name, font, title);
+        let mut revert = false;
+        if changed > 0 {
+            let right = egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center));
+            let mut ui = ui.new_child(right);
+            revert = self.button(&mut ui, "Revert").on_hover_text("Every setting in this section back to its default").clicked();
+            ui.add(egui::Label::new(egui::RichText::new(format!("{changed} changed")).weak()).selectable(false).sense(egui::Sense::empty()));
+        }
+        self.separator(ui);
+        (header.clicked(), revert)
     }
 
     /// The steel line under a heading.

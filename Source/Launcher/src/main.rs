@@ -1,10 +1,11 @@
-//! Gorky 17 Launcher: shows the port's settings (`Settings.ini`) grouped in tabs, marks those
-//! that differ from their defaults with a button that reverts each, starts the game, and lists
-//! the battle replays to start one at a turn. It is drawn with the game's own menu frames and logo
-//! (`skin.rs`), read from the game's folder each time it opens; while that folder is not chosen or
-//! can't be read, it asks for it first. It runs from the project's folders and expects the game
-//! already built (`game.rs`). The settings, their defaults and what each accepts come from the shared
-//! settings crate (Source/Settings), as the runtime reads them.
+//! Gorky 17 Launcher: shows the port's settings (`Settings.ini`) grouped in tabs, in sections that
+//! open and close, marks those that differ from their defaults with buttons that revert each or its
+//! whole section, starts the game, and lists the battle replays to start one at a turn. It is drawn
+//! with the game's own menu frames and logo (`skin.rs`), read from the game's folder each time it
+//! opens; while that folder is not chosen or can't be read, it asks for it first. It runs from the
+//! project's folders and expects the game already built (`game.rs`). The settings, their defaults
+//! and what each accepts come from the shared settings crate (Source/Settings), as the runtime
+//! reads them.
 
 mod art;
 mod game;
@@ -18,7 +19,7 @@ mod skin;
 use eframe::egui;
 use settings::{Document, Kind, Setting};
 use skin::{Look, Skin};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -37,7 +38,7 @@ const TABS: &[(&str, &[&str])] = &[
 
 /// The headings of sections whose name in Settings.ini isn't the one the tab shows: a tab's
 /// first section, named as the tab, is its General one.
-const HEADINGS: &[(&str, &str)] = &[("Audio", "General"), ("Video", "General"), ("Enhanced video", "Enhanced")];
+const HEADINGS: &[(&str, &str)] = &[("Audio", "General"), ("Video", "General"), ("Enhanced video", "Enhanced"), ("Replays", "General")];
 
 /// The folders the Start tab shows first, each checked (`game.rs`).
 const FOLDERS: &[&str] = &["game-folder", "soundtrack-folder"];
@@ -133,6 +134,8 @@ struct Launcher {
     /// What is typed into each text field, while it differs from the setting (being typed).
     typing: HashMap<&'static str, String>,
     tab: usize,
+    /// The sections opened in the settings tabs: each starts closed.
+    open_sections: HashSet<&'static str>,
     fullscreen: bool,
     /// The last error or note, shown above the Play button.
     status: Option<(String, bool)>,
@@ -200,6 +203,7 @@ impl Launcher {
             entries: settings::SETTINGS.iter().filter(|e| cfg!(target_os = "macos") || !settings::MAC_ONLY.contains(&e.name)).collect(),
             typing: HashMap::new(),
             tab: 0,
+            open_sections: HashSet::new(),
             status,
             pictures: HashMap::new(),
             picked_turns: HashMap::new(),
@@ -259,8 +263,9 @@ impl Launcher {
         !matches!(entry.kind, Kind::Folder) && self.document.get(entry.name) != entry.default
     }
 
-    fn reset(&mut self, sections: Option<&[&str]>) {
-        let names: Vec<_> = self.entries.iter().filter(|e| sections.is_none_or(|s| s.contains(&e.section)) && self.modified(e)).map(|e| (e.name, e.default)).collect();
+    /// Back to the defaults: `section`'s settings, or with none every one.
+    fn reset(&mut self, section: Option<&str>) {
+        let names: Vec<_> = self.entries.iter().filter(|e| section.is_none_or(|s| s == e.section) && self.modified(e)).map(|e| (e.name, e.default)).collect();
         for (name, default) in names {
             self.set(name, default);
         }
@@ -480,29 +485,33 @@ impl Launcher {
         ui.add_space(8.0);
     }
 
-    fn settings_ui(&mut self, ui: &mut egui::Ui, skin: &Skin, sections: &[&str]) {
+    /// The settings of `sections`, each section under a heading that opens and closes it and
+    /// reverts its changes.
+    fn settings_ui(&mut self, ui: &mut egui::Ui, skin: &Skin, sections: &[&'static str]) {
         for &section in sections {
             let entries: Vec<&'static Setting> = self.entries.iter().filter(|e| e.section == section).copied().collect();
             if entries.is_empty() {
                 continue;
             }
-            if sections.len() > 1 {
-                ui.add_space(4.0);
-                ui.heading(HEADINGS.iter().find(|h| h.0 == section).map_or(section, |h| h.1));
-                skin.separator(ui);
+            ui.add_space(4.0);
+            let heading = HEADINGS.iter().find(|h| h.0 == section).map_or(section, |h| h.1);
+            let changed = entries.iter().filter(|e| self.modified(e)).count();
+            let open = self.open_sections.contains(section);
+            let (toggle, revert) = skin.section(ui, heading, open, changed);
+            if revert {
+                self.reset(Some(section));
+            }
+            if toggle && !self.open_sections.remove(section) {
+                self.open_sections.insert(section);
+            }
+            if !open {
+                continue;
             }
             if section == "Display" {
                 self.fullscreen_ui(ui, skin);
             }
             for entry in &entries {
                 self.setting_ui(ui, skin, entry);
-            }
-        }
-        let changed = self.entries.iter().filter(|e| sections.contains(&e.section) && self.modified(e)).count();
-        if changed > 0 {
-            skin.separator(ui);
-            if skin.button(ui, format!("Revert this tab ({changed} changed)")).clicked() {
-                self.reset(Some(sections));
             }
         }
     }
@@ -708,7 +717,7 @@ impl Launcher {
 
     fn replays_ui(&mut self, ui: &mut egui::Ui, skin: &Skin) {
         self.settings_ui(ui, skin, &["Replays"]);
-        skin.separator(ui);
+        ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.heading("Recent battles");
             if skin.button(ui, "Refresh").clicked() {
