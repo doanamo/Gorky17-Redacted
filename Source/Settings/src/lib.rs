@@ -54,6 +54,8 @@ pub const ORIGINAL_VALUES: &[(&str, &str)] = &[
     ("enemy-pauses", "100"),
     ("enemy-gap", "100"),
     ("turn-speed", "100"),
+    // The original offers no other screen size.
+    ("hardware-look-resolution", "640x480"),
 ];
 
 /// Settings that were renamed: (old name, new name). A file that gives an old name (an older

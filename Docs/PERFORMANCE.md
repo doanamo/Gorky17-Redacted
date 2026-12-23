@@ -105,7 +105,7 @@ Hook dispatch (`rt_replaced`: a binary search over the hooks, a boxed call and t
 
 ## The original hardware look
 
-`ProfileTrabant.sh bridge NAME --start-look hardware` (`--hardware-look-resolution 1600x1200`), on a busy Mac: 2.3–4.5 ms a frame at 640×480, about 0.4–1.1 ms more at 1600×1200, the game thread waiting 0.4–0.6 and 0.7–1.2 ms of it for the GPU: every Lock reads the picture back, as nothing the game draws is left out. While a switch fades, each frame is drawn in both looks.
+`ProfileTrabant.sh bridge NAME --start-look hardware --hardware-look-resolution 640x480` (and `1600x1200`; the default, 1024×768, lies between), on a busy Mac: 2.3–4.5 ms a frame at 640×480, about 0.4–1.1 ms more at 1600×1200, the game thread waiting 0.4–0.6 and 0.7–1.2 ms of it for the GPU: every Lock reads the picture back, as nothing the game draws is left out. While a switch fades, each frame is drawn in both looks.
 
 ## Render scale
 
