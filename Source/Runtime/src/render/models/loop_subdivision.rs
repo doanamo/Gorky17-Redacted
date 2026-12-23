@@ -14,7 +14,7 @@
 //! (1 − nβ) itself + β each of its n neighbours (β = 3/16 for three, else 3/(8n)). Sharp edges
 //! (`--smooth-crease`, a part's border, edges of more than two faces) follow Hoppe et al. (1994): a
 //! point on two sharp edges moves along them only (3/4 itself, 1/8 each end), a point on three or
-//! more stays put, and so does a corner where a model sets one (two that turn by more than its angle), a point on one is moved as a smooth one. Sharp edges stay sharp in their
+//! more stays put, and so does a corner where a model sets one (`CornerRule`), a point on one is moved as a smooth one. Sharp edges stay sharp in their
 //! halves. Every new point is a fixed weighted sum of the points before the step, those of the
 //! original positions: worked out once per part (`LoopLayout`, at its first drawing, its sharp edges
 //! from that pose), each frame only sums them, already turned to the camera. Each new triangle stays inside its original face: its corners keep their
@@ -149,8 +149,32 @@ fn pair(a: u32, b: u32) -> (u32, u32) {
     (a.min(b), a.max(b))
 }
 
+/// Per point (of `points`), how many of the triangles belong to its shell: those joined to it
+/// through shared points.
+fn shell_sizes(points: usize, tris: &[[u32; 3]]) -> Vec<usize> {
+    let mut shell: Vec<u32> = (0..points as u32).collect();
+    fn first(shell: &mut [u32], mut p: u32) -> u32 {
+        while shell[p as usize] != p {
+            shell[p as usize] = shell[shell[p as usize] as usize];
+            p = shell[p as usize];
+        }
+        p
+    }
+    for &[a, b, c] in tris {
+        for p in [b, c] {
+            let (x, y) = (first(&mut shell, a), first(&mut shell, p));
+            shell[y as usize] = x;
+        }
+    }
+    let mut size = vec![0; points];
+    for t in tris {
+        size[first(&mut shell, t[0]) as usize] += 1;
+    }
+    (0..points as u32).map(|p| size[first(&mut shell, p) as usize]).collect()
+}
+
 /// The subdivision of `faces` (`steps` times; sharp from `crease_cos`).
-pub fn build(faces: &[Face], crease_cos: f32, corner: Option<f32>, steps: u32) -> LoopLayout {
+pub fn build(faces: &[Face], crease_cos: f32, corner: Option<CornerRule>, steps: u32) -> LoopLayout {
     let mut slot_of: QuickMap<u32, u32> = QuickMap::default();
     let mut slots: Vec<(u32, u8)> = Vec::new();
     for (f, face) in faces.iter().enumerate() {
@@ -189,8 +213,9 @@ pub fn build(faces: &[Face], crease_cos: f32, corner: Option<f32>, steps: u32) -
     // Corners (Hoppe's; `corner`, a model's own): a point on two sharp edges where they turn by
     // more than that stays put like a point on three. Moved along its edges, it was cut off, and
     // the size kept pushed its neighbours out past the original sides instead (the pontoon's
-    // collars bulged).
-    let corner_cos = corner.map_or(-2.0, |c| c.to_radians().cos());
+    // collars bulged). Only in small shells, faces joined by shared points: a large one's border
+    // rounds off whole.
+    let corner_cos = corner.map_or(-2.0, |c| c.turn.to_radians().cos());
     let at = |v: u32| -> [f32; 3] {
         let (f, k) = slots[v as usize];
         faces[f as usize].at[k as usize]
@@ -200,13 +225,28 @@ pub fn build(faces: &[Face], crease_cos: f32, corner: Option<f32>, steps: u32) -
         sharp_near[a as usize].push(b);
         sharp_near[b as usize].push(a);
     }
+    let shell_faces = corner.map_or(Vec::new(), |_| shell_sizes(slots.len(), &tris.iter().map(|t| t.1).collect::<Vec<_>>()));
     let is_corner: Vec<bool> = (0..slots.len() as u32)
         .map(|v| match sharp_near[v as usize].as_slice() {
-            &[a, b] => match (normalize(sub(at(v), at(a))), normalize(sub(at(b), at(v)))) {
+            &[a, b] if corner.is_some_and(|c| shell_faces[v as usize] <= c.most_faces) => match (normalize(sub(at(v), at(a))), normalize(sub(at(b), at(v)))) {
                 (Some(into), Some(out)) => dot(into, out) < corner_cos,
                 _ => false,
             },
             _ => false,
+        })
+        .collect();
+    // A kept corner lying on the border of a large shell (a collar's end on the pontoon's hull)
+    // moves as that border point does, or it would stand off the rounded shell.
+    let follows: Vec<Option<u32>> = (0..slots.len() as u32)
+        .map(|v| {
+            let rule = corner.filter(|_| is_corner[v as usize])?;
+            let away = |u: u32| {
+                let d = sub(at(u), at(v));
+                dot(d, d)
+            };
+            (0..slots.len() as u32)
+                .filter(|&u| shell_faces[u as usize] > rule.most_faces && sharp_near[u as usize].len() == 2 && away(u) <= rule.follow * rule.follow)
+                .min_by(|&a, &b| away(a).total_cmp(&away(b)))
         })
         .collect();
     let sharp_faces: Vec<[bool; 3]> = tris.iter().map(|t| std::array::from_fn(|k| crease.contains_key(&pair(t.1[k], t.1[(k + 1) % 3])))).collect();
@@ -239,7 +279,7 @@ pub fn build(faces: &[Face], crease_cos: f32, corner: Option<f32>, steps: u32) -
         // The new points as sums of this step's.
         let mut rules: Vec<Stencil> = Vec::with_capacity(n + edges.len());
         for v in 0..n {
-            let rule: Vec<(u32, f32)> = match near_sharp[v].len() {
+            let rule_of = |v: usize| -> Vec<(u32, f32)> { match near_sharp[v].len() {
                 0 | 1 if near[v].len() >= 3 => {
                     let m = near[v].len();
                     let beta = if m == 3 { 3.0 / 16.0 } else { 3.0 / (8.0 * m as f32) };
@@ -247,7 +287,12 @@ pub fn build(faces: &[Face], crease_cos: f32, corner: Option<f32>, steps: u32) -
                 }
                 2 if !is_corner.get(v).copied().unwrap_or(false) => vec![(v as u32, 0.75), (near_sharp[v][0], 0.125), (near_sharp[v][1], 0.125)],
                 _ => vec![(v as u32, 1.0)],
-            };
+            } };
+            let mut rule = rule_of(v);
+            if let Some(u) = follows.get(v).copied().flatten() {
+                rule.extend(rule_of(u as usize));
+                rule.push((u, -1.0));
+            }
             rules.push(rule);
         }
         let mut mid: QuickMap<(u32, u32), u32> = QuickMap::default();
@@ -515,14 +560,42 @@ mod tests {
         let open: Vec<usize> = (0..faces.len()).filter(|&f| faces[f].at.iter().any(|p| p[2] < 0.0)).collect();
         let faces: Vec<Face> = open.iter().map(|&f| faces[f]).collect();
         let drawn: Vec<[u16; 3]> = open.iter().map(|&f| drawn[f]).collect();
+        let rule = |most_faces| Some(CornerRule { turn: 60.0, most_faces, follow: 0.0 });
         for keep in [0.0, 3.0] {
-            let layout = build(&faces, 150f32.to_radians().cos(), Some(60.0), 1);
+            let layout = build(&faces, 150f32.to_radians().cos(), rule(faces.len()), 1);
             let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("subdivided");
             for (x, y) in [(200.0, 200.0), (200.0, 400.0), (400.0, 200.0), (400.0, 400.0)] {
                 assert!(v.iter().any(|p| (p.x - x).abs() < 0.01 && (p.y - y).abs() < 0.01 && (p.z - 3.0).abs() < 0.0001), "keep {keep}: corner {x}, {y} moved");
             }
             // Plain Loop stays inside (the size kept pushes the closed bottom's corners out).
             assert!(keep > 0.0 || v.iter().all(|p| (199.99..=400.01).contains(&p.x) && (199.99..=400.01).contains(&p.y)), "outside");
+        }
+    }
+
+    #[test]
+    fn a_shell_larger_than_the_corner_rule_rounds_its_rim() {
+        // The open box again, beside a lone triangle of its own: the box has too many faces for
+        // the rule (the pontoon's hull), so its rim corners are pulled in; the triangle's stay,
+        // but for the one near a rim corner, which moves as that does (a collar's end).
+        let (faces, _, _) = cube_draw();
+        let mut faces: Vec<Face> = faces.into_iter().filter(|f| f.at.iter().any(|p| p[2] < 0.0)).collect();
+        let boxed = faces.len();
+        faces.push(super::super::tests::face([1000, 1001, 1002], [[1.25, 1.0, 1.0], [6.0, 1.0, 1.0], [1.25, 6.0, 1.0]]));
+        let layout = build(&faces, 150f32.to_radians().cos(), Some(CornerRule { turn: 60.0, most_faces: boxed - 1, follow: 0.5 }), 1);
+        let place: Vec<[f32; 4]> = layout.slots.iter().map(|&(f, k)| { let [x, y, z] = faces[f as usize].at[k as usize]; [x, y, z, 0.0] }).collect();
+        for (i, &(f, _)) in layout.slots.iter().enumerate() {
+            let rim = place[i][2] > 0.0;
+            let image = layout.image.of(i, &place);
+            let stays = image == place[i];
+            if f as usize == boxed && place[i][0] == 1.25 && place[i][1] == 1.0 {
+                let rim = place.iter().position(|p| *p == [1.0, 1.0, 1.0, 0.0]).expect("the rim's corner");
+                let moved = layout.image.of(rim, &place);
+                assert!((0..3).all(|c| (image[c] - place[i][c] - moved[c] + place[rim][c]).abs() < 1e-5), "the triangle's corner left the rim's");
+            } else if f as usize == boxed {
+                assert!(stays, "the triangle's corner moved");
+            } else if rim {
+                assert!(!stays, "the box's rim corner stayed");
+            }
         }
     }
 

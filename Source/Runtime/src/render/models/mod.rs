@@ -140,7 +140,7 @@ struct Part {
     /// Texture corners this close joined where faces meet (`weld_uv`), from `SMOOTH_MODELS`.
     weld: Option<f32>,
     /// Loop's corners (`loop_subdivision::build`), from `SMOOTH_MODELS`.
-    corner: Option<f32>,
+    corner: Option<CornerRule>,
 }
 
 /// The part last refined and the draw it was refined at (`same_draw`): the effect pass over a
@@ -329,6 +329,17 @@ fn log_object(faces: i32) {
 // Props stay as they are: pipes, logs, machines (`automat`), barriers, bathtubs, smoke.
 const SMOOTH_ACTORS: [&str; 10] = ["ponton", "singingmutant", "thief_", "01ps_hound", "nato", "l_nato", "specnaz", "01ps_trup", "05ge_a_corpse", "05in_a_corpse"];
 
+/// Which points stay put as corners in Loop subdivision (`loop_subdivision::build`).
+#[derive(Clone, Copy)]
+struct CornerRule {
+    /// A point on two sharp edges that turn by more than this (degrees) stays put,
+    turn: f32,
+    /// in a shell (faces joined by shared points) of at most this many faces.
+    most_faces: usize,
+    /// Such a corner this close to a border point of a larger shell moves with it.
+    follow: f32,
+}
+
 /// A model smoothed with settings of its own (`SMOOTH_MODELS`; None: the general one).
 #[derive(Clone, Copy)]
 struct Named {
@@ -340,9 +351,8 @@ struct Named {
     keep: Option<f32>,
     /// Texture corners this close joined where faces meet (`weld_uv`; None: not joined).
     weld: Option<f32>,
-    /// Loop's corners: a point on two sharp edges that turn by more than this (degrees) stays
-    /// put (`loop_subdivision::build`; None: moved along them).
-    corner: Option<f32>,
+    /// Loop's corners (None: moved along their edges).
+    corner: Option<CornerRule>,
 }
 
 /// Models smoothed whatever their object's class, by the start of their name, each with its own
@@ -357,7 +367,11 @@ struct Named {
 /// shells whose rings and outline are coarse (sides up to 15 units long). Its collars' and
 /// floor's borders turn 80–100° at their corners, which moved along the border were cut off
 /// while the size correction pushed the rest out past the sides, so they stay put (corners past
-/// 60°; its rings turn about 45° and round off). And a surface made to pass through its corners
+/// 75°; its rings turn at most 72° and round off). Not the hull's (150 faces; the collars and
+/// floor have at most 22): faces missing on its underside leave it a jagged border that turns up to
+/// 108°, and those points, kept, stuck out of the rounded tube at both ends. The
+/// collars' outer ends lie within 2 units of that border and move with it, or they would stand off
+/// the hull. And a surface made to pass through its corners
 /// bowed out between them, past its ends and long sides (none shrank it inside them), so the
 /// size correction is half a round.
 /// The barrel's texture corners also disagree by up to 0.013 where its faces meet (an artist's
@@ -366,7 +380,7 @@ struct Named {
 const SMOOTH_MODELS: [Named; 3] = [
     Named { name: "beczka", crease: Some(60.0), keep: None, weld: Some(0.02), corner: None },
     Named { name: "sfinks", crease: Some(90.0), keep: Some(1.0), weld: None, corner: None },
-    Named { name: "ponton", crease: None, keep: Some(0.5), weld: None, corner: Some(60.0) },
+    Named { name: "ponton", crease: None, keep: Some(0.5), weld: None, corner: Some(CornerRule { turn: 75.0, most_faces: 40, follow: 2.0 }) },
 ];
 
 /// A model named in `SMOOTH_MODELS`: its own settings (the name read once per model).
