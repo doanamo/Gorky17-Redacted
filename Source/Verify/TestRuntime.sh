@@ -751,9 +751,11 @@ group_decoy() {
     # hornet04 walks away (a square with no way to it counts 100, which with the Hornet's
     # aicPlayerDist 3000 overflows into the best score), garcia1 attacks from the second turn
     # and hornet02 from the third.
+    # --skip-dialogues: the opening's speech is as long as the language makes it, and in English
+    # the heroes' turn started after the first click.
     for v in pull pull_original; do
         rm -rf "$d/${v}_saves"; mkdir -p "$d/${v}_saves"
-        run "$d/$v.txt" --trace-game --deterministic --skip-intro-videos --level 01__port_park --input Source/Verify/Inputs/BattleDecoyPull.txt \
+        run "$d/$v.txt" --trace-game --deterministic --skip-intro-videos --skip-dialogues --level 01__port_park --input Source/Verify/Inputs/BattleDecoyPull.txt \
             --quit-after-frames 8000 --saves "$d/${v}_saves" \
             --repair-items "1000;equip cw_actracting_device.s Sullivan;equip cw_actracting_device.s Trantigne;equip cw_actracting_device.s Ovitz" \
             $([ "$v" = pull_original ] && echo --no-weaker-decoy)

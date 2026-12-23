@@ -1,6 +1,7 @@
 # Lured enemies close in on the Decoy (enemy_ai.rs, --trace-game; TestRuntime.sh decoy): started with
 # --level 01__port_park (two Garcias, four Hornets; none resists the Decoy) and the Decoy in
-# every hero's hand from --repair-items at frame 1000. The active hero aims it and the clicks try
+# every hero's hand from --repair-items at frame 1000, and --skip-dialogues (the opening's speech
+# lasts longer than the first click's frame in some languages). The active hero aims it and the clicks try
 # the tiles around him until it is placed at 8,16 (a click off the reach or on a taken tile only
 # shows the game's message); then an enemies' turn. In the heroes' second turn the second hero
 # places another at 10,15 (hornet02 stands beside it, at 11,14), in the third the third hero one at
