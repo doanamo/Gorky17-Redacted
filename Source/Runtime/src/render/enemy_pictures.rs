@@ -11,7 +11,8 @@
 //! **How:** the game draws the character once more (`character_draw`), with the camera and the
 //! character's angle set for the picture (`pose`) and put back after. The draws it sends are recorded
 //! (`record`, from ddraw.rs), not drawn, and nothing else learns of them. Then the renderer draws
-//! them into a picture of their own (renderer/apart.rs), fitted by the shape they cover (`fit`). The
+//! them into a picture of their own (renderer/apart.rs), fitted by the shape they cover (`fit`); a small
+//! enemy fills less of it (`share`). The
 //! picture is read back when the summary first shows it.
 //!
 //! **The light:** the game's own on the model, which stands still in the world: every enemy faces
@@ -20,7 +21,7 @@
 
 use bridge::battle::{BATTLE_RUNNING, BATTLE_SUMMARY, Unit};
 use bridge::camera::{CAMERA, VIEW_3D, VIEW_SCALES, ZOOM, camera_build_projection};
-use bridge::characters::{Character, character_draw};
+use bridge::characters::{CHARACTER_SCALE, Character, character_draw};
 use bridge::models::{PERSPECTIVE, SHADOW_PASS, WORLD_TRANSFORM};
 use bridge::renderer::{PROJECTION_FAR, PROJECTION_HEIGHT, PROJECTION_NEAR, PROJECTION_WIDTH};
 use bridge::sprites::SpriteSet;
@@ -41,6 +42,13 @@ const SCALE: usize = 8;
 /// stands, in the game's pixels.
 const MARGIN: f32 = 1.0;
 const ABOVE_IT: f32 = 5.0;
+
+/// An enemy at least this large (its height or width, whichever is more, in the world's units over
+/// the location's `CHARACTER_SCALE`; a man is about 670) fills the picture. A smaller one is drawn
+/// smaller, by how much smaller it is to a power: at its true size (1) the smallest, under a third
+/// of this, would show no detail.
+const FILLS: f32 = 500.0;
+const SMALLER: f32 = 0.75;
 
 /// Where the camera stands for a picture, in the view's units.
 #[derive(Clone, Copy)]
@@ -190,10 +198,19 @@ impl Kept {
 /// `this` drawn into a picture.
 fn make(this: Character) -> Option<Apart> {
     let (low, high) = bounds(corners(&shoot(this, FAR)?))?;
-    let draws = shoot(this, closer(low, high, [PROJECTION_WIDTH.get() as f32, PROJECTION_HEIGHT.get() as f32]))?;
+    let shot = closer(low, high, [PROJECTION_WIDTH.get() as f32, PROJECTION_HEIGHT.get() as f32]);
+    let draws = shoot(this, shot)?;
     let size = (PICTURE.0 * SCALE, PICTURE.1 * SCALE);
-    let place = fit(corners(&draws), size)?;
+    let place = fit(corners(&draws), size, share(shot.size, WORLD_TRANSFORM.matrix().values(), CHARACTER_SCALE.get()))?;
     crate::state().ddraw.metal.as_mut()?.draw_apart(draws, size, place, &LIGHT)
+}
+
+/// How much of the picture a figure `size` large in the view fills (1: all of it), by its true size:
+/// the view's is that times the world transform's own scale (`m`; a location has one of two) and the
+/// location's scale of its characters.
+fn share(size: f32, m: [f32; 9], characters: f32) -> f32 {
+    let true_size = size / (m[0].hypot(m[3]).hypot(m[6]) * characters);
+    if true_size.is_finite() { (true_size / FILLS).powf(SMALLER).min(1.0) } else { 1.0 }
 }
 
 /// The corners of the triangles `draws` draw.
@@ -291,13 +308,13 @@ fn bounds(vertices: impl Iterator<Item = Vertex>) -> Option<([f32; 3], [f32; 3])
     ((0..3).all(|i| (high[i] - low[i]).is_finite()) && low[0] < high[0] && low[1] < high[1]).then_some((low, high))
 }
 
-/// How the drawn `vertices` go into a picture of `size` pixels (`Renderer::draw_apart`'s `place`): as large as
-/// fits, in the middle, standing at the bottom as the game's pictures do, the depths over most of 0 to 1.
-fn fit(vertices: impl Iterator<Item = Vertex>, size: (usize, usize)) -> Option<([f32; 3], [f32; 3])> {
+/// How the drawn `vertices` go into a picture of `size` pixels (`Renderer::draw_apart`'s `place`): `share`
+/// times as large as fits, in the middle, standing at the bottom as the game's pictures do, the depths over most of 0 to 1.
+fn fit(vertices: impl Iterator<Item = Vertex>, size: (usize, usize), share: f32) -> Option<([f32; 3], [f32; 3])> {
     let (low, high) = bounds(vertices)?;
     let extent: [f32; 3] = std::array::from_fn(|i| high[i] - low[i]);
     let (w, h, margin) = (size.0 as f32, size.1 as f32, MARGIN * SCALE as f32);
-    let scale = ((w - 2.0 * margin) / extent[0]).min((h - margin - ABOVE_IT * SCALE as f32) / extent[1]);
+    let scale = share * ((w - 2.0 * margin) / extent[0]).min((h - margin - ABOVE_IT * SCALE as f32) / extent[1]);
     let deep = 0.9 / extent[2].max(1e-9);
     Some(([scale, scale, deep], [w / 2.0 - (low[0] + high[0]) / 2.0 * scale, h - margin - high[1] * scale, 0.05 - low[2] * deep]))
 }
@@ -358,14 +375,30 @@ mod tests {
     fn a_figure_stands_in_the_middle_at_the_bottom() {
         let at = |x: f32, y: f32, z: f32| Vertex { x, y, z, ..Vertex::default() };
         let size = (PICTURE.0 * SCALE, PICTURE.1 * SCALE);
-        let (scale, shift) = fit([at(100.0, 50.0, 0.4), at(110.0, 90.0, 0.6)].into_iter(), size).unwrap();
+        let (scale, shift) = fit([at(100.0, 50.0, 0.4), at(110.0, 90.0, 0.6)].into_iter(), size, 1.0).unwrap();
         let place = |v: [f32; 3]| -> [f32; 3] { std::array::from_fn(|i| v[i] * scale[i] + shift[i]) };
         let (top, foot) = (place([100.0, 50.0, 0.4]), place([110.0, 90.0, 0.6]));
         let margin = MARGIN * SCALE as f32;
         assert!((top[1] - ABOVE_IT * SCALE as f32).abs() < 0.01 && (foot[1] - (size.1 as f32 - margin)).abs() < 0.01);
         assert!((top[0] + foot[0] - size.0 as f32).abs() < 0.01 && scale[0] == scale[1]);
         assert!((top[2] - 0.05).abs() < 1e-4 && (foot[2] - 0.95).abs() < 1e-4);
-        assert!(fit(std::iter::empty(), size).is_none());
+        assert!(fit(std::iter::empty(), size, 1.0).is_none());
+    }
+
+    #[test]
+    fn only_a_small_figure_leaves_room() {
+        // The same figure in two locations: another scale of the view and of its characters.
+        let turned = |s: f32| [0.0, 0.0, s, s, 0.0, 0.0, 0.0, s, 0.0];
+        let small = share(0.1 * 0.0057 * FILLS / 2.0, turned(0.0057), 0.1);
+        assert!((small - 0.5f32.powf(SMALLER)).abs() < 1e-4 && (small - share(0.002 * FILLS / 2.0, turned(0.002), 1.0)).abs() < 1e-4);
+        assert_eq!((share(0.0057 * FILLS * 1.001, turned(0.0057), 1.0), share(0.0057 * FILLS * 4.0, turned(0.0057), 1.0), share(1.0, [0.0; 9], 1.0)), (1.0, 1.0, 1.0));
+        // It still stands at the bottom, in the middle.
+        let at = |x: f32, y: f32| Vertex { x, y, z: 0.5, ..Vertex::default() };
+        let size = (PICTURE.0 * SCALE, PICTURE.1 * SCALE);
+        let figure = || [at(100.0, 50.0), at(140.0, 90.0)].into_iter();
+        let ((full, _), (half, shift)) = (fit(figure(), size, 1.0).unwrap(), fit(figure(), size, 0.5).unwrap());
+        assert!((half[0] - full[0] / 2.0).abs() < 1e-3 && (120.0 * half[0] + shift[0] - size.0 as f32 / 2.0).abs() < 0.01);
+        assert!((90.0 * half[1] + shift[1] - (size.1 as f32 - MARGIN * SCALE as f32)).abs() < 0.01);
     }
 
     #[test]

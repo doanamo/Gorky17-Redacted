@@ -536,6 +536,10 @@ pub fn character_queue_call();
 #[game_function(0x0042_8c00, untyped, sure)]
 pub fn character_queue_wait();
 
+/// How large the location draws its characters' models: `character_draw_model` gives it to
+/// `set_model_transform` for every character alike, so a model's size over it compares characters.
+pub const CHARACTER_SCALE: Var<f32> = Var::at(0x0051_e24c);
+
 /// Draws the weapon in a character's hands as a model of its own (object_draw from 0x429768); called by character_draw_model (0x42a1ba) after the body.
 #[game_function(0x0042_94f0, untyped, guess)]
 pub fn character_draw_weapon();
