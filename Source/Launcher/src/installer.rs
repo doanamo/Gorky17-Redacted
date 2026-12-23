@@ -1,5 +1,6 @@
 //! Extracts the game from GOG's Windows installer (`setup_gorky_17_<version>.exe` with its
-//! `-1.bin` beside it) into the project's `Game/` (git-ignored), without running the installer, through innoextract
+//! `-1.bin` beside it) into the chosen game folder, or the project's `Game/` (git-ignored) while
+//! none is chosen, without running the installer, through innoextract
 //! (https://constexpr.org/innoextract/, e.g. `brew install innoextract`). GOG sells the game in
 //! several languages, one per installer: every release has the same gorky17.exe, and the
 //! installer's game files carry one language tag (en-US, pl-PL...), which is the one extracted.
@@ -10,8 +11,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc;
 
-/// Where the game is extracted, in the project's folder (as the setting game-folder names it).
-pub const FOLDER: &str = "Game";
+/// Where the game is extracted while no game folder is chosen, in the project's folder (as the
+/// setting game-folder names it).
+const FOLDER: &str = "Game";
 
 /// innoextract: on the PATH, else where Homebrew puts it (an app started from the Finder or the
 /// Dock doesn't get the shell's PATH).
@@ -29,14 +31,21 @@ fn is_empty(folder: &Path) -> bool {
     std::fs::read_dir(folder).is_ok_and(|mut entries| entries.all(|e| e.is_ok_and(|e| e.file_name() == ".DS_Store")))
 }
 
-/// Where the game goes: `Game` in the project's `root`, missing or empty (a game already there
-/// is never overwritten).
-pub fn target(root: &Path) -> Result<PathBuf, String> {
-    let folder = root.join(FOLDER);
+/// Where the game goes: the `chosen` game folder (a setting's value, from the project's `root` or
+/// a full path), or `Game` in the root while none is chosen.
+pub fn folder(root: &Path, chosen: &str) -> PathBuf {
+    let chosen = chosen.trim();
+    root.join(if chosen.is_empty() { FOLDER } else { chosen })
+}
+
+/// That folder when the game can be extracted there: missing or empty (a game already there is
+/// never overwritten).
+pub fn target(root: &Path, chosen: &str) -> Result<PathBuf, String> {
+    let folder = folder(root, chosen);
     if !folder.exists() || is_empty(&folder) {
         return Ok(folder);
     }
-    Err(format!("{} already holds files: empty it (or move them away) to extract the game there.", folder.display()))
+    Err(format!("{} is not an empty folder: choose an empty one (Browse…) to extract the game there.", folder.display()))
 }
 
 /// The language the installer's game files are tagged with, from `innoextract --list`'s lines
@@ -106,15 +115,23 @@ mod tests {
         let root = std::env::temp_dir().join(format!("launcher-target-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let missing = target(&root);
+        let missing = target(&root, "");
         std::fs::create_dir(root.join(FOLDER)).unwrap();
         std::fs::write(root.join(FOLDER).join(".DS_Store"), b"").unwrap();
-        let empty = target(&root);
+        let empty = target(&root, "");
         std::fs::write(root.join(FOLDER).join("gorky17.exe"), b"").unwrap();
-        let full = target(&root);
+        let full = target(&root, "");
+        // The chosen folder is the one that counts, whatever `Game` holds.
+        let other = root.join("Other");
+        std::fs::create_dir(&other).unwrap();
+        let chosen = [target(&root, "Other"), target(&root, &other.to_string_lossy())];
+        std::fs::write(other.join("gorky17.exe"), b"").unwrap();
+        let chosen_full = target(&root, "Other");
         std::fs::remove_dir_all(&root).unwrap();
         assert_eq!(missing, Ok(root.join(FOLDER)));
         assert_eq!(empty, Ok(root.join(FOLDER)));
         assert!(full.is_err());
+        assert_eq!(chosen, [Ok(other.clone()), Ok(other)]);
+        assert!(chosen_full.is_err());
     }
 }

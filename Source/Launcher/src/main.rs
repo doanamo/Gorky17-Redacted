@@ -337,8 +337,8 @@ impl Launcher {
                     }
                 });
                 ui.add_space(8.0);
-                if ui.button("Extract from GOG installer…").on_hover_text(self.extract_hint()).clicked() {
-                    self.extract();
+                if ui.button("Extract from GOG installer…").on_hover_text(self.extract_hint(&self.asked_folder)).clicked() {
+                    self.extract(&self.asked_folder.clone());
                 }
             });
             ui.add_space(12.0);
@@ -360,8 +360,9 @@ impl Launcher {
         }
     }
 
-    fn extract_hint(&self) -> String {
-        format!("Have GOG's Windows installer (setup_gorky_17_….exe and its -1.bin)? Extracts the game from it into {}, without running it. Needs innoextract.", self.root.join(installer::FOLDER).display())
+    /// The extract button's hint, `chosen` being the game folder chosen (empty: none).
+    fn extract_hint(&self, chosen: &str) -> String {
+        format!("Have GOG's Windows installer (setup_gorky_17_….exe and its -1.bin)? Extracts the game from it into {}, without running it. Needs innoextract.", installer::folder(&self.root, chosen).display())
     }
 
     /// One setting: its input, its name (marked when it differs from the default, with a button
@@ -373,7 +374,7 @@ impl Launcher {
         let mut extract = false;
         let kind = settings::kind(entry.name);
         let mut new_value: Option<String> = None;
-        let (root, extract_hint) = (self.root.clone(), self.extract_hint());
+        let (root, extract_hint) = (self.root.clone(), self.extract_hint(&self.document.get("game-folder")));
         ui.horizontal(|ui| {
             let mut label = egui::RichText::new(entry.label()).strong();
             if modified {
@@ -446,7 +447,7 @@ impl Launcher {
         ui.label(egui::RichText::new(entry.description).weak());
         ui.add_space(8.0);
         if extract {
-            self.extract();
+            self.extract(&value);
         }
         if let Some(v) = new_value {
             let typed_now = self.typing.get(entry.name).cloned();
@@ -541,10 +542,10 @@ impl Launcher {
     }
 
     /// Extracting the game from GOG's installer (the button beside the game folder's Browse…):
-    /// asks for the installer, extracts it into the project's `Game/` and on success makes that
-    /// the game folder.
-    fn extract(&mut self) {
-        let target = match installer::target(&self.root) {
+    /// asks for the installer, extracts it into the `chosen` folder (empty: the project's `Game/`)
+    /// and on success makes that the game folder.
+    fn extract(&mut self, chosen: &str) {
+        let target = match installer::target(&self.root, chosen) {
             Ok(target) => target,
             Err(e) => return self.status = Some((e, true)),
         };
@@ -552,6 +553,7 @@ impl Launcher {
         self.extracted = Some(target.clone());
         self.extracting = Some(installer::start(setup, target));
         self.status = None;
+        self.asked_error = None;
     }
 
     /// While the extraction runs: a note that it does; then its result.
