@@ -77,6 +77,15 @@ pub fn item_description_draw();
 #[game_function(0x0042_f370, cdecl, sure, hook = replace)]
 pub fn inventory_bag_fill(tab: i32);
 
+/// The count dialog ("GiveMan.spr"): how many of a stack to give, asked when it is dropped on
+/// another hero's portrait in the inventory or given from the battle panel.
+#[game_struct]
+pub struct CountDialog {}
+
+/// Draws the count dialog (the item's picture and name, the count between - and +, Accept and Cancel), after the battle panel when it was opened from there; the inventory screen draws it over its hand slot; hooked (fonts.rs: its text ignores the item pictures under it).
+#[game_function(0x004b_3330, thiscall, sure, hook = replace)]
+pub fn count_dialog_draw(this: CountDialog);
+
 /// The count dialog's confirm (item dragged onto another hero's portrait in the inventory): moves the chosen number of an ammo stack from the source hero's stack to the destination hero's (both found by find_owner_item_stack; nothing happens if either is missing); an emptied stack that is the equipped item goes back to the bag, never deleted; other items change owner.
 #[game_function(0x004b_3630, untyped, guess)]
 pub fn item_count_transfer();

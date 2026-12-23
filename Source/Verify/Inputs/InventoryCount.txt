@@ -1,0 +1,22 @@
+# The inventory's count dialog over the hand slot's item (fonts.rs, `over_item_pictures`): loads the
+# battle repro save, opens the inventory, puts the pistol in the hand and drops its ammo on
+# the second hero's portrait, which asks how many to give.
+# Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 296     # main menu: onto "load"
+60 click left
+100 move 320 299    # slot 1 ("battle")
+110 click left      # loads it
+200 move 20 450     # the backpack button
+210 click left      # the inventory opens (screen 2)
+250 move 120 93     # onto the pistol (the second cell, right of the rifle)
+260 click left      # picks it up
+262 move 120 240
+264 move 200 260
+266 move 260 268    # over the hand slot
+270 click left      # puts it in the hand
+280 move 120 93     # onto the pistol's ammo, now the second cell
+290 click left      # picks it up
+292 move 180 70
+294 move 270 40     # over the second hero's portrait
+300 click left      # drops it there: the count dialog opens
+310 move 400 380    # off the dialog

@@ -329,6 +329,10 @@ pub fn install() {
             fonts::over_item_pictures(|| panel::weapon_skills_draw::original(this));
             Flow::Done(())
         }),
+        inventory::count_dialog_draw::replace(|this| {
+            fonts::over_item_pictures(|| inventory::count_dialog_draw::original(this));
+            Flow::Done(())
+        }),
         battle::game_over_start::replace(widescreen::game_over_start),
         battle::game_over_text_draw::replace(|this| widescreen::mode_text_draw(|| battle::game_over_text_draw::original(this))),
         battle::game_over_choices_draw::replace(|this| widescreen::mode_text_draw(|| battle::game_over_choices_draw::original(this))),

@@ -31,7 +31,7 @@ use bridge::canvas::{Glyph, SPRITE_FONT_COUNT, SPRITE_FONTS, SpriteFont, TEXT_FO
 use bridge::sprites::{SPRITE_CLIP, SPRITE_TARGET};
 use bridge::renderer::{LOCKED_HEIGHT, LOCKED_PITCH};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// A replacement for one of the game's pixel fonts.
@@ -324,17 +324,20 @@ pub fn keep_inside(left: i32, top: i32, right: i32, bottom: i32) {
     }
 }
 
-/// Set while the game draws text over the item pictures noted so far (`over_item_pictures`).
-static OVER_ITEMS: AtomicBool = AtomicBool::new(false);
+/// How many of `BOXES`, from the first, the game is drawing over (`over_item_pictures`).
+static COVERED: AtomicUsize = AtomicUsize::new(0);
 
 /// Runs `draw`, which draws over the item pictures noted so far (the weapon skills popup over the
-/// inventory screen's bag, the tooltip over the bag and the item list): its text is not kept
-/// inside them. Text starting in a cell was pushed left to end inside it, away from where the
-/// game drew it (the popup's name left of the portrait, a tooltip's parts apart).
+/// inventory screen's bag, the count dialog over its hand slot, the tooltip over the bag and the
+/// item list): its text is not kept inside them, only inside those it draws itself (the count
+/// dialog can draw the battle panel first). Text starting in a cell was pushed left to end inside
+/// it, away from where the game drew it (the popup's name left of the portrait, the dialog's
+/// Accept left of its button, a tooltip's parts apart).
 pub fn over_item_pictures(draw: impl FnOnce()) {
-    let was = OVER_ITEMS.swap(true, Ordering::Relaxed);
+    let noted = BOXES.lock().unwrap().len();
+    let was = COVERED.swap(noted, Ordering::Relaxed);
     draw();
-    OVER_ITEMS.store(was, Ordering::Relaxed);
+    COVERED.store(was, Ordering::Relaxed);
 }
 
 /// The last column a letter whose cell starts at `x`, `y` (the target's pixels) may reach: in an
@@ -342,9 +345,7 @@ pub fn over_item_pictures(draw: impl FnOnce()) {
 /// (its weapons' levels, drawn by the game at the row's upper right).
 fn limit_at(x: i32, y: i32) -> i32 {
     let inside = |b: [i32; 4]| (b[0]..=b[2]).contains(&x) && (b[1]..=b[3]).contains(&y);
-    if !OVER_ITEMS.load(Ordering::Relaxed)
-        && let Some(b) = BOXES.lock().unwrap().iter().rev().find(|&&b| inside(b))
-    {
+    if let Some(b) = BOXES.lock().unwrap().iter().skip(COVERED.load(Ordering::Relaxed)).rev().find(|&&b| inside(b)) {
         return b[2] - INSIDE;
     }
     use bridge::panel::{WEAPON_SKILL_ROW_COUNT, WEAPON_SKILL_ROWS, WEAPON_SKILLS, WEAPON_SKILLS_OPEN};
