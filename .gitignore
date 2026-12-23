@@ -28,5 +28,8 @@ target/
 /.worktrees/
 /.claude/worktrees/
 
+# Python bytecode (written when a script imports another)
+__pycache__/
+
 # macOS
 .DS_Store
