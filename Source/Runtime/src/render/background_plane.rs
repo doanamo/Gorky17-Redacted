@@ -34,7 +34,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::platform::mac::cursor::Frame as SpriteFrame;
 use bridge::renderer::{Pixels, LOCK_FOR_LOCATION_DEPTHS};
-use bridge::Flow;
+use bridge::{Flow, GameStr};
 
 use crate::render::renderer::{fill_picture, widen565, Mem, Renderer, PLANE_DEPTH_FILL};
 use crate::render::zoom::View;
@@ -306,9 +306,38 @@ pub fn scenery_depth(z: &Mem, x: u32, y: u32) -> u16 {
     }
 }
 
+/// What the camera says of its background: the map's size and its two pictures' layouts.
+type Shape = (i32, i32, Layout, Layout);
+
+/// The key of the background loaded now and the shape it was worked out for; none after a load.
+static KEY: Mutex<Option<(Shape, u64)>> = Mutex::new(None);
+
+/// `camera_load_background`, the only place the background changes: its key is worked out anew at
+/// the next use. Forgotten after the load, not before, so that a key asked for meanwhile (pictures
+/// half loaded) doesn't stay.
+pub fn load(this: Camera, name: Option<GameStr>, a: u32) -> Flow<u32> {
+    let result = bridge::camera::camera_load_background::original(this, name, a);
+    *KEY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    Flow::Done(result)
+}
+
+/// The key for the background as loaded now, worked out once per load (`sampled_key`). None
+/// without colours.
+fn key(camera: Camera, w: i32, h: i32) -> Option<u64> {
+    let shape = (w, h, layout(camera, Layer::Colours), layout(camera, Layer::Depths));
+    let mut known = KEY.lock().unwrap_or_else(|e| e.into_inner());
+    // The shape is compared too: cheap, and right even if the fields change without a load.
+    if let Some((_, key)) = known.filter(|(of, _)| *of == shape) {
+        return Some(key);
+    }
+    let key = sampled_key(camera, w, h)?;
+    *known = Some((shape, key));
+    Some(key)
+}
+
 /// A key for the background as loaded now: its two pictures' layouts, and pixels sampled across
 /// them (a new location can reuse the memory of the last). None without colours.
-fn key(camera: Camera, w: i32, h: i32) -> Option<u64> {
+fn sampled_key(camera: Camera, w: i32, h: i32) -> Option<u64> {
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     (w, h).hash(&mut hash);
     let sample = |p: Pixels, hash: &mut std::collections::hash_map::DefaultHasher| p.with_slice(1, |s| s.first().copied()).hash(hash);

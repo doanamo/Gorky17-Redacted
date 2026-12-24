@@ -16,7 +16,7 @@ Numbers are from an Apple M-series Mac with `--background` and the defaults: a 3
 | `ProfilePower.sh`, `ProfileMenu.sh` | Real time at 60 Hz: CPU % of one core and GPU utilisation (`ioreg`, system-wide) |
 | `ProfileVideo.sh NAME [options]` | The opening cutscene in real time: CPU % of one core for the whole process (ended threads too), GPU utilisation, a 6 s CPU sample, how long the game waited for pictures |
 | `--dump-video FILE OUT --processed` (game option) | Every picture of a video through the video layer's filters as fast as possible: its wall time with and without a filter is that filter's cost |
-| `CompareShadowFrames.sh`, `CompareWideInterfaceLock.sh`, `CompareGpuInterface.sh`, `DiffBmp.py` | Pictures before and after a change, to prove a change keeps the picture |
+| `CompareShadowFrames.sh`, `CompareWideInterfaceLock.sh`, `CompareGpuInterface.sh`, `CompareLocationChange.sh` (locations changed and saves loaded, against another build), `DiffBmp.py` | Pictures before and after a change, to prove a change keeps the picture |
 | `--log-frame-timing` (game option) | Per frame (`bridge: timing`): frame time, CPU wait for the GPU, GPU busy, each command buffer's GPU time |
 | `--log-bridge` (game option) | The timing line, and a line per Lock, Unlock and draw with the pixels changed and painted. Its counting costs about 1 ms a frame in a battle, enough to turn a GPU-bound frame CPU-bound: time with `--log-frame-timing` instead |
 | `Source/Verify/Measure/ComparePlans.sh [BASELINE]` | Five battles played deterministically with this build and a baseline (another build, or `--no-plan-cache`): plans compared, and each side's enemy searches (`enemy ai: search took …`): count, total and longest time, distances asked and measured |

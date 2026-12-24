@@ -118,9 +118,16 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   at the hook and none back, the whole panel was). Memory holds no background then; every Lock that needs the picture
   reads the twin back (it is marked as lagging). The scenery's depths for the shadow pass are made on the GPU from the
   depth map and the sprites' painted depths (`plane_scenery`), and the shadows' feet calibration reads them from the
-  map's CPU copy (`scenery_depth`), both at the map point each game pixel's middle shows. The key is both pictures'
-  layouts plus pixels sampled across them (a new location may reuse the last one's memory). The depths' hook leaves the
-  x87 stack as the blit's `emms` does.
+  map's CPU copy (`scenery_depth`), both at the map point each game pixel's middle shows. The depths' hook leaves
+  the x87 stack as the blit's `emms` does.
+- **The map's key** tells the plane, its colours and the scenery's light which map they were made from: both pictures'
+  layouts plus pixels sampled across them, as a new location may reuse the last one's memory. Sampling is too slow for
+  every frame, so the key is worked out once per load and kept. A hook on `camera_load_background` forgets it, not one on
+  the location's load: besides the two location loads (`change_location`, `f_00411940`), `f_00421660`, an object's
+  method, puts up a background of its own without one. The key is forgotten once the load is over, so one asked for
+  while pictures are half loaded doesn't stay. The camera's fields (size, kinds, pointers, piece counts) are compared
+  at each use as well. The same background loaded again gives the same key, so nothing is upscaled anew. Check:
+  `Source/Verify/Measure/CompareLocationChange.sh`.
 - **The game's depth picture is a rough hull of its scenery:** blocky (steps of about two game pixels) and off by
   several pixels (the observatory's telescope: its wheel's outline a few pixels out, the depth under the bracket about
   10 pixels below the metal, the bracket's holes much smaller), so at a high scale characters were cut by edges that

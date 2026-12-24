@@ -510,6 +510,7 @@ pub fn install() {
             blood::draw_order();
             ui_mouse::draw_screen()
         }),
+        bridge::camera::camera_load_background::replace(crate::render::background_plane::load),
         bridge::camera::camera_draw_depths::replace(crate::render::background_plane::draw_depths),
         renderer::lock_depths::replace(crate::render::background_plane::lock_depths),
         bridge::sprites::jpeg_start_decompress::replace(crate::render::full_colour::jpeg_started),

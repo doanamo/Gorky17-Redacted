@@ -3,7 +3,7 @@
 use bridge_macros::{game_function, game_struct};
 use crate::Var;
 use crate::value::fixed;
-use crate::Caller;
+use crate::{Caller, GameStr};
 use crate::renderer::Pixels;
 use crate::world::Point;
 
@@ -251,9 +251,9 @@ pub fn camera_move_to(this: Camera, x: i32, y: i32);
 #[game_function(0x0043_02b0, thiscall, guess)]
 pub fn camera_set_scale(this: Camera, scale: f32, clamp: u32);
 
-/// Camera object 0x54c100 (this): loads the location's background and depth pictures (`background\<name>` .jpg or .bkg, .zbf, .cfg) into its fields; called by change_location's loading.
-#[game_function(0x0043_0310, untyped, guess)]
-pub fn camera_load_background();
+/// Camera object 0x54c100 (this): loads the location's background and depth pictures (`background\<name>` .jpg or .bkg, .zbf, .cfg) into its fields, unless `name` is the one loaded last (`background_name`), and moves the camera to 0, 0 when it loads; always answers 1; called after location_data_load by f_00411940 and change_location, and by f_00421660, an object's method that puts its own background up without loading a location (no direct call); `a`: 0 in every call; hooked (background_plane.rs: the map's key is worked out anew).
+#[game_function(0x0043_0310, thiscall, guess, hook = replace)]
+pub fn camera_load_background(this: Camera, name: Option<GameStr>, a: u32) -> u32;
 
 /// Camera object 0x54c100 (this): writes the background's depths into the locked Z-buffer (location_frame's depth pass), whole or piece by piece through camera_blit; called a second time, into the colour picture, while the debug key U is held; hooked (background_plane.rs: drawn on the GPU instead).
 #[game_function(0x0043_07b0, thiscall, sure, hook = replace)]

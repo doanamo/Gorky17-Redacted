@@ -1,0 +1,19 @@
+# Three locations one after another, then a save loaded twice in the last (use
+# CompareLocationChange.sh): each loads its background anew, a whole picture (03_museum) or a
+# .bkg's pieces (04_city, 01_port), and the pack of a loaded save can land elsewhere in memory.
+# Format: input.rs, parse_script (`type` types a line, `_` included).
+500 key f11         # opens the console, in the location of --level (03_museum)
+520 type level 04_city
+560 key enter
+600 key f11         # closes it
+1100 key f11
+1120 type level 01_port
+1160 key enter
+1200 key f11
+1500 move 320 240   # (by now in 01_port)
+wait ready          # the opening dialogue is over
+100 key f5          # quick save
+300 key f9          # quick load
+600 move 320 240
+wait ready
+100 key f9
