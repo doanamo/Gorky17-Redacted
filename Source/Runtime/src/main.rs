@@ -285,9 +285,10 @@ pub struct State {
     /// same for the bosses (default 1.0). `--no-tougher-enemies` keeps both at 1.0.
     pub enemy_health: f32,
     pub boss_health: f32,
-    /// The museum terminal the party protects starts its battle with 150 health instead of 75
-    /// (enemy_health.rs); `--no-tougher-enemies` keeps its 75.
-    pub terminal_health: bool,
+    /// Those the party protects start their battle with more health: the museum terminal 150
+    /// instead of 75, the Singing Mutant 120 instead of 90 (enemy_health.rs);
+    /// `--no-tougher-enemies` keeps the original's.
+    pub protected_health: bool,
     /// `--enemy-damage FILE`: enemy attacks deal the damage of that balance table instead of the
     /// built-in one (enemy_damage.rs, `enemy_damage.txt`); `--no-stronger-weak-enemies` keeps every
     /// attack template's own damage.
@@ -1086,7 +1087,7 @@ fn game() {
         immunity_messages: on("--immunity-messages"),
         enemy_health: if tougher { setting("--enemy-health", health_scale) } else { 1.0 },
         boss_health: if tougher { setting("--boss-health", health_scale) } else { 1.0 },
-        terminal_health: tougher,
+        protected_health: tougher,
         enemy_damage: game::battle::enemy_damage::Table::new(
             !on("--stronger-weak-enemies"),
             setting("--enemy-damage", |v| Some((v != "built-in").then(|| v.to_string()))),
