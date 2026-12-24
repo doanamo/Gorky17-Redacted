@@ -86,15 +86,16 @@ Performance.md; open work: Todo.md.
 
 ### Finding the part's draw
 - **One triangle per visible face:** the game culls faces itself and writes the visible faces, in order, into an index
-  list; the next indexed draw is the part, triangle t = visible face t. The triangle count alone is not proof: a clipped
-  draw can match it, so corners are checked too.
-- **Clipped at the screen edge:** the game clips faces against the view planes into fans with new vertices; corners are
-  then recovered from the game's vertex cache. A face across the edge is smoothed whole and cut by the GPU: left out, it
-  leaves a hole wherever none of its points belongs to a face wholly on screen (arms and weapons at the edge). Its
-  corners beyond the edge, which the game never lights, are placed by the draw's projection, their colours and texture
-  coordinates solved from the face's fan (an effect pass's coordinates too). Faces wholly beyond the edge are treated as
-  culled. A part whose corners on screen are too few or too close together to give the projection is drawn as the game
-  made it.
+  list; the next indexed draw is the part, triangle t = visible face t.
+- **Uncut at the screen's edge:** the game transforms and lights vertices on the CPU, each at the first visible face that
+  uses it, and has two routines for it: `mesh_faces_a` culls the faces turned away; `mesh_faces_b`, for a part across the
+  edge, also leaves out faces beyond the view planes and cuts those across into fans with new vertices. The hook has
+  `mesh_faces_a` draw a smoothed part in both cases: its faces stay whole, every corner lit by the game, and the GPU
+  cuts them. Smoothed from the cut draw, faces across the edge have corners missing and leave holes (arms and weapons). The
+  scenery's light too measures the whole body then, not the part in view.
+- **Still cut by the game:** a part reaching past the near or far plane, drawn unsmoothed; and all that is not smoothed.
+  Camera space runs from the near plane's z (negative; 0 with the orthographic camera) to -1 at the far one. A cut draw
+  can have as many triangles as visible faces, so the corners are checked against the game's vertex cache too.
 - **Back to the screen:** the draw's projection is fitted to its vertices; any miss over 0.02 px keeps the game's draw.
 
 ### Loop subdivision

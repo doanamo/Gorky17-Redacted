@@ -660,14 +660,13 @@ pub fn collect(kind: u32, vertices: &[crate::render::renderer::Vertex], indices:
 /// is drawn only if eye · normal (+ d with the perspective camera; without it the eye is a
 /// direction) is at most 0, the eye in the mesh's model space (`models::MeshFace`).
 ///
-/// `mesh_faces` (hook on both, the original always runs): for a caster's mesh this frame, all
+/// `mesh_faces` (from the hook on both): for a caster's mesh this frame, all
 /// its faces, those the game will drop as well as those it draws, go into the shadow map's
 /// triangles, through the same transform to camera space as the shadow code's (camera =
 /// A · (B · p + b) + a: the view's transform after the mesh's). The game's drawing is unchanged
 /// (both renderers).
-pub fn mesh_faces(faces: Option<MeshFaces>, count: i32) -> Flow {
+pub fn mesh_faces(faces: Option<MeshFaces>, count: i32) {
     timed("mesh faces (CPU)", || mesh_faces_timed(faces, count));
-    Flow::RunOriginal
 }
 
 /// A transform's 3 × 3 matrix and translation.

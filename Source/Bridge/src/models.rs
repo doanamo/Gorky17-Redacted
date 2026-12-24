@@ -46,6 +46,11 @@ pub const CASTER_LIGHT_TRANSLATION: Var<Option<Point>> = Var::at(0x0056_f2dc);
 pub const PERSPECTIVE: Var<bool> = Var::at(0x005a_5b80);
 pub const PERSPECTIVE_SCALE: Var<f32> = Var::at(0x0050_8558);
 
+/// The near plane's z in camera space, where a point in view has a z from FAR_Z up to this: below 0 with the perspective camera (and MESH_EYE_IS_POINT set), 0 with the orthographic one.
+pub const NEAR_Z: Var<f64> = Var::at(0x0052_38b8);
+/// The far plane's z in camera space (the viewport setup, f_00441c50, puts the far corners there).
+pub const FAR_Z: f32 = -1.0;
+
 /// The eye in the model space of the mesh being drawn (the cull test of mesh_faces_a and mesh_faces_b).
 pub const MESH_EYE: Var<Option<Point>> = Var::at(0x0064_2618);
 /// The eye is a point (the perspective camera: the cull test adds a face's d); else a direction.

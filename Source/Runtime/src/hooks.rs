@@ -25,8 +25,9 @@ use bridge::{
 };
 
 /// A mesh part's faces: `--log-meshes` prints it, the smoothing and the scenery's light note the
-/// part, the shadow maps take its faces.
-fn mesh_faces(faces: Option<models::MeshFaces>, count: i32, function: &str) -> Flow {
+/// part, the shadow maps take its faces. A smoothed part at the screen's edge is drawn by
+/// `mesh_faces_a`, which does not cut its faces there (`render::models::uncut`).
+fn mesh_faces(faces: Option<models::MeshFaces>, count: i32, callback: u32, function: &str) -> Flow {
     if render::enemy_pictures::recording() {
         render::models::note_part(faces, count);
         return Flow::RunOriginal;
@@ -34,7 +35,12 @@ fn mesh_faces(faces: Option<models::MeshFaces>, count: i32, function: &str) -> F
     studies::log_mesh(faces, count, function);
     render::models::note_part(faces, count);
     render::scenery_light::note_part(faces, count);
-    render::shadows::map::mesh_faces(faces, count)
+    render::shadows::map::mesh_faces(faces, count);
+    if function == "mesh_faces_b" && render::models::uncut() {
+        models::mesh_faces_a::original(faces, count, callback);
+        return Flow::Done(());
+    }
+    Flow::RunOriginal
 }
 
 /// The tooltip: the quick save's toast, then the item tooltip (item_tooltip.rs) or the game's,
@@ -543,8 +549,8 @@ pub fn install() {
             render::scenery_light::model_drawn();
             Flow::Done(())
         }),
-        models::mesh_faces_a::replace(|faces, count, _| mesh_faces(faces, count, "mesh_faces_a")),
-        models::mesh_faces_b::replace(|faces, count, _| mesh_faces(faces, count, "mesh_faces_b")),
+        models::mesh_faces_a::replace(|faces, count, callback| mesh_faces(faces, count, callback, "mesh_faces_a")),
+        models::mesh_faces_b::replace(|faces, count, callback| mesh_faces(faces, count, callback, "mesh_faces_b")),
         shadows::shadow_fill_casters::replace(render::shadows::map::skip_game_fill),
         software::patch_span_lit_ztest_stipple::replace(span_patch::patch),
         bridge::console::console_keys_update::replace(console::keys_update),
