@@ -39,7 +39,7 @@ pub const MAC_ONLY: &[&str] = &["metal", "mac-cursor"];
 
 /// Settings of the launcher itself: the game is never given them, a replay doesn't record them
 /// and the launcher's "Original game" leaves them.
-pub const LAUNCHER_ONLY: &[&str] = &["keep-launcher-open"];
+pub const LAUNCHER_ONLY: &[&str] = &["keep-launcher-open", "launcher-sounds"];
 
 /// What the setting `name` accepts (on or off for a name that is no setting).
 pub fn kind(name: &str) -> Kind {

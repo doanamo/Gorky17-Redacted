@@ -97,6 +97,15 @@
   side must take in every line that isn't to be repeated; the concrete's three rows are blended into one and stretched
   to the width, as repeating it sideways shows. egui's widgets draw no frames of their own (`skin::visuals`): each is
   added over a reserved shape that gets the frame once its place is known.
+- **The launcher's sounds** (`sound.rs`, setting `launcher-sounds`): the main menu's two, from `common/sound.dat`, when
+  the mouse moves onto another button, tab, tick box, list or heading (`menu1.wav`, as "Menu sounds" in
+  `Runtime/Sound.md` says; only while the window is active) and when one is chosen with the mouse or a key
+  (`click.wav`). They come with the look, so the screen that asks for the folder is silent until it is given the game;
+  sounds that can't be read only leave the launcher silent. They follow the game's effects options (`mvolume` and
+  `sound` in `Saves/Registry.ini`, read again when the window gets the focus). One place hears every widget: egui's
+  click events and hovered widgets, texts and text fields left out, so a widget drawn by hand must report itself
+  (`widget_info`). A thread of its own opens the device (`cpal`) for the first sound and closes it after 3 s of silence,
+  so an open launcher keeps no device awake; the closing launcher waits for the click that closed it (at most 0.6 s).
 - **The project's own logo** (`lettering.rs`: our redesign of the game's logo, not a copy of it: tall, very heavy
   capitals in its proportions, rounded G and O and its R facing left, drawn as polygons and shaded as brushed, bevelled
   steel with pits and patches of rust, smooth at any size) is for the players' page:
@@ -174,7 +183,7 @@
 - **The lists' pictures** are as high as the row's text and buttons beside them: the height the row took when last laid
   out (a frame is laid out again when it changes).
 - **Checks:** its unit tests, the tests' `launcher` group (the folders' checks, the installer's language, the extraction's folder
-  and progress, a replay's turns, the saves' list, the full screen line, its archives' and pictures' decoding). Checked
+  and progress, a replay's turns, the saves' list, the full screen line, the sounds' reading, mixing and when each plays, its archives' and pictures' decoding). Checked
   on screen with a build that screenshots itself (egui's `ViewportCommand::Screenshot`, window off screen and inactive)
   and feeds itself mouse and key events (`App::raw_input_hook`): the look at the default and smallest window sizes, the
   screen that asks for the folder (none chosen, one that is gone, a wrong one typed, then the right one), the scroll

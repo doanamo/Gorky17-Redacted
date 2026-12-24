@@ -263,7 +263,7 @@ pub fn switches(text: &str) -> (Vec<String>, Vec<String>) {
     let (settings, mut problems) = parse(text);
     let given = |name: &str| settings.iter().any(|&(n, v)| n == name && !v.is_empty());
     let mut out: Vec<String> =
-        defaults().into_iter().filter(|&(name, d)| d == "true" && !given(name)).map(|(name, _)| format!("--no-{name}")).collect();
+        defaults().into_iter().filter(|&(name, d)| d == "true" && !given(name) && !LAUNCHER_ONLY.contains(&name)).map(|(name, _)| format!("--no-{name}")).collect();
     for &(name, value) in ORIGINAL_VALUES.iter().filter(|&&(name, _)| !given(name)) {
         out.extend([format!("--{name}"), value.to_string()]);
     }
@@ -404,7 +404,8 @@ mod tests {
         std::fs::write(&path, "msaa = 8\nfps = true\nlow-power =\nstun-resistance = true\nkeep-launcher-open = true\nfuture-thing = 3\n").unwrap();
         let (switches, problems) = player(&path, &legacy, false);
         assert!(switches.len() == 3 && switches.contains(&"--fps".into()) && switches.windows(2).any(|w| w == ["--msaa", "8"]), "left out or empty: the default, not off: {switches:?}");
-        assert!(super::switches("keep-launcher-open = true\n").0.iter().all(|s| !s.contains("launcher")), "the launcher's own setting is not the game's");
+        assert!(super::switches("keep-launcher-open = true\nlauncher-sounds = false\n").0.iter().all(|s| !s.contains("launcher")), "the launcher's own setting is not the game's");
+        assert!(original().0.iter().all(|s| !s.contains("launcher")), "left out: the launcher's own setting is not the game's");
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(std::fs::read_to_string(&path).unwrap().starts_with("msaa = 8"), "not written without write");
         player(&path, &legacy, true);

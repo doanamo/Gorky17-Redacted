@@ -71,6 +71,13 @@ pub const SETTINGS: &[Setting] = &[
         description: "Keeps the launcher open after it starts the game. Off: it closes.",
     },
     Setting {
+        section: "Launcher",
+        name: "launcher-sounds",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Plays the game's own menu sounds in the launcher, as loud as the game's effects. Off: the launcher is silent.",
+    },
+    Setting {
         section: "Display",
         name: "vsync",
         default: "true",

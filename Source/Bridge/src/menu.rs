@@ -207,6 +207,14 @@ pub fn slot_draw_picture();
 #[game_function(0x0041_5830, untyped, sure)]
 pub fn save_slot_save();
 
+/// Marks the menu's item above, past those not shown, round to the last (the up key), with the sound "menu1".
+#[game_function(0x0041_5940, untyped, sure)]
+pub fn menu_select_previous();
+
+/// Marks the menu's item below, past those not shown, round to the first (the down key), with the sound "menu1".
+#[game_function(0x0041_59d0, untyped, sure)]
+pub fn menu_select_next();
+
 /// One tick of the menu screen (screen_update's case 3): the mouse and keys against the current menu's items.
 #[game_function(0x0041_5ad0, cdecl, sure, hook = replace)]
 pub fn main_menu_update();

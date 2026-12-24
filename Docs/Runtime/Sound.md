@@ -28,6 +28,13 @@ Entry points: `miles.rs`, `audio.rs`, `ffmpeg.rs`.
   level. The options screen can't open during a video, so reading the level at start suffices.
 - **Check:** `TestRuntime.sh golden` and `newgame` (all volumes 0: silence).
 
+## Menu sounds
+- **Two sounds, in `common/sound.dat`:** the main and Escape menus play `menu1.wav` when the marked item changes and
+  `click.wav` when one is chosen or the menu goes back (Escape, a right click), both at full volume under the effects
+  master. The mouse marks an item only when it has moved, and the mark stays when it leaves the items, so coming back
+  to the same one is silent. A save slot plays `keyaccept.wav` instead, when its save is loaded or has been written.
+- **The launcher plays the same two** ("The launcher" in `Runtime/Settings.md`).
+
 ## Music: GOG's soundtrack
 Entry point `soundtrack.rs`.
 - **The game's music:** 22 tracks, 128 kbps, clipped at mastering, in `dat/common/voice.dat`, plus `screenoff4`, a short

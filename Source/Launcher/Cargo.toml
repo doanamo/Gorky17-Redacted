@@ -22,6 +22,8 @@ eframe = { version = "0.38", default-features = false, features = ["wgpu", "defa
 # The system's own folder picker (NSOpenPanel on the Mac; Windows' dialog; the desktop portal on
 # Linux), for the folder settings. On the Mac it adds only a few crates beside eframe's.
 rfd = "0.18"
+# The menu sounds' output (sound.rs), the crate the game's own sound uses.
+cpal = "0.18"
 # Writes the title and the icon as PNG files (`--export-title`, `--export-icon`); eframe builds it
 # already.
 png = "0.18"

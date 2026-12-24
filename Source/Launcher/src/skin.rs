@@ -360,6 +360,7 @@ impl Skin {
         for (name, from, step) in [("up", bar.top() - BAR_WIDTH, -60.0), ("down", bar.bottom(), 60.0)] {
             let arrow = Rect::from_min_size(pos2(left, from), Vec2::splat(BAR_WIDTH));
             let response = ui.interact(arrow, ui.scope_id().with((id, name)), egui::Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Scroll {name}")));
             if response.hovered() {
                 ui.painter().rect_filled(arrow, 0.0, Color32::from_white_alpha(20));
             }

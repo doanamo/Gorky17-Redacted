@@ -1,12 +1,13 @@
 //! Gorky 17 Launcher: shows the port's settings (`Settings.ini`) grouped in tabs, in sections that
 //! open and close, marks those that differ from their defaults with buttons that revert each or its
 //! whole section, starts the game, and lists the battle replays to start one at a turn. It is drawn
-//! with the game's own menu frames and logo (`skin.rs`), read from the game's folder each time it
+//! with the game's own menu frames and logo (`skin.rs`) and plays its menu sounds (`sound.rs`), read from the game's folder each time it
 //! opens; while that folder is not chosen or can't be read, it asks for it first. It runs from the
 //! project's folders and expects the game already built (`game.rs`). The settings, their defaults
 //! and what each accepts come from the shared settings crate (Source/Settings), as the runtime
 //! reads them.
 
+mod archive;
 mod art;
 mod game;
 mod icon;
@@ -15,6 +16,7 @@ mod lettering;
 mod replays;
 mod saves;
 mod skin;
+mod sound;
 
 use eframe::egui;
 use settings::{Document, Kind, Setting};
@@ -44,7 +46,7 @@ const HEADINGS: &[(&str, &str)] = &[("Audio", "General"), ("Video", "General"), 
 const FOLDERS: &[&str] = &["game-folder", "soundtrack-folder"];
 
 /// The settings the Start tab shows after the window's full screen, in this order.
-const START: &[&str] = &["skip-intro-videos", "start-look", "keep-launcher-open"];
+const START: &[&str] = &["skip-intro-videos", "start-look", "keep-launcher-open", "launcher-sounds"];
 
 /// The Start tab's introduction for players.
 const INTRO: &str = include_str!("intro.txt");
@@ -156,6 +158,12 @@ struct Launcher {
     skin: Option<Rc<Skin>>,
     /// Why the look can't be read from the game folder now set.
     skin_error: Option<String>,
+    /// The menu sounds, from the game's files; none while they can't be read.
+    sounds: Option<sound::Sounds>,
+    /// The game's effects volume, 0 to 1 (0 with its sounds off), which they play at.
+    volume: f32,
+    /// The button, tab or the like the mouse was last on.
+    pointed: Option<egui::Id>,
     /// What is typed as the game's folder on the screen that asks for it, and what is wrong with it.
     asked_folder: String,
     asked_error: Option<String>,
@@ -194,6 +202,7 @@ impl Launcher {
             trial,
             program: game::program(),
             fullscreen: game::fullscreen(&root),
+            volume: game::effects_volume(&root),
             replays: replays::list(&root.join("Replays")),
             saves: saves::list(&root.join("Saves")),
             deleting: None,
@@ -212,6 +221,8 @@ impl Launcher {
             ctx: ctx.clone(),
             skin: None,
             skin_error: None,
+            sounds: None,
+            pointed: None,
             asked_folder,
             asked_error: None,
         };
@@ -224,12 +235,13 @@ impl Launcher {
         launcher
     }
 
-    /// Reads the look from the game in `folder` (a setting's value). One that can't be read leaves
-    /// the look as it is.
+    /// Reads the look and the sounds from the game in `folder` (a setting's value). A look that can't
+    /// be read leaves both as they are; without its sounds the launcher is silent.
     fn load_skin(&mut self, folder: &str) -> Result<(), String> {
         let folder = game::folder(&self.root, folder);
         game::check_game(&folder)?;
         self.skin = Some(Rc::new(Skin::load(&self.ctx, &folder)?));
+        self.sounds = sound::Sounds::load(&folder).inspect_err(|e| eprintln!("launcher: sound: {e}")).ok();
         Ok(())
     }
 
@@ -309,6 +321,16 @@ impl Launcher {
     /// Starts the game straight in the save `name`.
     fn load(&mut self, ctx: &egui::Context, name: &str) {
         self.play(ctx, &["--skip-intro-videos", "--load", name]);
+    }
+
+    /// Plays the game's menu sound for what the player just did.
+    fn play_sound(&mut self) {
+        let cue = sound::cue(&self.ctx, &mut self.pointed);
+        if let (Some(cue), Some(sounds)) = (cue, &self.sounds)
+            && self.document.get("launcher-sounds") == "true"
+        {
+            sounds.play(cue, self.volume);
+        }
     }
 
     /// Reads the saves again: the game may have written some since. The picture of one written
@@ -905,10 +927,26 @@ fn range_hint(kind: Kind) -> String {
 
 impl eframe::App for Launcher {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.window_ui(ui);
+        self.play_sound();
+    }
+
+    fn on_exit(&mut self) {
+        // The click that closed it, or started the game, is still heard.
+        if let Some(sounds) = self.sounds.take() {
+            sounds.finish();
+        }
+    }
+}
+
+impl Launcher {
+    /// The whole window.
+    fn window_ui(&mut self, ui: &mut egui::Ui) {
         self.poll_extraction(ui.ctx());
-        // Back from the game, perhaps with a new save for Continue and the Saves tab.
+        // Back from the game, perhaps with a new save for Continue and the Saves tab, or another volume.
         if ui.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
             self.refresh_saves();
+            self.volume = game::effects_volume(&self.root);
         }
         let Some(skin) = self.skin.clone() else { return self.ask_ui(ui) };
         let skin = &*skin;

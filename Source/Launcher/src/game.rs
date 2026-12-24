@@ -164,18 +164,29 @@ fn registry(root: &Path) -> PathBuf {
 
 /// Whether the last run ended in full screen (`[Window]`'s `fullscreen = 1`).
 pub fn fullscreen(root: &Path) -> bool {
-    std::fs::read_to_string(registry(root)).is_ok_and(|text| window_value(&text).is_some_and(|(_, v)| v == "1"))
+    std::fs::read_to_string(registry(root)).is_ok_and(|text| value(&text, "Window", "fullscreen").is_some_and(|(_, v)| v == "1"))
 }
 
-/// The `[Window]` section's `fullscreen` line: (its index, its value).
-fn window_value(text: &str) -> Option<(usize, String)> {
-    let mut in_window = false;
+/// The volume the game plays its effects at, 0 to 1: its options' `mvolume` (a number, or one as
+/// text), 0 with `sound` off; full before the game has written them.
+pub fn effects_volume(root: &Path) -> f32 {
+    std::fs::read_to_string(registry(root)).map_or(1.0, |text| volume(&text))
+}
+
+fn volume(text: &str) -> f32 {
+    let option = |name: &str| value(text, "Game", name)?.1.trim_matches('"').parse::<f32>().ok();
+    if option("sound") == Some(0.0) { 0.0 } else { option("mvolume").map_or(1.0, |v| (v / 100.0).clamp(0.0, 1.0)) }
+}
+
+/// The line `wanted` of the section `section`: (its index, its value).
+fn value(text: &str, section: &str, wanted: &str) -> Option<(usize, String)> {
+    let mut inside = false;
     for (i, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.starts_with('[') {
-            in_window = line == "[Window]";
-        } else if in_window && let Some((name, value)) = line.split_once('=') {
-            if name.trim() == "fullscreen" {
+            inside = line.trim_matches(['[', ']']) == section;
+        } else if inside && let Some((name, value)) = line.split_once('=') {
+            if name.trim() == wanted {
                 return Some((i, value.trim().to_string()));
             }
         }
@@ -188,7 +199,7 @@ fn window_value(text: &str) -> Option<(usize, String)> {
 fn set_fullscreen(root: &Path, on: bool) -> bool {
     let path = registry(root);
     let Ok(text) = std::fs::read_to_string(&path) else { return false };
-    let Some((index, value)) = window_value(&text) else { return false };
+    let Some((index, value)) = value(&text, "Window", "fullscreen") else { return false };
     let wanted = if on { "1" } else { "0" };
     if value == wanted {
         return true;
@@ -233,8 +244,16 @@ mod tests {
     #[test]
     fn finds_the_window_line() {
         let text = "[Game]\nfullscreen = 0\n\n[Window]\n; a comment\nwidth = 1132\nfullscreen = 1\n";
-        assert_eq!(window_value(text), Some((6, "1".into())));
-        assert_eq!(window_value("[Window]\nwidth = 3\n"), None);
+        assert_eq!(value(text, "Window", "fullscreen"), Some((6, "1".into())));
+        assert_eq!(value("[Window]\nwidth = 3\n", "Window", "fullscreen"), None);
+    }
+
+    #[test]
+    fn reads_the_effects_volume() {
+        assert_eq!(volume("[Game]\nsound = 1\nmvolume = \"40\"\n"), 0.4);
+        assert_eq!(volume("[Game]\nmvolume = 70\n"), 0.7);
+        assert_eq!(volume("[Game]\nsound = 0\nmvolume = 70\n"), 0.0);
+        assert_eq!(volume("[Window]\nmvolume = 3\n"), 1.0);
     }
 
     #[cfg(unix)]
