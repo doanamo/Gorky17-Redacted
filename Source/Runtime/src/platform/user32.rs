@@ -71,6 +71,8 @@ pub struct User32 {
     /// The script line and the video (its start) the last `video` step went to: a step from
     /// another line waits for another video (a down and an up from one line share it).
     pub script_video: Option<(usize, u64)>,
+    /// How far the script's waits have got (testing/script_events.rs).
+    pub script_waits: crate::testing::script_events::Waits,
 }
 
 impl User32 {
@@ -146,7 +148,15 @@ impl User32 {
         use crate::platform::input::{Action, script_char};
         let frames = crate::state().ddraw.frames;
         while let Some(&crate::platform::input::Step { frame, in_video, line, action }) = self.script.front() {
-            if frame > frames {
+            if let Action::Wait(event) = action {
+                if !self.script_waits.over(event, frames) {
+                    break;
+                }
+                self.script.pop_front();
+                eprintln!("gorky17: input script: line {line}: {event:?} at frame {frames}");
+                continue;
+            }
+            if frame > self.script_waits.script_frame(frames) {
                 break;
             }
             if in_video {
@@ -157,6 +167,7 @@ impl User32 {
                 self.script_video = Some((line, video));
             }
             self.script.pop_front();
+            self.script_waits.acted(frames);
             if crate::state().trace {
                 eprintln!("  script at frame {frame}{}: {action:?}", if in_video { ", in a video" } else { "" });
             }
@@ -186,6 +197,7 @@ impl User32 {
                     self.input.scroll.add(crate::platform::input::Scroll { pixels: (dx as f32, dy as f32), lines: (0.0, 0.0) });
                     None
                 }
+                Action::Wait(_) => None, // taken above
             };
             if let Some(m) = m {
                 self.post_input(hwnd, m);

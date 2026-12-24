@@ -30,7 +30,7 @@ cases=("$@")
 out=Build/Repro/GpuInterfaceCompare
 reference=Build/Repro/GpuInterfaceReference
 rm -rf "$out"; mkdir -p "$out"
-rockets="1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5"
+rockets="turn;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5"
 for c in "${cases[@]}"; do
     n=${c%.txt}
     extra=(--check-interface-lock --log-frame-timing)
@@ -38,10 +38,10 @@ for c in "${cases[@]}"; do
     common=(--background --deterministic --metal --metal-scale 3 --save-screens "$shots" --screens-every 50 "${extra[@]}")
     case "$c" in
         attack-cards) INPUT=Source/Verify/Inputs/BattleAttackCards.txt Source/Verify/Repro/ReproBattle.sh "${common[@]}" \
-            --screens-from 1000 --quit-after-frames 1800 --repair-items "$rockets" ;;
+            --screens-from 850 --quit-after-frames 1650 --repair-items "$rockets" ;;
         game-blit|sharp) blit=(--no-upscale-whole-map); [ "$c" = sharp ] && blit=(--filter sharp)
             INPUT=Source/Verify/Inputs/BattleAttackCards.txt Source/Verify/Repro/ReproBattle.sh "${common[@]}" "${blit[@]}" \
-            --screens-from 1000 --quit-after-frames 1800 ;;
+            --screens-from 850 --quit-after-frames 1650 ;;
         item-list) INPUT=Source/Verify/Inputs/BattleItemList.txt Source/Verify/Repro/ReproBattle.sh "${common[@]}" \
             --screens-from 600 --quit-after-frames 1400 ;;
         level-up) Source/Verify/Repro/ReproBattle.sh "${common[@]}" --level-up 1150 --screens-from 1100 --quit-after-frames 1600 ;;

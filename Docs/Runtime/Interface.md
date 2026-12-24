@@ -371,12 +371,12 @@
   break. The greyed frame is the normal one's luminance with each hero's own brightness and contrast: a line fitted
   through the two frames' pixels gives it back within a few of 255 and greys the cut. Below about 1.6× the cell has
   fewer pixels than the cut and the frame itself is drawn (MetalFX only enlarges). Checking: `BattleAttackCards.txt` at
-  frame 1500 against the main checkout's build.
+  frame 1200 against the main checkout's build.
 - **Limits:** a GPU drawing over the interface (the game's fade, the quick-save toast) goes under a portrait, as under
   the letters. Not seen in a run: the unit cards' monster portraits. Checking:
   `INPUT=Source/Verify/Inputs/WideDialogueResize.txt Source/Verify/Repro/ReproBattle.sh --background --deterministic --quit-after-frames 770 --metal-scale 3 --save-screens DIR --screens-from 770 --screens-every 1`
   (the dialogue) against `--no-upscale-portraits`; `BattleAttackCards.txt` (with TestRuntime.sh's `--repair-items`) at
-  frame 1700 for the bars over an acted hero; `InventoryBadges.txt` at 255 for the inventory;
+  frame 1270 for the bars over an acted hero; `InventoryBadges.txt` at 255 for the inventory;
   `--widescreen-width 854 --no-wide-menu` for the scaled panel.
 
 ## The items' icons

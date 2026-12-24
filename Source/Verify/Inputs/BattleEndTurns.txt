@@ -1,0 +1,11 @@
+# Ends the heroes' first three turns at once, so the enemies come and attack (TestRuntime.sh replay,
+# hotel): started with --level and a battle, and --skip-dialogues.
+# Format: input.rs, parse_script (frames count from the last `wait`).
+wait turn
+10 move 588 445     # End turn (the panel's right part)
+20 click left
+wait turn
+10 click left
+wait turn
+10 click left
+wait turn           # the fourth heroes' turn

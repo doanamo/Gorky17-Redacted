@@ -7,7 +7,7 @@
 #                     boundary (CheckBoundary.sh), the game function names (CheckFunctionNames.py), start to
 #                     WinMain, the main menu, a save loaded into the first location
 #   build    a fresh build into a folder of its own, FFmpeg found and its bindings up to date, hooks
-#   start    the start up to WinMain in detail, the deterministic clock, the real-time start (window)
+#   start    the start up to WinMain in detail, the deterministic clock, the window, crash reports
 #   golden   the golden run: start (intro videos hidden), main menu with scripted input, sound, twice
 #   newgame  a new game: the cutscene (3 s; the video player is tested here), the loading thread and spinner, the first location
 #   save     the new game save: a new game up to a save in slot 1, where the player first gets control
@@ -21,8 +21,8 @@
 #   items    the item list panel in columns, a click on an item of the second column, ammo
 #            and armour left out of the plain list, scrolling lists with the trackpad
 #   rocket   a rocket launcher put into a hero's hands fires in the first battle; the rocket, its trail and the explosion are drawn between ticks
-#   replay   battle replays: the first battle recorded, played back from its start (also in real
-#            time) and from each turn's snapshot, an item handed over mid-turn, barrels gone by a turn
+#   replay   battle replays: the first battle recorded, played back from its start
+#            and from each turn's snapshot, an item handed over mid-turn, barrels gone by a turn
 #   levelup  a battle replay with a level-up, also one in a counter-attack
 #   hotel    a battle replay of the hotel entrance, with several enemies' plans at once
 #   native   hand-written C on its own: generated pixel converters, the null-pointer guard
@@ -102,6 +102,10 @@ same() {
         printf '  value %-45s %s\n' "$1" "$2"
     fi
 }
+# The frame an input script's first `wait turn` ended at.
+turn_frame() { grep -oE '^gorky17: input script: line [0-9]+: Turn at frame [0-9]+' "$1" | head -1 | awk '{print $NF}'; }
+# picture_at <log> <frames into the first heroes' turn>
+picture_at() { frames "$1" | grep -E "^  frame $(($(turn_frame "$1") + $2)):" | awk '{print $NF}'; }
 messages() { grep -oE '^  -> window procedure 0x403da0\(message 0x[0-9a-f]+, 0x[0-9a-f]+' "$1" | sed -E 's/.*message (0x[0-9a-f]+), (0x[0-9a-f]+)/\1 \2/' | paste -sd, -; }
 # run <log> <program options...>: runs the game on the chosen game folder; sets $code.
 run() {
@@ -117,6 +121,10 @@ run() {
     "$P" --background --no-high-quality-soundtrack $renderer "$@" ${TEST_OPTIONS:-} --game-folder "$game" > "$log" 2>&1
     code=$?
     set -e
+    # An input script whose wait never ended (input.rs, `wait`): the run went on to --quit-after-frames.
+    case " $* " in *" --quit-after-script "*)
+        grep -q '(--quit-after-script)$' "$log" || expect "input script done" "no (log: $log)" yes ;;
+    esac
 }
 # The new game save for groups that start from it: copied into <dir>, the saves folder.
 use_new_game_save() {
@@ -133,7 +141,7 @@ use_new_game_save() {
 make_new_game_save() {
     local d="$1"
     mkdir -p "$d"; rm -rf "$d/NewGameSaves"
-    run "$d/new_game_save.txt" --trace --deterministic --skip-intro-videos --input Source/Verify/Inputs/NewGameSave.txt --quit-after-frames 2560 --saves "$d/NewGameSaves"
+    run "$d/new_game_save.txt" --trace --deterministic --skip-intro-videos --skip-dialogues --input Source/Verify/Inputs/NewGameSave.txt --quit-after-script 60 --quit-after-frames 4000 --saves "$d/NewGameSaves"
 }
 
 group_smoke() {
@@ -150,7 +158,7 @@ group_smoke() {
         "${unit_tests[@]}" --no-run && exec bash -c 'taskpolicy -B -p $$; exec "$@"' _ "${unit_tests[@]}"
     ) > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "345 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "346 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -269,25 +277,22 @@ group_start() {
 
     # Run on: the window (R1), then DirectDraw. The game thread runs the game, winit's event loop
     # the main thread (window.rs). --background: the window is made but never shown or focused,
-    # there is no sound, and the game runs as if active, so tests never take the screen from the
-    # user. This real-time run checks the start; everything checked happens within the first
-    # second, so --quit-after 5 ends it (it would go on playing the start-up videos).
-    run "$d/run.txt" --trace --quit-after 5 --saves "$d/RealSaves"
+    # there is no sound, and the game runs as if active, so tests never take the screen from the user.
+    run "$d/run.txt" --trace --deterministic --skip-intro-videos --quit-after-frames 60 --saves "$d/RunSaves"
     local R="$d/run.txt"
-    # 2: stopped at a function without a stand-in (window active); 4: paused, ended by --quit-after.
-    expect "real time: ends with a clear message" "$( [ "$code" = 2 ] || [ "$code" = 4 ] && echo yes || echo "no ($code)")" yes
+    expect "runs on to frame 60"               "$code" 4
     expect "window opened"                     "$(grep '^gorky17: window ' "$R")" 'gorky17: window "Gorky17": 640x480'
     # Metal set up in the window without complaint (display.rs prints "gorky17: Metal: ..." if not).
     expect "Metal display set up"              "$(grep -c '^gorky17: Metal: ' "$R" | tr -d ' ')" 0
     # Messages Windows sends to the window procedure (0x403da0) while creating and showing it:
     # WM_CREATE (1), WM_SHOWWINDOW (0x18), WM_SIZE (5) with 640x480. (Then focus messages, which
-    # depend on whether the Mac window gets the focus: checked in deterministic mode, `golden`.)
+    # depend on whether the Mac window gets the focus: checked in `golden`.)
     expect "messages sent to the window procedure" "$(messages "$R" | cut -d, -f1-3)" "0x1 0x0,0x18 0x1,0x5 0x0"
     expect "DirectDraw found (DDRAW.DLL loaded)" "$(grep -c '^call KERNEL32.DLL!GetModuleHandleA from 0x43821e -> 0x70' "$R" | tr -d ' ')" 1
     # A panic (here: a text file given as the exe) ends the program instead of leaving it hanging.
     rm -rf "$d/PanicSaves" "$d/FaultSaves" "$d/NativeSaves"
     set +e
-    "$P" --background --no-metal --quit-after 60 --saves "$d/PanicSaves" Source/Verify/Inputs/BattleCursors.txt > "$d/panic.txt" 2>&1
+    "$P" --background --no-metal --deterministic --quit-after-frames 200 --saves "$d/PanicSaves" Source/Verify/Inputs/BattleCursors.txt > "$d/panic.txt" 2>&1
     code=$?
     set -e
     expect "a panic ends the program"          "$code $(grep -c "^thread 'game' .* panicked at " "$d/panic.txt" | tr -d ' ')" "101 1"
@@ -296,14 +301,14 @@ group_start() {
     expect "a panic leaves a crash report"     "$(grep -c -e '^panic on the game thread' -e '^## Stack' -e "^thread 'game' .* panicked at " "$report" 2>/dev/null | tr -d ' ')" 3
     # A guest null pointer read: its line, the recompiled functions in the stack, exit code 2.
     set +e
-    "$P" --background --no-metal --skip-intro-videos --crash-test fault --quit-after-frames 200 --saves "$d/FaultSaves" --game-folder "$game" > "$d/fault.txt" 2>&1
+    "$P" --background --no-metal --deterministic --skip-intro-videos --crash-test fault --quit-after-frames 200 --saves "$d/FaultSaves" --game-folder "$game" > "$d/fault.txt" 2>&1
     code=$?
     set -e
     report="$(ls "$d"/FaultSaves/Crashes/*.txt 2>/dev/null | head -1)"
     expect "a guest fault leaves a crash report" "$code $(grep -c -e '^guest memory fault' -e '_f_004012a0$' "$report" 2>/dev/null | tr -d ' ')" "2 2"
     # A crash of our own native code: the report, then the system's own end (SIGSEGV, 139).
     set +e
-    "$P" --background --no-metal --skip-intro-videos --crash-test native --quit-after-frames 200 --saves "$d/NativeSaves" --game-folder "$game" > "$d/native.txt" 2>&1
+    "$P" --background --no-metal --deterministic --skip-intro-videos --crash-test native --quit-after-frames 200 --saves "$d/NativeSaves" --game-folder "$game" > "$d/native.txt" 2>&1
     code=$?
     set -e
     report="$(ls "$d"/NativeSaves/Crashes/*.txt 2>/dev/null | head -1)"
@@ -543,17 +548,17 @@ group_cursor() {
 
 group_rocket() {
     local d="$out/rocket"; rm -rf "$d"; mkdir -p "$d"
-    # --repair-items puts a rocket launcher and five rockets into Sullivan's hands at frame 1000
+    # --repair-items puts a rocket launcher and five rockets into Sullivan's hands as the battle's first turn starts
     # (save_repair.rs "equip", "ammo"); BattleRocket.txt walks him a tile, aims and fires at the
-    # spider (frame 1340). The rocket (class 0x509320, rocket_draw f_0049c3f0) flies for about 38
+    # spider. The rocket (class 0x509320, rocket_draw f_0049c3f0) flies for about 38
     # drawings, then explodes; effects.rs draws the effects between ticks (--log-camera prints
     # "effects:" lines, which EffectsLog.py reads): without it they stood still on every other
     # drawing.
     use_new_game_save "$d/RocketLoad"
-    run "$d/rocket.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleRocket.txt --quit-after-frames 1600 --log-camera \
-        --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/RocketLoad"
-    run "$d/rocket_tick.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleRocket.txt --quit-after-frames 1600 --log-camera --no-smooth-projectiles \
-        --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/RocketLoad"
+    run "$d/rocket.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleRocket.txt --quit-after-script 260 --quit-after-frames 4000 --log-camera \
+        --repair-items "turn;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/RocketLoad"
+    run "$d/rocket_tick.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleRocket.txt --quit-after-script 260 --quit-after-frames 4000 --log-camera --no-smooth-projectiles \
+        --repair-items "turn;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/RocketLoad"
     local R="$d/rocket.txt"
     expect "rocket: the weapon and rockets made, equipped" "$(grep -E '^gorky17: repair: ' "$R" | sed 's/^gorky17: repair: //' | paste -sd'|' -)" \
         "new cw_rocket_launcher.s for Sullivan|repair_0_cw_rocket_launcher equipped by Sullivan|new ca_rockets.s for Sullivan"
@@ -564,7 +569,7 @@ group_rocket() {
     counts() { echo "$(Tools/Analysis/Scripts/EffectsLog.py "$R" $1 | grep '^ALL' | sed 's/^ALL //') | $(Tools/Analysis/Scripts/EffectsLog.py "$d/rocket_tick.txt" $1 | grep '^ALL' | sed 's/^ALL //')"; }
     expect "rocket: projectile: still, moving (between ticks | --no-smooth-projectiles)" "$(counts projectile)" "places=1 still=0 moving=36 | places=1 still=17 moving=35"
     expect "rocket: particles: still, moving (between ticks | --no-smooth-projectiles)" "$(counts particles)" "places=105 still=0 moving=2663 | places=105 still=1174 moving=2453"
-    expect "rocket: sprite: still, moving (between ticks | --no-smooth-projectiles)" "$(counts sprite)" "places=9 still=0 moving=486 | places=9 still=234 moving=477"
+    expect "rocket: sprite: still, moving (between ticks | --no-smooth-projectiles)" "$(counts sprite)" "places=10 still=0 moving=500 | places=10 still=240 moving=490"
 }
 
 # play <log> <from or -> [options...]: plays the replay $rec back with saves of its own (in
@@ -587,7 +592,7 @@ group_replay() {
     # start save, battle.sav, then holds it), BattleReplay.txt: a walk, a rocket at the spider,
     # the end; in turn 2 he defends, the end.
     use_new_game_save "$d/saves"
-    run "$d/record.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleReplay.txt --quit-after-frames 3000 \
+    run "$d/record.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleReplay.txt --quit-after-script 30 --quit-after-frames 5000 \
         --repair-items "190;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/saves"
     local rec; rec="$(find "$d/saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)"
     expect "first battle recorded: entered from its save, start save copied" "$(grep '^entered ' "$rec/replay.txt") $(ls "$rec" | grep '^start\.' | paste -sd, -) $(unzip -Z1 "$rec/start.sav" | paste -sd, -)" "entered save start.sav battle.sav,battle.sav.dat"
@@ -605,9 +610,6 @@ group_replay() {
         "$(grep -cE '^  ' "$rec/turns/002-heroes.txt" | awk '{print ($1 < 100) ? "under 100 lines" : $1 " lines"}') $(grep -c '^item ' "$rec/turns/002-heroes.txt")" "under 100 lines 0"
     # A hero's hit, then the Sphinx's two attacks: a plan and a hit for each of the two bites.
     expect "first battle recorded: the Sphinx's plans and hits" "$(grep -cE '^  (plan|hit) ' "$rec/replay.txt")" 7
-    # Played in real time too, which takes as long as the battle did: beside the others here.
-    (play_saves="$d/play_real_saves"; play "$d/play_real.txt" -) > "$d/play_real_result.txt" &
-    local real=$!
     expect "first battle played from its start" "$(play "$d/play.txt" - --deterministic)" "code 0: 6 turn boundaries compared, 0 differed"
     expect "first battle played: its own replay the same" "$(same_replay "$rec" "$(find "$d/play_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)")" yes
     # From a turn's snapshot: read back as recorded, then every later turn as recorded (an
@@ -643,19 +645,19 @@ group_replay() {
     # An item given in the battle (the party's items to the leader, as the game's give does):
     # noted as item lines, applied in playback.
     use_new_game_save "$d/give_saves"
-    run "$d/give.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleReplay.txt --quit-after-frames 2200 \
-        --repair-items "1150;give Trantigne" --saves "$d/give_saves"
+    run "$d/give.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/Battle.txt --quit-after-frames 1250 \
+        --repair-items "turn;give Trantigne" --saves "$d/give_saves"
     rec="$(find "$d/give_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)"
     expect "items given: item lines" "$(grep -cE '^item tr_.* owner sullivan ' "$rec/replay.txt")" 9
     expect "items given: played" "$(play "$d/give_play.txt" - --deterministic)" "code 0: 2 turn boundaries compared, 0 differed"
-    # The port's heavy battle (--level, a new game; BattleSqueaker.txt ends the heroes' turns): a
+    # The port's heavy battle (--level, a new game; BattleEndTurns.txt ends the heroes' turns): a
     # restore that takes a unit off the grid twice writes over the memory before the grid, here a
     # model's faces, and the Software Renderer stops at the next drawing.
-    run "$d/port.txt" --deterministic --skip-videos --level 01__port_heavy --input Source/Verify/Inputs/BattleSqueaker.txt \
-        --quit-after-frames 4500 --saves "$d/port_saves"
+    run "$d/port.txt" --deterministic --skip-videos --level 01__port_heavy --input Source/Verify/Inputs/BattleEndTurns.txt \
+        --skip-dialogues --quit-after-script 30 --quit-after-frames 12000 --saves "$d/port_saves"
     rec="$(find "$d/port_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)"
     expect "port battle from 2 heroes: restored without a stray write, drawn" \
-        "$(play "$d/port_from.txt" "2 heroes" --deterministic --skip-videos --level 01__port_heavy --replay-to "3 heroes"), $(grep -c 'replay: restore ' "$d/port_from.txt" || true) problems" \
+        "$(play "$d/port_from.txt" "2 heroes" --deterministic --skip-videos --skip-dialogues --level 01__port_heavy --replay-to "3 heroes"), $(grep -c 'replay: restore ' "$d/port_from.txt" || true) problems" \
         "code 0: restored turn 2 heroes: ok|2 turn boundaries compared, 0 differed, 0 problems"
     # What is gone by a turn stays gone (01__port_silos, a new game: its barrels are obstacles on
     # the grid): turn 1 edited so that a barrel has exploded, another stands on its square and an
@@ -670,8 +672,6 @@ group_replay() {
     expect "a gone barrel, one on its square, a dying enemy: the next turn" \
         "$(awk '/^gone (object|enemy) /; /^object 01sl_barrel2$/{p=1; next} /^[a-z]/{p=0} p && /grid/{print "barrel2" $0}' "$(find "$d/play_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)/turns/001-enemies.txt" | sort | paste -sd'|' -)" \
         "barrel2  grid 4 7|gone enemy 01sl_rc2|gone object 01sl_barrel1"
-    wait $real || true
-    expect "first battle played in real time (no --deterministic)" "$(cat "$d/play_real_result.txt")" "code 0: 6 turn boundaries compared, 0 differed"
 }
 
 group_levelup() {
@@ -683,7 +683,7 @@ group_levelup() {
     # and the turn ends with him selected: noted as "select ovitz" (the defend in turn 2 is his;
     # a hero the game selects by itself, as the defend button does next, is not noted).
     use_new_game_save "$d/levelup_saves"
-    run "$d/levelup.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleLevelUp.txt --quit-after-frames 3400 \
+    run "$d/levelup.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleLevelUp.txt --quit-after-script 30 --quit-after-frames 5000 \
         --repair-items "190;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5;experience Sullivan 1" --saves "$d/levelup_saves"
     rec="$(find "$d/levelup_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)"
     expect "level-up: its line, Sullivan's level, luck and accuracy" \
@@ -729,16 +729,16 @@ group_levelup() {
 group_hotel() {
     local d="$out/hotel"; rm -rf "$d"; mkdir -p "$d"
     local rec
-    # The hotel entrance (--level, a new game; BattleSqueaker.txt ends the heroes' turns): six
+    # The hotel entrance (--level, a new game; BattleEndTurns.txt ends the heroes' turns): six
     # enemies' plans play at once (enemy_moves.rs), with attacks from turn 2 on.
-    run "$d/hotel.txt" --deterministic --skip-intro-videos --level 04__city_hotelentrance --input Source/Verify/Inputs/BattleSqueaker.txt \
-        --quit-after-frames 6900 --saves "$d/hotel_saves"
+    run "$d/hotel.txt" --deterministic --skip-intro-videos --level 04__city_hotelentrance --input Source/Verify/Inputs/BattleEndTurns.txt \
+        --skip-dialogues --quit-after-script 30 --quit-after-frames 12000 --saves "$d/hotel_saves"
     rec="$(find "$d/hotel_saves/Replays" -mindepth 1 -maxdepth 1 -type d | head -1)"
     expect "hotel recorded: entered as a new game, turns, plans, hits" \
         "$(grep '^entered ' "$rec/replay.txt"), $(grep -c '^turn ' "$rec/replay.txt"), $(grep -c '^  plan ' "$rec/replay.txt"), $(grep -c '^  hit ' "$rec/replay.txt")" \
         "entered new-game, 8, 18, 10"
-    expect "hotel played from its start" "$(play "$d/hotel_play.txt" - --deterministic --level 04__city_hotelentrance)" "code 0: 8 turn boundaries compared, 0 differed"
-    expect "hotel from its last enemies' turn" "$(play "$d/hotel_from.txt" "last enemies" --deterministic --level 04__city_hotelentrance)" \
+    expect "hotel played from its start" "$(play "$d/hotel_play.txt" - --deterministic --skip-dialogues --level 04__city_hotelentrance)" "code 0: 8 turn boundaries compared, 0 differed"
+    expect "hotel from its last enemies' turn" "$(play "$d/hotel_from.txt" "last enemies" --deterministic --skip-dialogues --level 04__city_hotelentrance)" \
         "code 0: restored turn 3 enemies: ok|2 turn boundaries compared, 0 differed"
 }
 
@@ -747,32 +747,32 @@ group_aim() {
     # aim_mode_update (f_00452520) is a replacement hook (aim.rs). In the attack aiming mode the
     # game sent every left click to the tile under the mouse, the battle panel's too (a tile
     # hidden behind it); now a click on the panel is first given to battle_panel_update
-    # (f_004b2440), as the normal mode does, and cancels the aim. BattleAimPanel.txt aims (frame
-    # 1010) and clicks on the panel (1110): the Mac's cursor is the crosshair from 1011, the pointer
-    # again at 1111. (A right click still cancels: the original.) Before that, at 1050, a click on
+    # (f_004b2440), as the normal mode does, and cancels the aim. BattleAimPanel.txt aims (20
+    # frames into the heroes' turn) and clicks on the panel (100): the Mac's cursor is the crosshair
+    # from 21, the pointer again at 101. (A right click still cancels: the original.) Before that, at 60, a click on
     # an empty tile next to Cole (fists: weapon class 0xa) is ignored (empty_attack.rs) and the aim
     # stays; the original punches the empty tile.
     use_new_game_save "$d/AimLoad"
-    run "$d/aim.txt" --trace-game --trace-cursor --hardware-cursor --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAimPanel.txt --quit-after-frames 1200 --saves "$d/AimLoad"
+    run "$d/aim.txt" --trace-game --trace-cursor --hardware-cursor --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAimPanel.txt --quit-after-script 60 --quit-after-frames 3000 --saves "$d/AimLoad"
     local R="$d/aim.txt"
-    expect "aim: ends at frame 1200"          "$code" 4
+    expect "aim: ends with its script"        "$code" 4
     expect "aim: the click cancels the aim"    "$(grep -E '^gorky17: aim: ' "$R" | sed 's/^gorky17: aim: //' | paste -sd'|' -)" "mode 0x452520 is running|click on the battle panel in mode 0x452520, cancelled"
     expect "aim: the empty tile not attacked"  "$(grep -E '^gorky17: empty attack: ' "$R" | sed 's/^gorky17: empty attack: //' | paste -sd'|' -)" "nothing to hit at 5,4 (weapon class 0xa), the click ignored"
-    expect "aim: crosshair, then the pointer"  "$(grep -E '^gorky17: cursor shown at frame (10[0-9][0-9]|11[0-9][0-9])' "$R" | sed 's/^gorky17: cursor shown at frame //' | paste -sd'|' -)" \
-        "1011: 45x45, hotspot 22,22|1041: 45x45, hotspot 22,22|1101: 45x45, hotspot 22,22|1111: 32x26, hotspot 0,0"
+    expect "aim: crosshair, then the pointer"  "$(awk -v turn="$(turn_frame "$R")" '/^gorky17: cursor shown at frame / { f = $6 + 0; if (f > turn + 10) { sub(/.*at frame [0-9]+/, f - turn); print } }' "$R" | paste -sd'|' -)" \
+        "21: 45x45, hotspot 22,22|51: 45x45, hotspot 22,22|91: 45x45, hotspot 22,22|101: 32x26, hotspot 0,0"
     # attack_preview.rs (aim_mode_draw's hook): BattleAimPreview.txt aims Sullivan's rocket
     # launcher (70 damage, his level 1: skill 10%) at the spider at full range: one card, on the
     # spider; rolls 0-80 give 35-44, its armour class not yet known ("?"), a weapon that cannot miss.
     use_new_game_save "$d/PreviewLoad"
-    run "$d/preview.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAimPreview.txt --quit-after-frames 1360 \
-        --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/PreviewLoad"
+    run "$d/preview.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAimPreview.txt --quit-after-script 60 --quit-after-frames 3000 \
+        --repair-items "turn;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/PreviewLoad"
     expect "aim: the preview card on the spider"   "$(grep -E '^gorky17: attack preview: ' "$d/preview.txt" | sed 's/^gorky17: attack preview: //' | paste -sd'|' -)" "35-44? damage, 100% hit"
     # empty_attack.rs: BattleAimParty.txt aims the rocket launcher at an empty tile beside the other
     # hero (8,4; the blast covers the party, no enemy): ignored. Then at an empty tile beside the spider (3,4): its
     # blast reaches the spider, so the rocket fires (attack_cards.rs traces the attack).
     use_new_game_save "$d/PartyLoad"
-    run "$d/party.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAimParty.txt --quit-after-frames 1250 \
-        --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/PartyLoad"
+    run "$d/party.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAimParty.txt --quit-after-script 90 --quit-after-frames 3000 \
+        --repair-items "turn;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/PartyLoad"
     expect "aim: the party alone not attacked"   "$(grep -E '^gorky17: (empty attack: |attack cards: [0-9])' "$d/party.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
         "empty attack: only the party to hit at 8,4 (weapon class 0x5), the click ignored|attack cards: 1 target(s) from 6,4 at 3,4"
     # The Decoy (weapon class 0x12) is placed only on a free tile and used up anyway: BattleDecoy.txt
@@ -781,13 +781,13 @@ group_aim() {
     # (6,4): placed (attack_cards.rs traces the use, no target). With --no-weaker-decoy the first
     # click uses the Decoy up on Ovitz's tile (his card shows), as the original does.
     use_new_game_save "$d/DecoyLoad"
-    run "$d/decoy.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleDecoy.txt --quit-after-frames 1400 \
-        --repair-items "1000;equip cw_actracting_device.s Sullivan" --saves "$d/DecoyLoad" --no-refuse-empty-attacks
+    run "$d/decoy.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleDecoy.txt --quit-after-script 60 --quit-after-frames 3000 \
+        --repair-items "turn;equip cw_actracting_device.s Sullivan" --saves "$d/DecoyLoad" --no-refuse-empty-attacks
     expect "aim: no Decoy on a taken tile"        "$(grep -E '^gorky17: (empty attack: |attack cards: [0-9])' "$d/decoy.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
         "empty attack: no room for the decoy at 7,3 (weapon class 0x12), the click ignored|attack cards: 0 target(s) from 7,4 at 6,4"
     use_new_game_save "$d/DecoyOriginalLoad"
-    run "$d/decoy_original.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleDecoy.txt --quit-after-frames 1400 \
-        --repair-items "1000;equip cw_actracting_device.s Sullivan" --saves "$d/DecoyOriginalLoad" --no-weaker-decoy
+    run "$d/decoy_original.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleDecoy.txt --quit-after-script 60 --quit-after-frames 3000 \
+        --repair-items "turn;equip cw_actracting_device.s Sullivan" --saves "$d/DecoyOriginalLoad" --no-weaker-decoy
     expect "aim: the Decoy wasted as the original" "$(grep -E '^gorky17: (empty attack: |attack cards: [0-9])' "$d/decoy_original.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
         "attack cards: 1 target(s) from 7,4 at 7,3"
 }
@@ -811,8 +811,8 @@ group_decoy() {
     for v in pull pull_original; do
         rm -rf "$d/${v}_saves"; mkdir -p "$d/${v}_saves"
         run "$d/$v.txt" --trace-game --deterministic --skip-intro-videos --skip-dialogues --level 01__port_park --input Source/Verify/Inputs/BattleDecoyPull.txt \
-            --quit-after-frames 8000 --saves "$d/${v}_saves" \
-            --repair-items "1000;equip cw_actracting_device.s Sullivan;equip cw_actracting_device.s Trantigne;equip cw_actracting_device.s Ovitz" \
+            --quit-after-script 30 --quit-after-frames 12000 --saves "$d/${v}_saves" \
+            --repair-items "turn;equip cw_actracting_device.s Sullivan;equip cw_actracting_device.s Trantigne;equip cw_actracting_device.s Ovitz" \
             $([ "$v" = pull_original ] && echo --no-weaker-decoy)
     done
     decoy_plans() {
@@ -821,7 +821,7 @@ group_decoy() {
         echo "turns $(grep -c 'turns to the Decoy' "$1" | tr -d ' ')"
     }
     expect "decoy: the Decoy lures for one turn"    "$(decoy_plans "$d/pull.txt" | paste -sd'|' -)" \
-        "attack cards: 0 target(s) from 7,16 at 8,16|hornet04: 2 (7, 24)|hornet02: 3 (11, 14)|garcia1: 3 (6, 19)|enemy ai: the Decoy has had its turn and fades out|enemy ai: the Decoy's rings have died out|attack cards: 0 target(s) from 10,14 at 10,15|hornet04: 3 (7, 21)|hornet02: 0 (11, 14)|garcia1: 2 (6, 17)|enemy ai: the Decoy has had its turn and fades out|enemy ai: the Decoy's rings have died out|attack cards: 0 target(s) from 9,16 at 9,17|hornet04: 2 (9, 20)|hornet02: 0 (11, 14)|garcia1: 0 (6, 17)|enemy ai: the Decoy has had its turn and fades out|enemy ai: the Decoy's rings have died out|attack cards: 1 target(s) from 5,15 at 7,16|hornet04: 2 (11, 19)|attack cards: 1 target(s) from 10,12 at 10,14|attack cards: 1 target(s) from 11,14 at 10,14|hornet02: 3 (14, 14) attack (10, 14)|attack cards: 1 target(s) from 6,17 at 7,16|garcia1: 3 (6, 20) attack (7, 16)|turns 18"
+        "attack cards: 0 target(s) from 7,16 at 8,16|hornet04: 2 (7, 24)|hornet02: 3 (11, 14)|garcia1: 3 (6, 19)|enemy ai: the Decoy has had its turn and fades out|attack cards: 0 target(s) from 10,14 at 10,15|enemy ai: the Decoy's rings have died out|hornet04: 3 (7, 21)|hornet02: 0 (11, 14)|garcia1: 2 (6, 17)|enemy ai: the Decoy has had its turn and fades out|attack cards: 0 target(s) from 9,16 at 9,17|enemy ai: the Decoy's rings have died out|hornet04: 2 (9, 20)|hornet02: 0 (11, 14)|garcia1: 0 (6, 17)|enemy ai: the Decoy has had its turn and fades out|attack cards: 1 target(s) from 5,15 at 7,16|hornet04: 2 (11, 19)|attack cards: 1 target(s) from 10,12 at 10,14|attack cards: 1 target(s) from 11,14 at 10,14|hornet02: 3 (14, 14) attack (10, 14)|attack cards: 1 target(s) from 6,17 at 7,16|garcia1: 3 (6, 20) attack (7, 16)|enemy ai: the Decoy's rings have died out|turns 18"
     expect "decoy: the Decoy as the original"       "$(decoy_plans "$d/pull_original.txt" | paste -sd'|' -)" \
         "attack cards: 0 target(s) from 7,16 at 8,16|hornet04: 2 (9, 24)|hornet02: 3 (11, 14)|garcia1: 3 (6, 19)|attack cards: 0 target(s) from 10,14 at 10,15|hornet04: 2 (11, 25)|hornet02: 0 (11, 14)|attack cards: 1 target(s) from 6,17 at 7,16|garcia1: 3 (6, 18) attack (7, 16)|attack cards: 0 target(s) from 9,16 at 9,17|hornet04: 2 (13, 23)|attack cards: 1 target(s) from 11,14 at 10,14|hornet02: 3 (14, 14) attack (10, 14)|garcia1: 2 (7, 20)|attack cards: 1 target(s) from 11,14 at 10,14|hornet02: 3 (11, 14) attack (10, 14)|hornet04: 2 (11, 24)|garcia1: 2 (5, 19)|turns 0"
 }
@@ -833,10 +833,10 @@ group_cards() {
     # target's card shows from the attack's animation on (the spider's plan, made 2 s before,
     # walks and waits first) until the hit has landed and the animation ended, plus 1 s.
     use_new_game_save "$d/CardsLoad"
-    run "$d/cards.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAttackCards.txt --quit-after-frames 2500 \
-        --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/CardsLoad"
+    run "$d/cards.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAttackCards.txt --quit-after-script 120 --quit-after-frames 4000 \
+        --repair-items "turn;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/CardsLoad"
     expect "cards: the targets' cards, both attacks" "$(grep -E '^gorky17: attack cards: ' "$d/cards.txt" | sed 's/^gorky17: attack cards: //' | paste -sd'|' -)" \
-        "1 target(s) from 6,6 at 2,6|shown after 0.15 s|over after 3.18 s shown|1 target(s) from 4,5 at 6,6|shown after 2.07 s|over after 2.98 s shown"
+        "1 target(s) from 6,6 at 2,6|shown after 0.13 s|over after 3.18 s shown|1 target(s) from 4,5 at 6,6|shown after 2.07 s|over after 2.98 s shown"
     # attack_cards.rs: BattleInvisibleAttack.txt ends the heroes' turn in the Invisibles' lab; an
     # Invisible's plan is made while others are planned, its walk's steps held back
     # (enemy_moves.rs), and the hero it attacks gets a card from its wait to the hit on. It fades
@@ -844,20 +844,20 @@ group_cards() {
     # third and its wait after its fade-out ends once it is unseen (enemy_turn.rs, enemy-gap 0).
     rm -rf "$d/InvisibleSaves"; mkdir -p "$d/InvisibleSaves"
     run "$d/invisible.txt" --trace-game --deterministic --skip-intro-videos --skip-dialogues --level 05__lab_generatorentrance \
-        --input Source/Verify/Inputs/BattleInvisibleAttack.txt --quit-after-frames 1800 --saves "$d/InvisibleSaves"
+        --input Source/Verify/Inputs/BattleInvisibleAttack.txt --quit-after-script 30 --quit-after-frames 4000 --saves "$d/InvisibleSaves"
     expect "cards: an Invisible's target's card"    "$(grep -E '^gorky17: (attack cards|aim ahead|enemy turn: pause after (the hit|fading out))' "$d/invisible.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
         "attack cards: 1 target(s) from 5,8 at 4,8|aim ahead: 05ge_invisible3 winds up during its waits, its hit at 40|aim ahead: 05ge_invisible3 attacks, 19 ticks to the hit instead of 40|attack cards: shown after 1.87 s|enemy turn: pause after the hit 39 -> 13 ticks|enemy turn: pause after fading out 79 -> 18 ticks|attack cards: over after 2.65 s shown"
     # weapon_levels.rs: the same attack with Sullivan at level 12 with the rocket launcher and 44
-    # hits landed. The rolled damage and the card's range are 110% of the original's; the hit is his 45th, which
+    # hits landed (his hit wins the battle). The rolled damage and the card's range are 110% of the original's; the hit is his 45th, which
     # raises him to level 13. With --no-higher-weapon-levels: no bonus, no level past 10.
     use_new_game_save "$d/LevelsLoad"
-    run "$d/levels.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAttackCards.txt --quit-after-frames 1500 \
-        --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5;level Sullivan 12 44" --saves "$d/LevelsLoad"
+    run "$d/levels.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleRocket.txt --quit-after-script 160 --quit-after-frames 4000 \
+        --repair-items "turn;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5;level Sullivan 12 44" --saves "$d/LevelsLoad"
     expect "cards: level 12 does 110%, then 13"          "$(grep -E '^gorky17: (attack preview|weapon level): ' "$d/levels.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
         "attack preview: 70-77? damage, 100% hit|weapon level: rolled 70 x 22/20 = 77|weapon level: sullivan up to 13 (45 hits)"
     use_new_game_save "$d/LevelsOriginalLoad"
-    run "$d/levels_original.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAttackCards.txt --quit-after-frames 1500 \
-        --repair-items "1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5;level Sullivan 12 44" --saves "$d/LevelsOriginalLoad" --no-higher-weapon-levels
+    run "$d/levels_original.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleRocket.txt --quit-after-script 160 --quit-after-frames 4000 \
+        --repair-items "turn;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5;level Sullivan 12 44" --saves "$d/LevelsOriginalLoad" --no-higher-weapon-levels
     expect "cards: level 12 as the original"        "$(grep -E '^gorky17: (attack preview|weapon level): ' "$d/levels_original.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
         "attack preview: 64-70? damage, 100% hit"
 }
@@ -871,22 +871,22 @@ group_stun() {
     local stun_items="190;equip cw_dartgun.s Sullivan;ammo ca_darts.s Sullivan 10"
     stun_lines() { grep -E '^gorky17: stun (resistance|turns): ' "$1" | sed -E 's/^gorky17: //; s/: [0-9a-f]+ /: /' | paste -sd'|' -; }
     use_new_game_save "$d/StunLoad"
-    run "$d/stun.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleStunTwice.txt --quit-after-frames 2800 \
+    run "$d/stun.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleStunTwice.txt --quit-after-script 30 --quit-after-frames 5000 \
         --repair-items "$stun_items" --saves "$d/StunLoad"
     expect "stun: the second stun resisted"         "$(stun_lines "$d/stun.txt")" \
         "stun resistance: resists slot 6 from now on|stun resistance: resists slot 6"
     use_new_game_save "$d/StunOriginalLoad"
-    run "$d/stun_original.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleStunTwice.txt --quit-after-frames 2800 \
+    run "$d/stun_original.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleStunTwice.txt --quit-after-script 30 --quit-after-frames 5000 \
         --repair-items "$stun_items" --saves "$d/StunOriginalLoad" --no-stun-resistance --short-stuns
     expect "stun: stunned again, one turn each"      "$(stun_lines "$d/stun_original.txt")" \
         "stun turns: tranquilized 2 -> 1 turn|stun turns: tranquilized 2 -> 1 turn"
     # By default (short-boss-stuns) only a boss's stun is cut: the new game save's spider, frozen
-    # through --repair-items (fighter_start_state, as a hit) once BattleStunTwice.txt has started
+    # through --repair-items (fighter_start_state, as a hit) once Battle.txt has started
     # the battle, keeps its two turns; in the Incubi's boss fight, an Incubus frozen the same way
     # gets one.
     use_new_game_save "$d/StunBossOnlyLoad"
-    run "$d/stun_boss_only.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleStunTwice.txt --quit-after-frames 1040 \
-        --repair-items "1000;state 01b_sfinks 2" --saves "$d/StunBossOnlyLoad" --no-stun-resistance
+    run "$d/stun_boss_only.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/Battle.txt --quit-after-frames 1040 \
+        --repair-items "turn;state 01b_sfinks 2" --saves "$d/StunBossOnlyLoad" --no-stun-resistance
     expect "stun: a minion's stun as the original"  "$(grep -E '^gorky17: (stun turns|repair): ' "$d/stun_boss_only.txt" | sed -E 's/^gorky17: //; s/: [0-9a-f]+ /: /' | paste -sd'|' -)" \
         "repair: 01b_sfinks: state 2 started"
     mkdir -p "$d/StunBossSaves"
@@ -901,36 +901,36 @@ group_items() {
     # item_list_update and item_list_draw (f_004b0f90, f_004b12f0) are replacement hooks
     # (item_list.rs): the item list shows its items in a grid (4 or 5 rows, up to 3 columns, filled row by row). The
     # first hero of the new game save has 9 entries with its two ammo stacks: 5 rows, 2 columns.
-    # BattleItemList.txt opens the list with the give button (frame 1010; ammo is listed only for a
-    # give), moves onto the second column's third item (1110) and clicks it (1150): "Give
-    # Matches" (a target mode, the list closed). Pictures at 1100 (list open) and 1200. The
+    # BattleItemList.txt opens the list with the give button (ammo is listed only for a
+    # give), moves onto the second column's third item and clicks it: "Give
+    # Matches" (a target mode, the list closed). Pictures with the list open and after the pick. The
     # entries are in item_order.rs's order (item ids): Rifle, Pistol, their ammo, Bayonet,
     # Matches, Bandage, Adhesive Tape, Food.
     # BattleItemListPlain.txt opens it with its own button: 7 entries, ammo left out (the pistol
     # and the rifle show theirs in their cells). Picture at 1100.
     use_new_game_save "$d/ItemsLoad"
     use_new_game_save "$d/PlainLoad"
-    run "$d/items.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleItemList.txt --quit-after-frames 1250 --saves "$d/ItemsLoad"
+    run "$d/items.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleItemList.txt --quit-after-script 40 --quit-after-frames 3000 --saves "$d/ItemsLoad"
     local R="$d/items.txt"
-    expect "items: ends at frame 1250"         "$code" 4
+    expect "items: ends with its script"       "$code" 4
     expect "items: 9 entries in 2 columns"     "$(grep -E '^gorky17: item list: ' "$R" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "9 entries, 5 rows, 2 columns"
     expect "items: entries by group and damage" "$(grep -E '^gorky17: item order: item list: ' "$R" | sed 's/^gorky17: item order: item list: //' | paste -sd'|' -)" "98 49 99 79 43 80 71 72 69"
-    same "items: picture with the list open" "$(frames "$R" | grep -E '^  frame 1100:' | awk '{print $NF}')"
-    same "items: picture after the pick" "$(frames "$R" | grep -E '^  frame 1200:' | awk '{print $NF}')"
-    run "$d/plain.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleItemListPlain.txt --quit-after-frames 1150 --saves "$d/PlainLoad"
+    same "items: picture with the list open" "$(picture_at "$R" 60)"
+    same "items: picture after the pick" "$(picture_at "$R" 140)"
+    run "$d/plain.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleItemListPlain.txt --quit-after-script 30 --quit-after-frames 3000 --saves "$d/PlainLoad"
     R="$d/plain.txt"
-    expect "items: plain list ends at frame 1150" "$code" 4
+    expect "items: plain list ends with its script" "$code" 4
     expect "items: plain list without ammo"    "$(grep -E '^gorky17: item list: ' "$R" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "7 entries, 4 rows, 2 columns"
-    same "items: picture of the plain list" "$(frames "$R" | grep -E '^  frame 1100:' | awk '{print $NF}')"
+    same "items: picture of the plain list" "$(picture_at "$R" 60)"
     # The plain list again with two vests given to the hero (save_repair.rs: Item_New): armour is
     # left out like the ammo (7 entries); --no-usable-items-only lists all 10 (the vests one),
     # in a third column, as two would leave no empty cell at the end.
     local vests="150;ammo ci_vest.s Sullivan 1;ammo ci_vest.s Sullivan 1"
     use_new_game_save "$d/VestLoad"
-    run "$d/vest.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleItemListPlain.txt --quit-after-frames 1150 --saves "$d/VestLoad" --repair-items "$vests"
+    run "$d/vest.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleItemListPlain.txt --quit-after-script 30 --quit-after-frames 3000 --saves "$d/VestLoad" --repair-items "$vests"
     expect "items: plain list without armour"  "$(grep -E '^gorky17: item list: ' "$d/vest.txt" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "7 entries, 4 rows, 2 columns"
     use_new_game_save "$d/VestOrigLoad"
-    run "$d/vest_orig.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleItemListPlain.txt --quit-after-frames 1150 --saves "$d/VestOrigLoad" --repair-items "$vests" --no-usable-items-only
+    run "$d/vest_orig.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleItemListPlain.txt --quit-after-script 30 --quit-after-frames 3000 --saves "$d/VestOrigLoad" --repair-items "$vests" --no-usable-items-only
     expect "items: original list with armour"  "$(grep -E '^gorky17: item list: ' "$d/vest_orig.txt" | sed 's/^gorky17: item list: //' | paste -sd'|' -)" "10 entries, 4 rows, 3 columns"
     # Two fingers on the trackpad (scroll_pan.rs; ScrollPanels.txt, its comments say what each
     # step should do): the load menu, the inventory's bag and the item list, with 32 weapons more

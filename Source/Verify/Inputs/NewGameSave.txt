@@ -1,57 +1,28 @@
 # Makes the new game save (ReproBattle.sh, TestRuntime.sh; format: input.rs, parse_script):
-# a new game (as NewGame.txt), its opening dialogue clicked through, then a save in slot 1 named
-# "new game", made where the player first gets control, before walking to the first battle.
-# Frames are deterministic-run frames (--deterministic --skip-intro-videos).
-# The dialogue's length depends on the language (English 21 clicks, Polish 24), so the clicks go on
-# well past its end, on an empty party slot of the panel (490 445): there a click shows the next
-# line while the dialogue runs and does nothing once the player has control (a click on the
-# scene would walk the party). The in-game menu has its "save" item only once the player has control.
+# a new game (as NewGame.txt) with --skip-dialogues, its opening dialogue moved on by a few clicks
+# and then by itself, and a save in slot 1 named "new game", made where the player first gets
+# control, before walking to the first battle.
+# The clicks are on an empty party slot of the panel (490 445), where one does nothing but show the
+# dialogue's next line (a click on the scene would walk the party). The in-game menu has its
+# "save" item only once the player has control.
 100 move 320 207    # onto "new game"
 200 click left      # starts a new game: the cutscene, then the first location and its dialogue
 200 video key escape  # skips the cutscene (introkon.asf, 114 s)
 300 move 490 445    # onto the empty party slot right of the three portraits
 400 click left      # each click shows the next dialogue line (Polish: the last at 1720)
 460 click left
-520 click left
-580 click left
-640 click left
-700 click left
-760 click left
-820 click left
-880 click left
-940 click left
-1000 click left
-1060 click left
-1120 click left
-1180 click left
-1240 click left
-1300 click left
-1360 click left
-1420 click left
-1480 click left
-1540 click left
-1600 click left
-1660 click left
-1720 click left
-1780 click left
-1840 click left
-1900 click left
-1960 click left
-2020 click left
-2080 click left
-2140 click left
-2200 click left
-2260 key escape     # control by now: the in-game menu
-2310 move 320 348   # onto "save"
-2320 click left
-2380 move 320 299   # onto slot 1 (the quick slot is first, y 254) ("empty 1"): a click starts typing its name
-2390 click left
-2420 key n
-2430 key e
-2440 key w
-2450 key space
-2460 key g
-2470 key a
-2480 key m
-2490 key e
-2500 key enter      # saves SaveGame\1.sav with 1.sav.dat and 1.bmp (one archive, 1 - new game.sav) and returns to the game
+wait ready          # the player has control
+10 key escape     # control by now: the in-game menu
+60 move 320 348   # onto "save"
+70 click left
+130 move 320 299   # onto slot 1 (the quick slot is first, y 254) ("empty 1"): a click starts typing its name
+140 click left
+170 key n
+180 key e
+190 key w
+200 key space
+210 key g
+220 key a
+230 key m
+240 key e
+250 key enter      # saves SaveGame\1.sav with 1.sav.dat and 1.bmp (one archive, 1 - new game.sav) and returns to the game

@@ -1,4 +1,4 @@
-//! save_repair.rs: `--repair-items "FRAME;ACTION;ACTION..."` repairs the items of a loaded game at
+//! save_repair.rs: `--repair-items "FRAME|turn;ACTION;ACTION..."` repairs the items of a loaded game at
 //! that flipped frame with the game's own functions, for saves hurt by a bug (Runtime/Items.md, "Items
 //! of heroes who leave or die"). A save made after it
 //! (F5, quick_save.rs) keeps the result. Actions:
@@ -79,10 +79,22 @@ pub enum Action {
     Experience(String, u32),
 }
 
-/// The parsed option: the frame and its actions (None if it does not parse).
-pub fn parse(text: &str) -> Option<(u32, Vec<Action>)> {
+/// When the actions are carried out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum When {
+    /// After this flipped frame.
+    Frame(u32),
+    /// As the first heroes' turn starts (`turn`), before an input script's `wait turn` goes on.
+    Turn,
+}
+
+/// The parsed option: when, and its actions (None if it does not parse).
+pub fn parse(text: &str) -> Option<(When, Vec<Action>)> {
     let mut parts = text.split(';').map(str::trim).filter(|p| !p.is_empty());
-    let frame = parts.next()?.parse().ok()?;
+    let when = match parts.next()? {
+        "turn" => When::Turn,
+        frame => When::Frame(frame.parse().ok()?),
+    };
     let actions = parts
         .map(|p| match p.split_whitespace().collect::<Vec<_>>().as_slice() {
             ["give", hero] => Some(Action::Give(hero.to_string())),
@@ -103,7 +115,7 @@ pub fn parse(text: &str) -> Option<(u32, Vec<Action>)> {
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;
-    Some((frame, actions))
+    Some((when, actions))
 }
 
 /// Done once per run.
@@ -314,20 +326,21 @@ mod tests {
     fn repair_option_parses() {
         assert_eq!(
             parse("380; give bt; weapon cw_matches.s Sullivan"),
-            Some((380, vec![Action::Give("bt".into()), Action::Weapon("cw_matches.s".into(), "Sullivan".into())]))
+            Some((When::Frame(380), vec![Action::Give("bt".into()), Action::Weapon("cw_matches.s".into(), "Sullivan".into())]))
         );
-        assert_eq!(parse("600;replace 03mob_shocker01 78 5"), Some((600, vec![Action::Replace("03mob_shocker01".into(), 78, 5)])));
+        assert_eq!(parse("600;replace 03mob_shocker01 78 5"), Some((When::Frame(600), vec![Action::Replace("03mob_shocker01".into(), 78, 5)])));
         assert_eq!(parse("600;replace 03mob_shocker01 darts 5"), None);
-        assert_eq!(parse("400; scriptlet city-macfadden_death_B"), Some((400, vec![Action::Scriptlet("city-macfadden_death_B".into())])));
+        assert_eq!(parse("400; scriptlet city-macfadden_death_B"), Some((When::Frame(400), vec![Action::Scriptlet("city-macfadden_death_B".into())])));
         assert_eq!(
             parse("1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5"),
-            Some((1000, vec![Action::Equip("cw_rocket_launcher.s".into(), "Sullivan".into()), Action::Ammo("ca_rockets.s".into(), "Sullivan".into(), 5)]))
+            Some((When::Frame(1000), vec![Action::Equip("cw_rocket_launcher.s".into(), "Sullivan".into()), Action::Ammo("ca_rockets.s".into(), "Sullivan".into(), 5)]))
         );
-        assert_eq!(parse("1000;state 01b_sfinks 2"), Some((1000, vec![Action::State("01b_sfinks".into(), 2)])));
-        assert_eq!(parse("1000;level Sullivan 13"), Some((1000, vec![Action::Level("Sullivan".into(), 13, None)])));
-        assert_eq!(parse("1000;level Sullivan 12 44"), Some((1000, vec![Action::Level("Sullivan".into(), 12, Some(44))])));
-        assert_eq!(parse("1000;health bt 100"), Some((1000, vec![Action::Health("bt".into(), 100)])));
+        assert_eq!(parse("1000;state 01b_sfinks 2"), Some((When::Frame(1000), vec![Action::State("01b_sfinks".into(), 2)])));
+        assert_eq!(parse("1000;level Sullivan 13"), Some((When::Frame(1000), vec![Action::Level("Sullivan".into(), 13, None)])));
+        assert_eq!(parse("1000;level Sullivan 12 44"), Some((When::Frame(1000), vec![Action::Level("Sullivan".into(), 12, Some(44))])));
+        assert_eq!(parse("1000;health bt 100"), Some((When::Frame(1000), vec![Action::Health("bt".into(), 100)])));
         assert_eq!(parse("380;fly bt"), None);
+        assert_eq!(parse("turn;give bt"), Some((When::Turn, vec![Action::Give("bt".into())])));
         assert_eq!(parse("x;give bt"), None);
     }
 

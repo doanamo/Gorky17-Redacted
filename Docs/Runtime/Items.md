@@ -48,7 +48,7 @@
   first. The list's other users (scroll position, clicks, the bag's cells) read the reordered lists.
 - **Checking:** `--trace-game` prints each list's item ids when its order changes (`item order: …`; the game's own with
   `--no-sorted-items`); the `items` group checks the new game save's list; `ReproWeapons.sh` with
-  `INPUT=Source/Verify/Inputs/BattleItemListPlain.txt GIVE=900 … --background --deterministic --trace --quit-after-frames 1150`
+  `INPUT=Source/Verify/Inputs/BattleItemListPlain.txt GIVE=800 … --background --deterministic --trace --quit-after-frames 1150`
   lists every weapon and ammo. The inventory and item list repro scripts click cells by position, so they follow this
   order.
 

@@ -18,7 +18,7 @@ use crate::game::{party_level, span_patch, texts, walk_corners};
 use crate::game::widescreen::{self, wide_menu};
 use crate::platform::mac::cursor;
 use crate::state;
-use crate::testing::{battle_replay, dialogue_skip, studies};
+use crate::testing::{battle_replay, dialogue_skip, script_events, studies};
 use bridge::{
     Flow, battle, canvas, characters, chest, dialogue, fades, heroes, interface, inventory, items, location, menu, models, panel, program,
     renderer, script, shadows, software, sound, sprites, video, with_game_str, world,
@@ -497,6 +497,7 @@ pub fn install() {
         location::debug_keys_update::replace(|| {
             widescreen::sync_zoom();
             battle_replay::tick();
+            script_events::tick(battle_replay::takes_input());
             enemy_health::tick();
             double_hit::tick();
             walk_heal::tick();

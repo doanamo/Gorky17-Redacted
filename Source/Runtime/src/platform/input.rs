@@ -196,6 +196,17 @@ pub enum Action {
     Fullscreen,
     /// Two fingers moved on the trackpad by this many of the game's pixels (x, y).
     Scroll(i32, i32),
+    /// Not an input: the script goes on once this has happened, its frames counted from there.
+    Wait(Event),
+}
+
+/// What an input script can wait for (`wait`); testing/script_events.rs tells when.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Event {
+    /// The heroes' next turn starts.
+    Turn,
+    /// The game takes the player's input: no dialogue, menu or enemies' turn, no unit acting.
+    Ready,
 }
 
 /// One scripted action and when it applies.
@@ -225,7 +236,10 @@ pub struct Step {
 ///                                   pixels (positive: right, down; the list moves with them)
 /// With `video` the action waits, after its frame, until a video is playing (amstream.rs):
 /// `200 video key escape` skips the video that starts after frame 200.
-/// `#` starts a comment. Frames must not go backwards.
+/// `wait turn` (no frame before it) holds the rest back until the heroes' next turn starts after
+/// the action before it, `wait ready` until the game takes the player's input again
+/// (testing/script_events.rs). The frames after a `wait` count from the frame it ended at.
+/// `#` starts a comment. Frames must not go backwards, but for a `wait`.
 pub fn parse_script(text: &str) -> Result<Vec<Step>, String> {
     let mut actions = Vec::new();
     for (n, line) in text.lines().enumerate() {
@@ -235,6 +249,15 @@ pub fn parse_script(text: &str) -> Result<Vec<Step>, String> {
         }
         let bad = |why: &str| format!("line {}: {why}: {line}", n + 1);
         let words: Vec<&str> = line.split_whitespace().collect();
+        if words[0] == "wait" {
+            let event = match words[1..] {
+                ["turn"] => Event::Turn,
+                ["ready"] => Event::Ready,
+                _ => return Err(bad("wait for turn or ready")),
+            };
+            actions.push(Step { frame: 0, in_video: false, line: n + 1, action: Action::Wait(event) });
+            continue;
+        }
         let frame: u32 = words[0].parse().map_err(|_| bad("no frame number"))?;
         if actions.last().is_some_and(|s: &Step| s.frame > frame) {
             return Err(bad("frames go backwards"));
@@ -374,6 +397,10 @@ mod tests {
         assert!(parse_script("5 move 960 0").is_err());
         assert!(parse_script("9 key a\n8 key b").is_err());
         assert!(parse_script("1 jump").is_err());
+        let w = parse_script("270 click left\nwait turn # the battle\n10 move 1 2\nwait ready").unwrap();
+        assert_eq!(w[2..], [step(0, 2, Action::Wait(Event::Turn)), step(10, 3, Action::Move(1, 2)), step(0, 4, Action::Wait(Event::Ready))]);
+        assert!(parse_script("wait").is_err());
+        assert!(parse_script("wait lunch").is_err());
         assert_eq!(parse_script("7 scroll -3 40").unwrap()[0].action, Action::Scroll(-3, 40));
         assert!(parse_script("7 scroll 3").is_err());
         assert_eq!((script_char(KeyCode::KeyN), script_char(KeyCode::Enter), script_char(KeyCode::F1)), (Some('n'), Some('\r'), None));

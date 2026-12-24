@@ -77,6 +77,9 @@
 //!                      unattended runs, e.g. a game paused because its window has no focus
 //!   --quit-after-frames <n>  end the program (exit code 4) at the n-th flipped frame: an
 //!                      exact end for deterministic runs
+//!   --quit-after-script <n>  end the program (exit code 4) n flipped frames after the input
+//!                      script's last action or wait; give --quit-after-frames too, for a wait
+//!                      that never ends
 //!   --input <file>     scripted mouse and keyboard, by frame (input.rs, parse_script); with
 //!                      --deterministic the only input (the Mac's is ignored)
 //!   --crash-test <panic|fault|fatal|native|abort>  stop at the 30th flipped frame with a panic,
@@ -634,8 +637,9 @@ pub struct State {
     pub game_over: Vec<u32>,
     /// --victory FRAME[,FRAME...]: a battle won (the victory, then the summary) at those frames (testing/studies.rs).
     pub victory: Vec<u32>,
-    /// --repair-items "FRAME;ACTION;...": the items repaired at that frame (save_repair.rs).
-    pub repair_items: Option<(u32, Vec<testing::save_repair::Action>)>,
+    /// --repair-items "FRAME|turn;ACTION;...": the items repaired at that frame, or as the first
+    /// heroes' turn starts (save_repair.rs).
+    pub repair_items: Option<(testing::save_repair::When, Vec<testing::save_repair::Action>)>,
     /// --save-screens <folder>: every 500th picture drawn onto the screen and every 500th
     /// flipped frame saved as BMP.
     pub save_screens: Option<std::path::PathBuf>,
@@ -645,6 +649,8 @@ pub struct State {
     pub screens_from: u32,
     /// --quit-after-frames <n>: exit (code 4) at the n-th flipped frame (ddraw.rs, Flip).
     pub quit_after_frames: Option<u32>,
+    /// --quit-after-script <n>: exit (code 4) n frames after the input script's last action or wait.
+    pub quit_after_script: Option<u32>,
     /// --crash-test <panic|fault|fatal|native|abort>: stops the program that way at the 30th flipped frame
     /// (ddraw.rs, Flip), to test the crash report (crash_report.rs).
     pub crash_test: Option<String>,
@@ -710,7 +716,7 @@ fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::Pat
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--rim-light-strength", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--quit-after-script", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--rim-light-strength", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !option_values.contains(i)).map(|(_, a)| a.clone());
     let root = match &exe {
         Some(exe) => {
@@ -1211,6 +1217,7 @@ fn game() {
         screens_every: value("--screens-every").and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(500),
         screens_from: value("--screens-from").and_then(|v| v.parse().ok()).unwrap_or(0),
         quit_after_frames: value("--quit-after-frames").and_then(|v| v.parse().ok()),
+        quit_after_script: value("--quit-after-script").and_then(|v| v.parse().ok()),
         crash_test: value("--crash-test").filter(|k| ["panic", "fault", "fatal", "native", "abort"].contains(&k.as_str())),
         save_sound: value("--save-sound").map(std::path::PathBuf::from),
         skip_videos_after: if on("--skip-videos") { Some(std::time::Duration::ZERO) } else { value("--skip-videos-after").and_then(|v| v.parse::<f64>().ok()).filter(|s| *s >= 0.0).map(std::time::Duration::from_secs_f64) },

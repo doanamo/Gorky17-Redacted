@@ -32,7 +32,8 @@ if [ $new_save = yes ] || [ $missing = yes ]; then
     rm -rf Build/Repro/MakeSave
     mkdir -p Build/Repro
     set +e
-    "$P" --background --no-metal --deterministic --skip-intro-videos --input Source/Verify/Inputs/NewGameSave.txt --quit-after-frames 2560 \
+    "$P" --background --no-metal --deterministic --skip-intro-videos --skip-dialogues --input Source/Verify/Inputs/NewGameSave.txt \
+        --quit-after-script 60 --quit-after-frames 4000 \
         --saves Build/Repro/MakeSave --game-folder "$game" > Build/Repro/MakeSave.txt 2>&1
     code=$?
     set -e

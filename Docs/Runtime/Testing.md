@@ -139,7 +139,7 @@
   mode `counter_attack_start` enters).
 - **Checking:** the `replay`, `levelup` and `hotel` groups (the first battle with `BattleReplay.txt` and a rocket
   launcher given before the battle; the port's heavy battle, whose restore shows a stray write before the grid as a
-  crash, and the hotel entrance with `BattleSqueaker.txt`): played from the start (also in real time) and from each
+  crash, and the hotel entrance, both with `BattleEndTurns.txt`): played from the start and from each
   turn, every boundary as recorded and the playback's own `replay.txt` the same.
   `Source/Verify/Repro/ReplayBattle.sh REPLAY|latest [--from P] [--to P] [--then quit|play] [--resync]` plays one (from
   a copy, so also a replay a playback recorded in its own work folder; every video skipped,
@@ -183,6 +183,15 @@
 - **Deterministic runs are not paced**, so a test takes what its frames and its log cost. `--trace` prints every Windows
   call (most of them render states) and can take as long as the game itself; `--trace-game` prints only the port's own
   messages and each frame's picture hash. A run whose checks read no Windows call uses `--trace-game`.
+- **Input scripts wait for the game, not for a frame** (`input.rs`, `script_events.rs`): `wait turn` until the heroes'
+  next turn starts, `wait ready` until the game takes the player's input (in a battle no unit acting, elsewhere where
+  the Escape menu offers "save"); the frames after a wait count from its end. So a script neither idles nor breaks when
+  speech or an enemies' turn takes longer. `--quit-after-script N` ends the run N frames after its last line (with
+  `--quit-after-frames` as the limit: a wait that never ends is then a difference), and `--repair-items "turn;…"` acts as
+  the first heroes' turn starts. `ready` never comes once a battle is won, nor under the level-up screen: there a script
+  counts frames. Scripts whose checks look at pictures of fixed frames (the `direct3d` group's) keep to frames.
+- **Every test is deterministic.** Only runs that stop before the game starts read the real clock (`start` checks it). A
+  replay in real time is checked by hand with `ReplayBattle.sh`.
 - **Videos:** test runs skip intros and cut videos short; `video_skip.rs` lists which keys skip which videos.
 - **Dialogues** move on by a left click or by their speech: once a tick, `dialogue_tick` (`f_00459a20`) adds 1/30 s and,
   when the shown part's share of the line's speech is up, calls `dialogue_next` (`f_004593c0`), which is the call a

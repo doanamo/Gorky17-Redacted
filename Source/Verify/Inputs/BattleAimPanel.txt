@@ -1,17 +1,18 @@
 # Aiming and the battle panel (aim.rs, --trace-game; TestRuntime.sh): loads the new game save, walks
 # into the first battle as Battle.txt does, starts an attack aim, clicks on an empty tile (ignored)
 # and then on the panel.
-# Format: input.rs, parse_script. Frames are deterministic-run frames.
+# Format: input.rs, parse_script (frames count from the last `wait`).
 50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
 60 click left
 100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("new game")
 110 click left      # loads it
 200 move 120 340    # south-west of the party
 210 click left
-270 click left      # the battle starts; its grid is up by frame 1000 (pointer: frame 0)
-1000 move 125 445   # the attack box (fists)
-1010 click left     # attack mode: the cursor a crosshair
-1040 move 330 250   # on a red tile next to Cole (frame 16)
-1050 click left     # no unit there: nothing happens, the aim stays (empty_attack.rs)
-1100 move 60 445    # onto the panel
-1110 click left     # a click on the panel: the aim ends, the pointer is back
+270 click left      # the battle starts
+wait turn           # the heroes' first turn: after the dialogue and the spider's arrival
+10 move 125 445     # the attack box (fists)
+20 click left       # attack mode: the cursor a crosshair
+50 move 330 250     # on a red tile next to Cole (frame 16)
+60 click left       # no unit there: nothing happens, the aim stays (empty_attack.rs)
+90 move 60 445      # onto the panel
+100 click left      # a click on the panel: the aim ends, the pointer is back

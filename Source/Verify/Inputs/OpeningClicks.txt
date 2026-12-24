@@ -1,0 +1,41 @@
+# A new game up to its opening dialogue, clicked through at fixed frames (ReproCutsceneZoom.sh: the
+# cutscene in it zooms at the frames that script saves). Format: input.rs, parse_script. Frames are
+# deterministic-run frames (--deterministic --skip-intro-videos).
+# The dialogue's length depends on the language (English 21 clicks, Polish 24), so the clicks go on
+# well past its end, on an empty party slot of the panel: there a click shows the next line while
+# the dialogue runs and does nothing once the player has control.
+100 move 320 207    # onto "new game"
+200 click left      # starts a new game: the cutscene, then the first location and its dialogue
+200 video key escape  # skips the cutscene (introkon.asf, 114 s)
+300 move 490 445    # onto the empty party slot right of the three portraits
+400 click left      # each click shows the next dialogue line (Polish: the last at 1720)
+460 click left
+520 click left
+580 click left
+640 click left
+700 click left
+760 click left
+820 click left
+880 click left
+940 click left
+1000 click left
+1060 click left
+1120 click left
+1180 click left
+1240 click left
+1300 click left
+1360 click left
+1420 click left
+1480 click left
+1540 click left
+1600 click left
+1660 click left
+1720 click left
+1780 click left
+1840 click left
+1900 click left
+1960 click left
+2020 click left
+2080 click left
+2140 click left
+2200 click left

@@ -1246,8 +1246,15 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 let f = dd.surface(this).expect("front");
                 bridge::study::find_pixels(f.pixels, f.pitch, (x, y, length), &screens);
             }
-            if let Some((_, actions)) = s.repair_items.as_ref().filter(|r| r.0 == dd.frames) {
-                crate::testing::save_repair::run(actions);
+            use crate::testing::save_repair::When;
+            let due = |when: When| match when {
+                When::Frame(frame) => frame == dd.frames,
+                When::Turn => crate::testing::script_events::turns() > 0,
+            };
+            if s.repair_items.as_ref().is_some_and(|r| due(r.0)) {
+                if let Some((_, actions)) = s.repair_items.take() {
+                    crate::testing::save_repair::run(&actions);
+                }
             }
             if s.dump_reach.contains(&dd.frames) {
                 crate::testing::studies::dump_reach(dd.frames);
@@ -1316,8 +1323,9 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                     _ => {}
                 }
             }
-            if s.quit_after_frames == Some(dd.frames) {
-                eprintln!("gorky17: quitting after {} frames (--quit-after-frames)", dd.frames);
+            let script_done = s.quit_after_script.is_some_and(|n| s.user32.script.is_empty() && s.user32.script_waits.frames_since(dd.frames) >= n);
+            if script_done || s.quit_after_frames == Some(dd.frames) {
+                eprintln!("gorky17: quitting after {} frames ({})", dd.frames, if script_done { "--quit-after-script" } else { "--quit-after-frames" });
                 print_census();
                 crate::platform::mac::cursor::print_check();
                 crate::platform::miles::save_recording();

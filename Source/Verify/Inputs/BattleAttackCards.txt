@@ -1,22 +1,26 @@
 # The targets' cards during attacks (attack_cards.rs): the new game save, into the battle as
-# Battle.txt does; Sullivan (a rocket launcher and five rockets from --repair-items at frame
-# 1000) steps aside, aims and fires at the spider as BattleRocket.txt does, and the mouse goes
+# Battle.txt does; Sullivan (a rocket launcher and five rockets from --repair-items as the
+# turn starts) steps aside, aims and fires at the spider as BattleRocket.txt does, and the mouse goes
 # to the screen's corner so no unit is hovered; then the turn ends and the spider attacks him.
-# Format: input.rs, parse_script. Frames are deterministic-run frames.
+# Format: input.rs, parse_script (frames count from the last `wait`).
 50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
 60 click left
 100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("new game")
 110 click left      # loads it
 200 move 120 340    # south-west of the party
 210 click left
-270 click left      # the battle starts; its grid is up by frame 1000
-1050 move 300 330   # a tile next to Cole Sullivan
-1060 click left     # he walks there
-1250 move 125 445   # the attack box (now the rocket launcher)
-1260 click left     # attack mode
-1300 move 90 250    # on the spider
-1340 click left     # fires
-1350 move 600 60    # away from every unit
-2000 move 588 445   # End turn (the panel's right part)
-2010 click left
-2030 move 600 60    # away again
+270 click left      # the battle starts
+wait turn           # the heroes' first turn: after the dialogue and the spider's arrival
+10 move 300 330     # a tile next to Cole Sullivan
+20 click left       # he walks there
+wait ready
+10 move 125 445     # the attack box (the rocket launcher)
+20 click left       # attack mode
+60 move 90 250      # on the spider
+100 click left      # fires
+110 move 600 60     # away from every unit
+wait ready
+50 move 588 445     # End turn (the panel's right part), once the spider's card is over
+60 click left
+80 move 600 60      # away again
+wait turn           # after the spider's attack

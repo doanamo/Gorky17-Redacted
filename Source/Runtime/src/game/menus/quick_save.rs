@@ -230,7 +230,7 @@ pub fn refresh_menu(menu: Menu) -> Flow {
 }
 
 /// Where the Escape menu offers "save".
-fn can_save() -> bool {
+pub fn can_save() -> bool {
     CURRENT_LEVEL.get().is_some() && BATTLE_RUNNING.get() == 0 && !game_state_blocks_save()
 }
 

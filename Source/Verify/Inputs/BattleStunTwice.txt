@@ -6,27 +6,32 @@
 # nitrogen thrower recharge for a turn after a shot, so only the dart gun fires twice here. The
 # weapon is given before the battle, so its replay (turn 2 has `resists 0 1`) plays back.
 # Usage: INPUT=Source/Verify/Inputs/BattleStunTwice.txt Source/Verify/Repro/ReproBattle.sh
-#   --background --deterministic --quit-after-frames 3200
+#   --background --deterministic --quit-after-frames 3200 --quit-after-script 60
 #   --repair-items "190;equip cw_dartgun.s Sullivan;ammo ca_darts.s Sullivan 10"
-#   (--save-screens DIR --screens-every 20 --screens-from 1580: the card at 1800, the text at 2720;
+#   (--save-screens DIR --screens-every 20 from the first shot: the card after it, the text after the second;
 #   --no-stun-resistance: no icon, and the second dart tranquilizes again)
-# Format: input.rs, parse_script. Frames are deterministic-run frames.
+# Format: input.rs, parse_script (frames count from the last `wait`).
 50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
 60 click left
 100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("new game")
 110 click left      # loads it
 200 move 120 340    # south-west of the party
 210 click left
-270 click left      # the battle starts; its grid is up by frame 1000
-1050 move 185 262   # the tile next to the spider
-1060 click left     # Sullivan walks there
-1250 move 125 445   # the attack box
-1260 click left     # attack mode
-1540 move 115 235   # on the spider, on the red cross of his reach
-1560 click left     # fires: tranquilized
-1900 move 588 445   # end of turn
-1910 click left
-2400 move 125 445   # the attack box
-2410 click left     # attack mode
-2540 move 115 235   # on the spider
-2560 click left     # fires again: resisted
+270 click left      # the battle starts
+wait turn           # the heroes' first turn: after the dialogue and the spider's arrival
+10 move 185 262     # the tile next to the spider
+20 click left       # Sullivan walks there
+wait ready
+10 move 125 445     # the attack box
+20 click left       # attack mode
+60 move 115 235     # on the spider, on the red cross of his reach
+80 click left       # fires: tranquilized
+wait ready
+10 move 588 445     # end of turn
+20 click left
+wait turn
+10 move 125 445     # the attack box
+20 click left       # attack mode
+60 move 115 235     # on the spider
+80 click left       # fires again: resisted
+wait ready

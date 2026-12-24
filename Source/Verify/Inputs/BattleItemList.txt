@@ -1,15 +1,16 @@
 # The item list panel (item_list.rs, --trace-game; TestRuntime.sh): loads the new game save, walks
 # into the first battle as Battle.txt does and opens the item list.
-# Format: input.rs, parse_script. Frames are deterministic-run frames.
+# Format: input.rs, parse_script (frames count from the last `wait`).
 50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
 60 click left
 100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("new game")
 110 click left      # loads it
 200 move 120 340    # south-west of the party
 210 click left
-270 click left      # the battle starts; its grid is up by frame 1000
-1000 move 57 452    # the give button: the item list with ammo too
-1010 click left     # the item list opens to pick what to give
-1100 move 100 300   # onto an item
-1110 move 200 271   # onto the second column's third item, Matches (the hover shows its tooltip)
-1150 click left     # picks it
+270 click left      # the battle starts
+wait turn           # the heroes' first turn: after the dialogue and the spider's arrival
+10 move 57 452      # the give button: the item list with ammo too
+20 click left       # the item list opens to pick what to give
+60 move 100 300     # onto an item
+70 move 200 271     # onto the second column's third item, Matches (the hover shows its tooltip)
+110 click left      # picks it

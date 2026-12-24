@@ -165,6 +165,17 @@ fn party_idle() -> bool {
     party().iter().all(|h| h.as_unit().busy().get() <= 0)
 }
 
+/// The game takes the player's input (`wait ready`, script_events.rs): in a battle its normal mode
+/// in the heroes' turn with no unit acting, elsewhere where the Escape menu offers "save" (not
+/// in a dialogue or cutscene).
+pub fn takes_input() -> bool {
+    if BATTLE_RUNNING.get() == 0 {
+        return crate::game::menus::quick_save::can_save();
+    }
+    let t = tracker();
+    t.in_battle && !t.over && t.point.side == Side::Heroes && ENEMY_TURN_RUNNING.get() == 0 && CURRENT_MODE.get() == Some(battle::NORMAL_MODE) && all_settled()
+}
+
 /// Hook on `change_location`: notes a battle being entered, and whether the game saves
 /// `battle.sav` first (it does from a loaded location outside battle); the game's own code
 /// always runs.
@@ -233,6 +244,9 @@ fn over(how: &str) {
 /// A turn boundary: playback first (it may compare, restore or stop), then the recorder's
 /// snapshot of the state as it is then.
 fn boundary(point: Point) {
+    if point.side == Side::Heroes {
+        crate::testing::script_events::turn_started();
+    }
     set_point(point);
     rand_summary();
     // First: a restore selects its hero (the hook follows it) and may end this turn at once.
