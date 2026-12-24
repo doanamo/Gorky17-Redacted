@@ -44,6 +44,11 @@ const MAX_SAMPLES: usize = 2048;
 /// A sample counts for the line when it lies within this of it (Z units: feet hidden behind
 /// scenery lie far off, 0.02–0.3).
 const KEEP: f32 = 0.01;
+/// A caster's own offset from the line (`feet_offset`) counts up to this (Z units). Wider than
+/// `KEEP`: a Garcia of the Trabant battle stands on open ground 0.0101 off the line, and without his
+/// offset the ground around him passed for a lower floor, which his shadow does not reach. Feet
+/// behind scenery lie 0.02 off or more.
+const FEET_KEEP: f32 = 0.015;
 /// The fewest samples for a fit, and the depth spread a slope needs; with less, the slope stays 1
 /// and only the offset is measured. Three, so that a battle's first frame (three heroes' feet)
 /// already gives the slope: with a fourth needed, the shadows moved once a fraction of a second
@@ -230,7 +235,8 @@ pub fn before_draw(zbuffer: &crate::render::renderer::Mem) {
         // offset follows a refitted line at once (`feet_offset`).
         let line = s.calibration.current();
         let ground = smoothed_depth(zbuffer, x, y, w as i32, h as i32);
-        if (ground - (line.slope * depth + line.offset)).abs() < KEEP {
+        let off = ground - (line.slope * depth + line.offset);
+        if off.abs() < FEET_KEEP {
             s.feet_offsets
                 .entry(object)
                 .and_modify(|(d, z)| {
@@ -240,6 +246,7 @@ pub fn before_draw(zbuffer: &crate::render::renderer::Mem) {
                 .or_insert((depth, ground));
         }
         if crate::state().log_shadow {
+            eprintln!("gorky17: shadow: ground obj {} feet {x:.1},{y:.1} depth {depth:.5} raw {z:.5} smoothed {ground:.5} off the line {off:.5}", object_hex(object));
             s.logged += 1;
             if s.logged % 100 == 1 {
                 let l = s.calibration.current();

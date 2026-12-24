@@ -54,7 +54,8 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
   `05__lab_generatorentrance` battle with `--log-shadow` (`scenery line` stays near 1.3).
 - **Each character stands at its own depth against the painted ground:** the scenery's Z under a character's feet lies
   off the location's line by an amount of its own, the same wherever it walks (museum guard battle: from −0.0052 to +0.0062
-  in Z, the Z-buffer's steps being 0.0023; the Trabant battle up to ±0.006). The drawn model agrees with its box (its
+  in Z, the Z-buffer's steps being 0.0023; the Trabant battle's far left Garcia +0.0101; a barrel on the raised plate in
+  `01__port_silos` −0.0144). The drawn model agrees with its box (its
   lowest vertex is off by the same amount), so the game places characters in depth only well enough for the Z test. With
   one line for all, the ground rebuilt around such a character lay above or below its feet and its shadow started up to
   a dozen pixels off them, in some battles and not others. So each caster's feet depth and the ground's depth under them
@@ -62,7 +63,11 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
   nothing at the feet, and the shadow pass bends the line toward it, weighted by 1 / distance² from the feet. The offset
   is measured against the ground as the shadow pass smooths it, not the raw Z-buffer: an idle character's feet sway
   across the picture's steps, which flipped a raw offset by a whole step and slid its shadow back and forth every few
-  seconds. Check: `--level 03__museum_guard` or `01__port_trabant` with `--shadow-strength 2`, the feet at frame 600.
+  seconds. Offsets count up to 0.015 (feet behind scenery lie 0.02 off or more). A caster left without its offset also
+  loses most of its shadow in a battle: the ground at its feet passes for a lower floor ("Not through floors"), and as
+  the line is refitted while others walk, the shadow can come and go. Check: `--level 03__museum_guard` or
+  `01__port_trabant` with `--shadow-strength 2`, the feet at frame 600; `--log-shadow` `ground` lines (each caster's
+  `off the line`).
 - **Depth pictures have ~8 bits** of precision (3–4 px steps), hence the edge-preserving smoothing before use.
 - **Second-depth mapping:** only faces turned away from the light go into the map, so bodies don't shade themselves from
   their own far side while heads, shoulders and other characters still cast.
