@@ -1,5 +1,5 @@
 //! pacing.rs: `--log-pacing`, one line per frame on where the time between two `Flip`s goes, to
-//! find why a frame misses a display refresh (`PERFORMANCE.md`, "Frame pacing").
+//! find why a frame misses a display refresh (`Performance.md`, "Frame pacing").
 //!
 //! A frame shows at the display's next refresh after its `Flip` (vsync.rs): the game thread
 //! works, then waits for a refresh the display link counts on the main thread. A frame is late

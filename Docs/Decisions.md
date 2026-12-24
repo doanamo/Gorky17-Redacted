@@ -1,6 +1,6 @@
 # Decisions in force, by area
 
-Read the area a task touches before designing a change there. The decisions that apply to all work are in `PROJECT.md`. Each is one line, with its reason when that isn't obvious. Features are listed in `FEATURES.md`, not here; the reasons behind gameplay changes are in their sections in `Docs/Runtime/`.
+Read the area a task touches before designing a change there. The decisions that apply to all work are in `Project.md`. Each is one line, with its reason when that isn't obvious. Features are listed in `Features.md`, not here; the reasons behind gameplay changes are in their sections in `Docs/Runtime/`.
 
 **Product and licensing**
 - One language, no switching: the launcher's "Extract from GOG installer" extracts one GOG release of any language (through innoextract, which the player installs).

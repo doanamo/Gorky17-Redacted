@@ -2,7 +2,7 @@
 
 **Before your first edit of any file (code, docs, scripts):** run `git branch --show-current`. If it says `main`, stop: create a worktree and branch first (see Git). Never edit the main checkout, however small the change.
 
-Then read `Docs/PROJECT.md`: the project's facts, conventions, commands, and which other document to read for which task. Read those only when the task needs them.
+Then read `Docs/Project.md`: the project's facts, conventions, commands, and which other document to read for which task. Read those only when the task needs them.
 
 ## Never
 - **Modify the user's game files** (`Game/`, `Installer/`, `Soundtrack/` or wherever the folder settings point: read-only input, also for the running game). Everything the game writes goes to `Saves/`.
@@ -17,7 +17,7 @@ Then read `Docs/PROJECT.md`: the project's facts, conventions, commands, and whi
 1. **Worktree.** Each session works in its own, on its own branch, both named after the task: `.worktrees/<feature>` on branch `<feature>`, unless your tool has its own folder or branch prefix. Create it at the first edit, then run `Tools/LinkWorktree.sh` in it.
    - The players' page is on the `site` branch: use a worktree and branch named `site-<feature>`, cut from `site`, without `LinkWorktree.sh`. Never edit or commit in the shared `site` checkout. Merge as below, with `site` in place of `main`.
 2. **Before every commit:**
-   - Update the documents (next section). Every commit includes `Docs/TODO.md`.
+   - Update the documents (next section). Every commit includes `Docs/Todo.md`.
    - Build: `Source/Build.sh > Build/Logs/Build.txt 2>&1`. Then `grep -iE 'warning|error' Build/Logs/Build.txt` must print nothing, whether your change caused it or not. Fix the cause; don't silence it (no `#[allow]`, no flags) unless the code needs it and a comment says why.
 3. **Commit** finished work to the branch without asking.
    - The subject has no prefix (no phase, step or milestone) and no semicolons ("X and Y", not "X; Y").
@@ -26,17 +26,17 @@ Then read `Docs/PROJECT.md`: the project's facts, conventions, commands, and whi
    - If the user has you work directly on `main`, ask before committing.
 4. **Merge** only when the user's own message says to merge ("looks good" is not that).
    1. If `main` has moved on, run `git rebase main` in the worktree. If there are more than trivial conflicts, stop and ask.
-   2. If the branch changes game code (`Docs/TESTING.md` says what counts), run the whole test suite once, after the rebase. Merge only if it passes. If `main` moves on again, rebase without repeating it.
-   3. If the main checkout has uncommitted changes to `Docs/TODO.md` (the user's), copy them into the branch's `TODO.md` and commit them there. Once the copy matches, restore the file in the main checkout.
+   2. If the branch changes game code (`Docs/Testing.md` says what counts), run the whole test suite once, after the rebase. Merge only if it passes. If `main` moves on again, rebase without repeating it.
+   3. If the main checkout has uncommitted changes to `Docs/Todo.md` (the user's), copy them into the branch's `Todo.md` and commit them there. Once the copy matches, restore the file in the main checkout.
    4. In the main checkout: `git merge --ff-only <branch>`.
 5. **Clean up, without asking,** once all of the session's changes are on `main`: remove its worktree and branch. If anything is left over, tell the user.
 
 ## Documents
-Save what you learn right away, in one place only. `PROJECT.md` lists what each document holds.
-- **`TODO.md`:** remove every bug and task the change fixes or does, and update entries it changes. Add an entry only after the user says yes to that entry. A problem you find goes to the user first: say what you saw and what you checked. Never file an unverified observation or an open question.
-- **`FEATURES.md`:** when a change adds, changes or removes something the player can notice, update its entry in the format at the top of that file.
-- **Results files** (`ANALYSIS.md`, `RECOMPILER.md`, `DATAMINE.md` and the topic files in `Docs/Runtime/`): write down what the work teaches about the original game or the platform, and limits found. Write hard facts the code doesn't show: what the original does and relies on, why an approach was chosen, how to check it. Name the module instead of walking through our code or listing addresses the reader doesn't need.
-- **`PROJECT.md` and this file** are read in every session: keep them short. A rule that only some tasks need goes in the document for those tasks.
+Save what you learn right away, in one place only. `Project.md` lists what each document holds.
+- **`Todo.md`:** remove every bug and task the change fixes or does, and update entries it changes. Add an entry only after the user says yes to that entry. A problem you find goes to the user first: say what you saw and what you checked. Never file an unverified observation or an open question.
+- **`Features.md`:** when a change adds, changes or removes something the player can notice, update its entry in the format at the top of that file.
+- **Results files** (`Analysis.md`, `Recompiler.md`, `Datamine.md` and the topic files in `Docs/Runtime/`): write down what the work teaches about the original game or the platform, and limits found. Write hard facts the code doesn't show: what the original does and relies on, why an approach was chosen, how to check it. Name the module instead of walking through our code or listing addresses the reader doesn't need.
+- **`Project.md` and this file** are read in every session: keep them short. A rule that only some tasks need goes in the document for those tasks.
 - **Refine, don't append.** Work a new finding into its section and rewrite the section so it stays concise.
 - **Describe the current state**, in documents and code comments: no dates, history, before/after numbers or superseded approaches. Don't state facts that go stale (file sizes, timings, line counts) unless a check script verifies them.
 - **The documents are for any agent.** Notes on one tool's workflow go in that tool's own memory or settings.
@@ -47,7 +47,7 @@ Save what you learn right away, in one place only. `PROJECT.md` lists what each 
 - **Keep big output out of the conversation.** Send builds, game runs, tests and Ghidra output to a file (`Build/Logs/` or `Tools/Analysis/Output/Logs/`), then show only what matters (`tail`, `grep`, the `DIFF` lines, a count).
 - **Spare the laptop.** Avoid heavy parallel work: it overheats and drains the battery.
 - **The shell is zsh:** an unquoted `$var` is not split into words, so options in a variable silently go missing. Write the calls out, use arrays, or use `bash -c '…'`. Scripts start with `#!/bin/bash`.
-- **Check your own work** before committing: a `--background` run, and only the tests that cover the change (`Docs/TESTING.md`). End with the command that shows the user the result: that checkout's `RunGame.sh`, full quoted path, in its own `bash` block, with the options the check needs. Add `--skip-videos`, and `--skip-dialogues` when a dialogue comes first, unless the check is about them, and set up what it needs (e.g. `--repair-items`).
-- **Finish the job in the same change:** its loose ends, the same bug elsewhere, callers, tests and documents it breaks. Don't leave part of it, or a check of it, as a `TODO.md` entry. If related work is too big or needs a decision, ask.
+- **Check your own work** before committing: a `--background` run, and only the tests that cover the change (`Docs/Testing.md`). End with the command that shows the user the result: that checkout's `RunGame.sh`, full quoted path, in its own `bash` block, with the options the check needs. Add `--skip-videos`, and `--skip-dialogues` when a dialogue comes first, unless the check is about them, and set up what it needs (e.g. `--repair-items`).
+- **Finish the job in the same change:** its loose ends, the same bug elsewhere, callers, tests and documents it breaks. Don't leave part of it, or a check of it, as a `Todo.md` entry. If related work is too big or needs a decision, ask.
 - **If a big problem blocks you,** stop and tell the user so you can weigh the options together.
 - Don't correct the user's spelling or grammar.

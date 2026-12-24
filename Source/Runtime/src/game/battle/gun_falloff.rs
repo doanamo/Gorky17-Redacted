@@ -1,6 +1,6 @@
 //! gun_falloff.rs: the soldiers' guns lose strength with range as the heroes' do.
 //!
-//! **The original** (`DATAMINE.md`, "Reach"): a weapon's reach is a pattern of tile steps, each
+//! **The original** (`Datamine.md`, "Reach"): a weapon's reach is a pattern of tile steps, each
 //! with the share of the damage a hit there does, which the weapon's class writes. The heroes'
 //! rifle and pistol hit at 100% up to 3 squares (range distance, the larger of the x and y steps),
 //! then 75%, 50% and 25% at 4, 5 and 6. The soldiers' rifles (the Specnaz and the Nato soldiers)

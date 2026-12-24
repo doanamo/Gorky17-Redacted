@@ -8,9 +8,9 @@ description: Running Ghidra headless on macOS (Homebrew install) to analyze bina
 Ghidra is the NSA's open-source reverse-engineering suite. Here it runs **headless** (no window), driven by small Java scripts, so every run is repeatable and its output can be reviewed.
 
 ## Keep this file up to date
-This is a plain reference file inside the Gorky 17 project, not an installed agent skill. `Docs/PROJECT.md` points here. It's written to be reusable, so it can be copied to other projects later.
+This is a plain reference file inside the Gorky 17 project, not an installed agent skill. `Docs/Project.md` points here. It's written to be reusable, so it can be copied to other projects later.
 - **Whenever you learn something general about Ghidra, add it here right away**: a command, an API call that works, a pitfall, a fix. Commit it with the work it came from.
-- Gorky-specific facts (paths, addresses, results) go in `ANALYSIS.md`, not here.
+- Gorky-specific facts (paths, addresses, results) go in `Analysis.md`, not here.
 - Example scripts: `Tools/Analysis/Ghidra/Scripts/PrintStats.java` and `Tools/Analysis/Ghidra/Scripts/PrintGaps.java`.
 
 ## Install and setup (Homebrew)

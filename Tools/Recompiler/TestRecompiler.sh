@@ -11,7 +11,7 @@
 # Needs the gorky17.exe that Tools/Analysis/Data was made from (Tools/Analysis/Scripts/AnalysisData.sh).
 # The comparisons with real x86 instructions (flags, string instructions, x87) run x86_64 builds
 # under Rosetta; without Rosetta (macOS 27.2.1 removed it) those 19 checks are skipped. They all
-# passed while it was installed (RECOMPILER.md, Tests).
+# passed while it was installed (Recompiler.md, Tests).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -219,7 +219,7 @@ expect "build: files that fail to compile" "$(grep -c FAILED "$B/Objects/compile
 expect "build: functions in game.o"       "$(nm "$B/Objects/game.o" | grep -c ' T _f_' | tr -d ' ')" 8439
 expect "build: dispatch's longest search" "$(grep 'RESULT dispatch-longest-search' "$build_log" | cut -d= -f2)" 8
 # __stack_chk_*: the C library's stack guard, for the few functions whose x87 locals stay an
-# array on the host stack (RECOMPILER.md, "x87 stack in locals").
+# array on the host stack (Recompiler.md, "x87 stack in locals").
 expect "build: needs from the runtime"    "$(nm -u "$B/Objects/game.o" | sed 's/^_//' | paste -sd, -)" __stack_chk_fail,__stack_chk_guard,_setjmp,atan2,cos,expm1,fmod,ldexp,log2,mem,rt_continue,rt_dispatch_external,rt_entered,rt_fatal,rt_frame_extra,rt_replaced,rt_resume_pop,rt_resume_push,sin,tan
 # Width patches (hooks.txt `width`, widescreen): each named immediate becomes
 # (value + rt_frame_extra()); a patch on an instruction without that immediate, or on an

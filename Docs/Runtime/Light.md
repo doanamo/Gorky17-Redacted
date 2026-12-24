@@ -3,7 +3,7 @@
 ## Shadows
 Direct3D (Metal) only; the Software Renderer draws the game's shadows unchanged. Entry points: `render/shadows/map.rs`
 (default), `render/shadows/resolution.rs` and `render/shadows/penumbra.rs` (the game's shadows, sharper and soft-edged).
-Effect: `FEATURES.md`; costs: `PERFORMANCE.md`, "The shadow pass".
+Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
 
 ### How the game draws its shadows
 - **Real silhouettes:** per caster the game projects the bounding box from the light onto the ground to claim cells of
@@ -101,7 +101,7 @@ Effect: `FEATURES.md`; costs: `PERFORMANCE.md`, "The shadow pass".
 - **Known gap:** silhouette pixels with no match in the facing buffer (1–2 px) miss the characters' own lighting.
 
 ## Light from the scenery
-Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.rs`; effect: `FEATURES.md`.
+Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.rs`; effect: `Features.md`.
 
 - **The original lights bodies evenly:** a character's colours come from the model and the game's own lighting, never
   from the painted scenery, so a hero looks the same in a dark corner and in a pool of light.
@@ -208,7 +208,7 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.
   all, it looked painted on black. It nears white softly instead of being cut off there: a plain sum was, on bright
   textures. The game's specular colour takes no part (a shot's flash is in every character's).
 - **Zoomed** (critical hits, narrow battles fitted), an object's feet and size on screen are taken back onto the map
-  through the zoom ("The zoom" in `Motion.md`).
+  through the zoom ("The zoom" in `Runtime/Motion.md`).
 - **A GPU version was slower:** gathering from the twin and the depth twin at the frame's first lit draw split the
   frame's render pass (the multisampled twin stored, resolved and loaded once more), +0.5 ms a frame at 3.5× and +0.7 at
   4.5× in the Trabant battle. The CPU gather costs nothing measurable.

@@ -16,7 +16,7 @@
 //! - `windows`: the Windows layer's door: Windows function calls as `WinCall`s for the runtime's
 //!   stand-ins, game threads' start, and the generated C's other calls out (`rt_fatal`).
 //!
-//! **Rules** (Docs/PROJECT.md): the runtime names no game address and no struct offset; whatever
+//! **Rules** (Docs/Project.md): the runtime names no game address and no struct offset; whatever
 //! it needs gets a declaration here, with a doc comment, even when the name is a guess. Pointers
 //! are fine: the runtime holds, passes and compares handles.
 

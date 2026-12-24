@@ -1,5 +1,5 @@
 //! Fixes and improvements to the game's own behaviour, by area: each is a hook on the game's code
-//! (hooks.rs), with a switch that brings the original back (Docs/FEATURES.md).
+//! (hooks.rs), with a switch that brings the original back (Docs/Features.md).
 
 pub mod battle;
 pub mod items;

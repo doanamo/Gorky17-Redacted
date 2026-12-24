@@ -48,7 +48,7 @@ Because we ship prebuilt binaries (decided 2026-11-13), the recompiler runs only
 - **Arguments stay on the guest stack, exactly as on x86.** A `call` pushes a real return address onto the guest stack (`esp -= 4; M32(esp) = 0x401239;`) and calls the C function; `ret 8` pops it and adds 8 to `esp`.
   - This handles cdecl, stdcall, `this` in `ecx` and variable arguments without knowing any function's signature.
   - It matters because Ghidra's calling conventions are mostly "unknown" (Phase 1, step 2), and the C runtime's exception code reads return addresses from the stack.
-- Generated code keeps the general registers and the x87 stack in local variables inside a function and writes them back around calls (`Docs/RECOMPILER.md`).
+- Generated code keeps the general registers and the x87 stack in local variables inside a function and writes them back around calls (`Docs/Recompiler.md`).
 
 ## 4. Flags
 x86 instructions set flags (zero, sign, carry, overflow…), but most flags are overwritten before anything reads them.
@@ -73,7 +73,7 @@ x86 instructions set flags (zero, sign, carry, overflow…), but most flags are 
 | indirect `call`/`jmp` (vtables, callbacks, imports, unresolved: Phase 1 step 13) | `dispatch(c, target)`: see 5.1 |
 
 ### 5.1 Dispatch table
-- **Implemented (M3):** the generated `dispatch.c` holds a table of every function (8,439 entries since pointer-only code is added) and `dispatch(c, addr)`, which finds and calls the C function (a hash table, `Docs/RECOMPILER.md`).
+- **Implemented (M3):** the generated `dispatch.c` holds a table of every function (8,439 entries since pointer-only code is added) and `dispatch(c, addr)`, which finds and calls the C function (a hash table, `Docs/Recompiler.md`).
 - Any other address goes to the runtime's `rt_dispatch_external(c, addr)`: code the game copied into `.data` (7.1), import and COM-method placeholders (see 8), or **a clear fatal message** naming the address for an unknown one. That's the run-time safety net from Phase 1: we add the address and recompile.
 - Startup table entries, exception handler stubs and callbacks are all just entries in this table.
 

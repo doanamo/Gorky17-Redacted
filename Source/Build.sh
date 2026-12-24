@@ -21,7 +21,7 @@
 # gorky17.exe, which the chosen game must be; Tools/Analysis/Scripts/AnalysisData.sh) and clang; for FFmpeg's first build curl, shasum, tar and make (all part of macOS
 # and its command line tools).
 #
-# FFmpeg: the minimal, LGPL-only FFmpeg the game's videos need (DECISIONS.md, "Runtime"):
+# FFmpeg: the minimal, LGPL-only FFmpeg the game's videos need (Decisions.md, "Runtime"):
 #   1. downloads the official release tarball from ffmpeg.org   -> Build/Downloads/ (shared by
 #      every build folder, so a test build doesn't download it again)
 #   2. checks its SHA-256 against the one recorded below

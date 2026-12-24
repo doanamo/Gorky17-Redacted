@@ -131,7 +131,7 @@
 ## Ammo taken from a chest
 - **Original bug:** taking ammo from a chest adds it to the hero's existing stack of that id and deletes the chest item
   either way, so ammo the hero has no stack for is lost. The port routes such items through the normal ownership path
-  (`chest_take.rs`). Every hero's starting gear holds a stack of every ammo id (`DATAMINE.md`, "Ammo"), so how a hero
+  (`chest_take.rs`). Every hero's starting gear holds a stack of every ammo id (`Datamine.md`, "Ammo"), so how a hero
   comes to lack one in play is not known (not Medusa: she cannot be picked to take items). Repro: `ReproChest.sh`
   (`--level 01_port_store`, Sullivan's rifle and Uzi stacks deleted with `--repair-items`, then the store's chest: four
   rifle ammo items and one Uzi ammo).
@@ -210,7 +210,7 @@
 
 ## The observatory's Stun Gun
 - **The game has two Stun Guns:** the port chief's safe (`01_port_chief`, `sejf_are.are`) and chest
-  `box01_observatory_itm.itm` in `03_museum_observator` (`DATAMINE.md`, "Weapons"). A chest's `init` names its rows
+  `box01_observatory_itm.itm` in `03_museum_observator` (`Datamine.md`, "Weapons"). A chest's `init` names its rows
   (`itm_1`…, a row's instance names joined by commas, `cnt_itm` rows) and `post_init_box` makes the items (`Weapon_New`,
   `Item_New`).
 - **How the hook sees script files:** `script_preprocess_file` gets a location's own file as `name?location`

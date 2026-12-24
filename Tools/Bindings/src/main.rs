@@ -1,5 +1,5 @@
 //! Generates the runtime's Rust declarations of the C libraries it calls, with bindgen, from
-//! those libraries' own headers. The output is committed (PROJECT.md, conventions),
+//! those libraries' own headers. The output is committed (Project.md, conventions),
 //! so building the game never needs bindgen or libclang; this tool runs again only when a
 //! library's version changes.
 //!

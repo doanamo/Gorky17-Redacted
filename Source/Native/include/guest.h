@@ -464,7 +464,7 @@ static inline uint16_t fpu_status_top(Cpu *c, uint32_t top) {
 }
 static inline uint16_t fpu_status(Cpu *c) { return fpu_status_top(c, c->fpu.top); }
 
-/* The general registers in local variables (RECOMPILER.md, "Registers in locals"): a generated
+/* The general registers in local variables (Recompiler.md, "Registers in locals"): a generated
  * function copies them into `r` at entry and works on r.eax, r.al... and the _r helpers. GPR_OUT
  * writes them back to the Cpu before calls, exits and helpers that work on the Cpu; GPR_IN reads
  * them again afterwards. clang keeps the copy in host registers and drops the stores of values
@@ -479,7 +479,7 @@ static inline uint16_t fpu_status(Cpu *c) { return fpu_status_top(c, c->fpu.top)
         c->esp = r.esp; c->ebp = r.ebp; c->esi = r.esi; c->edi = r.edi; \
     } while (0)
 
-/* The x87 stack in local variables (RECOMPILER.md, "x87 stack in locals"). A function that uses
+/* The x87 stack in local variables (Recompiler.md, "x87 stack in locals"). A function that uses
  * the x87 copies the eight registers into x87_s[] at entry, numbered from the entry's top
  * (x87_s[k] is st[(x87_t0 + k) & 7]), and counts its own pushes and pops in x87_d, so ST(i) is
  * x87_s[(x87_d + i) & 7]. x87_d is a constant at every point of the function, so clang keeps

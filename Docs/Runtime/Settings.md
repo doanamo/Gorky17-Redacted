@@ -10,7 +10,7 @@
   line wins; the code keeps no other default. **What a value setting accepts** is its kind (a list of choices, a whole
   number or number in a range, a folder, or text with its own check and presets): a value its kind or the setting's own
   parser in main.rs refuses is reported and the default taken. The runtime's `settings.rs` re-exports the crate and
-  checks main.rs and `FEATURES.md` against it.
+  checks main.rs and `Features.md` against it.
 - **The player's file is `Settings.ini` in the saves folder** (`Saves/Settings.ini`, untracked). A run in a window (not
   `--background`) and the launcher write it from the table whenever it differs: every section and setting with its
   description and default, settings this version doesn't know kept in an `[Other]` section (a newer worktree's, which
@@ -54,7 +54,7 @@
   default, and that the file written lists every setting in order; the runtime's `settings.rs` tests check that every
   setting but the launcher's own (`LAUNCHER_ONLY`) is read by main.rs with its kind (a value setting also in its option
   values) and never by `flag` or `value`, which skip the default, that main.rs reads no setting the table lacks, and
-  that `FEATURES.md` names the same switches. A default that its parser refuses stops the game at start, so any run
+  that `Features.md` names the same switches. A default that its parser refuses stops the game at start, so any run
   catches it.
 
 ## The launcher
@@ -110,7 +110,7 @@
   soundtrack folders, each typed or chosen with Browse… (the system's folder picker, `rfd`: NSOpenPanel on the Mac; a
   folder inside the project is written from its folder, as the defaults are) and checked: the game folder must hold
   `gorky17.exe` (nothing more: releases differ by store and language; the note names the game's language, or says it is
-  unknown: "The port's own texts" in `Interface.md`), the soundtrack folder at least one `.mp3` (the runtime takes GOG's
+  unknown: "The port's own texts" in `Runtime/Interface.md`), the soundtrack folder at least one `.mp3` (the runtime takes GOG's
   names and players' own; with none, or `soundtrack` off, the game plays its own music, so it is only reported). Beside
   the game folder's Browse…, "Extract from GOG installer…" asks for GOG's Windows installer
   (`setup_gorky_17_<version>.exe`, its `-1.bin` beside it), extracts the game into the chosen game folder, or the
@@ -143,7 +143,7 @@
   (`[Window]` `fullscreen` in `Saves/Registry.ini`): the launcher shows it and writes only that line before starting the
   game, or passes `--fullscreen` while the file or line doesn't exist yet.
 - **Saves:** the load menu's saves in `Saves/` (archives, and the original's loose files until the game packs them:
-  "Files in `Saves/`" in `Platform.md`), the quick save (slot 31, the port's own) on top as in the load menu, then slots
+  "Files in `Saves/`" in `Runtime/Platform.md`), the quick save (slot 31, the port's own) on top as in the load menu, then slots
   1-30 newest first (the battle autosave `battle.sav` is left out, as the game's load menu never shows it), as the
   replays are listed: the screen as it was saved (`N.wide.bmp`, at least 150 points high; a save from before the port
   wrote it shows the load menu's 4:3 picture `N.bmp`, 213 × 160, the screen's middle shrunk), the name typed for it (not

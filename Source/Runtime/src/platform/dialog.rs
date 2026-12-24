@@ -10,7 +10,7 @@
 //! `WM_INITDIALOG` (it fills the list box and preselects), selects the item named CHOICE, and
 //! presses OK (`WM_COMMAND` with IDOK), exactly what a player clicking would cause. The game's
 //! own code then reads the selection and saves it in the registry (`rmode`). The same happens
-//! in deterministic mode. A real choice is the launcher's (TODO.md).
+//! in deterministic mode. A real choice is the launcher's (Todo.md).
 //!
 //! The dialog procedure is game code run from inside a Windows function: Recompiler Design
 //! section 15 applies (nothing that needs cleanup alive while it runs). The dialog's state lives

@@ -24,7 +24,7 @@
 //! at the size and place of the game's letter (`glyph_field`); the outline's width and the
 //! colours still come from the texels, and a cell Oswald can't fill keeps the game's shape.
 //!
-//! **Made ahead:** the fields take some tens of milliseconds on all cores (`PERFORMANCE.md`,
+//! **Made ahead:** the fields take some tens of milliseconds on all cores (`Performance.md`,
 //! "Hitches"; several times that on one, a stall at the first damage number of a battle). The game makes its fonts with `menu_font_new` (`3d_msg` at its
 //! start-up load, `3d_menu` with the main menu), each with two textures that `set_texture` only
 //! loads at their first use. Our hook on it notes the textures and starts their fields at once

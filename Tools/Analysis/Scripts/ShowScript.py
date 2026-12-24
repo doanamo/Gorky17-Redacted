@@ -6,7 +6,7 @@ Usage: python3 -I Tools/Analysis/Scripts/ShowScript.py LOCATION [PATTERN] [--nam
   PATTERN   a regular expression matched against each file's name and text (default: all files)
   --names   print only the matching files' names, with the line numbers that match
 
-The archive format is described in Docs/DATAMINE.md; the reader is GameContent.py's.
+The archive format is described in Docs/Datamine.md; the reader is GameContent.py's.
 """
 import os
 import re

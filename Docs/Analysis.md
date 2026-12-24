@@ -1,10 +1,10 @@
 # The exe: analysis results
 
-What the static analysis of `gorky17.exe` (in the game folder chosen in the launcher) found. Decisions in force are in `PROJECT.md` and `DECISIONS.md`. Every number here is checked by `Tools/Analysis/Scripts/RebuildAnalysis.sh` and `RunReports.sh` (see "Reproducing the analysis").
+What the static analysis of `gorky17.exe` (in the game folder chosen in the launcher) found. Decisions in force are in `Project.md` and `Decisions.md`. Every number here is checked by `Tools/Analysis/Scripts/RebuildAnalysis.sh` and `RunReports.sh` (see "Reproducing the analysis").
 
 ## The game and its exe
 
-- **Game data:** one language per release (the installed one can vary; the tests do not depend on it). A GOG install has 526 files (648 MB, installer leftovers included). The English and Polish GOG releases have the same paths and the same `gorky17.exe`. The language lives in `dat/common/lang.dat` (dialogues, strings), `voice.dat` (speech), `sprite.dat`, `avi/autro.asf` and `manual.pdf`. `dat/` has one folder per location (`sprite.dat`, `other.dat`); `avi/` has 15 `.asf` cutscenes. Also included: Miles Sound System DLLs and GOG's DirectDraw wrapper (`ddraw.dll`, `dxcfg.*`, not original). Content: `DATAMINE.md`.
+- **Game data:** one language per release (the installed one can vary; the tests do not depend on it). A GOG install has 526 files (648 MB, installer leftovers included). The English and Polish GOG releases have the same paths and the same `gorky17.exe`. The language lives in `dat/common/lang.dat` (dialogues, strings), `voice.dat` (speech), `sprite.dat`, `avi/autro.asf` and `manual.pdf`. `dat/` has one folder per location (`sprite.dat`, `other.dat`); `avi/` has 15 `.asf` cutscenes. Also included: Miles Sound System DLLs and GOG's DirectDraw wrapper (`ddraw.dll`, `dxcfg.*`, not original). Content: `Datamine.md`.
 - **`gorky17.exe`:** PE32, i386, MSVC C++ with the C runtime and libjpeg 6b linked statically; no packer. `.text` ≈1.0 MB at 0x401000 (file offset = address − 0x400000). It uses C++ exceptions (no RTTI). 149 imports: KERNEL32, USER32, GDI32, DDRAW (+ COM), Miles' 8 "quick" functions, DirectShow (videos), ADVAPI32 (registry). Source paths such as `D:\Pro\Work\Gorky17\Core\Rdzen.cpp` help name modules (some are Polish).
 
 ## Tools
@@ -34,7 +34,7 @@ What the static analysis of `gorky17.exe` (in the game folder chosen in the laun
 | libjpeg 6b (strings "Copyright (C) 1998, Thomas G. Lane", "6b  27-Mar-1998"; calls no Windows functions) | 0x4e4ce0–0x4f6162 | 176 | 70,142 |
 | MSVC C runtime | 0x4f6163–0x507441 | 724 | 53,477 |
 
-All three are translated like game code (`DECISIONS.md`), so the C runtime and libjpeg keep their exact behaviour (`rand()` sequences, `printf` formatting, `qsort` order, decoding).
+All three are translated like game code (`Decisions.md`), so the C runtime and libjpeg keep their exact behaviour (`rand()` sequences, `printf` formatting, `qsort` order, decoding).
 
 **Ghidra's default auto-analysis** finds 5,206 functions (959,105 bytes decoded, 783,065 inside functions, 113,563 undefined); 552 `Unwind@…` and 29 `Catch@…` exception pieces, 42 C runtime functions recognized by name, 135 thunks. The rest are created by our scripts (see "How code is reached").
 
@@ -162,12 +162,12 @@ Reading constants as GUIDs gives false positives (code bytes, import slots): res
 - **The error functions** format a message, log it, call a reporting method on a global object, then throw `Exception`.
 - **WinMain** has 2 `catch(Exception)` blocks that end the game cleanly (return 0); fatal errors land there after every destructor on the way has run.
 - **25 functions have try blocks, 29 handlers, no `catch(...)`.** 21 handlers resume after their try block; 8 pass the error on (6 rethrow, 2 throw a new `Exception`). E.g. the named-resource cache frees a half-built entry and carries on.
-- **Exceptions are real control flow:** execution continues in an older function after a `catch`, skipping call frames. Only the 25 functions with try blocks are continuation targets, so only they need the recompiler's resume wrapper (`RECOMPILER.md`).
+- **Exceptions are real control flow:** execution continues in an older function after a `catch`, skipping call frames. Only the 25 functions with try blocks are continuation targets, so only they need the recompiler's resume wrapper (`Recompiler.md`).
 - No RTTI; 552 unwind pieces; the handler chain is `fs:[0]`.
 
 ## Code copied into `.data`
 
-`.text` is never written, but the game copies **20 routines** out of it into fixed, 32-byte-aligned buffers in `.data`, patches them and calls the copies through pointers. The port runs them as hand-written C (`RECOMPILER.md`, "Code the game copies into `.data`"). Study: `analyzer code-copies` (log `Logs/CodeCopies.txt`).
+`.text` is never written, but the game copies **20 routines** out of it into fixed, 32-byte-aligned buffers in `.data`, patches them and calls the copies through pointers. The port runs them as hand-written C (`Recompiler.md`, "Code the game copies into `.data`"). Study: `analyzer code-copies` (log `Logs/CodeCopies.txt`).
 
 - **Who copies:** one function copies 16 routines (0x43b6c0…0x43c780, 190–526 bytes); one copies one of 3 by color depth (0x40ca20 / 0x40caa0 / 0x40cb20, set up once); one copies the MMX routine 0x480f90 (249 bytes). 1,891 instructions in all.
 - **What's patched:** all 20, 147 patches: 58 immediates and 73 displacements (shift counts, masks, pitches, sizes, table addresses), 12 ModRM bytes (0x480f90: each `psrlw`/`psllw mm, n` switches between right and left shift by the pixel format), and 4 on opcodes: at 0x43d506 the game applies 0x43bd00's patcher to the 0x43be40 copy and then runs it. On Windows that would corrupt the copy: a game bug on a path that probably never runs (unconfirmed).
@@ -185,7 +185,7 @@ Reading constants as GUIDs gives false positives (code bytes, import slots): res
   5. Functions at startup entries, stub targets and exception stubs (1,323 created, 5 skipped inside another function; a function is never created inside an existing one): 8,346 functions, 4,048 orphan bytes.
   6. The undefined-bytes table and the dead-code island.
   7. Tail-call splits and thunk re-creation, final `Functions.json` (8,351 functions, 956,492 bytes), unreferenced tables.
-- **`Tools/Analysis/Scripts/RunReports.sh [OutputDir]`** runs on the finished project: Ghidra exports, the analyzer cross-check and inventory, and every study above. It also checks the studies behind `Docs/Runtime/` and `DATAMINE.md`.
+- **`Tools/Analysis/Scripts/RunReports.sh [OutputDir]`** runs on the finished project: Ghidra exports, the analyzer cross-check and inventory, and every study above. It also checks the studies behind `Docs/Runtime/` and `Datamine.md`.
 - **`Tools/Analysis/Scripts/AnalysisData.sh update [OutputDir]`** then copies the recompiler's inputs (`Functions.json`, `Exceptions.json`) into the committed `Tools/Analysis/Data` and records the exe's SHA-256; the build and tests check the chosen exe against it (`AnalysisData.sh check`).
 - Both compare every documented number with a hard-coded expect (`Expect.sh`), print `ok` or `DIFF`, and exit 1 if anything differs. To test without touching the default folder: `RebuildAnalysis.sh Tools/Analysis/Backup/RebuildTest`, then `RunReports.sh Tools/Analysis/Backup/RebuildTest`.
 - **Any output folder works, also in a worktree:** Ghidra's headless analyzer refuses a project path with any element starting with `.` (`GhidraURL` checks every element of the absolute path with `NamingUtilities.checkName`, against path traversal and hidden folders; spaces are allowed). It checks the path as given and doesn't resolve links, so when the folder's path holds a `.` element (`.worktrees/`) or a space (which the checks' unquoted paths would split), both scripts reach it through a link in a new temporary folder (`output_dir` in `Expect.sh`). In a worktree the default folder is the link to the main checkout's `Tools/Analysis/Output`, so the scripts write there.

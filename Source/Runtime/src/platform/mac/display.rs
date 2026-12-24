@@ -11,7 +11,7 @@
 //! drawable (at most 3), up to a display refresh or two when the window server holds them
 //! longer (full screen with a render scale). On the main thread that also held up the display
 //! link counting refreshes (vsync.rs) and the mouse: `Flip` missed every other refresh, 120
-//! frames a second fell to 80 (`PERFORMANCE.md`, "Frame pacing"). The main thread only sizes
+//! frames a second fell to 80 (`Performance.md`, "Frame pacing"). The main thread only sizes
 //! the layer (`resize`); the presenter alone takes drawables and draws.
 //!
 //! **Any window size, the game's shape kept.** The window can be resized and made full screen;

@@ -5,7 +5,7 @@
 //! only while the debug flag is set, which only the command-line switch `anch760722`
 //! does (`game_init` `f_0040fa10`). Then game key 0x0b (F11) or 0x60 (` ~) opens and closes the
 //! console; while it is open it takes the typed keys (Enter runs a command or sets a tuning
-//! variable) and the screen's own update does not run (`DATAMINE.md`, "The developer console").
+//! variable) and the screen's own update does not run (`Datamine.md`, "The developer console").
 //! The same flag also arms the developer keys (single letters, F5-F7, - and =, a game log
 //! file), which would fire by accident in normal play, so the flag itself stays off.
 //!

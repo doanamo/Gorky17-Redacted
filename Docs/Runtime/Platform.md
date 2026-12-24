@@ -208,7 +208,7 @@
 - **The original clears through Direct3D's `Clear2` during setup even for the Software Renderer**, because it clears
   before setting the Software Renderer flag; `Clear2` must work in both modes.
 - **`Flip` swaps the memory of the two surface objects**, as Windows does; the game always passes `DDFLIP_WAIT`. Pacing:
-  "Frames paced by the display link" in `FramePacing.md`.
+  "Frames paced by the display link" in `Runtime/FramePacing.md`.
 - **Gamma control is not offered**; the game goes on without brightness control. Frames are black until the first video.
 
 ## Frames through Metal (software picture)
@@ -268,9 +268,9 @@
   pixel-format converter loop on the stack (identical formats use ready-made copy functions).
   `Source/Native/src/generated_code.c` recognises these converters from their bytes and runs them in C; any other call
   into non-game, non-Windows memory is unsupported. Before a converter that narrows 8 bits a channel to RGB 565 runs,
-  the Windows layer hands the row's 8-bit colours to the runtime ("Full colour" in `Direct3D.md`).
+  the Windows layer hands the row's 8-bit colours to the runtime ("Full colour" in `Runtime/Direct3D.md`).
 - **Entering a battle** from a location writes `SaveGame\battle.sav`, not a menu slot (`change_location`; "Battle
-  replays" in `Testing.md`). Repro scripts for the first battle: `BattleSave.txt`, `Battle.txt`.
+  replays" in `Runtime/Testing.md`). Repro scripts for the first battle: `BattleSave.txt`, `Battle.txt`.
 - **A game-thread panic exits with code 101** so unattended runs cannot hang in the event loop.
 
 ## The bridge and the hooks

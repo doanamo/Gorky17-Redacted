@@ -22,7 +22,7 @@
   switch, they froze the picture for half a second whenever macOS had not kept them from an earlier run (when it keeps
   them is not known: a new build or a copy of the program usually finds them, but not always). **Not checked against
   Windows:** a card's dithering is not drawn, and the main menu's brightness is Metal's ("How triangles are drawn" in
-  `Direct3D.md`).
+  `Runtime/Direct3D.md`).
 - **Two renderers in one game:** a texture the game rewrites or releases is news to both; their frame numbers go on from
   each other's, as the window's events count on them; the one taking over trusts nothing in guest memory, colours or
   depths; and the device's render states are put back with the game's memory of them, or the port's next frames differ

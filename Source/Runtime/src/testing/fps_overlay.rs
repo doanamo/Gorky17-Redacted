@@ -16,7 +16,7 @@
 //!
 //! **The game's own counter** is a tuning variable also called `fps` (`console::FPS_TUNING`):
 //! when set, `location_frame` calls `fps_counter_draw`, which prints
-//! "%dfps, tm: %.1f MB (%d) %d, %d,  snd:%d" at the top left of a location (DATAMINE.md, "The
+//! "%dfps, tm: %.1f MB (%d) %d, %d,  snd:%d" at the top left of a location (Datamine.md, "The
 //! developer console"). The console tries commands before variables, so our command hides it;
 //! `fps game` turns the game's own counter on and off instead.
 //!

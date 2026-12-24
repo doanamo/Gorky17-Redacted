@@ -1,6 +1,6 @@
 # Performance
 
-What the port costs on the CPU and GPU now, where the time goes, and how to measure it: a starting point for performance work. **Keep it current:** a change that moves a number replaces that number here. No history: how a change was made and verified goes in its commit and in `Docs/Runtime/`; ideas still open are in `TODO.md`, Optimisation.
+What the port costs on the CPU and GPU now, where the time goes, and how to measure it: a starting point for performance work. **Keep it current:** a change that moves a number replaces that number here. No history: how a change was made and verified goes in its commit and in `Docs/Runtime/`; ideas still open are in `Todo.md`, Optimisation.
 
 Numbers are from an Apple M-series Mac with `--background` and the defaults: a 3.5× window scale, 4× MSAA and MetalFX. **The GPU's clock varies from run to run** (the same work can be 3–6× slower in some runs), so compare runs from one session, two rounds each, and trust only differences of about a millisecond or more.
 
@@ -44,7 +44,7 @@ The reference scene: `--level 01__port_trabant` with `TrabantFacing.txt` (an idl
 | ~10% | With `--no-upscale-whole-map` only: the game's MMX copy (`f_0041c3a0`) blitting the background row by row (`f_004308b0`, about a thousand calls a frame): 8 bytes an iteration, bound by memory more than by its instructions (below, "Tried, not worth it"); the plane skips it |
 | ~7% | `shadow_texture_upload` (`f_0040d150`), inclusive: the shadow map's pass |
 
-By kind, about a third of the game thread is the game's recompiled code and about half the runtime's (render and the copies it makes); in a walk the runtime's share is larger (the background's paint and reads are the same, the 3D drawing smaller). In the recompiled code the general and x87 registers live in host registers within a function (`RECOMPILER.md`) and go through the `Cpu` struct only at calls and exits; `mem` is a constant to it, and an indirect call finds its function in a hash table.
+By kind, about a third of the game thread is the game's recompiled code and about half the runtime's (render and the copies it makes); in a walk the runtime's share is larger (the background's paint and reads are the same, the 3D drawing smaller). In the recompiled code the general and x87 registers live in host registers within a function (`Recompiler.md`) and go through the `Cpu` struct only at calls and exits; `mem` is a constant to it, and an indirect call finds its function in a hash table.
 
 ## How a frame's Locks work
 
@@ -77,7 +77,7 @@ The opening (`introkon`, 640×180, 15 pictures a second) with the defaults (`Pro
 - **About a third of one core** in all, the GPU 20–30% utilised (system-wide).
 - **Non-local means on the GPU: about 6 ms a picture**, the worker waiting for it (`--dump-video` of `guard2`, 553 pictures: about 4.2 s, 1.0 s with `--video-nlmeans 0`, both without deblocking and look-ahead). The kernel computes each 5×5 patch distance in full (25 lookups an offset).
 - **The rest is CPU:** the look-ahead denoise (`denoise_window_with`) and its 3×3 means are the biggest part, about a third of the total, with fresh threads for every picture; then FFmpeg's decoding and conversions, and the Unlock's painting of the video's frames.
-- **The game's thread** sleeps between pictures in real time (`Runtime/SoundVideo.md`, "DirectShow multimedia streams"); in deterministic runs it copies the same picture thousands of times a second.
+- **The game's thread** sleeps between pictures in real time (`Runtime/Video.md`, "DirectShow multimedia streams"); in deterministic runs it copies the same picture thousands of times a second.
 
 ## Cost of the options
 

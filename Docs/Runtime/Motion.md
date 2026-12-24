@@ -3,7 +3,7 @@
 The game decides everything in ticks (30 a second) and draws on every refresh in between, given the elapsed fraction of
 a tick. The port sets the game's values to the blend at that fraction for the drawing only and restores the tick's
 values afterwards, so the game's decisions see the original's state. The picture is up to one tick behind, as the game's
-own pose blending already is. Player view and switches: `FEATURES.md`.
+own pose blending already is. Player view and switches: `Features.md`.
 
 ## The tick and draw loop
 - **Ticks:** input reaches the game only on a tick; UI logic runs at 30 Hz too. Drawing runs at the display rate.
@@ -17,7 +17,7 @@ own pose blending already is. Player view and switches: `FEATURES.md`.
   more than a tick late and in deterministic runs; the game's value is put back after the drawing. `--fraction-at-draw`
   keeps the game's.
 - **The game's blending:** only model poses are blended by the fraction (between keyframes, and into the next
-  animation). The hold at the end of an animation change is the original's (`TODO.md`).
+  animation). The hold at the end of an animation change is the original's (`Todo.md`).
 - **Deterministic runs:** the location takes two refreshes per frame, because the virtual clock moves on every timer
   read.
 - **Debug turbo:** key 8 gives one tick per drawn frame, key 7 restores 30.
@@ -58,12 +58,12 @@ own pose blending already is. Player view and switches: `FEATURES.md`.
   the rest times the zoom: the paints into the render target and its depths, the zoom's stretch (its source rectangle,
   where it is used) and every 3D vertex, from the drawing's start to the location's interface pass. Pinned turn texts
   stay; the shadow pass maps pixels back without the shift; uncovered edge pixels show the map beyond the view where the
-  background is drawn as a plane ("The location's background" in `Direct3D.md`), else repeat the picture's edge; a
+  background is drawn as a plane ("The location's background" in `Runtime/Direct3D.md`), else repeat the picture's edge; a
   changed shift repaints every pixel. The Software Renderer, `--no-skip-empty-locks` (the renderer can't tell its
   interface pass) and `--whole-pixel-camera` round to whole pixels.
 - **Limits:** the tracker aims at the middle of the tick's pixel, so a move of whole pixels a tick (edge scrolling) is
   drawn up to a pixel ahead, and a camera that has stopped stays up to a pixel off the game's whole pixel (holding the
-  shift costs nothing measurable: `PERFORMANCE.md`, background Lock), except while F1 fades to the original's look,
+  shift costs nothing measurable: `Performance.md`, background Lock), except while F1 fades to the original's look,
   which draws the whole pixel: then a still camera goes onto it, a tenth of a pixel a tick (within the fade's 12 ticks),
   and back from the original's look the first drawing is a cut on the whole pixel. Left off it, the scenery and the
   characters jumped by up to a pixel (about 5 screen pixels in full screen) at the switch (checked: after an edge scroll
@@ -144,7 +144,7 @@ own pose blending already is. Player view and switches: `FEATURES.md`.
   nearest depth (+0x325c, also written by the function). The function restores the attachments' offset points itself.
   The status is redone only while it shows something (a state set). The late pass is moved between whole pixels with the
   world, so the flame follows the camera exactly; the brackets stay on the whole pixel (camera above). Cost: one more
-  projection of each such character a frame (`PERFORMANCE.md`).
+  projection of each such character a frame (`Performance.md`).
 - **Checking:** `--log-camera` prints a `brackets:` and a `status:` line per drawing with the tick's rectangle and the
   one drawn. Walking in `Source/Verify/Inputs/Battle.txt` (frames 210–330) shows the brackets apart by up to about 10
   pixels. `Source/Verify/Inputs/BattleStatusScroll.txt` (its header has the command) edge-scrolls the Trabant battle
@@ -186,7 +186,7 @@ own pose blending already is. Player view and switches: `FEATURES.md`.
 - **Repro setup:** ammo must be made as an item, not with `Weapon_New` (that ends the game). The first battle has no
   enemy projectiles (melee only).
 - **Checking:** `TestRuntime.sh rocket`; `Source/Verify/Measure/SurveyWeapon.sh`.
-- **Not checked** (`TODO.md`): enemy attack effects on screen; which enemy uses which attack kind is unread.
+- **Not checked** (`Todo.md`): enemy attack effects on screen; which enemy uses which attack kind is unread.
 
 ## Shots from the gun
 - **Original:** heroes' and enemies' attack effects start in `attack_effect_start` by attack kind (0x19 the
@@ -241,7 +241,7 @@ own pose blending already is. Player view and switches: `FEATURES.md`.
   bottom only. The game samples with wrap addressing, so our replacement (`render/textures/arrow.rs`, generated) keeps
   its edge texels clear.
 - **Smooth models:** an arrow's quad must never be taken for a pending character part; the general leak of a noted part
-  is a bug in `TODO.md`.
+  is a bug in `Todo.md`.
 - **Repros:** `Source/Verify/Inputs/TrabantFacing.txt` (frame 1330); `Source/Verify/Inputs/BattleFacing.txt` via
   `ReproBattle.sh` (frame 1170).
 

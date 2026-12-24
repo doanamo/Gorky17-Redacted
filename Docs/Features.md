@@ -1,10 +1,10 @@
 # Features
 
-What the port adds to or changes in the original game, and the switch that brings the original back. Read and edit this file only when work adds, changes or removes a feature (`AGENTS.md`). How a feature works goes in `Docs/Runtime/` (grep the module's name there); what it costs goes in `PERFORMANCE.md`. Every switch is parsed in `Source/Runtime/src/main.rs`, and every one listed here is also a setting, defined in `Source/Settings/src/table.rs` with its default and a description for players (shown in `Saves/Settings.ini` and the launcher) (a `--no-…` switch is its setting set to `false`; a switch with no setting is for development only, for comparing with the original; `settings.rs`' tests check that the two files and `main.rs` agree).
+What the port adds to or changes in the original game, and the switch that brings the original back. Read and edit this file only when work adds, changes or removes a feature (`AGENTS.md`). How a feature works goes in `Docs/Runtime/` (grep the module's name there); what it costs goes in `Performance.md`. Every switch is parsed in `Source/Runtime/src/main.rs`, and every one listed here is also a setting, defined in `Source/Settings/src/table.rs` with its default and a description for players (shown in `Saves/Settings.ini` and the launcher) (a `--no-…` switch is its setting set to `false`; a switch with no setting is for development only, for comparing with the original; `settings.rs`' tests check that the two files and `main.rs` agree).
 
 **Entry format:** one line of at most 300 characters, with no dates and no history (git keeps those):
 `- **Name**: what the player gets. `module.rs`. Off: `--no-…` (tuning switches).`
-Every feature has a setting: an improvement is on by default and its `--no-…` brings the original back (`SETTINGS.md`); an opt-in reads "On: `--…`". Only the port's own groundwork ("Mac port") has "Off: none"; `settings.rs`' tests check it.
+Every feature has a setting: an improvement is on by default and its `--no-…` brings the original back (`Settings.md`); an opt-in reads "On: `--…`". Only the port's own groundwork ("Mac port") has "Off: none"; `settings.rs`' tests check it.
 
 ## Mac port
 - **Mac window**: titled "Gorky 17 Redacted Unofficial v" and the version, named "Gorky 17" in the Dock and menu bar, any size, locked to 4:3 (bars only in full screen); size, position and full screen remembered in `Saves/Registry.ini`. `window.rs`. Off: none (`--fullscreen`, `--windowed`).

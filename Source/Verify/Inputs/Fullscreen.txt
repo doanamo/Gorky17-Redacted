@@ -1,5 +1,5 @@
 # Full screen in, out, in again and out in a location (window.rs, as Ctrl+Cmd+F), for the
-# presenter's drawable waits (PERFORMANCE.md, "Frame pacing"). Needs a shown window, so not
+# presenter's drawable waits (Performance.md, "Frame pacing"). Needs a shown window, so not
 # --background: ask before running it. Run with
 #   Build/Game --windowed --skip-intro-videos --skip-videos-after 3 --level 03_museum
 #     --saves Build/Repro/Pacing/Saves --log-pacing --input Source/Verify/Inputs/Fullscreen.txt

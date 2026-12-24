@@ -1,7 +1,7 @@
 #!/usr/bin/env python3 -I
 """Prints the game's tuning variables as shipped in the game folder's adjust.kdt (read only).
 
-The first console variable registration loads them (DATAMINE.md, "The developer console"): the
+The first console variable registration loads them (Datamine.md, "The developer console"): the
 file is a list of records, each a 32-bit length and that many bytes, each byte XORed with its
 index x 0x65 + the length x 0x1f (low byte); a record is a line "name value".
 

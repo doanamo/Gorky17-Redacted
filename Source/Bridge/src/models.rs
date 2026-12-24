@@ -226,7 +226,7 @@ pub struct AnimationPlayer {
     held: u32,
 }
 
-/// One animation of a model's set (0x44 bytes, read from the model's `.ani` file, `DATAMINE.md`):
+/// One animation of a model's set (0x44 bytes, read from the model's `.ani` file, `Datamine.md`):
 /// its frames and the sounds played at given frames.
 #[game_struct]
 pub struct Animation {

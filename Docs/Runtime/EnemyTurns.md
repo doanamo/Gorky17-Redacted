@@ -143,7 +143,7 @@
   count falls from 3, none at 4) or `poisoned_too` (20 a turn, never counted down) is above 0.
 - **Explosions at the turn's start** (before the start-of-turn effects; not in the battle's first turn):
   `enemy_turn_start` counts every object down (vtable +0xc0), then the update goes through the object list in order:
-  each time bomb (kind 0x1c, +0xe8) and Incubus blast (kind 3, +0xc4; "Delayed blasts" in `Attacks.md`) not done this
+  each time bomb (kind 0x1c, +0xe8) and Incubus blast (kind 3, +0xc4; "Delayed blasts" in `Runtime/Attacks.md`) not done this
   turn, the camera set to its square first. One that explodes pauses the turn 90 ticks (0x6c4ea0) with the camera on it,
   and the update after the pause goes on to the next. Each Incubus acts twice a turn and throws a blast with each
   attack, so from the third turn several go off one after the other.
@@ -155,7 +155,7 @@
   last squares are on the squares of an earlier attack still to play (the attacker's square, the hit area, the line
   between) stays on its first square instead and is a barrier: the hit takes whoever stands on the area's squares when
   it lands, so it would be hit (and frozen, say) before it has walked in, then slide there; and the impact lists its
-  targets anew along lines that stop at the first unit ("One impact deals the damage" in `Attacks.md`), so on the line
+  targets anew along lines that stop at the first unit ("One impact deals the damage" in `Runtime/Attacks.md`), so on the line
   it would stop the shot, a hit dealing nothing and a miss showing no text. No shot passes a unit, a hero's or an
   enemy's. A plan is a barrier, holding the planning until it is over, when its attack may kill (health at most 1.2 ×
   the roll + 8, × 1.5 frozen: armour and defending left out), hits a unit that is not a hero (an enemy, a barrel,

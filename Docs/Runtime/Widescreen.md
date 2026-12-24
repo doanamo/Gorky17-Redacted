@@ -2,7 +2,7 @@
 
 In full screen the location (walks and battles) and the main menu are as wide as the display's shape, never showing
 scenery past what 4:3 shows; the interface keeps its 4:3 layout, scaled or centred. Code: `widescreen.rs`,
-`wide_menu.rs`, `width` lines in `hooks.txt`; behaviour and switches: `FEATURES.md`.
+`wide_menu.rs`, `width` lines in `hooks.txt`; behaviour and switches: `Features.md`.
 
 ## Widths: surfaces, frames, window
 - **Surfaces are sized once,** at start-up for the widest display (up to 960); each frame uses only the width it needs.

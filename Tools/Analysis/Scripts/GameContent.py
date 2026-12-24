@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A catalogue of the game's content from its script files (DATAMINE.md): locations, combat
+"""A catalogue of the game's content from its script files (Datamine.md): locations, combat
 encounters, monsters and their attacks, characters, weapons, ammo and items, and what is cut.
 
 Reads (read only) every dat/<location>/other.dat of the game folder and common/lang.dat. The archives hold the
@@ -19,7 +19,7 @@ size, time, name). What the scripts tell:
   dialogues (`*.dlg` in lang.dat) have speaker lines `Name:`.
 
 Usage: python3 -I Tools/Analysis/Scripts/GameContent.py [GAME_DIR (default Game)]
-Prints the cut-content summary, then the catalogue as Markdown tables (pasted into DATAMINE.md),
+Prints the cut-content summary, then the catalogue as Markdown tables (pasted into Datamine.md),
 and ends with "RESULT ..." (the counts RunReports.sh checks).
 """
 import os

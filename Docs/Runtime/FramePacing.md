@@ -1,6 +1,6 @@
 # Frame pacing, power and the fps overlay
 
-Costs: `PERFORMANCE.md`.
+Costs: `Performance.md`.
 
 ## Flip and the screen's refresh
 - **The game flips with wait-for-refresh every frame**: on Windows it draws at most one frame per refresh, and its menu
@@ -27,7 +27,7 @@ Costs: `PERFORMANCE.md`.
 ## Painting only what changed
 - **Why:** the game redraws its whole background on the CPU every frame, and guest memory holds colours with the mark
   bit flipped, so nearly every pixel looks changed. With the background drawn as a plane ("The location's background" in
-  `Direct3D.md`) the game no longer writes it; the rest of this section is the blit's way (`--no-upscale-whole-map`,
+  `Runtime/Direct3D.md`) the game no longer writes it; the rest of this section is the blit's way (`--no-upscale-whole-map`,
   other filters).
 - **MetalFX differs slightly** from a full repaint (its output depends a little on the whole picture); the sharp filter
   is identical. `ComparePaint.sh`.
@@ -49,10 +49,10 @@ Costs: `PERFORMANCE.md`.
 
 ## Filters and multisampling
 - **Separate settings:** `filter` (MetalFX by default) for the location background and the main menu;
-  `upscale-interface` for the interface ("The interface upscaled" in `InterfaceDrawing.md`), sharp without it;
-  `upscale-portraits` for the portraits ("The portraits drawn again" in `InterfaceDrawing.md`); with the interface the
-  sprites and letters over the 3D picture ("The interface drawn on the GPU" in `InterfaceDrawing.md`); `upscale-cursor`
-  for the Mac cursor ("The cursor" in `Interface.md`). `CompareFilters.sh` (sharp, MetalFX with a sharp interface, both
+  `upscale-interface` for the interface ("The interface upscaled" in `Runtime/Interface.md`), sharp without it;
+  `upscale-portraits` for the portraits ("The portraits drawn again" in `Runtime/Interface.md`); with the interface the
+  sprites and letters over the 3D picture ("The interface drawn on the GPU" in `Runtime/Interface.md`); `upscale-cursor`
+  for the Mac cursor ("The cursor" in `Runtime/Interface.md`). `CompareFilters.sh` (sharp, MetalFX with a sharp interface, both
   upscaled).
 - **Known gap:** the in-game Escape menu is the same screen as the main menu, so it keeps MetalFX.
 - **MSAA:** 8x hardly differs from 4x. `CompareMsaa.sh`.
@@ -63,7 +63,7 @@ Costs: `PERFORMANCE.md`.
 - **Sound** fades to silence over 0.6 s whenever the window is not the active one. While the game runs (visible,
   unfocused) its voices play on, so music resumes where it has got to.
 - **Paused sound** (`pause-sound`): a hidden window pauses the game in `WaitMessage`, where nothing of it runs, the
-  dialogue's timer included (it counts ticks, "Tests and repros" in `Testing.md`). The game never stops its sounds
+  dialogue's timer included (it counts ticks, "Tests and repros" in `Runtime/Testing.md`). The game never stops its sounds
   there, so they play on (silently in the port) and a line's speech can be over before the player returns while the
   dialogue still waits for its time. The port pauses the mixer there: it notes every voice's place, fades out over 0.1
   s, puts the voices back and stays silent until `WaitMessage` returns, then fades in from there; `AIL_quick_status` and
@@ -76,11 +76,11 @@ Costs: `PERFORMANCE.md`.
   rate on a visible window.
 
 ## The fps overlay
-- **The game has its own counter:** tuning variable `fps` prints a line in locations only (`DATAMINE.md`, "The developer
-  console" in `Testing.md`; `FpsGame.txt`). Console commands are tried before variables, so our `fps` command hides it;
+- **The game has its own counter:** tuning variable `fps` prints a line in locations only (`Datamine.md`, "The developer
+  console" in `Runtime/Testing.md`; `FpsGame.txt`). Console commands are tried before variables, so our `fps` command hides it;
   `fps game` toggles the game's.
 - **GPU time is time, not load:** at a low GPU clock the same work takes longer.
 - **Why repeats aren't re-presented:** in deterministic runs the video player hands over the same picture ~3000 times a
-  second (real time waits for the next picture, "DirectShow multimedia streams" in `SoundVideo.md`); presenting each
+  second (real time waits for the next picture, "DirectShow multimedia streams" in `Runtime/Video.md`); presenting each
   starved the window thread of the video-skip keys.
 - **Known gap:** `level 03_museum` typed in the main menu does not leave it.

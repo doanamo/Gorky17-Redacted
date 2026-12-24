@@ -25,7 +25,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
 - **Depth:** guest memory holds only one 16-bit depth per game pixel; pixels whose twin depths differ are repainted on
   every Z-buffer write, or the battle grid's tiles z-fight.
 - **Ordering:** both threads share one Metal device and queue, so the GPU runs work in submission order without fences.
-- **Tracing** needs the real picture in memory, so it reads back at every flip. Costs: `PERFORMANCE.md`, "How a frame's
+- **Tracing** needs the real picture in memory, so it reads back at every flip. Costs: `Performance.md`, "How a frame's
   Locks work".
 
 ## Resolution and multisampling
@@ -100,7 +100,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   and twin size: the colours upscaled by MetalFX (the next whole scale up, at most 8192 pixels a side; a fraction such
   as 3.5× samples between its pixels), the depths as the game's 16-bit values (an R16 texture) and upscaled as the
   colours (`upscale_depths`, below). Both are drawn at the camera's position between pixels and at its zoom ("The zoom"
-  in `Motion.md`), inside the clip rectangle and the map only. The colour Lock is skipped, so the game draws none of it:
+  in `Runtime/Motion.md`), inside the clip rectangle and the map only. The colour Lock is skipped, so the game draws none of it:
   the port draws the enabled background sprites itself, in the game's order, each frame upscaled once per frame picture
   at the map's scale (MetalFX, its shape upscaled into the alpha as the interface's pictures) and blended over the plane
   at its map point, placed and clipped as the plane. The Z-buffer's Lock is skipped too unless an enabled sprite has a
@@ -218,7 +218,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   battle item list run), which darkens the pixels under the item to ½, ⅝ or ¾ per channel by reading them.
 - **So** Z-buffer Locks and the location's interface pass don't read back, and the interface pass paints over the twin
   (with the interface on the GPU it isn't read at all and paints nothing: "The interface drawn on the GPU" in
-  `InterfaceDrawing.md`). Nor does the location's background pass, which writes the whole picture, read back a twin the
+  `Runtime/Interface.md`). Nor does the location's background pass, which writes the whole picture, read back a twin the
   interface pass left behind memory, also when the GPU drew into it after that pass (the toast, quick_save.rs; texts
   during a dialogue): read back, the twin counted as the interface's, so the background was painted with the sharp
   filter instead of MetalFX while the toast showed, each frame waiting for the GPU (with `--filter sharp` the pictures
@@ -250,7 +250,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
 - Profiling: `ProfileRender.sh`, `ProfileBridge.sh`, `ProfileMenu.sh`.
 
 ## Software Renderer: the wrong span patch
-- **Original-game bug 2** (`TODO.md`): in the span drawer (`f_0043ca40`), the multi-level-texture branch for lit,
+- **Original-game bug 2** (`Todo.md`): in the span drawer (`f_0043ca40`), the multi-level-texture branch for lit,
   textured, translucent triangles with depth test and write both off calls the wrong patcher (`f_0043d880` instead of
   `f_0043d8d0`) on the shared span routine. On Windows this corrupts that code for good; here the copied-code check
   would stop the program. `span_patch.rs` redirects only that call.

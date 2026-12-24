@@ -2,7 +2,7 @@
 
 ## Smooth models
 Characters' models drawn as curved surfaces (`render/models/mod.rs`, `loop_subdivision.rs`; Metal only). Costs:
-PERFORMANCE.md; open work: TODO.md.
+Performance.md; open work: Todo.md.
 
 ### The models' shapes
 - **Characters:** one body mesh (≈176–640 faces) plus 1–7 small parts (12–54 faces); other objects are small and boxy.

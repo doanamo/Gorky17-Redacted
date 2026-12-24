@@ -18,7 +18,7 @@
   Long, Sister of Mercy, SmokeRider, Stinger Long, Incubus, Schizo Gas and both Messiah attacks. The hit method (vtable +0xdc)
   starts a state before the damage: poisoned (Invisible), tranquilized (Needle, Medusa Short, Guard Attack 2, Schizo
   Tranq), flammable (Hornet), burning only on a flammable target, which stops being flammable (Garcia Long, Headnail,
-  the human enemies' pistols and rifles; the heroes' weapons: "States and the status label" in `Interface.md`). Reverend
+  the human enemies' pistols and rifles; the heroes' weapons: "States and the status label" in `Runtime/Interface.md`). Reverend
   Insect (frozen) and Stinger Long (tranquilized) start their state and deal no damage; Schizo Gas starts none. Only the
   pistols and rifles can miss. Medusa Short sets a counter of 4 when used and is unavailable until it is back to 0
   (counted down by vtable +0xc0; per turn, not checked). Every enemy attack's damage type is 6, which no armour or
@@ -125,7 +125,7 @@
   measures every distance anew; `--check-plan-cache` measures each kept answer again and logs any that differs.
   Checking: `Source/Verify/Measure/ComparePlans.sh` (its header) plays five battles (the hotel entrance, the crossing,
   the port park's Decoys, the Incubus, the museum's monuments) against a baseline build and compares every plan line and
-  turn file; cost: `PERFORMANCE.md`, "Hitches".
+  turn file; cost: `Performance.md`, "Hitches".
 - **Port, the Decoy** (`enemy_ai.rs`): a lured enemy (`heading_to_points` while a Distractor stands; aiMode 0, 1 or 3,
   no moveLock) gets the same second search, its way to the Decoy always measured through the heroes and enemies (lifted
   off the grid likewise; walls and crates still block), with no margin, else straight + 10: the Decoy lures for one
@@ -189,7 +189,7 @@
   of its `.ftr` or `.hro`) when the battle's level loads. Nothing else in the scripts reads or sets an enemy's health. A
   `.hro` may set its own after the template (the wounded Lamare of the last battle: 30 of 100).
 - **Boss fights are marked by the game:** every level has the script variable `bossmonsterLevel` (the level constructor
-  `level_init` `f_004b4620` binds it at +0x394, a pointer); the `.lev` init of 10 battles sets it to 1 (`DATAMINE.md`,
+  `level_init` `f_004b4620` binds it at +0x394, a pointer); the `.lev` init of 10 battles sets it to 1 (`Datamine.md`,
   "Combat encounters"), and `change_location` picks the boss music by it. The last battle (`05__lab_thelastbattle`,
   Mutated Dobrovsky) does not set it.
 - **No saving in a battle:** the Escape menu offers "save" only outside battles, so a battle always starts from its

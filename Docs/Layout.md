@@ -1,6 +1,6 @@
 # Project layout and commands, in full
 
-Every folder and script. `PROJECT.md` has the short map and the everyday commands.
+Every folder and script. `Project.md` has the short map and the everyday commands.
 
 ## Layout
 

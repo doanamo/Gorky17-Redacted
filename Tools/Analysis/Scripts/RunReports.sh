@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the read-only reports of Phase 1 steps 8-14 on the finished Ghidra project and checks
-# every number ANALYSIS.md documents: "ok" or "DIFF" lines; exit code 1 if anything differs.
+# every number Analysis.md documents: "ok" or "DIFF" lines; exit code 1 if anything differs.
 # Run RebuildAnalysis.sh first (it creates the project and Functions.json / VTables.json /
 # Undefined.json in the output dir).
 #
@@ -125,7 +125,7 @@ expect "facing arrows: phase += step per drawing" "$(grep -c '_DAT_00651c9c = _D
 expect "facing arrows: size from the phase's sine" "$(grep -c 'fsin((float10)_DAT_00651c9c)' "$FA" | tr -d ' ')" 1
 # The sprite packs: one pixel format in all (Runtime/Platform.md, "Files in `Saves/`": the r-files).
 expect "sprite packs: their pixel formats" "$($P/SpritePackFormats.py "$(dirname "$EXE")" | tail -1)" "68 packs, formats: 1"
-# The items' pictures: a large one and an icon (Runtime/InterfaceDrawing.md, "The items' icons").
+# The items' pictures: a large one and an icon (Runtime/Interface.md, "The items' icons").
 expect "sprites: the items' sets" "$($P/ItemPictures.py | tail -1)" "93 sets of two frames, 83 of them items"
 # The JPEG pictures in the sprite packs: how they were compressed (Runtime/Direct3D.md, "Full colour").
 expect "sprite packs: their JPEGs" "$($P/JpegBackgrounds.py "$(dirname "$EXE")" | tail -1 | sed -E 's/, sizes \{[^}]*\}//')" "jpegs 71, sampling {1x1 1x1 1x1: 12, 2x2 1x1 1x1: 59}, frames {baseline: 71}, luma DC steps {1: 12, 12: 12, 3: 47}"
@@ -547,7 +547,7 @@ expect "battles: background pictures"     "$(num $L 'RESULT' 'battles=[0-9]+' | 
 expect "battles: wider than 640"          "$(num $L 'RESULT' 'wider-than-640=[0-9]+' | grep -oE '=[0-9]+' | tr -d =)" 34
 expect "battles: exactly 640 wide"        "$(num $L 'RESULT' 'exactly-640=[0-9]+' | grep -oE '=[0-9]+' | tr -d =)" 10
 expect "battles: size not read"           "$(num $L 'RESULT' 'unknown=[0-9]+' | grep -oE '[0-9]+')" 0
-# The game's content and what is cut (DATAMINE.md).
+# The game's content and what is cut (Datamine.md).
 $P/GameContent.py > "$logs/GameContent.txt"
 L=$logs/GameContent.txt
 res() { grep '^RESULT' $L | grep -oE "(^| )$1=[0-9]+" | grep -oE '[0-9]+$'; }

@@ -1,11 +1,11 @@
 #!/bin/bash
-# Lists how far every enemy attack reaches: starts each battle of DATAMINE.md's battle table
+# Lists how far every enemy attack reaches: starts each battle of Datamine.md's battle table
 # (`--level`, in the background, read-only saves) and dumps every weapon's reach pattern
 # (`--dump-reach`, testing/studies.rs) once the battle is set up. Prints one line per attack and
 # owner kind (the owner's name without its location prefix and number), the battles it is in,
 # with its attack kind, damage, effective range (the farthest range distance, the larger of the x
 # and y steps, at its best efficiency), full reach and efficiencies by distance; boss fights
-# (DATAMINE.md's list) are marked. Then the starting party's weapons as a comparison.
+# (Datamine.md's list) are marked. Then the starting party's weapons as a comparison.
 # Logs in Build/Repro/EnemyReach/<battle>/Log.txt.
 # Usage: Source/Verify/Measure/ListEnemyReach.sh
 set -uo pipefail
@@ -16,8 +16,8 @@ S=Build/Repro/EnemyReach
 rm -rf "$S"
 
 # The battles: the rows after the table header "| Battle | Enemies | Count |".
-battles=$(awk '/^\| Battle \| Enemies \| Count \|/ { on = 1; next } on && /^\|---/ { next } on && /^\| `/ { split($0, f, "`"); print f[2]; next } on { exit }' Docs/DATAMINE.md)
-bosses=$(grep -E '^Boss fights' Docs/DATAMINE.md | grep -oE '`[0-9]{2}__[^`]+`' | tr -d '`')
+battles=$(awk '/^\| Battle \| Enemies \| Count \|/ { on = 1; next } on && /^\|---/ { next } on && /^\| `/ { split($0, f, "`"); print f[2]; next } on { exit }' Docs/Datamine.md)
+bosses=$(grep -E '^Boss fights' Docs/Datamine.md | grep -oE '`[0-9]{2}__[^`]+`' | tr -d '`')
 
 run() { # battle
     local d="$S/$1"

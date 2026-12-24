@@ -159,7 +159,7 @@
 
 ## The developer console
 - **The game's debug flag comes only from a secret command-line switch** and also arms developer keys and a log file;
-  the port sets it only while the console runs (`console.rs`). See `DATAMINE.md`. Developer keys read from the
+  the port sets it only while the console runs (`console.rs`). See `Datamine.md`. Developer keys read from the
   decompiled code, not each tried.
 - `--level` starts a level with the new game's party and writes no save.
 - **Our own commands** go at the head of the game's command list (`console.rs`, `add_command`): `fps` (the timing
@@ -167,7 +167,7 @@
   active hero) and `weaken` (`weaken.rs`: every enemy fighter left at 1 health point, so the next hit kills it by the
   game's own death: fall, fade-out, removal; `weaken poison` also poisons them, so the start of their next turn kills
   them). Health is an int behind the pointer at +0x248a8, its maximum behind +0x248ac. Repros: `BattleKill.txt` with
-  `ReproDeath.sh`, `BattlePoisonDeaths.txt` ("Deaths in the enemies' turn" in `EnemyTurns.md`).
+  `ReproDeath.sh`, `BattlePoisonDeaths.txt` ("Deaths in the enemies' turn" in `Runtime/EnemyTurns.md`).
 - Repro: `ConsoleOpen.txt` with `ReproSave.sh`.
 
 ## Tests and repros
@@ -177,7 +177,7 @@
   energy there and three times as long, with the same pictures. macOS also delays such work's timers (an 8 ms sleep can
   pass 50 ms), so the runtime's unit tests run outside it. Fewer groups side by side on those cores take longer for the
   same energy, so `TEST_JOBS` keeps its default. (Measured as each process's `ri_energy_nj`, `proc_pid_rusage`.) Picture
-  hashes are not committed; compare with `--baseline`. When to run what: `TESTING.md`.
+  hashes are not committed; compare with `--baseline`. When to run what: `Testing.md`.
 - **Deterministic runs are not paced**, so a test takes what its frames and its log cost. `--trace` prints every Windows
   call (most of them render states) and can take as long as the game itself; `--trace-game` prints only the port's own
   messages and each frame's picture hash. A run whose checks read no Windows call uses `--trace-game`.
@@ -198,3 +198,7 @@
 - **The game folder may hold the English or Polish release**; speech lengths differ, so `newgame` and `cursor` checks
   test behaviour within limits, not exact counts or lengths.
 - **`TestRuntime.sh` sets `LC_COLLATE=C`**: in some locales `sort -u` ignores `::` and merges method names.
+
+## Background runs
+- **`window.rs`:** never activated, window never shown, no sound device, Mac input ignored, game treated as active. All
+  `TestRuntime.sh` and repro runs use it.

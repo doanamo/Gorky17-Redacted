@@ -1,6 +1,6 @@
 //! Miles Sound System (MSS32.DLL): the game's sound library, with real sound (R4).
 //!
-//! The game uses Miles' "quick" API only, 8 functions (Runtime/SoundVideo.md, "Miles Sound System: what
+//! The game uses Miles' "quick" API only, 8 functions (Runtime/Sound.md, "Miles Sound System: what
 //! the game calls"). `f_0040fa10` starts it with `AIL_quick_startup(1, 0, 44100,
 //! 16, 2)` (digital sound at 44.1 kHz, 16 bits, stereo; no MIDI) and keeps the result in its
 //! sound flag (`sound::MILES_ON`); the video player shuts it down before each video and starts it again

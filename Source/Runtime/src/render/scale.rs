@@ -2,7 +2,7 @@
 //! into the twins) at a lower internal resolution than the window's picture, then upscaled by
 //! the window's present pass (display.rs, `fragment_upscale`). Most of the GPU's work follows the
 //! twins' pixel count (about 60% of a Trabant battle frame's busy time at 4K-high, measured:
-//! `PERFORMANCE.md`, "Render scale"; the rest is fixed cost), so fewer pixels is less GPU time,
+//! `Performance.md`, "Render scale"; the rest is fixed cost), so fewer pixels is less GPU time,
 //! power and memory; the CPU side works on the game's 640×480 and does not change.
 //!
 //! `--render-scale auto|off|RATIO|HEIGHTp` (default auto), `--upscale-filter bilinear|bicubic`

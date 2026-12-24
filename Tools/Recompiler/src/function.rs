@@ -740,7 +740,7 @@ pub fn translate_function(p: &Program, img: &Image, fi: usize) -> Translated {
     // Pass 2: write the function.
     let mut formatter = IntelFormatter::new();
     // `restrict`: nothing but `c` and the functions called with it changes the Cpu while the
-    // function runs (RECOMPILER.md), so clang may keep its fields in registers across guest stores.
+    // function runs (Recompiler.md), so clang may keep its fields in registers across guest stores.
     let mut code = format!("void f_{:08x}(Cpu *restrict c) {{\n    Flags f = {{0}};\n    (void)f;\n", f.entry);
     if p.flags.takes.contains(&f.entry) {
         code.push_str("    f = c->flags; /* this function reads flags its caller set */\n");

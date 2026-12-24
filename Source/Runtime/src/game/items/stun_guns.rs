@@ -3,7 +3,7 @@
 //! two heroes stun the same enemies every turn, which with Medusa's tranquilizing attack keeps
 //! a battle's enemies stunned throughout. `--no-stun-gun-darts` keeps the chest's Stun Gun.
 //!
-//! **The original** (`DATAMINE.md`, "Weapons"): the game has two Stun Guns, one in the port
+//! **The original** (`Datamine.md`, "Weapons"): the game has two Stun Guns, one in the port
 //! chief's safe (`01_port_chief`, `sejf_are.are`) and one in a chest of the museum observatory
 //! (`03_museum_observator`, `box01_observatory_itm.itm`). The chest's script names its rows in
 //! `init` (`itm_1` = "03mob_shocker01", the instance names of a row joined by commas) and makes

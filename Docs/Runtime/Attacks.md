@@ -13,23 +13,23 @@
 - **Reach patterns:** a weapon's reach is a pattern of tile steps its class's constructor writes into the weapon
   (`Item::reach_step`), each with its hit shape and efficiency; `weapon_reach` walks it from the attacker's tile, each
   line stopping at a unit or off the floor, and the planner (vtable +0x100), the aim and the roll (`weapon_reach_at`,
-  `weapon_area`) all go through it. `DATAMINE.md`, "Reach", lists every enemy attack's (`ListEnemyReach.sh`,
+  `weapon_area`) all go through it. `Datamine.md`, "Reach", lists every enemy attack's (`ListEnemyReach.sh`,
   `--dump-reach`). The heroes' rifle and pistol hit at 100% to 3 squares, then 75%, 50% and 25% to 6; every enemy attack
   hits at 100% to its full reach (but Lucy's at 5 and the Puppet's), so the soldiers' guns (the Specnaz and Nato rifles,
   Kozov's and Lamare's pistols, to 6) outgun the heroes' beyond 3, and the planner, which adds the distance to the
-  heroes to an attack square's score ("Enemy AI" in `EnemyAI.md`), keeps them there.
+  heroes to an attack square's score ("Enemy AI" in `Runtime/EnemyAI.md`), keeps them there.
 - **Port, the soldiers' guns** (`gun_falloff.rs`, before `weapon_reach`): a weapon of `SOLDIER_GUN_KINDS` (126, 127) has
   its pattern's efficiencies set to the heroes' guns' by range distance (the larger of the x and y steps), once, as the
   pattern stays changed. The planner weighs the shot by it and the roll's base is that share, so the soldiers shoot from
   nearer and hit less from afar. Checked with `Source/Verify/Measure/CompareEnemyShots.sh` (the crossing and the lab's
   two soldier battles; it reads the square each shot is fired from in enemy_moves.rs's plan lines): with the falloff
   alone the Specnaz shot from 3–6 squares instead of 5–6, for about 16 damage a hit instead of 23; the soldiers'
-  planning ("Enemy AI" in `EnemyAI.md`) brings them to 3. `--dump-reach` after the enemies' first plans shows the
+  planning ("Enemy AI" in `Runtime/EnemyAI.md`) brings them to 3. `--dump-reach` after the enemies' first plans shows the
   soldiers' patterns as the heroes'. Off: `--no-soldier-gun-falloff`.
 - **The heroes' stats** (the stats popup's rows; the level-up's points add 1 each, `level_up_accept`): **Health** raises
   the maximum (`max_hp`), not the current health. **Walk range** (`walk_range`) takes no points. **Luck** (`luck`, ≤ 100)
   is the critical chance below. **Accuracy** is the miss limit below. **Counter attack** is the counter chance
-  ("Counter-attacks" in `EnemyTurns.md`). **Calmness** shows `rage` / `max_rage`: each hit of more than 0 damage
+  ("Counter-attacks" in `Runtime/EnemyTurns.md`). **Calmness** shows `rage` / `max_rage`: each hit of more than 0 damage
   (`fighter_take_hit`) adds 1 to `rage` while `max_rage` is above 0, and at `max_rage` the fighter is enraged (1) and
   `rage` starts again from 0; a point raises `max_rage`, so more hits are needed. A hero's end of turn (`f_0048f790`)
   takes 1 off enraged, so rage from the enemies' turn lasts the hero's next turn (the pills' 2, used in its turn, that
@@ -96,7 +96,7 @@
   shows them; an unknown armour class leaves armour out and adds "?". Each card hangs below its unit's body (halfway
   from its place in the world, the middle of its tiles while it stands, to their lowest corner on the screen), centred
   across them, kept on the screen and moved only to clear another card. The unit's grid tiles are no anchor: a planned
-  enemy is on its last square before it attacks and walks ("Simultaneous enemy moves" in `EnemyTurns.md`), and the
+  enemy is on its last square before it attacks and walks ("Simultaneous enemy moves" in `Runtime/EnemyTurns.md`), and the
   enemies' turn keeps showing the unit hovered when the heroes' turn ended (the normal mode's update, which picks it,
   doesn't run then, its draw does). Its screen rectangle is none either, not even as the start of the search for the
   tiles' screen point: it changes with every animation frame and is much larger than the body, and the game's picking
@@ -148,7 +148,7 @@
   which covers them; the normal mode itself draws its panel and popups first and the hover info last
   (`BattleCardsPopup.txt`). In the first battle the rocket that kills the spider leaves its card below the body until
   the cards end (`ReproDeath.sh`). In the first battle a rocket at the spider shows the card 3.18 s, the spider's bite
-  at Sullivan 2.98 s (it winds up during its waits: "Aiming ahead" in `EnemyTurns.md`) (`cards` group,
+  at Sullivan 2.98 s (it winds up during its waits: "Aiming ahead" in `Runtime/EnemyTurns.md`) (`cards` group,
   `BattleAttackCards.txt`); in `05__lab_generatorentrance` an Invisible that walks up and attacks Jarek shows his card
   6.25 s, through the poisoning (`BattleInvisibleAttack.txt`). In `03__museum_monitor` the enemies' attacks at the
   terminal (tile 10,9) show its card, 150 health then less after the hit (`ReproTerminalCards.sh`). Not run: several
@@ -181,7 +181,7 @@
   levels are carried over from other weapons. `--no-higher-weapon-levels` turns it off.
 - **Checking:** `cards` group: `--repair-items "…;level Sullivan 12 44"` gives Sullivan level 12 with the rocket
   launcher and 44 hits; the rocket at the spider rolls 70 × 22/20 = 77 (69, 76 with `--no-record-battles`, which keeps
-  the animations' random numbers in the game's sequence: "Battle replays" in `Testing.md`), the card shows 70-77 (64-70
+  the animations' random numbers in the game's sequence: "Battle replays" in `Runtime/Testing.md`), the card shows 70-77 (64-70
   with `--no-higher-weapon-levels`) and the hit raises him to 13 (`weapon level: …` lines with `--trace`).
 
 ## Attacks on empty ground
@@ -233,7 +233,7 @@
   ticks (+0x3b4; the middle of its model's attachments `kula1` and `kula2` in the pose of the moment,
   `character_attachment_point`), which then flies to the square and floats there, its count set on landing to
   attack_ball_exp + 3 (3, at least 2). Each enemies' turn's start counts it down while above 1 (vtable +0xc0), and the
-  turn's explosions ("Simultaneous enemy moves" in `EnemyTurns.md`) call +0xc4 (`f_004a61d0`), which at 1 calls the
+  turn's explosions ("Simultaneous enemy moves" in `Runtime/EnemyTurns.md`) call +0xc4 (`f_004a61d0`), which at 1 calls the
   weapon's `weapon_hit` with the stored attacker and square (the weapon's last roll; no hit once the Incubus's body is
   gone), plays `kula_explo.wav` and ends the object: it goes off at the start of the enemies' turn after next. Effect
   kind 0x2c (`f_004a6460`) makes one in the mode that hits on arrival; whose attack that is was not checked. Seen in a
@@ -256,7 +256,7 @@
 - **Three animations strike twice:** Garcia's Short Attack (class 0x65) and the Sphinx's (0x6d) make a second impact
   (effect kind 7 after 5) 19 ticks after the first with `apply` 0, which shows the hit and deals nothing; the Squeaker
   (class 0x6f, effect kind 0x1b: the impact and a screen shake) makes none for its second strike.
-- **Timing from the animation's sounds:** each model's `gfx_3d\<mesh>.ani` (`DATAMINE.md`) lists its animations' frames
+- **Timing from the animation's sounds:** each model's `gfx_3d\<mesh>.ani` (`Datamine.md`) lists its animations' frames
   and the sounds played at given frames, and an attack plays a frame a tick. The Squeaker's `atakL` plays `sqattack.wav`
   at frames 422 and 449, its impact 2 ticks after the first; Garcia's `atakost` plays `gsword2.wav` and `gsword.wav` at
   382 and 408, its second impact on the second sound. The Sphinx's `atak` (from frame 398) plays `Sfattack1.wav` and
