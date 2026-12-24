@@ -829,13 +829,16 @@ pub struct Renderer {
     /// The Z-buffer read for the shadow pass (`scenery_values`), kept between frames.
     scenery_scratch: Vec<u16>,
     /// The bodies' outlines (`draw_outlines`), which the rim light follows and a flame looks up
-    /// (flame.rs): the objects of the last pass with any (their place gives their number, `outline_number`),
-    /// kept until the next one's first, the open pass's draws, and the texture they go into with its depths.
-    outline_objects: Vec<WorldObject>,
+    /// (flame.rs): the frame's objects of the last pass with any (their place gives their number,
+    /// `outline_number`) and whether they fade out, kept until the next one's first, the open pass's
+    /// draws, whether they are added to the last pass's, and the texture they go into with its depths.
+    outline_objects: Vec<(WorldObject, bool)>,
     outline_draws: Vec<OutlineDraw>,
+    outlines_added: bool,
     outlines: Option<Texture>,
     outlines_depth: Option<Texture>,
     outline: Pipeline,
+    outline_added: Pipeline,
     /// The pipelines of the models drawn apart (`apart.rs`), by blend.
     apart_pipelines: HashMap<BlendKey, Pipeline>,
     vertex_arena: std::cell::RefCell<Arena>,
@@ -969,6 +972,7 @@ pub struct Shaders {
     shadow_light: Pipeline,
     shadow_light_low: Pipeline,
     outline: Pipeline,
+    outline_added: Pipeline,
     light_upscale: Pipeline,
     apply_light: Pipeline,
 }
@@ -1114,6 +1118,14 @@ impl Shaders {
             d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
             device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_outline: {e}"))?
         };
+        let outline_added = {
+            let d = MTLRenderPipelineDescriptor::new();
+            d.setVertexFunction(Some(&*function(&library, "vertex_3d")?));
+            d.setFragmentFunction(Some(&*function(&library, "fragment_outline_added")?));
+            // SAFETY: attachment 0 exists.
+            unsafe { d.colorAttachments().objectAtIndexedSubscript(0) }.setPixelFormat(MTLPixelFormat::R32Uint);
+            device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_outline_added: {e}"))?
+        };
         let light_upscale = pipeline("vertex_full", "fragment_light_upscale", &[MTLPixelFormat::R32Float], false, MTLColorWriteMask::All)?;
         let apply_light = {
             let d = MTLRenderPipelineDescriptor::new();
@@ -1140,7 +1152,7 @@ impl Shaders {
                 pipelines.insert(key, blend_pipeline(device, &library, samples, plain, key)?);
             }
         }
-        Ok(Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_sprite, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, light_upscale, apply_light })
+        Ok(Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_sprite, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light })
     }
 }
 
@@ -1167,7 +1179,7 @@ impl Renderer {
     /// `asked`: whether affine, the multisampling and the filter (`Renderer::asked`).
     fn make(asked: (bool, u32, Filter), fixed_scale: Option<f32>, plain: bool, shaders: Shaders) -> Result<Renderer, String> {
         let (affine, _, filter) = asked;
-        let Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_sprite, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, light_upscale, apply_light } = shaders;
+        let Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_sprite, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light } = shaders;
         let metal = crate::platform::mac::display::metal()?;
         let (device, queue) = (metal.device.clone(), metal.queue.clone());
         let size = match fixed_scale {
@@ -1287,9 +1299,11 @@ impl Renderer {
             scenery_scratch: Vec::new(),
             outline_objects: Vec::new(),
             outline_draws: Vec::new(),
+            outlines_added: false,
             outlines: None,
             outlines_depth: None,
             outline,
+            outline_added,
             apart_pipelines: HashMap::new(),
             vertex_arena: std::cell::RefCell::new(Arena { current: None, pool: Reuse::new() }),
         })
@@ -1474,21 +1488,28 @@ impl Renderer {
 
     /// The number of `object` among the open pass's outlines, even, or of the weapon in its hands,
     /// one more (0: no room for more), and their texture made if needed. The pass's first forgets
-    /// the pass before's.
-    fn outline_number(&mut self, object: WorldObject, weapon: bool) -> u32 {
+    /// the pass before's, but for a body fading out, which is drawn after the others: it joins them.
+    fn outline_number(&mut self, object: WorldObject, weapon: bool, fading: bool) -> u32 {
         let (w, h) = (self.size.0 as usize, self.size.1 as usize);
         if self.outlines.as_ref().is_none_or(|t| (t.width(), t.height()) != (w, h)) {
             self.outlines_depth = texture(&self.device, MTLPixelFormat::Depth32Float, w, h, MTLTextureUsage::RenderTarget, MTLStorageMode::Memoryless).ok();
             self.outlines = texture(&self.device, MTLPixelFormat::R32Uint, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok();
+            // Nothing is in the new one, so nothing can be added to it.
+            if self.outline_draws.is_empty() {
+                self.outline_objects.clear();
+            }
         }
         if self.outlines.is_none() || self.outlines_depth.is_none() {
             return 0;
         }
         if self.outline_draws.is_empty() {
-            self.outline_objects.clear();
+            self.outlines_added = fading && !self.outline_objects.is_empty();
+            if !self.outlines_added {
+                self.outline_objects.clear();
+            }
         }
-        let at = self.outline_objects.iter().position(|&o| o == object).unwrap_or_else(|| {
-            self.outline_objects.push(object);
+        let at = self.outline_objects.iter().position(|&(o, _)| o == object).unwrap_or_else(|| {
+            self.outline_objects.push((object, fading));
             self.outline_objects.len() - 1
         });
         if at < 127 { 2 * (at as u32 + 1) + weapon as u32 } else { 0 }
@@ -1496,7 +1517,8 @@ impl Renderer {
 
     /// The bodies the ended pass drew, into `outlines` (`fragment_outline`), in
     /// a command buffer of its own the caller submits the pass after: their draws read the whole
-    /// figure's outline of this very frame, though most of it is drawn after them.
+    /// figure's outline of this very frame, though most of it is drawn after them. Those added
+    /// to the pass before's (`outlines_added`) go in where they are nearer than what is there.
     fn draw_outlines(&mut self) {
         if self.outline_draws.is_empty() {
             return;
@@ -1507,20 +1529,26 @@ impl Renderer {
         unsafe {
             let c = pass.colorAttachments().objectAtIndexedSubscript(0);
             c.setTexture(self.outlines.as_deref());
-            c.setLoadAction(MTLLoadAction::Clear);
+            c.setLoadAction(if self.outlines_added { MTLLoadAction::Load } else { MTLLoadAction::Clear });
             c.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 });
             c.setStoreAction(MTLStoreAction::Store);
-            let d = pass.depthAttachment();
-            d.setTexture(self.outlines_depth.as_deref());
-            d.setLoadAction(MTLLoadAction::Clear);
-            d.setClearDepth(1.0);
-            d.setStoreAction(MTLStoreAction::DontCare);
+            if !self.outlines_added {
+                let d = pass.depthAttachment();
+                d.setTexture(self.outlines_depth.as_deref());
+                d.setLoadAction(MTLLoadAction::Clear);
+                d.setClearDepth(1.0);
+                d.setStoreAction(MTLStoreAction::DontCare);
+            }
         }
         let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
         encoder.setDepthClipMode(MTLDepthClipMode::Clamp);
-        encoder.setRenderPipelineState(&self.outline);
-        encoder.setDepthStencilState(Some(&self.cached_depth_state(4, true)));
+        if self.outlines_added {
+            encoder.setRenderPipelineState(&self.outline_added);
+        } else {
+            encoder.setRenderPipelineState(&self.outline);
+            encoder.setDepthStencilState(Some(&self.cached_depth_state(4, true)));
+        }
         let point_size = 1.0f32;
         // SAFETY: the pass's own vertices and indices, as its draws gave them.
         unsafe {
@@ -2636,7 +2664,7 @@ impl Renderer {
         // the legs' grid's spacing; game pixels per twin pixel and the object's number among the
         // pass's outlines, 0 without a rim light; the legs' grid.
         let rim = light.and_then(|l| l.rim);
-        let number = light.and_then(|l| l.outline).map_or(0, |object| self.outline_number(object, rim.is_some_and(|r| r.weapon)));
+        let number = light.and_then(|l| l.outline).map_or(0, |object| self.outline_number(object, rim.is_some_and(|r| r.weapon), light.is_some_and(|l| l.fading)));
         let rim = rim.filter(|_| number > 0);
         // The flame over a burning character (render/flame.rs): the bodies it leaves out and those
         // it covers, and how it fades: 1 by its alpha, 2 by its colours (0: no flame).
@@ -2700,7 +2728,8 @@ impl Renderer {
                 None => encoder.drawPrimitives_vertexStart_vertexCount(primitive, 0, vertices.len()),
             }
         }
-        if number > 0 {
+        // A model faded as a whole is drawn twice, the same: once is enough.
+        if number > 0 && self.model_pass != ModelPass::Front {
             self.outline_draws.push(OutlineDraw { number, primitive, vertices: (vertex_buffer, vertex_offset), indices: index_slice, count: indices.as_ref().map_or(vertices.len(), |i| i.len()) });
         }
         self.mark_newer(target.surface);
@@ -3980,6 +4009,8 @@ impl Renderer {
         }
         self.settle_light();
         self.end_pass();
+        // The outlines are this frame's: a flame in the next, with no body drawn, must not find them.
+        self.outline_objects.clear();
         let (f, b) = (self.target_index(front.surface), self.target_index(back.surface));
         match (f, b) {
             (Some(f), Some(b)) => {

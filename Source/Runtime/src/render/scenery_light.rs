@@ -451,16 +451,22 @@ pub struct Light {
     /// along it.
     pub outline: Option<WorldObject>,
     pub rim: Option<Rim>,
+    /// A burning body fading out, which takes part in the outlines only for its own flame.
+    pub fading: bool,
     /// What to show: 0 the picture, 1 the light alone, 2 the rim light alone.
     pub debug: u32,
 }
 
 impl Light {
     /// The same for a see-through draw: a fading body has no rim light, takes no part in an
-    /// outline and doesn't hide a flame; a large item pulsing near a hero keeps its outline and its
+    /// outline, but a burning one for its own flame (flame.rs), and doesn't hide a flame; a large item pulsing near a hero keeps its outline and its
     /// rim light, which pulses with it.
     pub fn see_through(self) -> Light {
-        if matches!(KIND.get(), Kind::LargeItem) { self } else { Light { outline: None, rim: None, ..self } }
+        if matches!(KIND.get(), Kind::LargeItem) {
+            return self;
+        }
+        let outline = self.outline.filter(|&o| crate::render::flame::fading(o));
+        Light { outline, rim: None, fading: outline.is_some(), ..self }
     }
 }
 
@@ -566,7 +572,7 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
     }) };
     let unlit = light.is_none();
     let light = light.unwrap_or(([1.0; 3], [[1.0; 3]; LEG_COLUMNS * LEG_ROWS], Rim::default()));
-    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0 * view.zoom, LEG_SPACING.1 * view.zoom], outline: object, rim: (s.rim_light && !unlit && object.is_some()).then_some(light.2.on(KIND.get())), debug: match debug { _ if unlit => 0, 0 => 0, 3 => 2, _ => 1 } })
+    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0 * view.zoom, LEG_SPACING.1 * view.zoom], outline: object, rim: (s.rim_light && !unlit && object.is_some()).then_some(light.2.on(KIND.get())), fading: false, debug: match debug { _ if unlit => 0, 0 => 0, 3 => 2, _ => 1 } })
 }
 
 impl State {

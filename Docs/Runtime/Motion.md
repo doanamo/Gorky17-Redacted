@@ -163,13 +163,17 @@ own pose blending already is. Player view and switches: `Features.md`.
   one's (`world_to_map`) has none of its flame; the burning one and those behind it have all of it, as far as the
   scenery doesn't hide them; animated scenery, items and the scenery meet it by the quad's depth. The outlines have one
   sample a pixel, so the flame fades over the pixels around an edge.
-- **Limits:** a body fading out is not in the outlines and meets the flame as in the original, as do bodies past the
+- **A dying body** keeps burning while it fades out, drawn see-through in the late pass, just before its flame. A
+  burning one is added to the outlines then, where it is nearer than the bodies there, so its flame keeps to the same
+  rules as before the fade; no other flame takes it for a body in front, which would leave a hole as it vanishes.
+- **Limits:** another's flame meets a body fading out as in the original, and so do bodies past the
   frame's first 64. The late pass's other fire (the flame thrower's stream, explosions, burning ground) is drawn apart
   and unchanged.
 - **Checking:** a replay turn with a hero beside a burning enemy, with `--deterministic --save-screens`, once with
   `--flame-behind-characters` and once with the `--no-` form. Name the switch: a replay's own settings file turns off
   what its build didn't have. `--repair-items "FRAME;state Sullivan 1"` sets him burning too (a FRAME after the replay
-  has restored its turn).
+  has restored its turn). The fade-out: a replay whose last turn kills an enemy with the flame thrower beside a hero,
+  with `--then play --background --quit-after-frames N`, as the playback otherwise ends before the fade.
 
 ## Projectiles and effects between ticks
 - **Original:** effects draw in a late pass, each class with its own draw and layout

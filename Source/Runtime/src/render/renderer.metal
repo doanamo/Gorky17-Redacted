@@ -60,6 +60,13 @@ fragment uint fragment_outline(Out in [[stage_in]], constant uint &object [[buff
     return (object << 24) | uint(saturate(in.position.z) * 16777215.0);
 }
 
+// The same for a body added to those of the pass before (`Renderer::outlines_added`): what is
+// there, `before`, stays where it is nearer.
+fragment uint fragment_outline_added(Out in [[stage_in]], constant uint &object [[buffer(0)]], uint before [[color(0)]]) {
+    uint depth = uint(saturate(in.position.z) * 16777215.0);
+    return before != 0 && (before & 0xffffff) < depth ? before : (object << 24) | depth;
+}
+
 // Where `rim_light` looks, the light toward +x: places in a cone 1.15 radians to either side, from
 // 0.08 to 1 of the reach, and each one's weight, the cosine of its angle. The farthest first.
 constant float3 RIM_TAPS[] = {
