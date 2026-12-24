@@ -5,7 +5,7 @@
 # Here the frame is 640 when the picture is taken (a window), then 854 (full screen), then 640.
 50 move 320 296     # main menu: onto "load"
 60 click left
-100 move 320 299    # onto slot 1 ("battle")
+100 move 320 299    # onto slot 1 ("new game")
 110 click left      # loads it
 200 move 120 340    # south-west of the party
 210 click left

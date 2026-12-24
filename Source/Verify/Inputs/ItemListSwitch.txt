@@ -3,7 +3,7 @@
 # the other heroes' portraits. Format: input.rs, parse_script. Frames are deterministic-run frames.
 50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
 60 click left
-100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("new game")
 110 click left      # loads it
 180 move 57 452     # the item list button
 190 click left      # the item list opens (the first hero's items)

@@ -1,7 +1,7 @@
 #!/bin/bash
 # The zoom of the first cutscene (the arrival at the port: a DOLLY onto Sullivan at 150% and back,
 # 15 ticks each way, the animated water in view), in a deterministic background run of a new game
-# (BattleSave.txt). Prints how many drawings were zoomed, the largest zoom shown and the largest
+# (NewGameSave.txt). Prints how many drawings were zoomed, the largest zoom shown and the largest
 # change of the zoom's step from one tick to the next (an eased zoom has no jump at its ends),
 # and saves a picture every 5 drawings of it.
 # Output in Build/Repro/CutsceneZoom-<name>.txt, the pictures in Build/Repro/CutsceneZoom-<name>/.
@@ -17,7 +17,7 @@ rm -rf "$out" "$out-saves"
 mkdir -p "$out" "$out-saves"
 code=0
 "${GAME_BINARY:-Build/Game}" --background --deterministic --skip-intro-videos --metal-scale 2 --widescreen-width 854 --log-camera --log-bridge \
-    --input Source/Verify/Inputs/BattleSave.txt --quit-after-frames 1500 --save-screens "$out" --screens-from 1230 --screens-every 5 \
+    --input Source/Verify/Inputs/NewGameSave.txt --quit-after-frames 1500 --save-screens "$out" --screens-from 1230 --screens-every 5 \
     --saves "$out-saves" "$@" --game-folder "$game" > "$out.txt" 2>&1 || code=$?
 echo "exit code $code"
 grep -E "fatal|panic|warning" "$out.txt" | cut -c1-220 | head || true

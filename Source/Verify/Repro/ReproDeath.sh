@@ -7,7 +7,7 @@
 #
 # Usage (from anywhere): Source/Verify/Repro/ReproDeath.sh [game options]
 #   e.g. Source/Verify/Repro/ReproDeath.sh --background --deterministic --quit-after-frames 2600 --save-screens Build/Repro/Death --screens-every 20 --screens-from 1450
-# Needs the built program and the battle repro save (ReproBattle.sh makes it).
+# Needs the built program and the new game save (ReproBattle.sh makes it).
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 INPUT=Source/Verify/Inputs/BattleKill.txt exec Source/Verify/Repro/ReproBattle.sh \

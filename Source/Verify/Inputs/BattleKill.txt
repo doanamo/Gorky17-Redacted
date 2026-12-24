@@ -1,4 +1,4 @@
-# Kills the spider in the first battle (ReproDeath.sh): the battle repro save, into the battle as
+# Kills the spider in the first battle (ReproDeath.sh): the new game save, into the battle as
 # Battle.txt does, then the console's `weaken` (weaken.rs) leaves every enemy at 1 health point
 # and Sullivan (a rocket launcher and five rockets from ReproDeath.sh's --repair-items at frame
 # 1000) steps aside, aims and fires at the spider, as BattleRocket.txt does. The hit kills it by
@@ -7,7 +7,7 @@
 # Format: input.rs, parse_script. Frames are deterministic-run frames.
 50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
 60 click left
-100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("new game")
 110 click left      # loads it
 200 move 120 340    # south-west of the party
 210 click left

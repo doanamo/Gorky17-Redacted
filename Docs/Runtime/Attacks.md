@@ -201,7 +201,7 @@
     empties the item's place and the owner's held weapon either way and disables the item (`enabled` 0); it is not
     marked deleted and keeps its owner, so when the battle ends it is enabled again and back in the owner's bag: the
     Decoy can be used once in every battle. Seen with `BattleDecoy.txt`, `--victory 1750` and `--dump-items`: place 0
-    and disabled after the hit, place 1 and enabled in the location after the summary. Seen in a run (the battle save,
+    and disabled after the hit, place 1 and enabled in the location after the summary. Seen in a run (the new game save,
     `BattleDecoy.txt`, `--no-weaker-decoy`): on Ovitz's tile the hero's action is spent, no `Distractor` object appears,
     Ovitz takes no damage and the item leaves the hand and the bag (place 0); on a free tile `Distractor1` appears and
     the decoy stands there.

@@ -170,7 +170,7 @@
   enemies' turn keep the original's counts. The bosses are those `enemy_health.rs` picks at the battle's first tick
   (above), noted whatever the health scales. Checking: each logs `stun turns: …` (`(boss)` when only the boss switch cut
   it); the `stun` group's runs (with `--no-stun-resistance`; the boss ones freeze through `--repair-items` `state`: the
-  battle save's spider and, in `05__lab_incubus`, an Incubus; its Reverend Insects resist both stuns); `ReproShock.sh`
+  new game save's spider and, in `05__lab_incubus`, an Incubus; its Reverend Insects resist both stuns); `ReproShock.sh`
   with end-turn clicks (the spider stays one enemy turn instead of two; `equip cw_nitrogen_thrower.s Sullivan` for
   frozen).
 - **The label over a character** (`character_status_draw` `f_004dc700`) joins string.tab 526-530 (tranquilized, poisoned

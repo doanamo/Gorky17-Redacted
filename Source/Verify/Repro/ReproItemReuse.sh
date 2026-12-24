@@ -1,6 +1,6 @@
 #!/bin/bash
 # Repro for item_reuse.rs (the next bandage stays picked after one is used, out of battle). Starts
-# from the battle repro save (ReproBattle.sh; where the player first gets control), picks the
+# from the new game save (ReproBattle.sh; where the player first gets control), picks the
 # bandages in the item list and clicks the second and the third hero's portrait
 # (ItemReuse.txt), once with the fix and once with --no-keep-item-picked, and counts the first
 # hero's bandages at the end (--dump-items): the fix uses two (2 left: 1 in the bag, the next in

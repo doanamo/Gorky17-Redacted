@@ -10,7 +10,7 @@
 100 scroll 0 -70    # with the rest, one more
 105 scroll 0 -1000  # stops at the last rows
 110 scroll 0 2000   # and back at the first
-140 move 320 299    # onto slot 1 ("battle")
+140 move 320 299    # onto slot 1 ("new game")
 150 click left      # loads it
 260 move 20 450     # the backpack button
 270 click left      # the inventory opens (screen 2): Sullivan's bag

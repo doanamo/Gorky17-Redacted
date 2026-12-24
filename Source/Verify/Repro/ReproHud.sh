@@ -1,6 +1,6 @@
 #!/bin/bash
 # Repro for hud_restore.rs (the interface panel hidden with Space coming back by itself). Loads
-# the battle repro save, hides the panel with Space on the first location and walks into the
+# the new game save, hides the panel with Space on the first location and walks into the
 # battle (BattleHudHidden.txt, through ReproBattle.sh), once with the fix and once with
 # --no-panel-returns. Background, deterministic, Software Renderer; logs in Build/Repro/Hud-fixed.txt
 # and Build/Repro/Hud-original.txt, pictures at frames 250 (hidden) and 1250 (the battle) in

@@ -1,6 +1,6 @@
-# Makes the battle repro save (ReproBattle.sh, TestRuntime.sh; format: input.rs, parse_script):
+# Makes the new game save (ReproBattle.sh, TestRuntime.sh; format: input.rs, parse_script):
 # a new game (as NewGame.txt), its opening dialogue clicked through, then a save in slot 1 named
-# "battle", made where the player first gets control, before walking to the first battle.
+# "new game", made where the player first gets control, before walking to the first battle.
 # Frames are deterministic-run frames (--deterministic --skip-intro-videos).
 # The dialogue's length depends on the language (English 21 clicks, Polish 24), so the clicks go on
 # well past its end, on an empty party slot of the panel (490 445): there a click shows the next
@@ -46,10 +46,12 @@
 2320 click left
 2380 move 320 299   # onto slot 1 (the quick slot is first, y 254) ("empty 1"): a click starts typing its name
 2390 click left
-2420 key b
-2430 key a
-2440 key t
-2450 key t
-2460 key l
-2470 key e
-2500 key enter      # saves SaveGame\1.sav with 1.sav.dat and 1.bmp (one archive, 1 - battle.sav) and returns to the game
+2420 key n
+2430 key e
+2440 key w
+2450 key space
+2460 key g
+2470 key a
+2480 key m
+2490 key e
+2500 key enter      # saves SaveGame\1.sav with 1.sav.dat and 1.bmp (one archive, 1 - new game.sav) and returns to the game

@@ -1,4 +1,4 @@
-# F1 in the inventory screen (TestRuntime.sh, direct3d group): run with --load 1 from the battle
+# F1 in the inventory screen (TestRuntime.sh, direct3d group): run with --load 1 from the new game
 # save. Opens the inventory with the backpack button, switches the window to the original software look
 # (comparison_shots.rs), which draws with the Software Renderer from about 25 frames on, to the
 # original hardware look and back.

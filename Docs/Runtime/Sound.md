@@ -57,4 +57,4 @@ Entry point `resume_music.rs`.
   of the battle tracks; both unload slot 0 so that the track starts again even when it is the same. The city's and
   laboratory's other locations get their area's track.
 - **Check:** unit tests; `--trace` prints each start with its position (`sound … plays for ever at … ms from … ms`): the
-  battle save with `End turn` clicks, `--victory` and the summary's Close shows the turns' tracks and the way back.
+  new game save with `End turn` clicks, `--victory` and the summary's Close shows the turns' tracks and the way back.

@@ -1,10 +1,10 @@
 # The item list panel opened with its own button (item_list.rs, TestRuntime.sh `items`): loads the
-# battle repro save and walks into the first battle as BattleItemList.txt does, then opens the
+# new game save and walks into the first battle as BattleItemList.txt does, then opens the
 # list with the item list button, not the give button, so ammo is left out.
 # Format: input.rs, parse_script. Frames are deterministic-run frames.
 50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
 60 click left
-100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("new game")
 110 click left      # loads it
 200 move 120 340    # south-west of the party
 210 click left

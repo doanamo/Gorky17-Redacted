@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../../.."
 game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 rm -rf Build/Repro/BadgeSaves Build/Repro/Badges; mkdir -p Build/Repro/BadgeSaves Build/Repro/Badges
-Tools/CopySave.sh Build/Repro/BattleSave 1 Build/Repro/BadgeSaves
+Tools/CopySave.sh Build/Repro/NewGameSave 1 Build/Repro/BadgeSaves
 Build/Game --background --no-metal --deterministic --skip-intro-videos --input Source/Verify/Inputs/InventoryBadges.txt --quit-after-frames ${FRAMES:-1400} \
     --save-screens Build/Repro/Badges --screens-every 50 --saves Build/Repro/BadgeSaves "$@" --game-folder "$game" > Build/Logs/ItemBadges.txt 2>&1 || true
 for f in Build/Repro/Badges/frame_*.bmp; do sips -s format png "$f" --out "${f%.bmp}.png" > /dev/null; done

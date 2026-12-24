@@ -112,7 +112,7 @@
   that is newer stays, and only the loose files move; an older one moves to `Backup/` too. Loose files that appear while
   the game runs are read as they are, as the loose save wins over an archive, until the game writes that save: its
   `.sav` moves them to `Backup/` first. Check: unit tests in `save_file` and `files.rs`; `TestRuntime.sh save` (the
-  battle save is one archive the system's `unzip` reads).
+  new game save is one archive the system's `unzip` reads).
 - **Writers:** the C runtime (the saves, newest found by last-write time) and one developer tool in the game that
   rebuilds the data packs (command-line switch only).
 - **The game folder is never changed:** reads try `Saves/` then the game folder; writes always land in `Saves/`,
@@ -270,7 +270,7 @@
   into non-game, non-Windows memory is unsupported. Before a converter that narrows 8 bits a channel to RGB 565 runs,
   the Windows layer hands the row's 8-bit colours to the runtime ("Full colour" in `Runtime/Direct3D.md`).
 - **Entering a battle** from a location writes `SaveGame\battle.sav`, not a menu slot (`change_location`; "Battle
-  replays" in `Runtime/Testing.md`). Repro scripts for the first battle: `BattleSave.txt`, `Battle.txt`.
+  replays" in `Runtime/Testing.md`). Repro scripts for the first battle: `NewGameSave.txt`, `Battle.txt`.
 - **A game-thread panic exits with code 101** so unattended runs cannot hang in the event loop.
 
 ## The bridge and the hooks

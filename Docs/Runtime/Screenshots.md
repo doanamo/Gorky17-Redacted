@@ -111,7 +111,7 @@
   for two frames, now an ordinary frame step); the camera moves by half the extra width each way, so the view keeps its
   middle (a location loaded while the original's look is shown, after F1 in the main menu or with `start-look`, has the
   game's camera for the 640 frame, which only the way back moves: left, the first switch back kept the 640 frame's left
-  edge and the camera following the party eased by the half width, checked at 854 from the battle save: 1158 to 1051
+  edge and the camera following the party eased by the half width, checked at 854 from the new game save: 1158 to 1051
   over 15 ticks, now 1051 from the first frame), and the follow code's centre (`CAMERA_CENTRE_X`, set by the port's
   drawing each frame) is set for the frame shown at the switch: left at the wide frame's middle, the camera following
   the party eased back by the half width afterwards. The camera's view gets the new width before that move, as

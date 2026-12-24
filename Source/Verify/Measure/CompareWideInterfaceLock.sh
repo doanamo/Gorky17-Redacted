@@ -1,6 +1,6 @@
 #!/bin/bash
 # Checks the interface Lock without a read-back in widescreen (render/renderer.rs `lock`, `overlay`): each
-# input script is run on the battle repro save (ReproWidescreen.sh, Metal, deterministic,
+# input script is run on the new game save (ReproWidescreen.sh, Metal, deterministic,
 # background) with and without --no-skip-interface-lock, and the saved 640-wide-frame pictures
 # (every 50th frame) are compared (DiffBmp.py, threshold 40). Prints, per script, the number of
 # pictures, the largest "darker + brighter" pixel count and the frame it is at, and the

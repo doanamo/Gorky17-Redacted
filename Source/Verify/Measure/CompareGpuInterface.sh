@@ -15,7 +15,7 @@
 #   level-up, game-blit and sharp (attack-cards with the game's own background blit,
 #   --no-upscale-whole-map or --filter sharp: the next frame's background is painted only where
 #   the interface pass left memory marked; a miss keeps old 3D frames, hundreds of thousands of
-#   pixels), fire, turn-text, cursors, walk-heal (their input scripts on the battle save),
+#   pixels), fire, turn-text, cursors, walk-heal (their input scripts on the new game save),
 #   new-game (the cutscene's letterbox and caption, then the first dialogue), dialogue-854,
 #   victory and step (WideDialogueResize, WideVictory and WideBattleStep at 854), and Wide*.txt
 #   input scripts (ReproWidescreen.sh on the player's battle save, copied, 854 wide);

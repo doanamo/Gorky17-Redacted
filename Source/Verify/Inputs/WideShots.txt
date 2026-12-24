@@ -1,5 +1,5 @@
 # F2 and F3 (comparison_shots.rs) in a wide frame (TestRuntime.sh, direct3d group): run with
-# --load 1 from the battle save and --widescreen-width 854, without --save-screens (which keeps
+# --load 1 from the new game save and --widescreen-width 854, without --save-screens (which keeps
 # the frame's interface layer for its own pictures). F2 saves the port's frame and F3 both looks,
 # with the interface and the cursor, then the same with them hidden by Space (bare_screen.rs).
 # Format: input.rs, parse_script. Frames are deterministic-run frames.

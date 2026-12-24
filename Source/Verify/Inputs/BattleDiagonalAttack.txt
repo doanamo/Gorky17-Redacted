@@ -1,4 +1,4 @@
-# An attack straight on after a diagonal walk (turn_speed.rs): loads the battle repro save, walks
+# An attack straight on after a diagonal walk (turn_speed.rs): loads the new game save, walks
 # into the battle as Battle.txt does, then Cole Sullivan walks one square diagonally and throws a
 # stun grenade (most weapons reach only straight) at the empty square after it the same way. He
 # must not turn before the throw: no `turn end: …` in the log, and the angle in --log-camera's
@@ -8,7 +8,7 @@
 #   --repair-items "1000;equip cw_bomb_stun.s Sullivan" --quit-after-frames 1500
 50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
 60 click left
-100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("battle")
+100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("new game")
 110 click left      # loads it
 200 move 120 340    # south-west of the party
 210 click left

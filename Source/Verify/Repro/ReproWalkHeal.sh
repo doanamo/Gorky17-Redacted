@@ -1,6 +1,6 @@
 #!/bin/bash
 # Repro for walk_heal.rs (out of battle the panel's push button heals the party). Starts from the
-# battle repro save (ReproBattle.sh; where the player first gets control, out of battle), hurts
+# new game save (ReproBattle.sh; where the player first gets control, out of battle), hurts
 # the party with `hurt 60` and clicks the heal button (WalkHeal.txt), once as is and once with
 # --no-auto-heal-button; prints the heals, each hero's health at the end (--dump-items has no
 # health: the `walk heal` and `hurt` lines tell it) and saves the screens from frame 990 on.

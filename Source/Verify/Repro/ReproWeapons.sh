@@ -3,7 +3,7 @@
 # effects (effects.rs). Real time, in the window (add --background for none). Sullivan holds the
 # rocket launcher; the rest is in his bag (item list button, then click an item and drop it on
 # the attack box). Weapons and ammo are made at frame GIVE (default 2000: the battle is up by then in real time,
-# not before: items made in the first location lose their ammo in the battle) with --repair-items (save_repair.rs); the battle repro save is loaded and
+# not before: items made in the first location lose their ammo in the battle) with --repair-items (save_repair.rs); the new game save is loaded and
 # the walk into the battle played by Source/Verify/Inputs/Battle.txt as ReproBattle.sh does.
 #
 # Usage (from anywhere): Source/Verify/Repro/ReproWeapons.sh [game options]

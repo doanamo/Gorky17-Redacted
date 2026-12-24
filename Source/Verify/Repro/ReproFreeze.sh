@@ -12,7 +12,7 @@
 #                battle is up by about 2000)
 #   STATES="kind ..."  the states started (fighter_start_state's kinds: 2 frozen, 4 flammable,
 #                      6 tranquilized; default 2)
-# Needs the built program and the battle repro save (ReproBattle.sh makes it).
+# Needs the built program and the new game save (ReproBattle.sh makes it).
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 actions="${FRAME:-1000}"

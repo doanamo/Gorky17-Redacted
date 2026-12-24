@@ -8,7 +8,7 @@
 #   e.g. Source/Verify/Repro/ReproBlood.sh --background --deterministic --quit-after-frames 1500 \
 #        --save-screens Build/Repro/Blood --screens-every 2 --screens-from 1420
 #   (the folder must exist; add --no-blood-mist for the original's drops)
-# Needs the built program and the battle repro save (ReproBattle.sh makes it).
+# Needs the built program and the new game save (ReproBattle.sh makes it).
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 INPUT=Source/Verify/Inputs/BattleRocket.txt exec Source/Verify/Repro/ReproBattle.sh \

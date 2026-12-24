@@ -1,8 +1,8 @@
 #!/bin/bash
-# Starts the game at the first battle, for quick repros: loads the battle repro save (slot 1,
-# "battle") and walks into the battle (Source/Verify/Inputs/Battle.txt). Makes the save first if it
+# Starts the game at the first battle, for quick repros: loads the new game save (slot 1,
+# "new game") and walks into the battle (Source/Verify/Inputs/Battle.txt). Makes the save first if it
 # doesn't exist yet, or with --new-save: a deterministic new game up to the save, in the
-# background, with the cutscene skipped (Source/Verify/Inputs/BattleSave.txt, a few seconds).
+# background, with the cutscene skipped (Source/Verify/Inputs/NewGameSave.txt, a few seconds).
 #
 # Usage (from anywhere): Source/Verify/Repro/ReproBattle.sh [--new-save] [game options]
 #   e.g. Source/Verify/Repro/ReproBattle.sh --background --deterministic --quit-after-frames 1200 --save-screens Build/Repro/Screens
@@ -11,7 +11,7 @@
 # --deterministic the game runs in real time in its window, where you can play on.
 # INPUT=file: another input script that starts the same way (default Battle.txt; WideBattleStep.txt).
 # Needs the built program (Build.sh: Build/Game) and the game folder chosen in the launcher.
-# The save is kept in Build/Repro/BattleSave (each checkout makes its own; never in Saves/, the player's); every
+# The save is kept in Build/Repro/NewGameSave (each checkout makes its own; never in Saves/, the player's); every
 # run starts from a fresh copy in Build/Repro/Saves, so the kept save never changes.
 set -euo pipefail
 
@@ -19,7 +19,7 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 P=Build/Game
-KEPT=Build/Repro/BattleSave
+KEPT=Build/Repro/NewGameSave
 test -x "$P" || { echo "ReproBattle: $P missing: run Source/Build.sh first" >&2; exit 1; }
 
 new_save=no
@@ -28,11 +28,11 @@ missing=no
 Tools/CopySave.sh "$KEPT" 1 Build/Repro/Saves 2>/dev/null || missing=yes
 
 if [ $new_save = yes ] || [ $missing = yes ]; then
-    echo "ReproBattle: making the battle save (a deterministic new game in the background)"
+    echo "ReproBattle: making the new game save (a deterministic new game in the background)"
     rm -rf Build/Repro/MakeSave
     mkdir -p Build/Repro
     set +e
-    "$P" --background --no-metal --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleSave.txt --quit-after-frames 2560 \
+    "$P" --background --no-metal --deterministic --skip-intro-videos --input Source/Verify/Inputs/NewGameSave.txt --quit-after-frames 2560 \
         --saves Build/Repro/MakeSave --game-folder "$game" > Build/Repro/MakeSave.txt 2>&1
     code=$?
     set -e

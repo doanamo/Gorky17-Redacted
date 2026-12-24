@@ -6,7 +6,7 @@
 #
 # Usage (from anywhere): Source/Verify/Repro/ReproRocket.sh [game options]
 #   e.g. Source/Verify/Repro/ReproRocket.sh --background --deterministic --quit-after-frames 1600 --log-camera
-# Needs the built program and the battle repro save (ReproBattle.sh makes it).
+# Needs the built program and the new game save (ReproBattle.sh makes it).
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 INPUT=Source/Verify/Inputs/BattleRocket.txt exec Source/Verify/Repro/ReproBattle.sh \

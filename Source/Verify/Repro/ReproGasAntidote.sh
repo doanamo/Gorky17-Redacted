@@ -1,6 +1,6 @@
 #!/bin/bash
 # Repro for gas_antidote.rs (the combat gas antidote cures poison). Starts the first battle from
-# the battle repro save (ReproBattle.sh), poisons Sullivan (the game's own fighter_start_state,
+# the new game save (ReproBattle.sh), poisons Sullivan (the game's own fighter_start_state,
 # kind 3, as a gas grenade does) and gives him an antidote at frame 1000 with --repair-items,
 # deleting three of his items so the antidote shows without scrolling, then uses it on him
 # (BattleAntidote.txt). Runs once with the fix and once with --no-working-gas-antidote and prints

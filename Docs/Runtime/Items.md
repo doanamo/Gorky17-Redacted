@@ -47,7 +47,7 @@
   same permutation; a stable sort, so the game's order breaks ties; the ammo of the weapon in the hero's hand comes
   first. The list's other users (scroll position, clicks, the bag's cells) read the reordered lists.
 - **Checking:** `--trace-game` prints each list's item ids when its order changes (`item order: …`; the game's own with
-  `--no-sorted-items`); the `items` group checks the battle save's list; `ReproWeapons.sh` with
+  `--no-sorted-items`); the `items` group checks the new game save's list; `ReproWeapons.sh` with
   `INPUT=Source/Verify/Inputs/BattleItemListPlain.txt GIVE=900 … --background --deterministic --trace --quit-after-frames 1150`
   lists every weapon and ammo. The inventory and item list repro scripts click cells by position, so they follow this
   order.
@@ -81,7 +81,7 @@
   and last rows shown, or the game's hover timer above would scroll the list back.
 - **Check:** the `items` group (`ScrollPanels.txt`: the load menu, the bag and the item list, with 32 weapons from
   `--repair-items`); `--trace-game` prints each move (`scroll pan: …`); a unit test turns a wheel's lines into rows
-  (`input.rs`). Not run: the weapon skills popup with more than three rows (the battle save's heroes have no skills
+  (`input.rs`). Not run: the weapon skills popup with more than three rows (the new game save's heroes have no skills
   yet), the battle summary scrolled (three heroes fit), a real trackpad or wheel (scripts give pixels): check them on
   screen.
 
@@ -113,7 +113,7 @@
   "x13", the digits where the game puts them), the panel and the list ammo or charges at the lower left; the panel's
   "can't use" mark (frame 0x2b) is drawn over the badges.
 - **The level text is the game's** string 0x241 ("Lv." in English, "Poz." in Polish). A weapon with damage 0 (one in the
-  battle save's bag) gets no damage badge.
+  new game save's bag) gets no damage badge.
 - **The game counts only the bag:** `item_list_fill_and_sort` (`f_004b1510`) counts items with place 1 (bag) by id (ammo
   by their counts), and the hand slots show no count. The badges' hand count adds the hand's item to the bag's of its
   id. The bag never holds the hand's item.
@@ -205,7 +205,7 @@
 - **Original bug:** closing the inventory (Escape) with an item on the mouse leaves it at place 0, lost; the port puts
   it back in the bag (`inventory_close.rs`). Repro:
   `INPUT=Source/Verify/Inputs/InventoryEscape.txt Source/Verify/Repro/ReproBattle.sh --background --deterministic --quit-after-frames 420 --dump-items 415 [--no-return-held-item]`
-  (from the battle save: Cole's pistol picked up, then Escape); fixed: the log line and the pistol at place 1; original:
+  (from the new game save: Cole's pistol picked up, then Escape); fixed: the log line and the pistol at place 1; original:
   no line, place 0.
 
 ## The observatory's Stun Gun
