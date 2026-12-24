@@ -315,8 +315,8 @@ fragment float4 fragment_paint_upscaled(Plain in [[stage_in]], const device uint
 // The location's background drawn from its whole map (background_plane.rs), upscaled once:
 // each twin pixel's place in the game's picture (`Fit`, moved with the world), its map point
 // (`map_point`) sampled bilinear from `map` (the map's `map_size` pixels, upscaled). Only inside
-// the clip rectangle (`clip_from` to `clip_to` in game pixels, the end exclusive; the frame's
-// width at most): outside it the game keeps what is there (the panel's rows, which it redraws
+// the clip rectangle (`clip_from` to `clip_to` in game pixels, the end exclusive; its
+// sides at the frame's edges stay there when the world moves, `moved_clip`): outside it the game keeps what is there (the panel's rows, which it redraws
 // only when they change), and so it does outside the map (the camera may go 50 rows below it,
 // where the panel lies) by more than `past` map pixels (zoomed; the map's edge is repeated there).
 struct Plane {

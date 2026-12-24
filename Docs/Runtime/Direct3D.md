@@ -100,7 +100,9 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   and twin size: the colours upscaled by MetalFX (the next whole scale up, at most 8192 pixels a side; a fraction such
   as 3.5× samples between its pixels), the depths as the game's 16-bit values (an R16 texture) and upscaled as the
   colours (`upscale_depths`, below). Both are drawn at the camera's position between pixels and at its zoom ("The zoom"
-  in `Runtime/Motion.md`), inside the clip rectangle and the map only. The colour Lock is skipped, so the game draws none of it:
+  in `Runtime/Motion.md`), inside the clip rectangle and the map only. The rectangle moves with the world between pixels,
+  but its sides at the frame's edges stay there: nothing else clears the pixels it would leave, which kept an earlier
+  frame's once the panel no longer covered them. The colour Lock is skipped, so the game draws none of it:
   the port draws the enabled background sprites itself, in the game's order, each frame upscaled once per frame picture
   at the map's scale (MetalFX, its shape upscaled into the alpha as the interface's pictures) and blended over the plane
   at its map point, placed and clipped as the plane. The Z-buffer's Lock is skipped too unless an enabled sprite has a

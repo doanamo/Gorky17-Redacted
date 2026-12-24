@@ -582,6 +582,19 @@ struct BackgroundMap {
 /// The shader's `Plane`.
 type PlaneParams = [f32; 18];
 
+/// The clip rectangle `clip` (game pixels, inclusive) of a world moved by `shift`, as left, top,
+/// right and bottom before the move (the ends exclusive). A side at the edge of the `frame`
+/// (width, height) stays there: moved with the world, it would leave up to a game pixel of the
+/// frame undrawn, with what an earlier frame left in it.
+fn moved_clip(clip: [i32; 4], shift: [f32; 2], frame: [f32; 2]) -> [f32; 4] {
+    let start = |k: usize| if clip[k] <= 0 { -shift[k] } else { clip[k] as f32 };
+    let end = |k: usize| {
+        let end = (clip[k + 2] + 1) as f32;
+        if end >= frame[k] { frame[k] - shift[k] } else { end }
+    };
+    [start(0), start(1), end(0), end(1)]
+}
+
 /// The background's depths drawn from the map this frame (`plane_depths`): where, and the world
 /// objects' own depths written over them, once the Z-buffer's Unlock has painted them.
 #[derive(Clone)]
@@ -3152,17 +3165,18 @@ impl Renderer {
     }
 
     /// The `Plane` parameters (the shader's) for the map seen in `view`, moved with the world,
-    /// inside the clip rectangle `clip` (game pixels, inclusive; at most the frame's width).
+    /// inside the clip rectangle `clip` (game pixels, inclusive; `moved_clip`).
     fn plane_params(&self, view: View, clip: [i32; 4]) -> Option<PlaneParams> {
         let size = self.background_map.as_ref()?.size;
-        let fit = self.shifted_fit(self.world().unwrap_or([0.0; 2]));
+        let shift = self.world().unwrap_or([0.0; 2]);
+        let fit = self.shifted_fit(shift);
         let active = (crate::game::widescreen::active() as usize).min(cols());
-        let right = ((clip[2] + 1) as f32).min(active as f32);
+        let [left, top, right, bottom] = moved_clip(clip, shift, [active as f32, H as f32]);
         let ([x, y], [cx, cy]) = (view.camera.map(|v| v as f32), view.centre);
         // Zoomed, the game puts the view on whole pixels, up to one past the map's edge.
         let past = if view.zoom == 1.0 { 0.0 } else { 1.0 };
         Some([
-            fit[0], fit[1], fit[2], fit[3], fit[4], fit[5], x, y, size.0 as f32, size.1 as f32, clip[0] as f32, clip[1] as f32, right, (clip[3] + 1) as f32,
+            fit[0], fit[1], fit[2], fit[3], fit[4], fit[5], x, y, size.0 as f32, size.1 as f32, left, top, right, bottom,
             cx, cy, view.pull(), past,
         ])
     }
@@ -4964,6 +4978,17 @@ fn exact_triangle(exact: &mut [u16], v: [Vertex; 3], function: u32, write: bool)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_clip_reaches_the_frames_edges() {
+        let frame = [764.0, 480.0];
+        // Every side at the frame's edge stays there on the screen (its place plus the shift).
+        assert_eq!(moved_clip([0, 0, 763, 479], [-0.25, -0.75], frame), [0.25, 0.75, 764.25, 480.75]);
+        // Wider than the frame: to the frame's edge. The panel's rows below move with the world.
+        assert_eq!(moved_clip([0, 0, 853, 429], [-0.5, -0.5], frame), [0.5, 0.5, 764.5, 430.0]);
+        // Not moved: the rectangle.
+        assert_eq!(moved_clip([100, 20, 599, 429], [0.0, 0.0], frame), [100.0, 20.0, 600.0, 430.0]);
+    }
 
     #[test]
     fn a_snapped_vertex_keeps_its_triangles_plane() {
