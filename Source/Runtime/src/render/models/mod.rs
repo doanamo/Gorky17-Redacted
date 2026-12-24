@@ -12,7 +12,7 @@
 //! after a part whose triangle count is its visible count; `--log-smooth` counts them).
 //! Except at the screen's edge: `mesh_faces_b` clips the faces against the view planes (those
 //! wholly outside left out, those across drawn as fans with new vertices); then the corners come
-//! from the game's vertex cache (`clipped_draw`). Which of the two a draw is, is told by that
+//! from the game's vertex cache, those beyond the edge worked out (`clipped_draw`). Which of the two a draw is, is told by that
 //! cache too (`one_per_face`), not by the triangle count, which a clipped draw can match.
 //!
 //! **How:** `note_part` (from the hooks, before the original runs) keeps the part's faces, which
@@ -541,20 +541,22 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
     // at the screen's edge (then characters half off the screen would be left
     // unsmoothed): `mesh_faces_b` (`f_00447460`) clips each face against the six view planes,
     // leaving out the faces wholly outside and drawing the ones across an edge as fans with new
-    // vertices. Then each face's corners come from the game's vertex cache instead
-    // (`clipped_draw`).
+    // vertices. Then each face's corners come from the game's vertex cache instead, and those
+    // beyond the edge are worked out (`clipped_draw`).
     let drawn_at = vertex_cache(vertices.len());
+    // The draw's own vertices, for its hash: corners beyond the edge are added to the others.
+    let as_drawn = vertices;
     let clipped;
-    let (faces, drawn): (&[Face], Vec<[u16; 3]>) = if one_per_face(&part.faces, ix, &drawn_at) {
-        (&part.faces, ix.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect())
+    let (faces, drawn, vertices): (&[Face], Vec<[u16; 3]>, &[Vertex]) = if one_per_face(&part.faces, ix, &drawn_at) {
+        (&part.faces, ix.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect(), vertices)
     } else {
-        let Some(x) = clipped_draw(&part.faces, &drawn_at) else {
+        let Some(x) = clipped_draw(&part.faces, ix, vertices, &part.transform, part.perspective, &drawn_at) else {
             count(1, 1);
             return None;
         };
         count(6, 1);
         clipped = x;
-        (&clipped.0, clipped.1)
+        (&clipped.0, clipped.1, &clipped.2)
     };
     let welded;
     let (faces, vertices) = match part.weld {
@@ -618,7 +620,7 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
     count(4, out.1.len() as u64 / 3);
     count(5, started.elapsed().as_nanos() as u64);
     count(0, 1);
-    let draw = *draw.get_or_insert_with(|| same_draw(kind, vertices, indices));
+    let draw = *draw.get_or_insert_with(|| same_draw(kind, as_drawn, indices));
     REPEAT.set(Some(Repeat { part, draw }));
     Some(out)
 }
@@ -854,20 +856,140 @@ fn one_per_face(faces: &[Face], ix: &[u16], drawn_at: impl Fn(u32) -> Option<u16
     ix.len() == 3 * visible.clone().count() && visible.zip(ix.chunks_exact(3)).all(|(f, t)| (0..3).all(|k| drawn_at(f.vertex[k]) == Some(t[k])))
 }
 
-/// A clipped part's draw (`refine`): the faces with `visible` kept only for those whose three
-/// corners the game drew (`drawn_at`, the vertex cache), and those faces' triangles in its
-/// vertices. The faces left out (wholly beyond the edge) are treated like culled ones. None if no
-/// face is whole.
-fn clipped_draw(faces: &[Face], drawn_at: impl Fn(u32) -> Option<u16>) -> Option<(Vec<Face>, Vec<[u16; 3]>)> {
+/// How far apart, in game pixels across and down, a clipped part's corners on the screen must be.
+const LEAST_SPREAD: f32 = 4.0;
+
+/// A clipped part's draw (`refine`): the faces, `visible` kept for those at least partly on the
+/// screen, their triangles, and the draw's vertices with the missing corners added. A face across
+/// the edge is drawn whole, for the GPU to cut: a corner the game did not draw (`drawn_at`, the
+/// vertex cache) is put where the draw's projection puts it, its colours and texture coordinates
+/// those that give the game's fan for the face (`missing_corners`). The faces wholly beyond the edge
+/// are treated like culled ones. None (the part drawn as the game made it) if no face is left, the
+/// projection does not fit or the corners on the screen are too close together to tell it.
+#[allow(clippy::type_complexity)]
+fn clipped_draw(faces: &[Face], ix: &[u16], vertices: &[Vertex], transform: &Transform, perspective: bool, drawn_at: impl Fn(u32) -> Option<u16>) -> Option<(Vec<Face>, Vec<[u16; 3]>, Vec<Vertex>)> {
+    let corners: Vec<[Option<u16>; 3]> = faces.iter().map(|f| if f.visible { f.vertex.map(&drawn_at) } else { [None; 3] }).collect();
+    let known = || faces.iter().zip(&corners).flat_map(move |(f, c)| (0..3).filter_map(move |k| c[k].map(|i| (f, k, vertices[i as usize]))));
+    let pairs: Vec<([f32; 3], Vertex)> = known().map(|(f, k, v)| (transform.apply(f.at[k]), v)).collect();
+    // Places beyond the edge are only as good as the known ones are far apart.
+    let spread = |of: fn(&Vertex) -> f32| pairs.iter().map(|p| of(&p.1)).fold(f32::MIN, f32::max) - pairs.iter().map(|p| of(&p.1)).fold(f32::MAX, f32::min);
+    if spread(|v| v.x) < LEAST_SPREAD || spread(|v| v.y) < LEAST_SPREAD {
+        return None;
+    }
+    let projection = Projection::fit(&pairs, perspective)?;
+    // The draw's texture coordinates are the model's own (not an effect pass's).
+    let own_uv = known().all(|(f, k, v)| (v.u - f.uv[k][0]).abs() < 1e-4 && (v.v - f.uv[k][1]).abs() < 1e-4);
     let mut out = faces.to_vec();
+    let mut vertices = vertices.to_vec();
     let mut drawn = Vec::new();
-    for f in out.iter_mut().filter(|f| f.visible) {
-        match (drawn_at(f.vertex[0]), drawn_at(f.vertex[1]), drawn_at(f.vertex[2])) {
-            (Some(a), Some(b), Some(c)) => drawn.push([a, b, c]),
-            _ => f.visible = false,
+    // The game's triangles not yet passed: they come in face order.
+    let mut left: Vec<[u16; 3]> = ix.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect();
+    left.reverse();
+    for (face, corners) in out.iter_mut().zip(&corners).filter(|x| x.0.visible) {
+        if let [Some(a), Some(b), Some(c)] = *corners {
+            if let Some(at) = left.iter().rposition(|t| *t == [a, b, c]) {
+                left.truncate(at);
+            }
+            drawn.push([a, b, c]);
+            continue;
+        }
+        let camera = face.at.map(|p| transform.apply(p));
+        // The face's fan: the triangles lying in it, as corner weights and vertices.
+        let mut fan: Vec<([f64; 3], Vertex)> = Vec::new();
+        while let Some(t) = left.last() {
+            let points = t.map(|i| projection.weights(&camera, &vertices[i as usize]).map(|w| (w, vertices[i as usize])));
+            let [Some(a), Some(b), Some(c)] = points else { break };
+            if [&a, &b, &c].iter().any(|p| p.0.iter().any(|&w| w < -1e-2)) {
+                break;
+            }
+            fan.extend([a, b, c]);
+            left.pop();
+        }
+        if fan.is_empty() {
+            // Its fan not told (seen edge-on): the corners the game drew, if any.
+            fan.extend((0..3).filter_map(|k| corners[k].map(|i| (std::array::from_fn(|j| if j == k { 1.0 } else { 0.0 }), vertices[i as usize]))));
+        }
+        let placed: [Option<Vertex>; 3] = camera.map(|c| projection.apply(c));
+        let (false, [Some(a), Some(b), Some(c)]) = (fan.is_empty(), placed) else {
+            face.visible = false;
+            continue;
+        };
+        let mut full = missing_corners(&fan, [a, b, c]);
+        if own_uv {
+            for (v, uv) in full.iter_mut().zip(&face.uv) {
+                [v.u, v.v] = *uv;
+            }
+        }
+        if vertices.len() + 3 > u16::MAX as usize {
+            return None;
+        }
+        drawn.push(std::array::from_fn(|k| {
+            corners[k].unwrap_or_else(|| {
+                vertices.push(full[k]);
+                (vertices.len() - 1) as u16
+            })
+        }));
+    }
+    (!drawn.is_empty()).then_some((out, drawn, vertices))
+}
+
+/// A cut face's corners (`placed`: their places only) with the colours and texture coordinates
+/// that come nearest to giving, by the corners' weights, those of its fan's vertices (least squares,
+/// drawn slightly to their average where the fan does not settle a corner).
+fn missing_corners(fan: &[([f64; 3], Vertex)], placed: [Vertex; 3]) -> [Vertex; 3] {
+    const PULL: f64 = 1e-6;
+    let values = |v: &Vertex| -> [f64; 10] {
+        let (d, s) = (unpack(v.diffuse), unpack(v.specular));
+        std::array::from_fn(|i| match i {
+            0..4 => d[i] as f64,
+            4..8 => s[i - 4] as f64,
+            8 => v.u as f64,
+            _ => v.v as f64,
+        })
+    };
+    let n = fan.len() as f64;
+    let mut mean = [0.0f64; 10];
+    for (_, v) in fan {
+        let x = values(v);
+        mean = std::array::from_fn(|i| mean[i] + x[i] / n);
+    }
+    let mut m = [[0.0f64; 3]; 3];
+    let mut right = [[0.0f64; 3]; 10];
+    for (w, v) in fan {
+        let x = values(v);
+        for r in 0..3 {
+            for c in 0..3 {
+                m[r][c] += w[r] * w[c];
+            }
+            for i in 0..10 {
+                right[i][r] += w[r] * (x[i] - mean[i]);
+            }
         }
     }
-    (!drawn.is_empty()).then_some((out, drawn))
+    for (r, row) in m.iter_mut().enumerate() {
+        row[r] += PULL;
+    }
+    let found: [[f64; 3]; 10] = std::array::from_fn(|i| solve(&m, right[i]).unwrap_or([0.0; 3]).map(|v| v + mean[i]));
+    std::array::from_fn(|k| {
+        let colour = |from: usize| pack(std::array::from_fn(|i| found[from + i][k] as f32));
+        Vertex { diffuse: colour(0), specular: colour(4), u: found[8][k] as f32, v: found[9][k] as f32, ..placed[k] }
+    })
+}
+
+/// x with m · x = right (m by rows), by Cramer's rule; None if m has no inverse.
+fn solve(m: &[[f64; 3]; 3], right: [f64; 3]) -> Option<[f64; 3]> {
+    let determinant = |m: &[[f64; 3]; 3]| m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    let whole = determinant(m);
+    if whole.abs() < 1e-18 {
+        return None;
+    }
+    Some(std::array::from_fn(|k| {
+        let mut with = *m;
+        for r in 0..3 {
+            with[r][k] = right[r];
+        }
+        determinant(&with) / whole
+    }))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1127,6 +1249,19 @@ impl Projection {
     fn apply(&self, c: [f32; 3]) -> Option<Vertex> {
         let [x, y, z, rhw] = self.point(c)?;
         Some(Vertex { x, y, z, rhw, diffuse: 0, specular: 0, u: 0.0, v: 0.0 })
+    }
+
+    /// The weights of a face's corners (`face`, camera space) at the point of it that a drawn
+    /// vertex shows (from its x and y); None for a face seen edge-on.
+    fn weights(&self, face: &[[f32; 3]; 3], v: &Vertex) -> Option<[f64; 3]> {
+        if self.x.0 == 0.0 || self.y.0 == 0.0 {
+            return None;
+        }
+        let toward = [(v.x as f64 - self.x.1) / self.x.0, (v.y as f64 - self.y.1) / self.y.0, 1.0];
+        let m: [[f64; 3]; 3] = std::array::from_fn(|r| std::array::from_fn(|k| if r == 2 && !self.perspective { 1.0 } else { face[k][r] as f64 }));
+        let w = solve(&m, toward)?;
+        let sum: f64 = w.iter().sum();
+        (sum.abs() > 1e-12).then(|| w.map(|x| x / sum))
     }
 
     /// A camera point on the screen: x, y, z, rhw.
@@ -2391,9 +2526,44 @@ mod tests {
         clipped.extend((0..3 * at_7 as u16).map(|i| 8 + i));
         assert_eq!(clipped.len(), straight.len());
         assert!(!one_per_face(&faces, &clipped, cut));
-        let (kept, drawn) = clipped_draw(&faces, cut).expect("whole faces");
-        assert_eq!(drawn.len(), faces.len() - at_7);
-        let shown: Vec<[u16; 3]> = kept.iter().filter(|f| f.visible).map(whole).collect();
-        assert_eq!(drawn, shown);
+    }
+
+    #[test]
+    fn faces_across_the_edge_are_drawn_whole() {
+        // One square of two faces, the screen's edge through its middle (x = 300): the game draws
+        // the left corners (0 and 1) and, of each face, the part left of the edge.
+        let at = [[-1.0, -1.0, 0.0], [-1.0, 1.0, 0.0], [1.0, 1.0, 0.0], [1.0, -1.0, 0.0]];
+        // Colours and texture coordinates linear over the square.
+        let shown = |p: [f32; 3]| Vertex { x: 100.0 * p[0] + 300.0, y: 100.0 * p[1] + 300.0, z: 0.5, rhw: 1.0, diffuse: pack([100.0 + 50.0 * p[0], 100.0, 100.0 + 50.0 * p[1], 255.0]), specular: 0, u: p[0] * 3.0, v: p[1] * 3.0 };
+        let mut faces: Vec<Face> = [[0, 1, 2], [0, 2, 3]].iter().map(|t: &[u32; 3]| face(*t, t.map(|i| at[i as usize]))).collect();
+        for f in &mut faces {
+            f.vertex = f.position;
+        }
+        let vertices: Vec<Vertex> = [at[0], at[1], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0], [0.0, -1.0, 0.0]].map(shown).to_vec();
+        let ix = [0, 1, 2, 0, 2, 3, 0, 3, 4];
+        let game = |v: u32| (v < 2).then_some(v as u16);
+        // Two known corners do not settle the projection: drawn as the game made it.
+        assert!(clipped_draw(&faces, &ix, &vertices, &Transform::IDENTITY, false, game).is_none());
+        // With a third (a face of its own, wholly on the screen) both are drawn whole.
+        faces.push(Face { vertex: [0, 1, 4], ..face([0, 1, 4], [at[0], at[1], [-0.5, 0.0, 0.0]]) });
+        let mut vertices = vertices;
+        vertices.push(shown([-0.5, 0.0, 0.0]));
+        let ix = [0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 1, 5];
+        let game = |v: u32| match v {
+            0 | 1 => Some(v as u16),
+            4 => Some(5),
+            _ => None,
+        };
+        let (kept, drawn, vertices) = clipped_draw(&faces, &ix, &vertices, &Transform::IDENTITY, false, game).expect("drawn");
+        assert!(kept.iter().all(|f| f.visible));
+        assert_eq!(drawn.len(), 3);
+        for (t, f) in drawn.iter().zip(&faces) {
+            for k in 0..3 {
+                let (v, want) = (vertices[t[k] as usize], shown(f.at[k]));
+                assert!((v.x - want.x).abs() < 1e-2 && (v.y - want.y).abs() < 1e-2, "{v:?} {want:?}");
+                assert!((v.u - want.u).abs() < 1e-2 && (v.v - want.v).abs() < 1e-2, "{v:?} {want:?}");
+                assert!((0..4).all(|i| (unpack(v.diffuse)[i] - unpack(want.diffuse)[i]).abs() <= 2.0), "{v:?} {want:?}");
+            }
+        }
     }
 }

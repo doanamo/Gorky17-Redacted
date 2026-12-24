@@ -89,8 +89,12 @@ Performance.md; open work: Todo.md.
   list; the next indexed draw is the part, triangle t = visible face t. The triangle count alone is not proof: a clipped
   draw can match it, so corners are checked too.
 - **Clipped at the screen edge:** the game clips faces against the view planes into fans with new vertices; corners are
-  then recovered from the game's vertex cache, and faces not wholly recoverable are treated as culled. A part with no
-  whole face on screen is drawn as the game made it.
+  then recovered from the game's vertex cache. A face across the edge is smoothed whole and cut by the GPU: left out, it
+  leaves a hole wherever none of its points belongs to a face wholly on screen (arms and weapons at the edge). Its
+  corners beyond the edge, which the game never lights, are placed by the draw's projection, their colours and texture
+  coordinates solved from the face's fan (an effect pass's coordinates too). Faces wholly beyond the edge are treated as
+  culled. A part whose corners on screen are too few or too close together to give the projection is drawn as the game
+  made it.
 - **Back to the screen:** the draw's projection is fitted to its vertices; any miss over 0.02 px keeps the game's draw.
 
 ### Loop subdivision
