@@ -2,7 +2,7 @@
 # Tests the runtime. Prints "ok"/"DIFF" lines like the other test scripts; exit code 1 if anything
 # differs.
 #
-# Usage (from anywhere): Source/Verify/TestRuntime.sh [group ...] [--out Dir] [--baseline Dir]
+# Usage (from anywhere): Source/Verify/TestRuntime.sh [group ...] [--out Dir] [--baseline Dir] [--game-folder Dir]
 #   no group: smoke   the quick check: builds, unit tests (runtime, bridge, settings, save file), the bridge's
 #                     boundary (CheckBoundary.sh), the game function names (CheckFunctionNames.py), start to
 #                     WinMain, the main menu, a save loaded into the first location
@@ -33,7 +33,8 @@
 #   merge [group ...]  before merging a branch into main: smoke, the groups named (those that cover
 #                      the change), and what the branch's changes since main call for: build and
 #                      recompiler if they touch what those test, native for Source/Native/, launcher for
-#                      the launcher and the crates it shares with the game. Run like `all`
+#                      the launcher and the crates it shares with the game. Run like `all`, but always
+#                      on the normal cores
 # No run plays the start-up intro videos (--skip-intro-videos: not important for testing); the
 # new game's cutscene ends after 3 s (--skip-videos-after) and `save` skips its cutscene with Escape.
 # Before a commit, run only the groups that test what changed, if any; `merge` with those groups before
@@ -44,6 +45,8 @@
 # them with an earlier run's output folder (made with --out), e.g. a run in the same checkout
 # before the change. Every checkout (a worktree too) writes only to its own Build/. Without a baseline they are only
 # printed ("value"), not counted as checks. Baseline runs are temporary: never commit them.
+# --game-folder Dir: the game runs use this folder (another language) instead of the chosen one; add the
+# `save` group, so that they start from a save of that game. The build keeps the chosen one: the exe is the same.
 # Needs the game folder chosen in the launcher (Tools/GameFolder.sh) with the gorky17.exe that
 # Tools/Analysis/Data was made from (Tools/Analysis/Scripts/AnalysisData.sh). One check of `start`
 # also reads Tools/Analysis/Output/Logs/StartupPath.txt (RunReports.sh) and is skipped without it.
@@ -59,7 +62,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"
-game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
+game=
 out=Build/Tests/Runtime
 groups=()
 no_build=no
@@ -68,11 +71,13 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --out) out="$2"; shift 2 ;;
         --baseline) baseline="$2"; shift 2 ;;   # relative to the project root
+        --game-folder) game="$(cd "$2" && pwd)"; shift 2 ;;   # full path or from the project root
         --no-build) no_build=yes; shift ;;   # internal: `all` has built already
         *) groups+=("$1"); shift ;;
     esac
 done
 [ ${#groups[@]} = 0 ] && groups=(smoke)
+[ -n "$game" ] || game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 ALL_GROUPS="build start golden newgame save battle cursor aim decoy cards stun items direct3d rocket replay levelup hotel native recompiler launcher"
 for g in "${groups[@]}"; do
     case " smoke all merge $ALL_GROUPS " in *" $g "*) ;; *) echo "TestRuntime: unknown group '$g' (smoke, all, merge, $ALL_GROUPS)" >&2; exit 2 ;; esac
@@ -1157,10 +1162,11 @@ esac
 is_selected() { case "$selected" in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
 if [ -n "$selected" ]; then
-    # On battery, this process and all it starts (the builds too) run as background work, which
-    # macOS keeps on the efficiency cores. TEST_JOBS stays: there, fewer at a time only take
-    # longer, for the same energy (Runtime/Testing.md, "Tests and repros").
-    if pmset -g ps | grep -q "'Battery Power'"; then
+    # On battery, `all` and all it starts (the builds too) run as background work, which macOS keeps
+    # on the efficiency cores; `merge` is short and waited for, so it stays on the normal ones.
+    # TEST_JOBS stays: there, fewer at a time only take longer, for the same energy
+    # (Runtime/Testing.md, "Tests and repros").
+    if [ $suite = all ] && pmset -g ps | grep -q "'Battery Power'"; then
         echo "== On battery: efficiency cores only (slower, saves energy)"
         taskpolicy -b -p $$
     fi
@@ -1174,7 +1180,7 @@ if [ -n "$selected" ]; then
     # groups that start from the new game save wait for `save` and use its fresh save; `recompiler` waits
     # for `build` where it needs the built game (each only if the other runs too). Then the outputs in
     # order and one total.
-    export self="$root/Source/Verify/TestRuntime.sh" out baseline selected
+    export self="$root/Source/Verify/TestRuntime.sh" out baseline selected game
     rm -f "$out/save.done" "$out/build/Build.done"
     for g in smoke $ALL_GROUPS; do rm -f "$out/$g.log"; done
     # shellcheck disable=SC2016
@@ -1190,7 +1196,7 @@ if [ -n "$selected" ]; then
                     esac ;;
                 recompiler) case "$selected" in *" build "*) export FRESH_BUILD="$out/build/Build" ;; esac ;;
             esac
-            "$self" "$1" --no-build --out "$out" ${baseline:+--baseline "$baseline"} > "$out/$1.log" 2>&1
+            "$self" "$1" --no-build --out "$out" --game-folder "$game" ${baseline:+--baseline "$baseline"} > "$out/$1.log" 2>&1
             # Also when the group failed: whoever waits then reports what is missing.
             case "$1" in save) touch "$out/save.done" ;; build) mkdir -p "$out/build"; touch "$out/build/Build.done" ;; esac
         ' _ {} || true
