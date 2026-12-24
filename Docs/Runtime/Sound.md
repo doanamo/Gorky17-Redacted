@@ -33,7 +33,8 @@ Entry points: `miles.rs`, `audio.rs`, `ffmpeg.rs`.
   `click.wav` when one is chosen or the menu goes back (Escape, a right click), both at full volume under the effects
   master. The mouse marks an item only when it has moved, and the mark stays when it leaves the items, so coming back
   to the same one is silent. A save slot plays `keyaccept.wav` instead, when its save is loaded or has been written.
-- **The launcher plays the same two** ("The launcher" in `Runtime/Settings.md`).
+- **The inventory** plays `itemchoose.wav` as an item is picked.
+- **The launcher uses these four** ("The launcher" in `Runtime/Settings.md`).
 
 ## Music: GOG's soundtrack
 Entry point `soundtrack.rs`.

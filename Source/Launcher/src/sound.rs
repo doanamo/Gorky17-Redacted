@@ -1,6 +1,8 @@
-//! The launcher's sounds: those of the game's main menu, read from the player's game folder
-//! (`dat/common/sound.dat`) as the look is, never kept or built in. As in that menu, `menu1.wav`
-//! plays when the mouse moves onto another item and `click.wav` when one is chosen.
+//! The launcher's sounds: the game's own, read from the player's game folder
+//! (`dat/common/sound.dat`) as the look is, never kept or built in. As in its main menu, `menu1.wav`
+//! plays when the mouse moves onto another item and `click.wav` when one is chosen, but a tick box
+//! has the sound of an item picked in the inventory (`itemchoose.wav`), and what starts the game
+//! that of a save slot loading its save (`keyaccept.wav`).
 //!
 //! They are mixed on a thread of their own, which holds the sound device only while there is
 //! something to play: an open launcher keeps no device awake, and each time takes the device the
@@ -17,8 +19,8 @@ use std::time::Duration;
 /// How long the device stays open after the last sound, so the next one starts at once.
 const IDLE: Duration = Duration::from_secs(3);
 
-/// The longest the closing launcher waits for its last sound (`click.wav` takes a third of a second).
-const LAST_SOUND: Duration = Duration::from_millis(600);
+/// The longest the closing launcher waits for its last sound (`keyaccept.wav` takes 1.2 s).
+const LAST_SOUND: Duration = Duration::from_millis(1500);
 
 /// Which sound to play.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,7 +29,14 @@ pub enum Cue {
     Point,
     /// One was chosen, with the mouse or a key.
     Choose,
+    /// A tick box was ticked or cleared.
+    Tick,
+    /// The game was started.
+    Start,
 }
+
+/// The sounds' files, in `Cue`'s order.
+const FILES: [&str; 4] = ["menu1.wav", "click.wav", "itemchoose.wav", "keyaccept.wav"];
 
 /// A sound's samples from -1 to 1, one channel.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,7 +45,7 @@ struct Sound {
     samples: Vec<f32>,
 }
 
-/// The game's two menu sounds and the thread that plays them.
+/// The game's sounds and the thread that plays them.
 pub struct Sounds {
     /// Each sound to play, with its volume.
     cues: Sender<(Cue, f32)>,
@@ -71,14 +80,14 @@ impl Sounds {
     }
 }
 
-/// The two sounds from the game's archive, in `Cue`'s order.
-fn read(folder: &Path) -> Result<[Sound; 2], String> {
+/// The sounds from the game's archive, in `Cue`'s order.
+fn read(folder: &Path) -> Result<Vec<Sound>, String> {
     let mut archive = Archive::open(&folder.join("dat").join("common").join("sound.dat"))?;
-    let mut sound = |name: &str| {
+    let sound = |name: &str| {
         let data = archive.read(name)?;
         wave(&data).ok_or_else(|| format!("Cannot read the sound {name} in {}.", archive.name))
     };
-    Ok([sound("menu1.wav")?, sound("click.wav")?])
+    FILES.into_iter().map(sound).collect()
 }
 
 /// A WAV file's sound: 16-bit PCM of one channel, as all of the game's effects are.
@@ -162,11 +171,11 @@ struct Output {
     /// Plays until it is dropped.
     _stream: cpal::Stream,
     voices: Arc<Mutex<Vec<Voice>>>,
-    sounds: [Arc<Vec<f32>>; 2],
+    sounds: Vec<Arc<Vec<f32>>>,
 }
 
 impl Output {
-    fn open(sounds: &[Sound; 2]) -> Result<Output, String> {
+    fn open(sounds: &[Sound]) -> Result<Output, String> {
         let device = cpal::default_host().default_output_device().ok_or("no sound device")?;
         let config = device.default_output_config().map_err(|e| e.to_string())?.config();
         let (channels, rate) = (usize::from(config.channels), config.sample_rate);
@@ -181,7 +190,7 @@ impl Output {
             )
             .map_err(|e| e.to_string())?;
         stream.play().map_err(|e| e.to_string())?;
-        Ok(Output { _stream: stream, voices, sounds: sounds.each_ref().map(|sound| Arc::new(resampled(sound, rate))) })
+        Ok(Output { _stream: stream, voices, sounds: sounds.iter().map(|sound| Arc::new(resampled(sound, rate))).collect() })
     }
 
     fn silent(&self) -> bool {
@@ -191,7 +200,7 @@ impl Output {
 
 /// The thread: plays each cue as it comes, until the launcher closes or reads another game's
 /// sounds; what still plays then ends first.
-fn play_all(sounds: &[Sound; 2], wanted: &Receiver<(Cue, f32)>) {
+fn play_all(sounds: &[Sound], wanted: &Receiver<(Cue, f32)>) {
     let mut output: Option<Output> = None;
     loop {
         // With the device closed there is nothing to do before the next cue.
@@ -222,13 +231,22 @@ fn play_all(sounds: &[Sound; 2], wanted: &Receiver<(Cue, f32)>) {
 }
 
 /// What the player did in the pass just laid out, as the game's main menu tells it: a click (or
-/// Enter or Space) on a button, tab, tick box or the like, or else the mouse moved onto another
+/// Enter or Space) on a tick box, or on a button, tab or the like, or else the mouse moved onto another
 /// one. `pointed` is the one it was last on: back on it from beside it, or content scrolled under a
 /// still mouse, plays nothing.
 pub fn cue(ctx: &egui::Context, pointed: &mut Option<egui::Id>) -> Option<Cue> {
     use egui::{Role, output::OutputEvent};
     // Texts and text fields take clicks too, to select and to type.
-    let chosen = ctx.output(|o| o.events.iter().any(|event| matches!(event, OutputEvent::Clicked(info) if !matches!(info.role, Role::Label | Role::TextInput))));
+    let chosen = ctx.output(|o| {
+        o.events.iter().find_map(|event| match event {
+            OutputEvent::Clicked(info) => match info.role {
+                Role::Label | Role::TextInput => None,
+                Role::CheckBox => Some(Cue::Tick),
+                _ => Some(Cue::Choose),
+            },
+            _ => None,
+        })
+    });
     let moved = ctx.input(|i| i.focused && i.pointer.delta() != egui::Vec2::ZERO);
     let mut other = false;
     if moved {
@@ -242,7 +260,7 @@ pub fn cue(ctx: &egui::Context, pointed: &mut Option<egui::Id>) -> Option<Cue> {
             other = true;
         }
     }
-    if chosen { Some(Cue::Choose) } else { other.then_some(Cue::Point) }
+    chosen.or(other.then_some(Cue::Point))
 }
 
 #[cfg(test)]
@@ -295,10 +313,10 @@ mod tests {
         assert_eq!((out, voices.len()), ([0.5, 0.5, 0.0, 0.0], 0));
     }
 
-    /// A pass over a button, a greyed out one, a text field and a text, one below the other;
+    /// A pass over a button, a greyed out one, a text field, a text, a button and a tick box, one below the other;
     /// its cue.
     fn pass(ctx: &egui::Context, pointed: &mut Option<egui::Id>, events: Vec<egui::Event>) -> Option<Cue> {
-        let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 200.0)));
+        let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 300.0)));
         let mut heard = None;
         let _ = ctx.run_ui(egui::RawInput { screen_rect, events, focused: true, ..Default::default() }, |ui| {
             let size = egui::vec2(200.0, 40.0);
@@ -308,6 +326,7 @@ mod tests {
             ui.add_sized(size, egui::TextEdit::singleline(&mut String::new()));
             ui.add_sized(size, egui::Label::new("text"));
             ui.add_sized(size, egui::Button::new("two"));
+            ui.add_sized(size, egui::Checkbox::new(&mut false, "tick"));
             heard = heard.or(cue(ui.ctx(), pointed));
         });
         heard
@@ -321,8 +340,8 @@ mod tests {
         let to = |y: f32| vec![Event::PointerMoved(pos2(100.0, y))];
         let press = |y: f32, pressed: bool| vec![Event::PointerButton { pos: pos2(100.0, y), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
         act(vec![]);
-        act(to(199.0));
-        act(to(198.0));
+        act(to(299.0));
+        act(to(298.0));
         assert_eq!(act(to(20.0)), Some(Cue::Point), "onto another button");
         assert_eq!(act(to(25.0)), None, "still on it");
         assert_eq!([act(press(25.0, true)), act(press(25.0, false))], [None, Some(Cue::Choose)], "a click");
@@ -335,6 +354,9 @@ mod tests {
         assert_eq!([act(press(140.0, true)), act(press(140.0, false))], [None, None], "a text");
         assert_eq!(act(to(20.0)), None, "back on the last one");
         assert_eq!(act(to(180.0)), Some(Cue::Point), "onto another button");
+        assert_eq!(act(to(220.0)), Some(Cue::Point), "onto a tick box");
+        assert_eq!([act(press(220.0, true)), act(press(220.0, false))], [None, Some(Cue::Tick)], "a tick box");
+        act(to(290.0));
         let tab = |key: Key| vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }];
         act(tab(Key::Tab));
         act(vec![]);

@@ -164,6 +164,8 @@ struct Launcher {
     volume: f32,
     /// The button, tab or the like the mouse was last on.
     pointed: Option<egui::Id>,
+    /// The game was started in this pass: it has a sound of its own.
+    started: bool,
     /// What is typed as the game's folder on the screen that asks for it, and what is wrong with it.
     asked_folder: String,
     asked_error: Option<String>,
@@ -223,6 +225,7 @@ impl Launcher {
             skin_error: None,
             sounds: None,
             pointed: None,
+            started: false,
             asked_folder,
             asked_error: None,
         };
@@ -312,8 +315,16 @@ impl Launcher {
             options.extend(["--settings", file.as_str()]);
         }
         match game::start(&self.program, &self.root, self.fullscreen, &options) {
-            Ok(()) if self.document.get("keep-launcher-open") != "true" => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-            Ok(()) => self.status = Some(("The game started.".into(), false)),
+            Ok(()) => {
+                self.started = true;
+                if self.document.get("keep-launcher-open") == "true" {
+                    self.status = Some(("The game started.".into(), false));
+                } else {
+                    // Gone at once: closing waits for the sound to end (on_exit).
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
             Err(e) => self.status = Some((e, true)),
         }
     }
@@ -326,6 +337,7 @@ impl Launcher {
     /// Plays the game's menu sound for what the player just did.
     fn play_sound(&mut self) {
         let cue = sound::cue(&self.ctx, &mut self.pointed);
+        let cue = if std::mem::take(&mut self.started) { Some(sound::Cue::Start) } else { cue };
         if let (Some(cue), Some(sounds)) = (cue, &self.sounds)
             && self.document.get("launcher-sounds") == "true"
         {
@@ -839,7 +851,10 @@ impl Launcher {
         if let Some((index, turn, mode)) = start {
             let replay = &self.replays[index];
             self.status = Some(match replays::start(&self.program, &self.root, &self.game_folder(), replay, &replay.turns[turn], mode) {
-                Ok(()) => (format!("Started {} at {}.", replay.level, replay.turns[turn].label), false),
+                Ok(()) => {
+                    self.started = true;
+                    (format!("Started {} at {}.", replay.level, replay.turns[turn].label), false)
+                }
                 Err(e) => (e, true),
             });
         }
