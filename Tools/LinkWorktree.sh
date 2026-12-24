@@ -19,7 +19,7 @@
 #   Build/Downloads               the FFmpeg tarball (checked by its SHA-256)
 #   Build/FFmpeg                  FFmpeg's libraries (reused only if BuildSettings.txt matches)
 #   Build/Objects                 compiled objects (reused only if each one's content key matches)
-#   */target                      cargo's build folders of the runtime, recompiler and bindings
+#   */target                      cargo's build folders of the runtime, launcher, recompiler and bindings
 #                                 (cargo checks its own fingerprints; crates.io crates are reused)
 # Each is cloned only if the worktree doesn't have it yet; without them (or on a disk without
 # clones) Source/Build.sh builds from nothing.
@@ -87,6 +87,7 @@ clone_one Build/Downloads
 clone_one Build/FFmpeg
 clone_one Build/Objects
 clone_one Source/Runtime/target
+clone_one Source/Launcher/target
 clone_one Tools/Recompiler/target
 clone_one Tools/Bindings/target
 if [ -d Saves ] && [ ! -L Saves ]; then
