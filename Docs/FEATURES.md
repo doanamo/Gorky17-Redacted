@@ -4,7 +4,7 @@ What the port adds to or changes in the original game, and the switch that bring
 
 **Entry format:** one line of at most 300 characters, with no dates and no history (git keeps those):
 `- **Name**: what the player gets. `module.rs`. Off: `--no-…` (tuning switches).`
-Every feature has a setting: an improvement is on by default and its `--no-…` brings the original back (`PROJECT.md`, decisions); an opt-in reads "On: `--…`". Only the port's own groundwork ("Mac port") has "Off: none"; `settings.rs`' tests check it.
+Every feature has a setting: an improvement is on by default and its `--no-…` brings the original back (`SETTINGS.md`); an opt-in reads "On: `--…`". Only the port's own groundwork ("Mac port") has "Off: none"; `settings.rs`' tests check it.
 
 ## Mac port
 - **Mac window**: titled "Gorky 17 Redacted Unofficial v" and the version, named "Gorky 17" in the Dock and menu bar, any size, locked to 4:3 (bars only in full screen); size, position and full screen remembered in `Saves/Registry.ini`. `window.rs`. Off: none (`--fullscreen`, `--windowed`).

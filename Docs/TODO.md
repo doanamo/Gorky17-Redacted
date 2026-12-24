@@ -1,7 +1,7 @@
 # TODO
 
 Future tasks to consider. Not a plan: just things worth remembering.
-It holds real problems and ideas, mostly raised by the user, that are separate from the work at hand. Work related to a change, and checking that it is right, is done in that change, not filed here (`AGENTS.md`, Working style).
+It holds real problems and ideas, mostly raised by the user, that are separate from the work at hand. Work related to a change, and checking that it is right, is done in that change, not filed here (`AGENTS.md`, "Working style").
 Kept separate from `PROJECT.md` so it stays out of the working context.
 
 ## How tasks are filed
@@ -23,7 +23,7 @@ A finished task or bug is removed (git keeps it).
 
 A category gets a section only while it has an entry: add the section (in the order above) when its first task is filed, and remove it when its last one is done. Long sections are split into `###` groups by topic.
 
-**Categories** (the tools follow the folders in `PROJECT.md`, "Project layout"; the port's own work is split by topic):
+**Categories** (the tools follow the folders in `PROJECT.md`, "Layout"; the port's own work is split by topic):
 
 - **Analysis**: Ghidra work and analysis helpers (`Tools/Analysis/`)
 - **Recompiler**: the Rust recompiler (`Tools/Recompiler/`)

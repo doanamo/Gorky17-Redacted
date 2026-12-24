@@ -1,6 +1,11 @@
 # The exe: analysis results
 
-What the static analysis of `gorky17.exe` (in the game folder chosen in the launcher) found. Decisions in force are in `PROJECT.md`. Every number here is checked by `Tools/Analysis/Scripts/RebuildAnalysis.sh` and `RunReports.sh` (see "Reproducing the analysis").
+What the static analysis of `gorky17.exe` (in the game folder chosen in the launcher) found. Decisions in force are in `PROJECT.md` and `DECISIONS.md`. Every number here is checked by `Tools/Analysis/Scripts/RebuildAnalysis.sh` and `RunReports.sh` (see "Reproducing the analysis").
+
+## The game and its exe
+
+- **Game data:** one language per release (the installed one can vary; the tests do not depend on it). A GOG install has 526 files (648 MB, installer leftovers included). The English and Polish GOG releases have the same paths and the same `gorky17.exe`. The language lives in `dat/common/lang.dat` (dialogues, strings), `voice.dat` (speech), `sprite.dat`, `avi/autro.asf` and `manual.pdf`. `dat/` has one folder per location (`sprite.dat`, `other.dat`); `avi/` has 15 `.asf` cutscenes. Also included: Miles Sound System DLLs and GOG's DirectDraw wrapper (`ddraw.dll`, `dxcfg.*`, not original). Content: `DATAMINE.md`.
+- **`gorky17.exe`:** PE32, i386, MSVC C++ with the C runtime and libjpeg 6b linked statically; no packer. `.text` ≈1.0 MB at 0x401000 (file offset = address − 0x400000). It uses C++ exceptions (no RTTI). 149 imports: KERNEL32, USER32, GDI32, DDRAW (+ COM), Miles' 8 "quick" functions, DirectShow (videos), ADVAPI32 (registry). Source paths such as `D:\Pro\Work\Gorky17\Core\Rdzen.cpp` help name modules (some are Polish).
 
 ## Tools
 
@@ -29,7 +34,7 @@ What the static analysis of `gorky17.exe` (in the game folder chosen in the laun
 | libjpeg 6b (strings "Copyright (C) 1998, Thomas G. Lane", "6b  27-Mar-1998"; calls no Windows functions) | 0x4e4ce0–0x4f6162 | 176 | 70,142 |
 | MSVC C runtime | 0x4f6163–0x507441 | 724 | 53,477 |
 
-All three are translated like game code (`PROJECT.md`), so the C runtime and libjpeg keep their exact behaviour (`rand()` sequences, `printf` formatting, `qsort` order, decoding).
+All three are translated like game code (`DECISIONS.md`), so the C runtime and libjpeg keep their exact behaviour (`rand()` sequences, `printf` formatting, `qsort` order, decoding).
 
 **Ghidra's default auto-analysis** finds 5,206 functions (959,105 bytes decoded, 783,065 inside functions, 113,563 undefined); 552 `Unwind@…` and 29 `Catch@…` exception pieces, 42 C runtime functions recognized by name, 135 thunks. The rest are created by our scripts (see "How code is reached").
 
@@ -185,3 +190,18 @@ Reading constants as GUIDs gives false positives (code bytes, import slots): res
 - Both compare every documented number with a hard-coded expect (`Expect.sh`), print `ok` or `DIFF`, and exit 1 if anything differs. To test without touching the default folder: `RebuildAnalysis.sh Tools/Analysis/Backup/RebuildTest`, then `RunReports.sh Tools/Analysis/Backup/RebuildTest`.
 - **Any output folder works, also in a worktree:** Ghidra's headless analyzer refuses a project path with any element starting with `.` (`GhidraURL` checks every element of the absolute path with `NamingUtilities.checkName`, against path traversal and hidden folders; spaces are allowed). It checks the path as given and doesn't resolve links, so when the folder's path holds a `.` element (`.claude/worktrees/`) or a space (which the checks' unquoted paths would split), both scripts reach it through a link in a new temporary folder (`output_dir` in `Expect.sh`). In a worktree the default folder is the link to the main checkout's `Tools/Analysis/Output`, so the scripts write there.
 - **Lookup helpers:** `FindReferences.py` (who refers to an address), `PrintFunctionInfo.java`, `ReadValue.py`, `ReadVtable.py`, `FindString.py`, `ImportCallers.py`, `Callers.py`.
+- **Analysis reproducibility:** `RebuildAnalysis.sh` and `RunReports.sh` regenerate the whole analysis and check every number documented here. A new analysis step needs a saved script added to one of them, with an `expect` for each number it documents. Before calling the step done, re-test it in a separate folder (both scripts with `Tools/Analysis/Backup/RebuildTest`). No conclusion may rest on an inline command. A change that alters `Functions.json` or `Exceptions.json` also commits them (`AnalysisData.sh update`): the build reads only `Tools/Analysis/Data`.
+
+## How to run Ghidra here
+
+General know-how: `Tools/Analysis/Ghidra/SKILL.md` (read it first). Gorky specifics:
+```bash
+export JAVA_HOME=/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home
+H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
+P="$(cd Tools/Analysis/Output/GhidraProject && pwd -P)"
+"$H" "$P" Gorky17 -process gorky17.exe -noanalysis -readOnly \
+  -scriptPath Tools/Analysis/Ghidra/Scripts -postScript MyScript.java > Tools/Analysis/Output/Logs/MyScript.out 2>&1
+```
+- Project `Gorky17` is in `Tools/Analysis/Output/GhidraProject/`, logs in `Tools/Analysis/Output/Logs/`. Quote `"$P"` (the path has a space); keep the other paths relative.
+- **In a worktree**, run this from the worktree itself, with its own scripts. `$P` is the main checkout's project, which the worktree's `Tools/Analysis/Output` links to: Ghidra refuses the unresolved path because of the `.claude` element (`Path element starting with '.' is not permitted`). Don't switch to the main checkout for it. (`RunReports.sh` and `RebuildAnalysis.sh` handle this themselves.) The project is shared, so a worktree only reads it (`-readOnly`).
+- Re-import via `RebuildAnalysis.sh` (ask before deleting the Ghidra project).

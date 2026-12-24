@@ -2,39 +2,52 @@
 
 **Before your first edit of any file (code, docs, scripts):** run `git branch --show-current`. If it says `main`, stop: create a worktree and branch first (see Git). Never edit the main checkout, however small the change.
 
-Then read `Docs/PROJECT.md`. It has the project's facts, conventions, test and run rules, layout, commands and decisions in force, and it says which other document holds what. Read those only when the task needs them.
+Then read `Docs/PROJECT.md`: the project's facts, conventions, commands, and which other document to read for which task. Read those only when the task needs them.
 
 ## Never
 - **Modify the user's game files** (`Game/`, `Installer/`, `Soundtrack/` or wherever the folder settings point: read-only input, also for the running game). Everything the game writes goes to `Saves/`.
 - **Install or download anything without asking** (Homebrew, pip, crates). `cargo generate-lockfile` and `cargo tree` download too. Look at a crate's dependencies through `https://crates.io/api/v1/crates/<name>/<version>/dependencies`; builds run `--offline`.
-- **Commit or publish game files, generated C (`Build/Generated/`) or generated analysis data** (`Tools/Analysis/Output/`, `Tools/Analysis/Backup/`, `Build/`; only `Tools/Analysis/Data/`, addresses and names, is committed). Generated C is the game's code in another form. Our changes live in committed files the build combines with it (recompiler rules, hooks, replacement code), never in generated files. Recompiled binaries are published only at release.
+- **Commit or publish game files, generated C (`Build/Generated/`) or generated analysis data** (`Tools/Analysis/Output/`, `Tools/Analysis/Backup/`, `Build/`; only `Tools/Analysis/Data/`, addresses and names, is committed). Generated C is the game's code in another form. Our changes live in committed files the build combines with the generated C (recompiler rules, hooks, replacement code), never in generated files. Recompiled binaries are published only at release.
 - **Touch a game process (`Build/Game`) you didn't start** (it may be the user's game), or write to the user's `Saves/` from an automated run.
 - **Start the game in a way that can disturb the user's other work** (a window, focus, sound). Every game run you start uses `--background`, including a run only to see options or usage: read those from the script or `main.rs` instead (an unknown option starts the game normally).
 - **Make a merge commit, reset, or force** anything in git.
+- **Push.** The user pushes by hand.
 
-## Git: worktree, commit, merge, clean up
-1. **Worktree:** each session works in its own worktree and branch, prepared with `Tools/LinkWorktree.sh`. How you create and name them is up to you. The same goes for the players' page on the `site` branch: branch off `site` into your own worktree (no `LinkWorktree.sh`, the page has no build) and never edit, commit or amend in the shared `site` checkout; it only takes the fast-forward of step 4, with `site` in place of `main`. Never amend a commit you didn't make.
-2. **Before every commit**, update the documents (next section). Every commit includes `Docs/TODO.md`. Then build (`Source/Build.sh > Build/Logs/Build.txt 2>&1`) and check `grep -iE 'warning|error' Build/Logs/Build.txt` prints nothing: no compiler or linker warning or error may be committed, whether your change caused it or not. Fix the cause; don't silence it (no `#[allow]`, no flags) unless the code needs it and a comment says why.
-3. **Commit** finished work to the branch without asking. The subject has no prefix (no phase, step or milestone) and no semicolons ("X and Y", not "X; Y"). After the commit, show its full message (subject and body, no file list), then stop for the user's review. If the user has you work directly on `main`, ask before committing.
-4. **Merge** only when the user approves, with `git merge --ff-only <branch>` in the main checkout. If `main` has moved on and a rebase is simple (no conflicts, or only trivial ones), run `git rebase main` in the worktree, then fast-forward. Otherwise stop and ask. If the branch changes game code (`PROJECT.md`, "Testing and game runs", says what counts), run the whole test suite once approved and rebased, right before the fast-forward, and merge only if it passes. Run it only once: if `main` moves on again after it passed, rebase and fast-forward without repeating it, since the new commits on `main` had their own run. Any other branch merges without tests. If the main checkout has uncommitted changes to `Docs/TODO.md` (the user's), adopt them: copy them into the branch's `TODO.md` and commit them there, restore the file in the main checkout once the copy matches, then fast-forward.
+## Git
+1. **Worktree.** Each session works in its own: `.claude/worktrees/<feature>` on branch `claude/<feature>` (short name after the task; `Tools/CleanWorktrees.sh` recognises only `claude/*`). Create it at the first edit, then run `Tools/LinkWorktree.sh` in it.
+   - The players' page is on the `site` branch: use `.claude/worktrees/site-<feature>` on `claude/site-<feature>`, cut from `site`, without `LinkWorktree.sh`. Never edit or commit in the shared `site` checkout. Merge as below, with `site` in place of `main`.
+2. **Before every commit:**
+   - Update the documents (next section). Every commit includes `Docs/TODO.md`.
+   - Build: `Source/Build.sh > Build/Logs/Build.txt 2>&1`. Then `grep -iE 'warning|error' Build/Logs/Build.txt` must print nothing, whether your change caused it or not. Fix the cause; don't silence it (no `#[allow]`, no flags) unless the code needs it and a comment says why.
+3. **Commit** finished work to the branch without asking.
+   - The subject has no prefix (no phase, step or milestone) and no semicolons ("X and Y", not "X; Y").
+   - A follow-up is a new commit. Amend only when the user asks, and never a commit you didn't make.
+   - Then show the full message (subject and body, no file list) and stop for the user's review.
+   - If the user has you work directly on `main`, ask before committing.
+4. **Merge** only when the user's own message says to merge ("looks good" is not that).
+   1. If `main` has moved on, run `git rebase main` in the worktree. If there are more than trivial conflicts, stop and ask.
+   2. If the branch changes game code (`Docs/TESTING.md` says what counts), run the whole test suite once, after the rebase. Merge only if it passes. If `main` moves on again, rebase without repeating it.
+   3. If the main checkout has uncommitted changes to `Docs/TODO.md` (the user's), copy them into the branch's `TODO.md` and commit them there. Once the copy matches, restore the file in the main checkout.
+   4. In the main checkout: `git merge --ff-only <branch>`.
 5. **Clean up, without asking,** once all of the session's changes are on `main`: remove its worktree and branch. If anything is left over, tell the user.
 
-## Keeping the documents current
-Save what you learn right away, in one place only:
-- **`TODO.md`:** remove every bug and task the change fixes or does (git keeps them), update entries it changes, and add only problems the user raised or approved. A problem you find yourself goes to the user first: say what you saw and what you checked, and file it only if they agree. Never file an unverified observation or an open "find whether" question: settle it with the cheap checks first (see "Finish the job" below).
-- **`FEATURES.md`:** consider it for any new work. When a change adds, changes or removes a feature or fix the player can notice, update its entry, following the format at the top of that file. Read the file only then.
-- **`PROJECT.md`:** decisions in force (one line each, only those that constrain future work) and project conventions. No open questions: an unknown the task depends on is settled in the task, and only an unknown separate from it is a `TODO.md` task.
-- **Results files** (`ANALYSIS.md`, `RECOMPILER.md`, `RUNTIME.md`, `DATAMINE.md`): whenever work teaches you something about the original game or the platform, or finds a limit or a point that cannot be verified, write it down there; the next agent depends on it. Write hard facts the code doesn't show: what the original game does and relies on, platform constraints, why an approach was chosen, known limits, how to check it. Name the module instead of walking through our code, our function and constant names, or addresses the reader doesn't need. `PROJECT.md` gets at most a pointer.
-- **`PERFORMANCE.md`:** current costs and how to measure them.
-- **Refine, don't append.** When you add to a document (most of all the results files), work the new finding into the section it belongs to and rewrite that section so it stays concise: merge what overlaps, drop what the finding makes redundant, cut wording that adds nothing. Never just tack a new paragraph or clause onto existing text.
-- **This file:** only general rules for working here; keep it short.
-- **Every document describes the current state**, and so does every code comment. No dates, history, before/after numbers, step or milestone logs, or superseded approaches: git and commit messages keep those. When a change makes something untrue, rewrite it rather than append. Don't state facts that go stale (file sizes, timings, line counts) unless a check script verifies them.
-- The documents are for any agent. Tool-specific workflow notes go in that tool's own memory or settings.
+## Documents
+Save what you learn right away, in one place only. `PROJECT.md` lists what each document holds.
+- **`TODO.md`:** remove every bug and task the change fixes or does, and update entries it changes. Add an entry only after the user says yes to that entry. A problem you find goes to the user first: say what you saw and what you checked. Never file an unverified observation or an open question.
+- **`FEATURES.md`:** when a change adds, changes or removes something the player can notice, update its entry in the format at the top of that file.
+- **Results files** (`ANALYSIS.md`, `RECOMPILER.md`, `RUNTIME.md`, `DATAMINE.md`): write down what the work teaches about the original game or the platform, and limits found. Write hard facts the code doesn't show: what the original does and relies on, why an approach was chosen, how to check it. Name the module instead of walking through our code or listing addresses the reader doesn't need.
+- **`PROJECT.md` and this file** are read in every session: keep them short. A rule that only some tasks need goes in the document for those tasks.
+- **Refine, don't append.** Work a new finding into its section and rewrite the section so it stays concise.
+- **Describe the current state**, in documents and code comments: no dates, history, before/after numbers or superseded approaches. Don't state facts that go stale (file sizes, timings, line counts) unless a check script verifies them.
+- **The documents are for any agent.** Notes on one tool's workflow go in that tool's own memory or settings.
+- **The user writes** every word of `README.md` and the players' page: only build structure there, with placeholder text.
 
 ## Working style
-- **Read only what the task needs.** Grep the large documents instead of reading them whole; the user watches token use.
-- **Keep big output out of the conversation.** Send builds, game runs, test runs, Ghidra output and logs to a file (`Build/Logs/` or `Tools/Analysis/Output/Logs/`), then show only what matters (`tail`, `grep`, the `DIFF` lines, a count). Use a subagent for wide searches when only the conclusion is needed.
-- **The shell is zsh:** an unquoted `$var` is not split into words, so options in a variable silently go missing. Write the calls out, use arrays, or run such loops under `bash -c '…'`. Scripts start with `#!/bin/bash`.
-- **Check your own work** with `--background` game runs and, when tests cover what you changed, with just those tests; the whole suite runs only before merging a change to game code, not at each commit (`PROJECT.md`, "Testing and game runs"). End with the command that lets the user see the result on screen: that checkout's `RunGame.sh` with its full quoted path and the options the check needs (e.g. `--fullscreen` for widescreen), in its own `bash` block. Spare the user's time on the way there: add `--skip-videos` (no video at all), and `--skip-dialogues` when a dialogue plays before the moment to see, unless the check is about them; and set up what the check needs (e.g. `--repair-items` to give the weapon it uses).
-- **Finish the job in the same change.** Do the whole task, its loose ends, and anything closely related you find along the way (the same bug elsewhere, a caller or test it breaks, a document it makes untrue) in the same branch. Verifying the change is part of it too: check what it relies on and that it works (the tests that cover it, a `--background` run, the disassembly) before committing. Never leave part of it, or a check of it, as a `TODO.md` entry for later. `TODO.md` is for real problems separate from the task, raised or approved by the user. If related work is too big for this change or needs the user's decision, say so and ask instead of filing it.
+- **Read only what the task needs.** Search the large documents and read one section; never read them whole.
+- **Keep big output out of the conversation.** Send builds, game runs, tests and Ghidra output to a file (`Build/Logs/` or `Tools/Analysis/Output/Logs/`), then show only what matters (`tail`, `grep`, the `DIFF` lines, a count).
+- **Spare the laptop.** Avoid heavy parallel work: it overheats and drains the battery.
+- **The shell is zsh:** an unquoted `$var` is not split into words, so options in a variable silently go missing. Write the calls out, use arrays, or use `bash -c '…'`. Scripts start with `#!/bin/bash`.
+- **Check your own work** before committing: a `--background` run, and only the tests that cover the change (`Docs/TESTING.md`). End with the command that shows the user the result: that checkout's `RunGame.sh`, full quoted path, in its own `bash` block, with the options the check needs. Add `--skip-videos`, and `--skip-dialogues` when a dialogue comes first, unless the check is about them, and set up what it needs (e.g. `--repair-items`).
+- **Finish the job in the same change:** its loose ends, the same bug elsewhere, callers, tests and documents it breaks. Don't leave part of it, or a check of it, as a `TODO.md` entry. If related work is too big or needs a decision, ask.
 - **If a big problem blocks you,** stop and tell the user so you can weigh the options together.
+- Don't correct the user's spelling or grammar.
