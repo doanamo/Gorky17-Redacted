@@ -3,8 +3,8 @@
 //! play together when their ways do not cross, and the attacks one after the other, in the order
 //! they were planned, but for the Incubus's mine throws, which hit nothing when they play and go
 //! alongside the others. The enemies a battle's script adds walk in together too, the poison and
-//! fire effects at the turn's start and end show together, and the Incubus's mines explode in
-//! quick succession.
+//! fire effects at the turn's start and end show together (the deaths they cause one shortly after
+//! the other), and the Incubus's mines explode in quick succession.
 //!
 //! **The original** (`Runtime/EnemyTurns.md`, "Simultaneous enemy moves"): `enemy_turn_update` plans one
 //! enemy (`enemy_plan`, `enemy_plan_commit`) and waits until its busy countdown (`unit_busy`)
@@ -50,8 +50,9 @@
 //!   (`commits_own_way`) is planned only once the other plans are over, and played as the
 //!   original does; while more enemies are to appear, the ones walking in are
 //!   not waited for (their ways are kept apart as the plans' are); after a unit's start- or
-//!   end-of-turn effect, the pause is cut to a tick while another unit has one due, and a unit
-//!   it killed falls on its own while the turn goes on; at the turn's start, the Incubus's mines
+//!   end-of-turn effect, the pause is cut to a tick while another unit has one due, or to
+//!   `DEATH_GAP` ticks when it killed the unit (so the death sounds do not play all at once),
+//!   and a unit it killed falls on its own while the turn goes on; at the turn's start, the Incubus's mines
 //!   due to explode go off `BLAST_GAP` ticks apart (the game sets them off one by one, with a
 //!   pause after each), the camera on the middle of them;
 //! - `enemy_turn_camera` shows the attack under way (attacker and target), else the first
@@ -625,7 +626,7 @@ pub fn turn_update() -> Flow<u32> {
 static TURN_STARTED: Mutex<Option<u32>> = Mutex::new(None);
 
 fn turn_update_simultaneous() -> u32 {
-    if blast_gap_running() {
+    if blast_gap_running() || death_gap_running() {
         return 0;
     }
     let playing = {
@@ -700,7 +701,8 @@ fn hide_put_back() -> Vec<(Unit, i32)> {
 /// (poison, fire), a unit it killed falls on its own (the turn goes on once the effect's pause
 /// is over, not after the death animation and fade), and while another unit of the same phase
 /// has one due the pause is cut to a tick, so the phase's effects show together and only the
-/// last one's pause is kept.
+/// last one's pause is kept. After a death the next effect waits `DEATH_GAP` ticks
+/// (`death_gap_running`).
 fn join_effects(wait_before: i32) {
     let phase = battle::ENEMY_EFFECT_PHASE.get();
     let wait = battle::ENEMY_TURN_EFFECT_WAIT.get();
@@ -715,10 +717,33 @@ fn join_effects(wait_before: i32) {
     }
     if effects_due(phase) {
         battle::ENEMY_TURN_EFFECT_WAIT.set(1);
-        eprintln!("gorky17: enemy moves: effect on {name} shown, the next one follows at once");
+        if killed {
+            *EFFECT_DEATH.lock().unwrap() = Some(bridge::program::TICKS.get());
+            eprintln!("gorky17: enemy moves: effect on {name} killed it, the next one follows in {DEATH_GAP} ticks");
+        } else {
+            eprintln!("gorky17: enemy moves: effect on {name} shown, the next one follows at once");
+        }
     } else if killed {
         eprintln!("gorky17: enemy moves: effect on {name} killed it, the turn goes on after the pause while it falls");
     }
+}
+
+/// The ticks between a unit's death by a start- or end-of-turn effect and the next unit's effect
+/// (0.4 s): units of a kind die with the same sounds, which blur into one when played together.
+const DEATH_GAP: u32 = 12;
+
+/// The tick of the last death by an effect with another effect still to show.
+static EFFECT_DEATH: Mutex<Option<u32>> = Mutex::new(None);
+
+/// Before `enemy_turn_update`: true while the turn waits `DEATH_GAP` ticks after a death by an
+/// effect (the update is not run meanwhile, so `--enemy-pauses` does not cut this wait).
+fn death_gap_running() -> bool {
+    let mut death = EFFECT_DEATH.lock().unwrap();
+    let running = death.is_some_and(|tick| bridge::program::TICKS.get().wrapping_sub(tick) < DEATH_GAP);
+    if !running {
+        *death = None;
+    }
+    running
 }
 
 /// The Incubus's mines that explode when `enemy_turn_update` comes to them, while it goes

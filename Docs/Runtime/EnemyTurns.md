@@ -83,7 +83,7 @@
   and fades on its own. `--no-skip-death-wait` keeps the original. With simultaneous enemy moves the turn does not wait
   for the animation either ("Simultaneous enemy moves"), so this applies with `--no-simultaneous-enemies`.
 - **Checking:**
-  `--level 04__city_hotelentrance --skip-intro-videos --deterministic --input Source/Verify/Inputs/BattlePoisonDeaths.txt --trace`
+  `--level 04__city_hotelentrance --skip-intro-videos --skip-dialogues --deterministic --input Source/Verify/Inputs/BattlePoisonDeaths.txt --trace-game --no-simultaneous-enemies`
   (the console's `weaken poison` kills every enemy by poison at the start of their turn): each death logs
   `death wait: NAME fallen` on the tick its animation ends, and the next effect follows two frames later; with
   `--no-skip-death-wait` it follows the end of the fade. A screen saved during the next effect shows the last body still
@@ -186,8 +186,10 @@
   plans play (else hits would roll no counter and a due one would never be handed over). While more enemies are to
   appear, the ones walking in are not waited for, their ways kept apart the same way. A shown effect's pause is cut to a
   tick while another unit of the phase has one due, and a unit an effect killed falls on its own (ACTING_ENEMY cleared
-  at once): after the last effect's pause the enemies plan and walk while the body falls and fades, without
-  `death_wait.rs`'s wait for the death animation. When the turn's start has set off an Incubus mine and more are due
+  at once). After such a death the turn holds its update 12 ticks (0.4 s) before the next effect, as units of a kind die
+  with the same sounds, which blur into one when played together (`--enemy-pauses` does not cut this wait). After
+  the last effect's pause the enemies plan and walk while the body falls and fades, without `death_wait.rs`'s wait for
+  the death animation. When the turn's start has set off an Incubus mine and more are due
   (`turns_left` 1), the pause is cleared and the turn holds its update 9 ticks (0.3 s) before the next: they explode in
   quick succession, the camera on the middle of their squares, and only the last pause is kept (a time bomb before a
   mine in the list keeps its own pause). The camera (`enemy_turn_camera`) eases between the attacker and the target
@@ -207,7 +209,8 @@
   after the Reverend Insect and the Needles (`… would hold the turn …, planned again after the others`), which all walk
   by frame 7194; the Squeakers then attack one after the other once everyone stands still. `03__museum_monuments` (two
   Siners walk in together), `03__museum_fatman`, `01__port_silos`, `03__museum_monitor`, `01__port_barge` run through.
-  `BattlePoisonDeaths.txt` shows the five poison deaths together. In `05__lab_incubus` (the hotel run's input,
+  `BattlePoisonDeaths.txt` (its header) shows the six poison deaths 12 ticks apart (`effect on … killed it, the next one
+  follows in 12 ticks`). In `05__lab_incubus` (the hotel run's input,
   `--quit-after-frames 16000`), both Incubi throw their mines while the Reverend Insects walk and attack, each Incubus's
   second plan made at once (`plan 1 incubus2 goes on by itself`), and the turns take 393, 341, 378 and 386 ticks (1067,
   935, 1041 and 1016 with `--no-simultaneous-enemies`); the mines thrown in the first turn go off 9 ticks apart at the
