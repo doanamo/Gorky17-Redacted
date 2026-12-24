@@ -64,7 +64,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Electrified fade-out**: the current over a stunned character fades out over its last 0.4 s, still moving, and is gone when the original cuts it, instead of vanishing in one frame (Metal). `shock_fade.rs`. Off: `--no-fading-shock`.
 
 ## Models
-- **Smooth models**: characters, barrels, oxygen cylinders and some animated scenery as curved surfaces (Loop subdivision), sharp edges rounded, colours shaded smoothly, the barrel's label unbroken, Garcia's cement blocks kept square and his gun in shape, with soft edges. `render/models/`. Off: `--no-smooth-models` (`--smooth-*`, `--no-smooth-shading`).
+- **Smooth models**: characters, barrels, oxygen cylinders and some animated scenery as curved surfaces (Loop subdivision), sharp edges rounded, colours shaded smoothly, the barrel's label unbroken, Garcia's cement blocks kept square and his gun in shape, with soft edges, the Judge's and the Hornet's spikes kept pointed. `render/models/`. Off: `--no-smooth-models` (`--smooth-*`, `--no-smooth-shading`).
 - **Whole fades**: items pulsing near a hero and dying enemies' bodies fade as one solid shape, without their hidden faces showing through (Metal). `whole_fade.rs`. Off: `--no-whole-fades`.
 
 ## Shadows

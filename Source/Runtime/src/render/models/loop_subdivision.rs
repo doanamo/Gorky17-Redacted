@@ -173,6 +173,9 @@ fn shell_sizes(points: usize, tris: &[[u32; 3]]) -> Vec<usize> {
     (0..points as u32).map(|p| size[first(&mut shell, p) as usize]).collect()
 }
 
+/// The most faces of a spike that is a shell of its own.
+const SPIKE_FACES: usize = 8;
+
 /// Whether a point is a spike's (a sting, a claw): all its edges (`edges`, the ways from it to its
 /// neighbours) run within `most` degrees of their middle.
 fn is_spike(edges: &[[f32; 3]], most: f32) -> bool {
@@ -201,7 +204,7 @@ fn join_seams(faces: &[Face], piece: &[Option<&PieceRule>]) -> Vec<Face> {
 
 /// The subdivision of `faces` (`steps` times; sharp from `crease_cos`; `ring`, `corner`, `spike` and
 /// `pieces`: the edges and points a model of its own settings keeps, `Named`).
-pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<CornerRule>, spike: Option<f32>, pieces: &[PieceRule], steps: u32) -> LoopLayout {
+pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<CornerRule>, spike: Option<SpikeRule>, pieces: &[PieceRule], steps: u32) -> LoopLayout {
     let ids = ids_hash(faces);
     let piece: Vec<Option<&PieceRule>> = faces.iter().map(|f| pieces.iter().find(|p| p.has(f))).collect();
     let joined = join_seams(faces, &piece);
@@ -282,7 +285,23 @@ pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<
         near_at[a as usize].push(sub(at(b), at(a)));
         near_at[b as usize].push(sub(at(a), at(b)));
     }
-    let mut stays: Vec<bool> = near_at.iter().map(|edges| spike.is_some_and(|most| is_spike(edges, most))).collect();
+    let mut stays: Vec<bool> = near_at.iter().map(|edges| spike.is_some_and(|s| is_spike(edges, s.most))).collect();
+    // A spike of full width: in every step the edges at its point are cut in their middle (though
+    // shaded as smooth), or its sides draw together under the point and a slim spike is a needle.
+    // One that is a shell of its own keeps its other points too: the size kept would push its few
+    // sides out past them, and it would swell.
+    let full = spike.is_some_and(|s| s.full);
+    let wide: Vec<bool> = if full { stays.clone() } else { Vec::new() };
+    let at_wide = |e: &(u32, u32)| [e.0, e.1].iter().any(|&v| wide.get(v as usize).copied().unwrap_or(false));
+    if full {
+        let shell = shell_sizes(slots.len(), &tris.iter().map(|t| t.1).collect::<Vec<_>>());
+        for &(a, b) in edge_faces.keys().filter(|&&(a, _)| shell[a as usize] <= SPIKE_FACES) {
+            if at_wide(&(a, b)) {
+                stays[a as usize] = true;
+                stays[b as usize] = true;
+            }
+        }
+    }
     // And so do a block's points: its corners are not cut off, and the borders of a texture seam,
     // which lie on each other but are separate points, stay together.
     // A soft block's points stay in the first step only, and its edges are sharp only there: the
@@ -361,7 +380,7 @@ pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<
         let mut next_crease: QuickMap<(u32, u32), ()> = QuickMap::default();
         for (e, across) in &edges {
             let sharp = crease.contains_key(e) || across.len() != 2;
-            let rule: Vec<(u32, f32)> = if sharp { vec![(e.0, 0.5), (e.1, 0.5)] } else { vec![(e.0, 0.375), (e.1, 0.375), (across[0], 0.125), (across[1], 0.125)] };
+            let rule: Vec<(u32, f32)> = if sharp || at_wide(e) { vec![(e.0, 0.5), (e.1, 0.5)] } else { vec![(e.0, 0.375), (e.1, 0.375), (across[0], 0.125), (across[1], 0.125)] };
             let m = rules.len() as u32;
             rules.push(rule);
             mid.insert(*e, m);
@@ -396,8 +415,8 @@ pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<
             );
             coarse = Sums::new(&stencils);
             moved = Sums::new(&rules[..n]);
-            // A sharp edge's middle is the same sum with its ends as the points across.
-            last_edges = edges.iter().map(|(e, across)| if crease.contains_key(e) || across.len() != 2 { [e.0, e.1, e.0, e.1] } else { [e.0, e.1, across[0], across[1]] }).collect();
+            // A sharp or spike's edge's middle is the same sum with its ends as the points across.
+            last_edges = edges.iter().map(|(e, across)| if crease.contains_key(e) || at_wide(e) || across.len() != 2 { [e.0, e.1, e.0, e.1] } else { [e.0, e.1, across[0], across[1]] }).collect();
         } else {
             stencils = rules.iter().map(|r| combine(r, &stencils)).collect();
         }
@@ -637,7 +656,7 @@ mod tests {
             faces.push(super::super::tests::face([0, 3, 2], [base[0], base[3], base[2]]));
             faces
         };
-        for (tall, spike, stays) in [(10.0, Some(25.0), true), (2.0, Some(25.0), false), (10.0, None, false)] {
+        for (tall, spike, stays) in [(10.0, Some(SpikeRule { most: 25.0, full: false }), true), (2.0, Some(SpikeRule { most: 25.0, full: false }), false), (10.0, None, false)] {
             let faces = spire(tall);
             for steps in 1..=2 {
                 let layout = build(&faces, 150f32.to_radians().cos(), None, None, spike, &[], steps);
@@ -645,6 +664,24 @@ mod tests {
                 let point = place.iter().position(|p| p[2] == tall).expect("the point");
                 assert_eq!(layout.image.of(point, &place) == place[point], stays, "{tall} high, {steps} steps");
             }
+        }
+    }
+
+    #[test]
+    fn a_spike_of_full_width_is_no_needle() {
+        // A closed pyramid on a three-sided base, a shell of its own: with the full width all its
+        // points stay, and halfway up it is about half as wide as its foot; else it is much thinner.
+        let base = [[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]];
+        let mut faces: Vec<Face> = (0..3).map(|k| super::super::tests::face([k as u32, (k as u32 + 1) % 3, 3], [base[k], base[(k + 1) % 3], [0.0, 0.0, 10.0]])).collect();
+        faces.push(super::super::tests::face([0, 2, 1], [base[0], base[2], base[1]]));
+        for full in [true, false] {
+            let layout = build(&faces, 150f32.to_radians().cos(), None, None, Some(SpikeRule { most: 25.0, full }), &[], 1);
+            let place: Vec<[f32; 4]> = layout.slots.iter().map(|&(f, k)| { let [x, y, z] = faces[f as usize].at[k as usize]; [x, y, z, 0.0] }).collect();
+            assert_eq!((0..place.len()).all(|i| layout.image.of(i, &place) == place[i]), full, "full {full}: the points");
+            let halfway: Vec<[f32; 4]> = layout.edges.iter().map(|&e| edge_point(&place, e)).filter(|p| p[2] > 3.0).collect();
+            assert_eq!(halfway.len(), 3);
+            let widest = halfway.iter().map(|p| p[0].hypot(p[1])).fold(0.0, f32::max);
+            assert_eq!(widest > 0.6, full, "full {full}: {widest} wide halfway up");
         }
     }
 

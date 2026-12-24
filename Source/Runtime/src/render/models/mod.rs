@@ -144,8 +144,8 @@ struct Part {
     weld: Option<f32>,
     /// Loop's corners (`loop_subdivision::build`), from `SMOOTH_MODELS`.
     corner: Option<CornerRule>,
-    /// Its spikes' angle (`Named::spike`).
-    spike: Option<f32>,
+    /// How its spikes are kept (`Named::spike`).
+    spike: Option<SpikeRule>,
     /// Its pieces with a shape of their own (`Named::pieces`).
     pieces: &'static [PieceRule],
 }
@@ -376,6 +376,15 @@ struct CornerRule {
     follow: f32,
 }
 
+/// Which points stay put as spikes' in Loop subdivision.
+#[derive(Clone, Copy)]
+struct SpikeRule {
+    /// Those whose edges all run within this many degrees of their middle.
+    most: f32,
+    /// The spikes also keep their width up to the point, instead of narrowing toward it.
+    full: bool,
+}
+
 /// Faces of a model smoothed in Loop subdivision by a rule of their own, amid others that are not.
 #[derive(Clone, Copy)]
 struct PieceRule {
@@ -421,9 +430,8 @@ struct Named {
     weld: Option<f32>,
     /// Loop's corners (None: moved along their edges).
     corner: Option<CornerRule>,
-    /// A point whose edges all run within this many degrees of their middle stays put as a
-    /// spike's (None: rounded off).
-    spike: Option<f32>,
+    /// How its spikes are kept (None: rounded off).
+    spike: Option<SpikeRule>,
     /// Its pieces with a shape of their own.
     pieces: &'static [PieceRule],
 }
@@ -470,15 +478,20 @@ const GARCIA_PIECES: &[PieceRule] = &[
 /// curved sides as broken bands, so corners within 0.02 are joined (`weld_uv`).
 /// The Hornet impales with its sting (`hornet`), which was rounded off to a blunt nose: the points
 /// of the sting and the feet (edges 9–13° from their middle; the next sharpest is at 48°) stay put.
+/// The Judge (`@#judge2`; his children are another model) has spikes on his back, shoulder and arm
+/// (edges 6–22° from their middle) and on the mace (19–26°; the next points are at 30° and more).
+/// Most have three sides, so slim that with the point alone kept they were needles: they keep
+/// their width too. The Hornet's feet would end blunt with it.
 /// The oxygen cylinders (`butlatlen`, an item in the port): two six-sided bottles. 80°: their sides
 /// (60° apart) round, their bottoms (90°) stay edges; and level edges from 30°, or the shoulders
 /// (45°) and necks (67°) swell into a dome, and with less size correction the bottles thin out.
 /// Garcia (`garcia`) has pieces that are no part of a body (`GARCIA_PIECES`).
-const SMOOTH_MODELS: [Named; 6] = [
+const SMOOTH_MODELS: [Named; 7] = [
     Named { name: "beczka", crease: Some(60.0), ring: None, keep: None, weld: Some(0.02), corner: None, spike: None, pieces: &[] },
     Named { name: "sfinks", crease: Some(90.0), ring: None, keep: Some(1.0), weld: None, corner: None, spike: None, pieces: &[] },
     Named { name: "ponton", crease: None, ring: None, keep: Some(0.5), weld: None, corner: Some(CornerRule { turn: 75.0, most_faces: 40, follow: 2.0 }), spike: None, pieces: &[] },
-    Named { name: "hornet", crease: None, ring: None, keep: None, weld: None, corner: None, spike: Some(25.0), pieces: &[] },
+    Named { name: "hornet", crease: None, ring: None, keep: None, weld: None, corner: None, spike: Some(SpikeRule { most: 25.0, full: false }), pieces: &[] },
+    Named { name: "@#judge2", crease: None, ring: None, keep: None, weld: None, corner: None, spike: Some(SpikeRule { most: 28.0, full: true }), pieces: &[] },
     Named { name: "garcia", crease: None, ring: None, keep: None, weld: None, corner: None, spike: None, pieces: GARCIA_PIECES },
     Named { name: "butlatlen", crease: Some(80.0), ring: Some(30.0), keep: None, weld: None, corner: None, spike: None, pieces: &[] },
 ];

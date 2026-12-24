@@ -41,11 +41,17 @@ Performance.md; open work: Todo.md.
   round off, while level edges, the same height at both ends, stay sharp from 30°: the shoulders' 45° and necks' 67° are
   less than or near the sides' angle, so no angle alone tells them apart, and rounded with the size correction they
   swelled into domes, with less of it the bottles thinned out). The same rule at 25° for every model changes 29 of the
-  37 kinds of enemy, some tips to thin needles, so it is the Hornet's alone. Check: `--level 01_port`, the pontoon at
+  37 kinds of enemy, some tips to thin needles, so it is set per model. Check: `--level 01_port`, the pontoon at
   frame 600, the Hornet's picture by `EnemyPictures.sh 01__port_park`, the cylinders from a save in `01_port` before
   they are taken (left of the wall, by the fallen tree), and the museum's barrel by
   `--level 03_museum_forgotten --repair-items "900;enable 03mf_beczka"` with the camera scrolled to the upper right,
   against `--no-smooth-models`.
+- **The Judge's spikes** (`@#judge2`; on his back, shoulder and arm, edges 6–22° from their middle, and on the mace,
+  19–26°; the next points are at 30° and more) are mostly slim three-sided pyramids, several of them closed shells of
+  their own. With only the point kept, Loop's edge rule pulls the sides together under it and they are needles, so they
+  also keep their width: the edges at the point are cut in their true middle in every step, and a spike that is its own
+  shell keeps all its points, as the size correction would swell it. Not for the Hornet: its feet end blunt that way.
+  Check: `EnemyPictures.sh 01__port_store`, against the same with `--no-smooth-models`.
 - **Pieces within a model:** Garcia's feet stand in cement blocks and his arm carries a gun, all in one mesh with his
   body (the blocks even in one shell with his legs), so a setting for the whole model would sharpen the body too. A pose
   moves every position, so these faces are told by their part of the texture. Their edges bend 47° and more, the folds
