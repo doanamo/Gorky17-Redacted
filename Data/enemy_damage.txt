@@ -1,5 +1,5 @@
 # Enemy attack damage that differs from the game's own (enemy_damage.rs). One line each: the
-# attack template (a wp_*.ss file in common's other.dat, DATAMINE.md "Monster attacks"), its
+# attack template (a wp_*.ss file in common's other.dat, Datamine.md "Monster attacks"), its
 # damage, then an optional note after #. Attacks not listed keep their template's damage.
 # `--enemy-damage FILE` reads a file in this format instead (playtesting without a build);
 # `--no-stronger-weak-enemies` keeps every template's damage.
