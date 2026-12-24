@@ -3,7 +3,7 @@
 # differs.
 #
 # Usage (from anywhere): Source/Verify/TestRuntime.sh [group ...] [--out Dir] [--baseline Dir]
-#   no group: smoke   the quick check: builds, unit tests (runtime, bridge, settings, save file, launcher), the bridge's
+#   no group: smoke   the quick check: builds, unit tests (runtime, bridge, settings, save file), the bridge's
 #                     boundary (CheckBoundary.sh), the game function names (CheckFunctionNames.py), start to
 #                     WinMain, the main menu, a save loaded into the first location
 #   build    a fresh build into a folder of its own, FFmpeg found and its bindings up to date, hooks
@@ -27,11 +27,13 @@
 #   hotel    a battle replay of the hotel entrance, with several enemies' plans at once
 #   native   hand-written C on its own: generated pixel converters, the null-pointer guard
 #   recompiler  the recompiler's tests (Tools/Recompiler/TestRecompiler.sh)
+#   launcher the launcher's own unit tests
 #   all      every group (smoke too), a few side by side (TEST_JOBS=N: how many)
 #            on battery only on the efficiency cores: slower, for far less energy
 #   merge [group ...]  before merging a branch into main: smoke, the groups named (those that cover
 #                      the change), and what the branch's changes since main call for: build and
-#                      recompiler if they touch what those test, native for Source/Native/. Run like `all`
+#                      recompiler if they touch what those test, native for Source/Native/, launcher for
+#                      the launcher and the crates it shares with the game. Run like `all`
 # No run plays the start-up intro videos (--skip-intro-videos: not important for testing); the
 # new game's cutscene ends after 3 s (--skip-videos-after) and `save` skips its cutscene with Escape.
 # Before a commit, run only the groups that test what changed, if any; `merge` with those groups before
@@ -46,7 +48,7 @@
 # Tools/Analysis/Data was made from (Tools/Analysis/Scripts/AnalysisData.sh). One check of `start`
 # also reads Tools/Analysis/Output/Logs/StartupPath.txt (RunReports.sh) and is skipped without it.
 #
-# Every group but `build`, `native` and `recompiler` uses the program Build.sh makes in Build/ (built
+# Every group but `build`, `native`, `recompiler` and `launcher` uses the program Build.sh makes in Build/ (built
 # first, once per call). The groups that load the battle save start from the one kept for repros
 # (Build/Repro/BattleSave, as ReproBattle.sh; made first if missing); when `all` or `merge` runs the
 # `save` group too, they wait for it and use its fresh save instead. Deterministic runs go as fast as the Mac can run
@@ -71,7 +73,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ ${#groups[@]} = 0 ] && groups=(smoke)
-ALL_GROUPS="build start golden newgame save battle cursor aim decoy cards stun items direct3d rocket replay levelup hotel native recompiler"
+ALL_GROUPS="build start golden newgame save battle cursor aim decoy cards stun items direct3d rocket replay levelup hotel native recompiler launcher"
 for g in "${groups[@]}"; do
     case " smoke all merge $ALL_GROUPS " in *" $g "*) ;; *) echo "TestRuntime: unknown group '$g' (smoke, all, merge, $ALL_GROUPS)" >&2; exit 2 ;; esac
 done
@@ -160,17 +162,14 @@ group_smoke() {
     cargo test --offline --quiet --manifest-path Source/Bridge/macros/Cargo.toml > "$d/macro_tests.txt" 2>&1
     set -e
     expect "bridge macro tests passed"         "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/macro_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "1 passed"
-    # The settings' shared crate (their table, the player's file, a replay's file), the saves' (their
-    # archives, names and the packing of loose saves) and the launcher's own tests (the folders'
-    # checks, replays, saves, the window's full screen).
+    # The settings' shared crate (their table, the player's file, a replay's file) and the saves' (their
+    # archives, names and the packing of loose saves).
     set +e
     cargo test --offline --quiet --manifest-path Source/Settings/Cargo.toml > "$d/settings_tests.txt" 2>&1
     cargo test --offline --quiet --manifest-path Source/SaveFile/Cargo.toml > "$d/save_file_tests.txt" 2>&1
-    cargo test --release --offline --quiet --manifest-path Source/Launcher/Cargo.toml > "$d/launcher_tests.txt" 2>&1
     set -e
     expect "settings tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/settings_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "10 passed"
     expect "save file tests passed"            "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/save_file_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "3 passed"
-    expect "launcher tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/launcher_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "22 passed"
     # The runtime names no game address, register or offset (the bridge does): its DIFF lines, if any.
     set +e
     Source/Verify/CheckBoundary.sh > "$d/boundary.txt" 2>&1
@@ -1100,6 +1099,16 @@ group_native() {
         "gorky17: crash: Segmentation fault: 11 at native address 0x0 in host_crash+"
 }
 
+group_launcher() {
+    local d="$out/launcher"; rm -rf "$d"; mkdir -p "$d"
+    # The launcher's own tests (the folders' checks, replays, saves, the window's full screen). It
+    # shares only the settings and the saves' archives with the game, whose tests are in `smoke`.
+    set +e
+    cargo test --release --offline --quiet --manifest-path Source/Launcher/Cargo.toml > "$d/launcher_tests.txt" 2>&1
+    set -e
+    expect "launcher tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/launcher_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "22 passed"
+}
+
 group_recompiler() {
     local d="$out/recompiler" build=(); mkdir -p "$d"
     # The recompiler's own test script, its checks counted here. Under `all` it checks the fresh
@@ -1115,7 +1124,7 @@ group_recompiler() {
 # The checks a log says were skipped (Expect.sh, skip).
 skipped_checks() { grep -E '^  skip ' "$1" | grep -oE ' [0-9]+ checks: ' | awk '{ n += $1 } END { print n + 0 }' || true; }
 
-# Builds Build/Game (Build.sh), unless a group is only `build`/`native` or `all` built it.
+# Builds Build/Game (Build.sh), unless a group is only `build`/`native`/`recompiler`/`launcher` or `all` built it.
 build_program() {
     [ $no_build = yes ] && return 0
     echo "== Build the game (Build.sh, Build/)"
@@ -1134,6 +1143,7 @@ groups_for_changes() {
         echo build recompiler
     fi
     if grep -q '^Source/Native/' <<< "$changed"; then echo native; fi
+    if grep -qE '^Source/(Launcher/|Settings/|SaveFile/|Version\.txt$)' <<< "$changed"; then echo launcher; fi
 }
 
 selected=
@@ -1168,7 +1178,7 @@ if [ -n "$selected" ]; then
     rm -f "$out/save.done" "$out/build/Build.done"
     for g in smoke $ALL_GROUPS; do rm -f "$out/$g.log"; done
     # shellcheck disable=SC2016
-    for g in save build recompiler replay direct3d decoy hotel smoke levelup rocket items stun aim cards newgame start cursor battle golden native; do
+    for g in save build recompiler replay direct3d decoy hotel smoke levelup rocket items stun aim cards newgame start cursor battle golden native launcher; do
         if is_selected "$g"; then echo "$g"; fi
     done |
         xargs -P "${TEST_JOBS:-4}" -I{} bash -c '
@@ -1197,7 +1207,7 @@ if [ -n "$selected" ]; then
     exit 0
 fi
 
-case " ${groups[*]} " in *" build "*|*" native "*|*" recompiler "*) [ ${#groups[@]} -gt 1 ] && build_program ;; *) build_program ;; esac
+case " ${groups[*]} " in *" build "*|*" native "*|*" recompiler "*|*" launcher "*) [ ${#groups[@]} -gt 1 ] && build_program ;; *) build_program ;; esac
 for g in "${groups[@]}"; do
     echo "== $g"
     group=$g; rm -f "$out/values/$g.txt"

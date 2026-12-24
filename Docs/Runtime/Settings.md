@@ -173,7 +173,7 @@
   `--skip-dialogues` and every video skipped.
 - **The lists' pictures** are as high as the row's text and buttons beside them: the height the row took when last laid
   out (a frame is laid out again when it changes).
-- **Checks:** its unit tests in the smoke group (the folders' checks, the installer's language, the extraction's folder
+- **Checks:** its unit tests, the tests' `launcher` group (the folders' checks, the installer's language, the extraction's folder
   and progress, a replay's turns, the saves' list, the full screen line, its archives' and pictures' decoding). Checked
   on screen with a build that screenshots itself (egui's `ViewportCommand::Screenshot`, window off screen and inactive)
   and feeds itself mouse and key events (`App::raw_input_hook`): the look at the default and smallest window sizes, the
