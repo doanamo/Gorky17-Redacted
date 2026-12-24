@@ -657,10 +657,13 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
         LOOP_LAYOUTS.with_borrow_mut(|layouts| {
             let ids = ids_hash(faces);
             let steps = st.smooth_steps;
+            let keep = part.keep.unwrap_or(st.smooth_keep);
             if layouts.get(&part.list).is_none_or(|x| x.faces != faces.len() || x.ids != ids || x.steps != steps) {
-                layouts.insert(part.list, loop_subdivision::build(faces, settings.crease_cos, part.ring, part.corner, part.spike, part.pieces, steps));
+                let mut layout = loop_subdivision::build(faces, settings.crease_cos, part.ring, part.corner, part.spike, part.pieces, steps);
+                loop_subdivision::follow_texture(&mut layout, faces, keep);
+                layouts.insert(part.list, layout);
             }
-            loop_subdivision::smooth(faces, &drawn, vertices, &part.transform, part.perspective, &layouts[&part.list], settings.shading, part.keep.unwrap_or(st.smooth_keep))
+            loop_subdivision::smooth(faces, &drawn, vertices, &part.transform, part.perspective, &layouts[&part.list], settings.shading, keep)
         })
     } else if settings.round > 0.0 {
         // The part's layout, worked out at its first drawing and kept.

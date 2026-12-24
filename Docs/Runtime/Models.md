@@ -50,7 +50,8 @@ Performance.md; open work: Todo.md.
   19–26°; the next points are at 30° and more) are mostly slim three-sided pyramids, several of them closed shells of
   their own. With only the point kept, Loop's edge rule pulls the sides together under it and they are needles, so they
   also keep their width: the edges at the point are cut in their true middle in every step, and a spike that is its own
-  shell keeps all its points, as the size correction would swell it. Not for the Hornet: its feet end blunt that way.
+  shell keeps all its points, as the size correction would swell it. A spike is told by all the points on its spot: a
+  texture seam splits a spot into several, and one of them alone can look like a spike's (at his head and his waist). Not for the Hornet: its feet end blunt that way.
   Check: `EnemyPictures.sh 01__port_store`, against the same with `--no-smooth-models`.
 - **Pieces within a model:** Garcia's feet stand in cement blocks and his arm carries a gun, all in one mesh with his
   body (the blocks even in one shell with his legs), so a setting for the whole model would sharpen the body too. A pose
@@ -65,8 +66,8 @@ Performance.md; open work: Todo.md.
   - **The barrel:** a five-sided tube (72° apart) with a flat end (95°): sharp from 80°, and its seam's points joined,
     or the seam's side stays an edge.
   - **Check:** `EnemyPictures.sh 01__port_park`, against the same with `--no-smooth-models`.
-- **Texture slips on the barrel:** the curved surface takes each original face's texture coordinates as they are, so
-  where neighbouring faces disagree on a shared corner the texture jumps along the old edge. The barrel's (`beczka`, 28
+- **Texture slips on the barrel:** the curved surface keeps each original face's own texture coordinates, so where
+  neighbouring faces disagree on a shared corner the texture jumps along the old edge. The barrel's (`beczka`, 28
   faces) do by up to 0.013 (also between a side's two triangles), its real seams (its sides in two strips of the
   texture, the lids) by 0.1 and more: on facets the jumps read as edges, on the curved sides as broken bands. So its
   corners within 0.02 are averaged first (`weld_uv`). The strips' seams lie on opposite side edges and their art doesn't
@@ -135,6 +136,15 @@ Performance.md; open work: Todo.md.
   layout also keeps each step's sums, so a frame turns only the original points to the camera and works the final ones
   out from the step before (four terms on an edge, where sums of the original points take up to a dozen); every face is
   cut alike and shares one set of weights.
+- **The texture follows the points** (`follow_texture`): Loop moves points along the surface as well as off it, most on
+  coarse, uneven triangles. With the texture spread evenly in each original face it slides and bends at the old edges
+  (the Judge's eyes became slanted wedges, straight stripes on weapons zigzags). So each point takes the texture from the
+  spot of the flat face it lies over; on an edge, the mean of its two faces.
+  - **Seams:** a point only slides along a seam, as far for both sides. Subdividing the texture coordinates by Loop's
+    rules instead, with seams as sharp edges, does not work: the points cross a seam's line while its coordinates cannot,
+    so the texture leans near it (his lower teeth), and other parts of the texture show (a red band at his neck).
+  - **From the first pose,** with the layout, as poses hardly change how far points slide along their faces.
+  - **Check:** `EnemyPictures.sh`, against the same with `--no-smooth-models`; eyes, stripes and badges show it best.
 - **Culled neighbours drawn:** the curved surface turns culled faces along the outline toward the camera, leaving holes;
   those faces are drawn too, but only pieces wound toward the camera (else the backs of open plates show).
 
