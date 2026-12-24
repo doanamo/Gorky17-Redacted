@@ -390,6 +390,9 @@ struct PieceRule {
 enum PieceShape {
     /// Its points stay put: it keeps its flat sides and its corners.
     Block,
+    /// A block whose edges and corners are rounded off a little: a block in the first step, smooth
+    /// from the second, its points that lie on each other joined, as a tube's.
+    SoftBlock,
     /// Rounded, its points that lie on each other joined: the seam of its texture along a side
     /// would else be two borders, and the side an edge.
     Tube,
@@ -427,17 +430,19 @@ struct Named {
 
 /// Garcia's pieces that are not flesh, told by their part of the texture, as a pose moves everything
 /// else: rounded off as the rest, his feet's cement blocks (one shell with his legs) looked like
-/// boots and his gun like a balloon. The blocks, the gun's two boxes and its handle (a square bar)
-/// keep their shape: their edges bend 47° and more, the folds within a side at most 18°. The
-/// barrel, five-sided (72° apart) with a flat end (95°), is a tube.
+/// boots and his gun like a balloon. The cement blocks keep their shape;
+/// the gun's body, the belt (two boxes, one half inside the other) and the handle (an angular bar)
+/// only get soft edges: the edges bend 47° and more, the folds within a side at most 18°. Rounded
+/// off whole, the belt swells and shows through the body. The barrel, five-sided (72° apart) with a
+/// flat end (95°), is a tube.
 const GARCIA_PIECES: &[PieceRule] = &[
     PieceRule { texture: [0.56, 0.24, 1.01, 0.44], crease: 40.0, shape: PieceShape::Block },
     // The soles.
     PieceRule { texture: [0.88, 0.42, 1.01, 0.52], crease: 40.0, shape: PieceShape::Block },
-    // The gun's large box, its small one, the handle and the barrel.
-    PieceRule { texture: [0.31, 0.24, 0.615, 0.54], crease: 40.0, shape: PieceShape::Block },
-    PieceRule { texture: [0.62, 0.42, 0.835, 0.66], crease: 40.0, shape: PieceShape::Block },
-    PieceRule { texture: [0.32, 0.545, 0.54, 0.67], crease: 40.0, shape: PieceShape::Block },
+    // The gun's body, the ammunition belt at its side, its handle and its barrel.
+    PieceRule { texture: [0.31, 0.24, 0.615, 0.54], crease: 40.0, shape: PieceShape::SoftBlock },
+    PieceRule { texture: [0.62, 0.42, 0.835, 0.66], crease: 40.0, shape: PieceShape::SoftBlock },
+    PieceRule { texture: [0.32, 0.545, 0.54, 0.67], crease: 40.0, shape: PieceShape::SoftBlock },
     PieceRule { texture: [0.8, 0.5, 0.995, 0.75], crease: 80.0, shape: PieceShape::Tube },
 ];
 

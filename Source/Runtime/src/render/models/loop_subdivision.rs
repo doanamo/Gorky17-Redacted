@@ -182,11 +182,12 @@ fn is_spike(edges: &[[f32; 3]], most: f32) -> bool {
     ways.len() >= 3 && middle.is_some_and(|m| ways.iter().all(|&w| dot(w, m) > cos))
 }
 
-/// The faces with the tubes' points that lie on each other made one (`PieceShape::Tube`).
-fn join_tubes(faces: &[Face], piece: &[Option<&PieceRule>]) -> Vec<Face> {
+/// The faces with the points that lie on each other made one in the tubes and soft blocks
+/// (`PieceShape`).
+fn join_seams(faces: &[Face], piece: &[Option<&PieceRule>]) -> Vec<Face> {
     let mut faces = faces.to_vec();
     let mut first: Vec<([f32; 3], u32)> = Vec::new();
-    for (face, _) in faces.iter_mut().zip(piece).filter(|x| x.1.is_some_and(|p| p.shape == PieceShape::Tube)) {
+    for (face, _) in faces.iter_mut().zip(piece).filter(|x| x.1.is_some_and(|p| p.shape != PieceShape::Block)) {
         for k in 0..3 {
             let near = |p: &[f32; 3]| (0..3).all(|c| (p[c] - face.at[k][c]).abs() < 0.001);
             match first.iter().find(|x| near(&x.0)) {
@@ -203,7 +204,7 @@ fn join_tubes(faces: &[Face], piece: &[Option<&PieceRule>]) -> Vec<Face> {
 pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<CornerRule>, spike: Option<f32>, pieces: &[PieceRule], steps: u32) -> LoopLayout {
     let ids = ids_hash(faces);
     let piece: Vec<Option<&PieceRule>> = faces.iter().map(|f| pieces.iter().find(|p| p.has(f))).collect();
-    let joined = join_tubes(faces, &piece);
+    let joined = join_seams(faces, &piece);
     let faces = &joined[..];
     let mut slot_of: QuickMap<u32, u32> = QuickMap::default();
     let mut slots: Vec<(u32, u8)> = Vec::new();
@@ -284,8 +285,16 @@ pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<
     let mut stays: Vec<bool> = near_at.iter().map(|edges| spike.is_some_and(|most| is_spike(edges, most))).collect();
     // And so do a block's points: its corners are not cut off, and the borders of a texture seam,
     // which lie on each other but are separate points, stay together.
-    for (t, _) in tris.iter().zip(&piece).filter(|x| x.1.is_some_and(|p| p.shape == PieceShape::Block)) {
-        t.1.iter().for_each(|&v| stays[v as usize] = true);
+    // A soft block's points stay in the first step only, and its edges are sharp only there: the
+    // second step rounds them off by a part of its already halved sides.
+    let soft = |f: usize| piece[f].is_some_and(|p| p.shape == PieceShape::SoftBlock);
+    let mut stays_first = vec![false; slots.len()];
+    for (f, t, _) in &tris {
+        match piece[*f].map(|p| p.shape) {
+            Some(PieceShape::Block) => t.iter().for_each(|&v| stays[v as usize] = true),
+            Some(PieceShape::SoftBlock) => t.iter().for_each(|&v| stays_first[v as usize] = true),
+            _ => {}
+        }
     }
     // A kept corner lying on the border of a large shell (a collar's end on the pontoon's hull)
     // moves as that border point does, or it would stand off the rounded shell.
@@ -332,7 +341,7 @@ pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<
         let mut rules: Vec<Stencil> = Vec::with_capacity(n + edges.len());
         for v in 0..n {
             let rule_of = |v: usize| -> Vec<(u32, f32)> { match near_sharp[v].len() {
-                _ if stays.get(v).copied().unwrap_or(false) => vec![(v as u32, 1.0)],
+                _ if stays.get(v).copied().unwrap_or(false) || step == 1 && stays_first.get(v).copied().unwrap_or(false) => vec![(v as u32, 1.0)],
                 0 | 1 if near[v].len() >= 3 => {
                     let m = near[v].len();
                     let beta = if m == 3 { 3.0 / 16.0 } else { 3.0 / (8.0 * m as f32) };
@@ -356,7 +365,8 @@ pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<
             let m = rules.len() as u32;
             rules.push(rule);
             mid.insert(*e, m);
-            if sharp {
+            let softened = step == 1 && across.len() == 2 && edge_faces.get(e).is_some_and(|list| list.iter().any(|&f| soft(f)));
+            if sharp && !softened {
                 next_crease.insert(pair(e.0, m), ());
                 next_crease.insert(pair(m, e.1), ());
             }
@@ -373,7 +383,17 @@ pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<
             cut.push((f, [m0, m1, m2], [h0, h1, h2]));
         }
         if step == steps {
-            image = Sums::new(&rules[..slots.len()].iter().map(|r| combine(r, &stencils)).collect::<Vec<_>>());
+            // A soft block's points count as moved half as far: pushed out to pass through its
+            // corners again its sides would bulge, and not at all it would shrink.
+            let half_kept = |v: usize, own: Stencil| own.into_iter().map(|(p, w)| (p, w / 2.0)).chain([(v as u32, 0.5)]).collect();
+            image = Sums::new(
+                &(0..slots.len())
+                    .map(|v| {
+                        let own = combine(&rules[v], &stencils);
+                        if stays_first[v] { half_kept(v, own) } else { own }
+                    })
+                    .collect::<Vec<_>>(),
+            );
             coarse = Sums::new(&stencils);
             moved = Sums::new(&rules[..n]);
             // A sharp edge's middle is the same sum with its ends as the points across.
@@ -647,6 +667,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_soft_block_only_loses_its_edges() {
+        // A cube as a soft block: its corners are cut off, but by less than smoothed whole, and
+        // the size kept leaves its sides near where they were.
+        let (faces, vertices, drawn) = cube_draw();
+        let rule = PieceRule { texture: [0.0, 0.0, 1.0, 1.0], crease: 40.0, shape: PieceShape::SoftBlock };
+        let reach = |pieces: &[PieceRule], keep: f32| {
+            let layout = build(&faces, 150f32.to_radians().cos(), None, None, None, pieces, 2);
+            let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("subdivided");
+            let most = |of: &dyn Fn(f32, f32) -> f32| v.iter().map(|p| of((p.x - 300.0).abs(), (p.y - 300.0).abs())).fold(0.0, f32::max);
+            (most(&|x, y| x + y), most(&|x, y| x.max(y)))
+        };
+        let ((soft, _), (whole, _)) = (reach(&[rule], 0.0), reach(&[], 0.0));
+        assert!(whole < soft && soft < 199.0, "corners: whole {whole}, soft {soft}, the cube 200");
+        let ((corner, side), (_, swollen)) = (reach(&[rule], 3.0), reach(&[], 3.0));
+        assert!(soft < corner && corner < 199.0, "corner {corner}, without the size kept {soft}, the cube 200");
+        assert!(side < 110.0 && side < swollen, "side {side}, smoothed whole {swollen}, the cube 100");
     }
 
     #[test]

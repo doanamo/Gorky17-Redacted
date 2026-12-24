@@ -48,12 +48,17 @@ Performance.md; open work: Todo.md.
   against `--no-smooth-models`.
 - **Pieces within a model:** Garcia's feet stand in cement blocks and his arm carries a gun, all in one mesh with his
   body (the blocks even in one shell with his legs), so a setting for the whole model would sharpen the body too. A pose
-  moves every position, so these faces are told by their part of the texture. The blocks, the gun's two boxes and its
-  handle (a square bar) keep their shape: their edges bend 47° and more, the folds within a side at most 18°, so edges
-  are sharp from 40° there, and every point stays put, as a side's texture seam is two borders lying on each other,
-  which would part if only one of them moved. The barrel is a five-sided tube (72° apart) with a flat end (95°): sharp
-  from 80°, and its seam's points joined, or the seam's side stays an edge. Check: `EnemyPictures.sh 01__port_park`,
-  against the same with `--no-smooth-models`.
+  moves every position, so these faces are told by their part of the texture. Their edges bend 47° and more, the folds
+  within a side at most 18°, so edges are sharp from 40° there.
+  - **Cement blocks:** every point stays put, as a side's texture seam is two borders lying on each other, which would
+    part if only one of them moved.
+  - **The gun's body, its ammunition belt and its handle:** soft edges, by being sharp in the first step and smooth in
+    the second, with their seams' points joined. The belt's box lies half inside the body's: rounded off whole, it swells
+    and shows through the body. With the full size correction the sides bulge, with none the body shrinks into the belt,
+    so they get half.
+  - **The barrel:** a five-sided tube (72° apart) with a flat end (95°): sharp from 80°, and its seam's points joined,
+    or the seam's side stays an edge.
+  - **Check:** `EnemyPictures.sh 01__port_park`, against the same with `--no-smooth-models`.
 - **Texture slips on the barrel:** the curved surface takes each original face's texture coordinates as they are, so
   where neighbouring faces disagree on a shared corner the texture jumps along the old edge. The barrel's (`beczka`, 28
   faces) do by up to 0.013 (also between a side's two triangles), its real seams (its sides in two strips of the
