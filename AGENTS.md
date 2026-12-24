@@ -14,8 +14,8 @@ Then read `Docs/PROJECT.md`: the project's facts, conventions, commands, and whi
 - **Push.** The user pushes by hand.
 
 ## Git
-1. **Worktree.** Each session works in its own: `.claude/worktrees/<feature>` on branch `claude/<feature>` (short name after the task; `Tools/CleanWorktrees.sh` recognises only `claude/*`). Create it at the first edit, then run `Tools/LinkWorktree.sh` in it.
-   - The players' page is on the `site` branch: use `.claude/worktrees/site-<feature>` on `claude/site-<feature>`, cut from `site`, without `LinkWorktree.sh`. Never edit or commit in the shared `site` checkout. Merge as below, with `site` in place of `main`.
+1. **Worktree.** Each session works in its own, on its own branch, both named after the task: `.worktrees/<feature>` on branch `<feature>`, unless your tool has its own folder or branch prefix. Create it at the first edit, then run `Tools/LinkWorktree.sh` in it.
+   - The players' page is on the `site` branch: use a worktree and branch named `site-<feature>`, cut from `site`, without `LinkWorktree.sh`. Never edit or commit in the shared `site` checkout. Merge as below, with `site` in place of `main`.
 2. **Before every commit:**
    - Update the documents (next section). Every commit includes `Docs/TODO.md`.
    - Build: `Source/Build.sh > Build/Logs/Build.txt 2>&1`. Then `grep -iE 'warning|error' Build/Logs/Build.txt` must print nothing, whether your change caused it or not. Fix the cause; don't silence it (no `#[allow]`, no flags) unless the code needs it and a comment says why.

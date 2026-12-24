@@ -5,12 +5,12 @@
 # that is not merged or not clean).
 #
 # Removed, when their tip is on main (`git merge-base --is-ancestor`):
-#   worktrees under .claude/worktrees with no uncommitted or untracked changes, with their branch
-#   (also a worktree with a detached HEAD, such as one the Claude app made and left at main)
-#   claude/* branches without a worktree
+#   worktrees inside the project's folder with no uncommitted or untracked changes, with their branch
+#   (also a worktree with a detached HEAD, such as one an agent tool made and left at main)
+#   local branches without a worktree
 # Always kept: the main checkout, main, the site branch (the project page, never merged into main)
-# and its worktree, a worktree with changes, a branch with commits not on main, a branch that is
-# not claude/* (its worktree may still go), and the worktree this script is run from.
+# and its worktree, a worktree with changes, a worktree outside the project's
+# folder, a branch with commits not on main, and the worktree this script is run from.
 #
 # Usage (from anywhere): Tools/CleanWorktrees.sh [--dry-run]
 #   --dry-run  only list, ask nothing, remove nothing
@@ -26,7 +26,6 @@ esac
 here="$(cd "$(dirname "$0")" && pwd)"
 common="$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)"
 main_checkout="$(dirname "$common")"
-worktrees_dir="$main_checkout/.claude/worktrees"
 current="$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null || true)"
 protected_branches=(main site)
 
@@ -53,8 +52,8 @@ flush() {
     [[ -n $branch ]] && seen_branches+="$branch "
     if [[ $path == "$main_checkout" ]]; then
         :
-    elif [[ $path != "$worktrees_dir"/* ]]; then
-        keep+=("$label: not under .claude/worktrees")
+    elif [[ $path != "$main_checkout"/* ]]; then
+        keep+=("$label: outside the project's folder")
     elif [[ -n $branch ]] && is_protected "$branch"; then
         keep+=("$label: protected branch")
     elif [[ $path == "$current" ]]; then
@@ -67,13 +66,7 @@ flush() {
         keep+=("$label: commits not on main")
     else
         remove_worktrees+=("$path")
-        if [[ -z $branch ]]; then
-            :
-        elif [[ $branch == claude/* ]]; then
-            remove_branches+=("$branch")
-        else
-            keep+=("branch $branch: not a claude/* branch (its worktree is removed)")
-        fi
+        [[ -z $branch ]] || remove_branches+=("$branch")
     fi
     path="" head="" branch=""
 }
@@ -86,15 +79,16 @@ while IFS= read -r line; do
 done < <(git worktree list --porcelain)
 flush
 
-# claude/* branches that no worktree has.
+# Branches that no worktree has.
 while IFS= read -r branch; do
     [[ $seen_branches == *" $branch "* ]] && continue
+    is_protected "$branch" && continue
     if on_main "$branch"; then
         remove_branches+=("$branch")
     else
         keep+=("branch $branch: commits not on main")
     fi
-done < <(git for-each-ref --format='%(refname:short)' 'refs/heads/claude/*')
+done < <(git for-each-ref --format='%(refname:short)' refs/heads)
 
 if ((${#keep[@]})); then
     echo "Kept:"

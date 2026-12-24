@@ -8,7 +8,7 @@ description: Running Ghidra headless on macOS (Homebrew install) to analyze bina
 Ghidra is the NSA's open-source reverse-engineering suite. Here it runs **headless** (no window), driven by small Java scripts, so every run is repeatable and its output can be reviewed.
 
 ## Keep this file up to date
-This is a plain reference file inside the Gorky 17 project, not an installed Claude skill. `Docs/PROJECT.md` points here. It's written to be reusable, so it can be copied to other projects later.
+This is a plain reference file inside the Gorky 17 project, not an installed agent skill. `Docs/PROJECT.md` points here. It's written to be reusable, so it can be copied to other projects later.
 - **Whenever you learn something general about Ghidra, add it here right away**: a command, an API call that works, a pitfall, a fix. Commit it with the work it came from.
 - Gorky-specific facts (paths, addresses, results) go in `ANALYSIS.md`, not here.
 - Example scripts: `Tools/Analysis/Ghidra/Scripts/PrintStats.java` and `Tools/Analysis/Ghidra/Scripts/PrintGaps.java`.
@@ -31,7 +31,7 @@ H=/opt/homebrew/opt/ghidra/libexec/support/analyzeHeadless
 ```
 
 ## Core commands
-A Ghidra **project** (`<Name>.gpr` + `<Name>.rep/`) stores everything the analysis learns. **The `.gpr` file is an empty (0-byte) marker**; all data lives in the `.rep/` folder. Opening the `.gpr` in an editor shows nothing. Open it from Ghidra instead (see "Browsing in the GUI"). Put it in a git-ignored output folder, apart from your scripts (e.g. `Output/GhidraProject/`, with logs in `Output/Logs/`), since it's derived from the binary. Prefer relative paths for `<projectDir>` and logs: a path with spaces breaks unquoted shell variables in check scripts. Ghidra makes `<projectDir>` absolute without resolving symbolic links and refuses it if any element starts with `.` (`Path element starting with '.' is not permitted`), for example when run from a worktree under `.claude/`: pass the link's resolved path (`pwd -P`) instead. Script, log and output paths may contain such elements.
+A Ghidra **project** (`<Name>.gpr` + `<Name>.rep/`) stores everything the analysis learns. **The `.gpr` file is an empty (0-byte) marker**; all data lives in the `.rep/` folder. Opening the `.gpr` in an editor shows nothing. Open it from Ghidra instead (see "Browsing in the GUI"). Put it in a git-ignored output folder, apart from your scripts (e.g. `Output/GhidraProject/`, with logs in `Output/Logs/`), since it's derived from the binary. Prefer relative paths for `<projectDir>` and logs: a path with spaces breaks unquoted shell variables in check scripts. Ghidra makes `<projectDir>` absolute without resolving symbolic links and refuses it if any element starts with `.` (`Path element starting with '.' is not permitted`), for example when run from a worktree under `.worktrees/`: pass the link's resolved path (`pwd -P`) instead. Script, log and output paths may contain such elements.
 
 **Import + full auto-analysis** (a 1 MB x86 exe takes about 30 s; the decompiler's switch analysis is the slowest part):
 ```bash

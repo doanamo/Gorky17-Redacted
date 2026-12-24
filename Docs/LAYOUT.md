@@ -38,7 +38,7 @@ Every folder and script. `PROJECT.md` has the short map and the everyday command
 
 ```bash
 Tools/LinkWorktree.sh                         # in a new worktree: links the main checkout's game and soundtrack folders (when inside it), analysis output and Saves/, clones its build results
-Tools/CleanWorktrees.sh [--dry-run]           # lists the worktrees and claude/* branches already on main (and what it keeps, with why), asks y/n, removes them
+Tools/CleanWorktrees.sh [--dry-run]           # lists the worktrees and branches already on main (and what it keeps, with why), asks y/n, removes them
 Tools/CopySave.sh FROM NAME TO [AS]           # copies a save (archive or the original's loose files) between saves folders, optionally into another slot: repros copy the user's saves or the battle save with it
 Tools/GameFolder.sh                           # prints the game folder chosen in the launcher (Saves/Settings.ini's game-folder): the build, tests and analysis scripts use it
 Tools/Analysis/Scripts/RebuildAnalysis.sh     # Ghidra project + stage reports, steps 1-7 (optional output folder)

@@ -24,7 +24,7 @@
 # Rust build output
 target/
 
-# Git worktrees
+# Git worktrees: the default folder, and the one some agent tools use
 /.worktrees/
 /.claude/worktrees/
 
