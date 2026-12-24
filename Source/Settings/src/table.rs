@@ -600,7 +600,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "tougher-enemies",
         default: "true",
         kind: Kind::Switch,
-        description: "Every enemy, bosses' minions too, starts a battle with more health (enemy-health; bosses: boss-health), and those you protect have more too: the museum terminal 150 instead of 75, the Singing Mutant 120 instead of 90. Off: everyone as the original.",
+        description: "Every enemy, bosses' minions too, starts a battle with more health (enemy-health; bosses: boss-health), and so does the Singing Mutant you save from them; the museum terminal you protect has 150 health instead of 75. Off: everyone as the original.",
     },
     Setting {
         section: "Difficulty",

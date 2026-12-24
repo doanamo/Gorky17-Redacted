@@ -280,15 +280,14 @@ pub struct State {
     /// --no-higher-weapon-levels: a hero's weapon levels stop at 10, as the original
     /// (weapon_levels.rs; by default they go on to 20, each past 10 adding 1 damage).
     pub weapon_levels: bool,
-    /// `--enemy-health SCALE`: every enemy but a boss starts its battle with its health and
-    /// maximum times SCALE (0.1-10, default 1.3; enemy_health.rs); `--boss-health SCALE` the
+    /// `--enemy-health SCALE`: every enemy but a boss, and the Singing Mutant the party saves
+    /// from two of them, starts its battle with its health and maximum times SCALE (0.1-10, default 1.3; enemy_health.rs); `--boss-health SCALE` the
     /// same for the bosses (default 1.0). `--no-tougher-enemies` keeps both at 1.0.
     pub enemy_health: f32,
     pub boss_health: f32,
-    /// Those the party protects start their battle with more health: the museum terminal 150
-    /// instead of 75, the Singing Mutant 120 instead of 90 (enemy_health.rs);
-    /// `--no-tougher-enemies` keeps the original's.
-    pub protected_health: bool,
+    /// The museum terminal the party protects starts its battle with 150 health instead of 75
+    /// (enemy_health.rs); `--no-tougher-enemies` keeps its 75.
+    pub terminal_health: bool,
     /// `--enemy-damage FILE`: enemy attacks deal the damage of that balance table instead of the
     /// built-in one (enemy_damage.rs, `enemy_damage.txt`); `--no-stronger-weak-enemies` keeps every
     /// attack template's own damage.
@@ -1087,7 +1086,7 @@ fn game() {
         immunity_messages: on("--immunity-messages"),
         enemy_health: if tougher { setting("--enemy-health", health_scale) } else { 1.0 },
         boss_health: if tougher { setting("--boss-health", health_scale) } else { 1.0 },
-        protected_health: tougher,
+        terminal_health: tougher,
         enemy_damage: game::battle::enemy_damage::Table::new(
             !on("--stronger-weak-enemies"),
             setting("--enemy-damage", |v| Some((v != "built-in").then(|| v.to_string()))),

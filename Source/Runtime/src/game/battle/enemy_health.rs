@@ -22,7 +22,7 @@
 //! the museum), so scaling them would raise their health again in every battle and could make
 //! one of them the strongest, taking a boss's place; and the allies a battle brings, who later
 //! join or whom the enemies go for (Hutchens at the factory entrance, Medusa in the corner
-//! battle, the Singing Mutant on the barge, the wounded Lamare of the last battle). An enemy is
+//! battle, the wounded Lamare of the last battle). An enemy is
 //! there to be killed, so its extra health ends with the battle. Medusa keeps her own health in
 //! her crazed fight as well (`03md_medusa1`, an enemy there). Saves from builds that scaled
 //! the others are repaired by `Tools/RepairSaveHealth.sh`.
@@ -40,7 +40,8 @@
 //! unless `--no-tougher-enemies`.
 //!
 //! **The Singing Mutant** (`01bg_msm`, a `.hro` in `01__port_barge`), whom the party saves from
-//! two Garcias, starts with `SINGING_MUTANT_HEALTH` instead of its 90 for the same reason.
+//! two Garcias, is scaled as an enemy, so that he lasts as long against them as in the original.
+//! He is met only there, so he is scaled once.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -69,11 +70,8 @@ const CRAZED_MEDUSA: &[u8] = b"03md_medusa1";
 /// The health and maximum the museum terminal starts its battle with.
 const TERMINAL_HEALTH: i32 = 150;
 
-/// The Singing Mutant the party saves on the barge.
+/// The Singing Mutant the party saves on the barge: scaled as the enemies he has to survive.
 const SINGING_MUTANT: &[u8] = b"01bg_msm";
-
-/// The health and maximum the Singing Mutant starts its battle with.
-const SINGING_MUTANT_HEALTH: i32 = 120;
 
 /// Entry hook on `level_init`: a level is being made.
 pub fn level_made() {
@@ -90,25 +88,25 @@ pub fn is_boss(fighter: Character) -> bool {
 pub fn tick() {
     if NEW_LEVEL.swap(false, Ordering::Relaxed) && BATTLE_RUNNING.get() != 0 {
         let state = crate::state();
-        scale(state.enemy_health, state.boss_health, state.protected_health);
+        scale(state.enemy_health, state.boss_health, state.terminal_health);
     }
 }
 
-fn scale(enemy_scale: f32, boss_scale: f32, protected_health: bool) {
+fn scale(enemy_scale: f32, boss_scale: f32, terminal_health: bool) {
     let Some(level) = CURRENT_LEVEL.get() else { return };
     let boss_battle = level.boss_battle().get_checked().is_some_and(|v| v.get() != 0);
     let mut enemies: [Option<Enemy>; MOST] = [None; MOST];
     let mut count = 0;
     for object in bridge::world::objects(10_000) {
         if let Some(terminal) = object.as_terminal() {
-            if protected_health {
-                strengthen(terminal, TERMINAL_HEALTH);
+            if terminal_health {
+                strengthen_terminal(terminal);
             }
             continue;
         }
         if object.is_named(SINGING_MUTANT) {
-            if let Some(mutant) = object.as_character().filter(|_| protected_health) {
-                strengthen(mutant, SINGING_MUTANT_HEALTH);
+            if let Some(mutant) = object.as_character().filter(|_| enemy_scale != 1.0) {
+                scale_protected(mutant, enemy_scale);
             }
             continue;
         }
@@ -144,18 +142,28 @@ fn scale(enemy_scale: f32, boss_scale: f32, protected_health: bool) {
     }
 }
 
-/// Gives one the party protects `new_max` as its maximum, and its health in proportion (full at
-/// the battle's start).
-fn strengthen(protected: Character, new_max: i32) {
+/// Multiplies the health and maximum of one the party protects by the factor.
+fn scale_protected(protected: Character, factor: f32) {
     let (Some(health), Some(max)) = (protected.health().get_checked(), protected.max_health().get_checked()) else { return };
+    let (old_health, old_max) = (health.get(), max.get());
+    let (new_health, new_max) = (scaled(old_health, factor), scaled(old_max, factor));
+    health.set(new_health);
+    max.set(new_max);
+    eprintln!("gorky17: enemy health: {} (protected) {old_health}/{old_max} -> {new_health}/{new_max}", protected.object().name_text());
+}
+
+/// Gives the museum terminal `TERMINAL_HEALTH` as its maximum, and its health in proportion
+/// (full at the battle's start).
+fn strengthen_terminal(terminal: Character) {
+    let (Some(health), Some(max)) = (terminal.health().get_checked(), terminal.max_health().get_checked()) else { return };
     let (old_health, old_max) = (health.get(), max.get());
     if old_max <= 0 {
         return;
     }
-    let new_health = (old_health.max(0) as i64 * new_max as i64 / old_max as i64) as i32;
+    let new_health = (old_health.max(0) as i64 * TERMINAL_HEALTH as i64 / old_max as i64) as i32;
     health.set(new_health);
-    max.set(new_max);
-    eprintln!("gorky17: enemy health: {} (protected) {old_health}/{old_max} -> {new_health}/{new_max}", protected.object().name_text());
+    max.set(TERMINAL_HEALTH);
+    eprintln!("gorky17: enemy health: {} (protected) {old_health}/{old_max} -> {new_health}/{TERMINAL_HEALTH}", terminal.object().name_text());
 }
 
 /// A health value times the factor, rounded to a whole number, then up to the next multiple
