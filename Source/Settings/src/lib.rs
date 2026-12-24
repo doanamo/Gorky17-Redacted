@@ -362,7 +362,7 @@ mod tests {
         let (off, problems) = read(Path::new("/no/such/folder/Settings.ini"));
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(off, switches("").0);
-        assert_eq!(off.len(), defaults().iter().filter(|&&(_, d)| d == "true").count() + 2 * ORIGINAL_VALUES.len(), "every feature off");
+        assert_eq!(off.len(), defaults().iter().filter(|&&(n, d)| d == "true" && !LAUNCHER_ONLY.contains(&n)).count() + 2 * ORIGINAL_VALUES.len(), "every feature off");
         assert_eq!(value(&off, "--keep-replays", |v| v.parse::<usize>().ok()), 0, "no file: every replay kept");
         let mut args: Vec<String> = vec!["--stun-resistance".into()];
         args.extend(off);
@@ -374,7 +374,7 @@ mod tests {
         let (switches, problems) = switches("blood-mist = true\nstun-resistance =\n");
         assert!(problems.is_empty(), "{problems:?}");
         let mut expected: Vec<String> =
-            defaults().into_iter().filter(|&(n, d)| d == "true" && n != "blood-mist").map(|(n, _)| format!("--no-{n}")).collect();
+            defaults().into_iter().filter(|&(n, d)| d == "true" && n != "blood-mist" && !LAUNCHER_ONLY.contains(&n)).map(|(n, _)| format!("--no-{n}")).collect();
         expected.extend(ORIGINAL_VALUES.iter().flat_map(|&(name, value)| [format!("--{name}"), value.to_string()]));
         assert_eq!(switches, expected, "every improvement but the one turned on, the empty one too; no opt-in; a left-out value only from ORIGINAL_VALUES");
         assert!(!super::switches("keep-replays = 5\n").0.iter().any(|s| s == "0"), "a file that gives the value keeps it");
