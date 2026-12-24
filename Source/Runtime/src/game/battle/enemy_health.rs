@@ -35,9 +35,9 @@
 //!
 //! **The museum terminal** (`03mm_monitor`, a `.hro` locked in place amid the party in
 //! `03__museum_monitor`, of a class of its own: `WorldObject::as_terminal`) is what the party
-//! protects there: the enemies go for it. It gets no scale; it starts with `TERMINAL_HEALTH`
-//! instead of its 75, to stand the enemies' extra health and harder hits (`enemy_damage.rs`),
-//! unless `--no-tougher-enemies`.
+//! protects there: the enemies go for it. It is scaled as an enemy, but from `TERMINAL_HEALTH`
+//! instead of its 75 (150 at the default scale), to stand the enemies' harder hits
+//! (`enemy_damage.rs`) as well as their extra health; `--no-tougher-enemies` keeps its 75.
 //!
 //! **The Singing Mutant** (`01bg_msm`, a `.hro` in `01__port_barge`), whom the party saves from
 //! two Garcias, is scaled as an enemy, so that he lasts as long against them as in the original.
@@ -67,8 +67,8 @@ type Enemy = (Character, Var<i32>, Var<i32>);
 /// Medusa's crazed fight: an enemy that keeps its own health.
 const CRAZED_MEDUSA: &[u8] = b"03md_medusa1";
 
-/// The health and maximum the museum terminal starts its battle with.
-const TERMINAL_HEALTH: i32 = 150;
+/// The museum terminal's health before the enemies' scale, in place of its own 75.
+const TERMINAL_HEALTH: i32 = 115;
 
 /// The Singing Mutant the party saves on the barge: scaled as the enemies he has to survive.
 const SINGING_MUTANT: &[u8] = b"01bg_msm";
@@ -100,13 +100,13 @@ fn scale(enemy_scale: f32, boss_scale: f32, terminal_health: bool) {
     for object in bridge::world::objects(10_000) {
         if let Some(terminal) = object.as_terminal() {
             if terminal_health {
-                strengthen_terminal(terminal);
+                scale_protected(terminal, Some(TERMINAL_HEALTH), enemy_scale);
             }
             continue;
         }
         if object.is_named(SINGING_MUTANT) {
             if let Some(mutant) = object.as_character().filter(|_| enemy_scale != 1.0) {
-                scale_protected(mutant, enemy_scale);
+                scale_protected(mutant, None, enemy_scale);
             }
             continue;
         }
@@ -142,28 +142,19 @@ fn scale(enemy_scale: f32, boss_scale: f32, terminal_health: bool) {
     }
 }
 
-/// Multiplies the health and maximum of one the party protects by the factor.
-fn scale_protected(protected: Character, factor: f32) {
+/// Gives one the party protects its maximum (or `base` in its place) times the factor, and its
+/// health in proportion (full at the battle's start).
+fn scale_protected(protected: Character, base: Option<i32>, factor: f32) {
     let (Some(health), Some(max)) = (protected.health().get_checked(), protected.max_health().get_checked()) else { return };
-    let (old_health, old_max) = (health.get(), max.get());
-    let (new_health, new_max) = (scaled(old_health, factor), scaled(old_max, factor));
-    health.set(new_health);
-    max.set(new_max);
-    eprintln!("gorky17: enemy health: {} (protected) {old_health}/{old_max} -> {new_health}/{new_max}", protected.object().name_text());
-}
-
-/// Gives the museum terminal `TERMINAL_HEALTH` as its maximum, and its health in proportion
-/// (full at the battle's start).
-fn strengthen_terminal(terminal: Character) {
-    let (Some(health), Some(max)) = (terminal.health().get_checked(), terminal.max_health().get_checked()) else { return };
     let (old_health, old_max) = (health.get(), max.get());
     if old_max <= 0 {
         return;
     }
-    let new_health = (old_health.max(0) as i64 * TERMINAL_HEALTH as i64 / old_max as i64) as i32;
+    let new_max = scaled(base.unwrap_or(old_max), factor);
+    let new_health = (old_health.max(0) as i64 * new_max as i64 / old_max as i64) as i32;
     health.set(new_health);
-    max.set(TERMINAL_HEALTH);
-    eprintln!("gorky17: enemy health: {} (protected) {old_health}/{old_max} -> {new_health}/{TERMINAL_HEALTH}", terminal.object().name_text());
+    max.set(new_max);
+    eprintln!("gorky17: enemy health: {} (protected) {old_health}/{old_max} -> {new_health}/{new_max}", protected.object().name_text());
 }
 
 /// A health value times the factor, rounded to a whole number, then up to the next multiple
@@ -188,6 +179,7 @@ mod tests {
         assert_eq!(scaled(30, 1.3), 40);
         assert_eq!(scaled(1, 0.1), 10);
         assert_eq!(scaled(75, 1.0), 75);
+        assert_eq!(scaled(super::TERMINAL_HEALTH, 1.3), 150);
         assert_eq!(scaled(0, 1.3), 0);
     }
 }

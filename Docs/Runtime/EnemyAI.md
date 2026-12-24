@@ -225,10 +225,10 @@
   (1.0); a value a factor other than 1 changes is rounded up to a multiple of 10 (60 → 80, 100 → 130). The bosses are
   the enemies with the battle's highest maximum in a marked battle, and `schizo` in the last one; Lamare in his own
   battle is scaled as any enemy. Crazed Medusa is left out by her object name; in the corner battle she is an ally, so
-  she joins with her own health. The museum terminal (by its class) gets no scale but 150 health and maximum instead of
-  75; `--no-tougher-enemies` leaves it at 75. The Singing Mutant on the barge (by his object name, `01bg_msm`) is an
-  ally but scaled by `--enemy-health` as the Garcias he has to survive (90 → 120). He is met only there, so no later
-  battle scales him again.
+  she joins with her own health. The museum terminal (by its class) gets 115 times `--enemy-health` instead of its 75
+  (150 by default: the enemies there also hit harder); `--no-tougher-enemies` leaves it at 75. The Singing Mutant on the
+  barge (by his object name, `01bg_msm`) is an ally but scaled by `--enemy-health` as the Garcias he has to survive (90
+  → 120). He is met only there, so no later battle scales him again.
 - **Checking:** each fighter logs `enemy health: …` (the terminal and the Singing Mutant `(protected)`); seen with `--level` for
   03__museum_monitor, 01__port_citadel, 01__port_store, 01__port_truck, 01__port_barge, 03__museum_stinger,
   03__museum_corner, 03__museum_guard, 03__museum_medusa'sdeath, 04__city_crossing, 05__lab_incubus, 05__lab_lamare,
