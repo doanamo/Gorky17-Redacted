@@ -1,6 +1,6 @@
 //! render/models/mod.rs: the characters' 3D models drawn as curved surfaces, sharp edges rounded off
 //! (the default; `--no-smooth-models` or `--no-smooth-models` for the game's own;
-//! `RUNTIME.md`, "The models' shapes" and "Which parts are smoothed").
+//! `Runtime/Models.md`, "The models' shapes" and "Which parts are smoothed").
 //!
 //! **What the game gives:** each mesh part is drawn by `mesh_faces_a` (`f_00446f20`) or
 //! `mesh_faces_b` (`f_00447460`): the face list, the face count, a vertex callback. A face has
@@ -150,7 +150,7 @@ struct Part {
 }
 
 /// The part last refined and the draw it was refined at (`same_draw`): the effect pass over a
-/// model (frozen, electrified; RUNTIME.md, "Effect passes over a model") draws the same
+/// model (frozen, electrified; Runtime/Models.md, "Effect passes over a model") draws the same
 /// triangles again straight after, with another texture and coordinate set, and must be curved
 /// the same way, or the curved body hides it.
 struct Repeat {
@@ -848,7 +848,7 @@ fn vertex_cache(vertex_count: usize) -> impl Fn(u32) -> Option<u16> {
 /// it has visible faces (faces wholly outside left out, as many added by fans across the edge),
 /// and taken in order its triangles are not its faces: the projection fit failed and the part was
 /// drawn as the game made it (Garcia, his head at the top of the screen, showed
-/// unsmoothed for single frames; RUNTIME.md, "Finding the part's draw").
+/// unsmoothed for single frames; Runtime/Models.md, "Finding the part's draw").
 fn one_per_face(faces: &[Face], ix: &[u16], drawn_at: impl Fn(u32) -> Option<u16>) -> bool {
     let visible = faces.iter().filter(|f| f.visible);
     ix.len() == 3 * visible.clone().count() && visible.zip(ix.chunks_exact(3)).all(|(f, t)| (0..3).all(|k| drawn_at(f.vertex[k]) == Some(t[k])))

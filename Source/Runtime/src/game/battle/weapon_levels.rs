@@ -2,7 +2,7 @@
 //! with them as it does to 10: 5% of the weapon's damage a level, 125% at level 15 and 150% at 20.
 //! Off: `--no-higher-weapon-levels`.
 //!
-//! **The original** (`RUNTIME.md`, "Weapon levels"): each hit a hero lands with a weapon counts
+//! **The original** (`Runtime/Attacks.md`, "Weapon levels"): each hit a hero lands with a weapon counts
 //! in its weapon list (`hero_weapon_hit`), and the level goes up when the count reaches the
 //! game's table, 28 hits for level 10, the cap. The damage roll centres on (1 + level / 10) / 2
 //! of the weapon's damage, 55% at level 1 to 100% at 10, a straight line, and caps there: the

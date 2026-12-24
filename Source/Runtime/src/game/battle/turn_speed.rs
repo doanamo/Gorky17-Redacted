@@ -1,6 +1,6 @@
 //! turn_speed.rs: characters turn round smoothly, and a little faster, in a battle.
 //!
-//! **The original** (`RUNTIME.md`, "Turning"): a character turns at its script's rotSpeed, a
+//! **The original** (`Runtime/EnemyTurns.md`, "Turning"): a character turns at its script's rotSpeed, a
 //! fixed angle each tick (0.1 or 0.18 radians in the hotel entrance's battle), so a half turn
 //! takes 0.6 to 1 s, starting and stopping at once. A turn on the spot (action 0x12) is queued
 //! before every attack, among others; the walk (0x11) also turns toward each next square as it

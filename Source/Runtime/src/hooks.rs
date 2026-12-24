@@ -177,7 +177,7 @@ pub fn install() {
             }
             // The pack is mapped anew, where the freed view's address space put it: the camera
             // forgets its background, which a .bkg's pieces read in place from the old view, so
-            // that loading the same background again reads it from the new one (RUNTIME.md, "The
+            // that loading the same background again reads it from the new one (Runtime/Direct3D.md, "The
             // location's background").
             bridge::camera::CAMERA.background_name().set(0);
             Flow::RunOriginal

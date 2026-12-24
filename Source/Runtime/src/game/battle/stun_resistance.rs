@@ -3,7 +3,7 @@
 //! (a change from the original), so stuns buy the party a turn or two but never keep an enemy,
 //! a boss above all, out of the fight.
 //!
-//! **The original** (`RUNTIME.md`, "States and the status label"): `fighter_start_state` starts
+//! **The original** (`Runtime/Interface.md`, "States and the status label"): `fighter_start_state` starts
 //! frozen or tranquilized whenever the unit's kind is not immune (`bestiary_reveal`, slots 5
 //! and 6 of the bestiary) and its armour lets it, as often as the party hits it, so darts, stun
 //! grenades and the stun gun can stun an enemy again each turn.

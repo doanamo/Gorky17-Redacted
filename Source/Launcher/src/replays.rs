@@ -1,4 +1,4 @@
-//! The battle replays in `Replays/` (the runtime's testing/battle_replay; RUNTIME.md, "Battle
+//! The battle replays in `Replays/` (the runtime's testing/battle_replay; Runtime/Testing.md, "Battle
 //! replays"): listed newest first with their picture, and started at a turn as the replay's own
 //! `RunReplay.sh` does through `Source/Verify/Repro/ReplayBattle.sh`, in Rust so that it runs
 //! on any system: the replay is copied into a work folder of its own (the player's replay is only

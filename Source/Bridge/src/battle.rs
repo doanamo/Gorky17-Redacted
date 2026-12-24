@@ -236,7 +236,7 @@ pub struct Unit {
     /// or 3×3 from grid_x, grid_y up; `unit_grid_move`).
     #[at(0x2_4a14)]
     exposed: Option<Var<i32>>,
-    /// Points at the script variables that steer the enemy planner (`RUNTIME.md`, "Enemy AI"):
+    /// Points at the script variables that steer the enemy planner (`Runtime/EnemyAI.md`, "Enemy AI"):
     /// `aiMode` (0 nearest hero, 1 the `aiTarget` hero, 2 no plan, 3 guard a point),
     /// `aicPlayerDist`, `aicGuardDist`, `aicAttack`, `aicDefense`, `moveLock`, `attackLock`.
     #[at(0x2_4a24)]
@@ -1087,7 +1087,7 @@ pub fn attack_queue_steps();
 #[game_function(0x0048_d810, untyped, sure)]
 pub fn fighter_set_opacity();
 
-/// A fighter's start when it is put in the object list (vtable +0x20 of every fighter class): the base object's start, a few fields cleared, then heading_to_points set (`RUNTIME.md`, "The Decoy stops attacks").
+/// A fighter's start when it is put in the object list (vtable +0x20 of every fighter class): the base object's start, a few fields cleared, then heading_to_points set (`Runtime/EnemyAI.md`, "The Decoy stops attacks").
 #[game_function(0x0048_e840, untyped, sure)]
 pub fn fighter_start();
 
@@ -1201,7 +1201,7 @@ pub fn enemy_turn_end();
 #[game_function(0x0049_8650, cdecl, sure, hook = replace)]
 pub fn enemy_turn_update() -> u32;
 
-/// Fastcall (enemy): plans the enemy's move and attack (`RUNTIME.md`, "Enemy AI"): lists the heroes and the enemy's attacks, PLAN_SCORE to i32::MIN, enemy_plan_step from its square with its walk range, unit_grid_move back; sets 0x6c4ea4 to 80 when the plan ends in an attack, then enemy_plan_commit (vtable 0xe4). Nothing in aiMode 2; hooked (fire_combo.rs: notes the flammable heroes while it runs; attack_camera.rs: the camera's target square after it).
+/// Fastcall (enemy): plans the enemy's move and attack (`Runtime/EnemyAI.md`, "Enemy AI"): lists the heroes and the enemy's attacks, PLAN_SCORE to i32::MIN, enemy_plan_step from its square with its walk range, unit_grid_move back; sets 0x6c4ea4 to 80 when the plan ends in an attack, then enemy_plan_commit (vtable 0xe4). Nothing in aiMode 2; hooked (fire_combo.rs: notes the flammable heroes while it runs; attack_camera.rs: the camera's target square after it).
 #[game_function(0x0049_8d30, fastcall, sure, hook = replace)]
 pub fn enemy_plan(unit: Unit);
 

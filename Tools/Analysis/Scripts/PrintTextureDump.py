@@ -5,7 +5,7 @@ map ('#' opaque, '+' partly, '.' clear) and the colour of every texel, row by ro
 Usage: python3 -I PrintTextureDump.py FOLDER/tex_NNN
 Reads tex_NNN_orig.bmp (the colours) and tex_NNN_sheet.bmp (the alpha: the second row's first
 panel, the texture at 4 times its size, nearest). For looking at small textures such as the facing
-arrow (tex_029 in the BattleFacing.txt repro, RUNTIME.md "The facing arrows").
+arrow (tex_029 in the BattleFacing.txt repro, Runtime/Motion.md "The facing arrows").
 """
 import struct
 import sys

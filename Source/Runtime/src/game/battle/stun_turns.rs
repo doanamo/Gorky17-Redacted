@@ -3,7 +3,7 @@
 //! the enemy take more damage) hit in the player's turn make the enemy miss only its next turn,
 //! so stunning sets up the team's attacks instead of taking enemies out of the fight.
 //!
-//! **The original** (`RUNTIME.md`, "States and the status label"): `fighter_start_state` sets a
+//! **The original** (`Runtime/Interface.md`, "States and the status label"): `fighter_start_state` sets a
 //! fixed count of turns, 2 for frozen and tranquilized (3 in the enemies' turn); the weapon's
 //! `effect_time` is not read. A fighter misses its side's turns while the count is above 0, and
 //! the count goes down at the end of its own side's turn, so an enemy stunned in the player's

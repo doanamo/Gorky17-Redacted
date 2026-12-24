@@ -1121,7 +1121,7 @@ build_program() {
 if [ "${groups[*]}" = all ]; then
     # On battery, this process and all it starts (the builds too) run as background work, which
     # macOS keeps on the efficiency cores. TEST_JOBS stays: there, fewer at a time only take
-    # longer, for the same energy (RUNTIME.md, "Tests and repros").
+    # longer, for the same energy (Runtime/Testing.md, "Tests and repros").
     if pmset -g ps | grep -q "'Battery Power'"; then
         echo "== On battery: efficiency cores only (slower, saves energy)"
         taskpolicy -b -p $$

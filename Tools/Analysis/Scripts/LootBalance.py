@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """What the dynamic loot (dynamic_loot.rs) would do over a whole game: a simple campaign played
-from the game's data by a thrifty, a typical and a wasteful player (RUNTIME.md, "Dynamic loot").
+from the game's data by a thrifty, a typical and a wasteful player (Runtime/Items.md, "Dynamic loot").
 
 Usage: python3 -I Tools/Analysis/Scripts/LootBalance.py [--chests] [Game folder]
 Reads (read only) every dat/<location>/other.dat: the containers' items, those that lie on the ground, and the

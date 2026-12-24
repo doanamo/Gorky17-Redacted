@@ -2,7 +2,7 @@
 //! on Metal only). The original lights every body evenly, so a hero walking from a dark corner
 //! into a bright one looked the same in both.
 //!
-//! **How** (`RUNTIME.md`, "Light from the scenery"): once per location the whole map the game
+//! **How** (`Runtime/Light.md`, "Light from the scenery"): once per location the whole map the game
 //! holds (its colours and its depth picture), with the background sprites near the view drawn
 //! over it (`Cells::show`: a hut's open door and its shadow, a fire), is shrunk into cells of `CELL` game pixels: their
 //! mean colour in linear light and mean Z, over the pixels with a depth. A lit draw's light is

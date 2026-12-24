@@ -1,5 +1,5 @@
 #!/bin/bash
-# Plays a battle replay back (testing/battle_replay; RUNTIME.md, "Battle replays"): the replay's
+# Plays a battle replay back (testing/battle_replay; Runtime/Testing.md, "Battle replays"): the replay's
 # start (its save, or a new game at its level), then each recorded action carried out by the
 # game's own functions, each turn compared with its recorded snapshot. With --from it starts at
 # that turn's snapshot instead. The player's replay is only read: it is copied into

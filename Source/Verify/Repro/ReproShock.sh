@@ -1,6 +1,6 @@
 #!/bin/bash
 # An electrified enemy in the first battle, for its look (an effect pass over the model,
-# current.3df moving over it; RUNTIME.md, "Effect passes over a model"): the battle repro
+# current.3df moving over it; Runtime/Models.md, "Effect passes over a model"): the battle repro
 # (ReproBattle.sh) with BattleShock.txt, in which Sullivan, given a stun gun at frame 1000 by
 # --repair-items, walks next to the spider and shocks it (frame 1560).
 #

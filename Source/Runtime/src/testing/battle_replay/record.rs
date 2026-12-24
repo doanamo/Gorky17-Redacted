@@ -1,4 +1,4 @@
-//! record.rs: writes the battle being fought as a replay folder (RUNTIME.md, "Battle replays"):
+//! record.rs: writes the battle being fought as a replay folder (Runtime/Testing.md, "Battle replays"):
 //! `replay.txt` (the header, each turn's line, the actions), `base/` (the state at the battle's
 //! start, one file per kind of object), `turns/NNN-side.txt` (each turn's snapshot, as what
 //! differs from the base: snapshot.rs), `start.sav` (the game's own `battle.sav`, saved as the
@@ -105,7 +105,7 @@ pub fn begin(level: &str, saved: bool) {
     };
     eprintln!("gorky17: replay: recording {}", dir.display());
     *RECORDER.lock().unwrap() = Some(Recorder { dir, file, items: BTreeMap::new(), holding: BTreeMap::new(), base: None, pictured: false });
-    write("# Gorky 17 battle replay (RUNTIME.md, \"Battle replays\"; Source/Verify/Repro/ReplayBattle.sh plays it)");
+    write("# Gorky 17 battle replay (Runtime/Testing.md, \"Battle replays\"; Source/Verify/Repro/ReplayBattle.sh plays it)");
     for (key, value) in [("version", "1".to_string()), ("level", word(level)), ("entered", entered.into()), ("recorded", stamp), ("built", built), ("commit", commit), ("port-version", settings::VERSION.to_string())] {
         write(&Line::Header(key.into(), value).to_string());
     }

@@ -3,7 +3,7 @@
 # mistake. Builds whose enemy_health.rs scaled every fighter not in the party raised the
 # characters met earlier (Kozov, BT, Slavsky: carried in every battle's object list) by 30% in
 # every battle, and an ally who joined (Hutchens) by one step; the saves keep it
-# (RUNTIME.md, "Enemy health").
+# (Runtime/EnemyAI.md, "Enemy health").
 #
 # Loads the newest save of the folder (the main menu's continue), runs save_repair.rs's
 # `health NAME MAX` for every .hro character with its file's max_hp (read here from the game folder's dat/),

@@ -6,7 +6,7 @@
 //! fire effects at the turn's start and end show together, and the Incubus's mines explode in
 //! quick succession.
 //!
-//! **The original** (`RUNTIME.md`, "Simultaneous enemy moves"): `enemy_turn_update` plans one
+//! **The original** (`Runtime/EnemyTurns.md`, "Simultaneous enemy moves"): `enemy_turn_update` plans one
 //! enemy (`enemy_plan`, `enemy_plan_commit`) and waits until its busy countdown (`unit_busy`)
 //! ends before it plans the next. The commit settles the whole plan before any of it plays: the
 //! path, the attack square and target, and the attack's roll (`attack_start`). The walk itself

@@ -1,7 +1,7 @@
 //! battle_replay: every battle recorded as a replay (its start, the heroes' actions, a snapshot of
 //! the whole combat state at each turn boundary), and a replay played back: from the battle's
 //! start, or from any turn's snapshot, to reproduce what happened in the enemies' turns
-//! (RUNTIME.md, "Battle replays").
+//! (Runtime/Testing.md, "Battle replays").
 //!
 //! - `format`: the lines of `replay.txt`; `snapshot`: the state at a turn boundary;
 //! - `record`: writing a replay (the `record-battles` setting, on by default);

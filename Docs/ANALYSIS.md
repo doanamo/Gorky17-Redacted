@@ -152,7 +152,7 @@ Reading constants as GUIDs gives false positives (code bytes, import slots): res
 - **Setup always creates Direct3D**; without hardware support textures go to system memory instead of video memory. One renderer class.
 - **The mode flag:** **0x54b150** = (chosen entry == 0x53d538).
 - **Drawing splits on the flag** (`SoftwareRenderer.py`): 4 triangle functions read it and call the game's rasterizers (textured/lit/translucent, which splits a triangle into lines drawn by one of the span routines, and flat). 3 also hold the Direct3D draw for flag 0: 4 draw calls in all, `DrawIndexedPrimitive` (triangle list) and `DrawPrimitive` (triangle fan). The fourth has no Direct3D call; its other branch calls 0x43e100 (not explained).
-- **So:** flag 1 → the game draws triangles itself with the span routines; flag 0 → `DrawPrimitive`/`DrawIndexedPrimitive`, implemented on Metal (`RUNTIME.md`).
+- **So:** flag 1 → the game draws triangles itself with the span routines; flag 0 → `DrawPrimitive`/`DrawIndexedPrimitive`, implemented on Metal (`Runtime/Direct3D.md`).
 
 ## C++ exceptions
 
@@ -185,7 +185,7 @@ Reading constants as GUIDs gives false positives (code bytes, import slots): res
   5. Functions at startup entries, stub targets and exception stubs (1,323 created, 5 skipped inside another function; a function is never created inside an existing one): 8,346 functions, 4,048 orphan bytes.
   6. The undefined-bytes table and the dead-code island.
   7. Tail-call splits and thunk re-creation, final `Functions.json` (8,351 functions, 956,492 bytes), unreferenced tables.
-- **`Tools/Analysis/Scripts/RunReports.sh [OutputDir]`** runs on the finished project: Ghidra exports, the analyzer cross-check and inventory, and every study above. It also checks the studies behind `RUNTIME.md` and `DATAMINE.md`.
+- **`Tools/Analysis/Scripts/RunReports.sh [OutputDir]`** runs on the finished project: Ghidra exports, the analyzer cross-check and inventory, and every study above. It also checks the studies behind `Docs/Runtime/` and `DATAMINE.md`.
 - **`Tools/Analysis/Scripts/AnalysisData.sh update [OutputDir]`** then copies the recompiler's inputs (`Functions.json`, `Exceptions.json`) into the committed `Tools/Analysis/Data` and records the exe's SHA-256; the build and tests check the chosen exe against it (`AnalysisData.sh check`).
 - Both compare every documented number with a hard-coded expect (`Expect.sh`), print `ok` or `DIFF`, and exit 1 if anything differs. To test without touching the default folder: `RebuildAnalysis.sh Tools/Analysis/Backup/RebuildTest`, then `RunReports.sh Tools/Analysis/Backup/RebuildTest`.
 - **Any output folder works, also in a worktree:** Ghidra's headless analyzer refuses a project path with any element starting with `.` (`GhidraURL` checks every element of the absolute path with `NamingUtilities.checkName`, against path traversal and hidden folders; spaces are allowed). It checks the path as given and doesn't resolve links, so when the folder's path holds a `.` element (`.claude/worktrees/`) or a space (which the checks' unquoted paths would split), both scripts reach it through a link in a new temporary folder (`output_dir` in `Expect.sh`). In a worktree the default folder is the link to the main checkout's `Tools/Analysis/Output`, so the scripts write there.

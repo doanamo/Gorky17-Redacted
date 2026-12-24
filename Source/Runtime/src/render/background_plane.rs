@@ -2,7 +2,7 @@
 //! from its whole map, which is uploaded and upscaled once, instead of the game's blits of the
 //! view's part of it into the locked picture and Z-buffer every frame.
 //!
-//! **The original** (RUNTIME.md, "The location's background"): a location's background is one
+//! **The original** (Runtime/Direct3D.md, "The location's background"): a location's background is one
 //! picture of the whole map, or a .bkg's pieces, with a depth picture laid out the same way,
 //! loaded with the location (`camera_load_background`) and never changed while it lasts. Every
 //! frame `location_frame` locks the Z-buffer, blits the view's part of the depths

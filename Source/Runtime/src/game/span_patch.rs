@@ -1,6 +1,6 @@
 //! span_patch.rs: the Software Renderer's translucent lit spans get their own patcher.
 //!
-//! **The original's bug** (RUNTIME.md, "Software Renderer: the wrong span patch"):
+//! **The original's bug** (Runtime/Direct3D.md, "Software Renderer: the wrong span patch"):
 //! `draw_triangle_spans` (f_0043ca40) patches a copied span routine with per-triangle
 //! values (copied_code.c) and then draws with it. Its single-level texture branch has a slip
 //! (`software::SPAN_PATCH_SLIP`): for a lit, textured, stippled (translucent) triangle without

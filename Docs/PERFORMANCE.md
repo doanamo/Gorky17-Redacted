@@ -1,6 +1,6 @@
 # Performance
 
-What the port costs on the CPU and GPU now, where the time goes, and how to measure it: a starting point for performance work. **Keep it current:** a change that moves a number replaces that number here. No history: how a change was made and verified goes in its commit and in `RUNTIME.md`; ideas still open are in `TODO.md`, Optimisation.
+What the port costs on the CPU and GPU now, where the time goes, and how to measure it: a starting point for performance work. **Keep it current:** a change that moves a number replaces that number here. No history: how a change was made and verified goes in its commit and in `Docs/Runtime/`; ideas still open are in `TODO.md`, Optimisation.
 
 Numbers are from an Apple M-series Mac with `--background` and the defaults: a 3.5× window scale, 4× MSAA and MetalFX. **The GPU's clock varies from run to run** (the same work can be 3–6× slower in some runs), so compare runs from one session, two rounds each, and trust only differences of about a millisecond or more.
 
@@ -77,7 +77,7 @@ The opening (`introkon`, 640×180, 15 pictures a second) with the defaults (`Pro
 - **About a third of one core** in all, the GPU 20–30% utilised (system-wide).
 - **Non-local means on the GPU: about 6 ms a picture**, the worker waiting for it (`--dump-video` of `guard2`, 553 pictures: about 4.2 s, 1.0 s with `--video-nlmeans 0`, both without deblocking and look-ahead). The kernel computes each 5×5 patch distance in full (25 lookups an offset).
 - **The rest is CPU:** the look-ahead denoise (`denoise_window_with`) and its 3×3 means are the biggest part, about a third of the total, with fresh threads for every picture; then FFmpeg's decoding and conversions, and the Unlock's painting of the video's frames.
-- **The game's thread** sleeps between pictures in real time (`RUNTIME.md`, "DirectShow multimedia streams"); in deterministic runs it copies the same picture thousands of times a second.
+- **The game's thread** sleeps between pictures in real time (`Runtime/SoundVideo.md`, "DirectShow multimedia streams"); in deterministic runs it copies the same picture thousands of times a second.
 
 ## Cost of the options
 

@@ -2,7 +2,7 @@
 //! heroes, taking the safest of the squares that bring it closest, instead of keeping out of the
 //! heroes' reach; one that can attack somewhere does, even against the odds.
 //!
-//! **The original** (`RUNTIME.md`, "Enemy AI"): `enemy_plan` searches every path the enemy's
+//! **The original** (`Runtime/EnemyAI.md`, "Enemy AI"): `enemy_plan` searches every path the enemy's
 //! walk range allows and scores the square each ends on: the best attack along the path ×
 //! aicAttack, minus the heroes' threat on the square (`threat_at`, a sum over the heroes) ×
 //! aicDefense, minus the walking distance to the nearest hero × aicPlayerDist when there is no

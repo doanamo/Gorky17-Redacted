@@ -17,7 +17,7 @@
 //!   game keeps most of its combat state there, so one generic list covers it. A name the script
 //!   declares twice (an included template's and its own) is `NAME@2` the second time.
 //!
-//! **Files** (RUNTIME.md, "Battle replays"): the state at the battle's start is the base, split
+//! **Files** (Runtime/Testing.md, "Battle replays"): the state at the battle's start is the base, split
 //! by kind so a reader takes only what it needs: `base/battle.txt`, `heroes.txt`,
 //! `enemies.txt`, `items.txt`, `objects.txt`. Each turn file (`turns/NNN-side.txt`) holds only
 //! what differs from the base (`delta`): the battle-wide lines, each object's changed or new
@@ -234,7 +234,7 @@ impl Snapshot {
     /// marked), its blocks grouped by kind.
     pub fn text(&self, title: &str, base: Option<&Snapshot>) -> String {
         let mut out = String::new();
-        let _ = writeln!(out, "# Gorky 17 battle replay: {title} (RUNTIME.md, \"Battle replays\")");
+        let _ = writeln!(out, "# Gorky 17 battle replay: {title} (Runtime/Testing.md, \"Battle replays\")");
         self.write_head(&mut out);
         for (kind, name) in &self.gone {
             let _ = writeln!(out, "gone {kind} {}", word(name));
@@ -251,7 +251,7 @@ impl Snapshot {
     /// The base's files (name, text): the battle-wide lines, then one file per kind.
     pub fn base_files(&self) -> Vec<(&'static str, String)> {
         let note = "every later turn file lists only what differs from it";
-        let mut battle = format!("# Gorky 17 battle replay: the battle at its start, battle-wide ({note}; RUNTIME.md, \"Battle replays\")\n");
+        let mut battle = format!("# Gorky 17 battle replay: the battle at its start, battle-wide ({note}; Runtime/Testing.md, \"Battle replays\")\n");
         self.write_head(&mut battle);
         let mut files = vec![(BATTLE_FILE, battle)];
         for (kind, file, what) in KINDS {
@@ -859,7 +859,7 @@ mod tests {
         let text = d.text("turn 2 heroes", Some(&base));
         assert_eq!(
             text,
-            "# Gorky 17 battle replay: turn 2 heroes (RUNTIME.md, \"Battle replays\")\npoint 2 heroes\nseed 0x00000001\n\
+            "# Gorky 17 battle replay: turn 2 heroes (Runtime/Testing.md, \"Battle replays\")\npoint 2 heroes\nseed 0x00000001\n\
              gone item bandage\n# the heroes\nhero Cole\n  grid 1 3\n  skill 3 2 10\n\
              # the fighters that are not heroes\nenemy spider\n  - grid\n\
              enemy Distractor\n  # new: not in the base, every property\n  grid 4 4\n"

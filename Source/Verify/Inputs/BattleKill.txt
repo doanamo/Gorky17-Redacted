@@ -3,7 +3,7 @@
 # and Sullivan (a rocket launcher and five rockets from ReproDeath.sh's --repair-items at frame
 # 1000) steps aside, aims and fires at the spider, as BattleRocket.txt does. The hit kills it by
 # the game's own death: it falls, then fades out in frames 1662-1829 (drawn only in the late pass
-# then; RUNTIME.md, "Which parts are smoothed"), and the battle is won.
+# then; Runtime/Models.md, "Which parts are smoothed"), and the battle is won.
 # Format: input.rs, parse_script. Frames are deterministic-run frames.
 50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
 60 click left

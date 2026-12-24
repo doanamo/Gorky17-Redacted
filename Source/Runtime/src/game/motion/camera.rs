@@ -3,7 +3,7 @@
 //! The game moves its camera only on a tick, 30 a second (`main_loop`, f_00405ca0, counts them
 //! in TICKS), but draws on every display refresh in between (`draw_screen`, f_00405e10). Drawn
 //! as the tick left it, the scenery stands still on every other frame at 60 Hz and then jumps,
-//! by whole pixels of uneven size (RUNTIME.md, "The camera").
+//! by whole pixels of uneven size (Runtime/Motion.md, "The camera").
 //!
 //! **How:** the camera's position is two integers (the view's top-left in the map, whole
 //! pixels). The location's drawing (`location_frame`, f_004205b0, `draw_screen`'s screen 1)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The healing items (kind 0x14) and the heroes' ids, for the walk heal button (RUNTIME.md,
+"""The healing items (kind 0x14) and the heroes' ids, for the walk heal button (Runtime/Items.md,
 "Healing items").
 
 Usage: python3 -I Tools/Analysis/Scripts/HealingItems.py [Game folder]

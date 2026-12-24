@@ -1,4 +1,4 @@
-//! OLE32: COM's start and end. The game imports three functions (RUNTIME.md,
+//! OLE32: COM's start and end. The game imports three functions (Runtime/Platform.md,
 //! "COM, full screen and the message loop"): `CoInitialize` in its setup (`f_0040fa10`), `CoUninitialize` on the
 //! way out (`f_0040fdc2`), and `CoCreateInstance` in the video player (`f_00436940`), which
 //! creates DirectShow's multimedia stream to play the game's videos.

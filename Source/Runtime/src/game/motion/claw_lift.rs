@@ -1,7 +1,7 @@
 //! claw_lift.rs: a character held up in an attack (the Cutter Pill's claw, the Hornet's sting)
 //! goes up and down with what holds it.
 //!
-//! **The original** (`RUNTIME.md`, "A held character"): the hold's weight goes from 0 to 1 over
+//! **The original** (`Runtime/Motion.md`, "A held character"): the hold's weight goes from 0 to 1 over
 //! the 10 ticks after the grab step and back over the 10 after the release step, whatever the
 //! holder's arm does meanwhile. The Cutter Pill's arm is up before its victim starts to rise, and
 //! the victim is back on the ground before the arm starts to come down; the Hornet's victim is

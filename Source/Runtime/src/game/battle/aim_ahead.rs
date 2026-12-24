@@ -4,7 +4,7 @@
 //! waits, its attack animation held just before the shot; when its own attack plays, the shot
 //! comes almost at once.
 //!
-//! **The original** (`RUNTIME.md`, "Aiming ahead"): an enemy's attack is queued at its plan's
+//! **The original** (`Runtime/EnemyTurns.md`, "Aiming ahead"): an enemy's attack is queued at its plan's
 //! commit: the two waits (`ACTION_WAIT_BEFORE_ATTACK`, `ACTION_WAIT_SHOWING_TARGET`),
 //! `ACTION_ATTACK_BEGIN`, the turn to the target (`ACTION_TURN`), the animation (`ACTION_PLAY`,
 //! done at once, the animation blending in and playing on), an `ACTION_WAIT` of the weapon's

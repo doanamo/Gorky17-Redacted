@@ -2,7 +2,7 @@
 //!
 //! One line each; a line that starts with `#` or a space is for reading only (the enemies'
 //! plans and the hits). Words are separated by spaces; a name with a space or a quote in it is
-//! written in double quotes. See RUNTIME.md, "Battle replays", for the whole format.
+//! written in double quotes. See Runtime/Testing.md, "Battle replays", for the whole format.
 
 use std::fmt;
 
@@ -85,7 +85,7 @@ impl PointArg {
     }
 }
 
-/// A hero's action, as the game carried it out (RUNTIME.md, "Battle replays").
+/// A hero's action, as the game carried it out (Runtime/Testing.md, "Battle replays").
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     /// `hero_walk_to`: the normal mode's click on the ground.

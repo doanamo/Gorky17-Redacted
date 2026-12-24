@@ -2,7 +2,7 @@
 //! at each strike: Garcia's Short Attack (two slashes), the Sphinx's (two bites) and the Squeaker's
 //! attack. Off: `--no-split-double-hits`.
 //!
-//! **The original** (`RUNTIME.md`, "Double attacks"): an attack deals its damage in one impact
+//! **The original** (`Runtime/Attacks.md`, "Double attacks"): an attack deals its damage in one impact
 //! (`weapon_hit`) when its effect starts, `attackEffectDelay` ticks into the animation. Garcia's
 //! second slash and the Sphinx's second bite make a second impact 19 ticks later that only shows
 //! the hit (`apply` 0, no damage); the Squeaker's second strike makes none.

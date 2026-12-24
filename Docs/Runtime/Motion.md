@@ -1,0 +1,335 @@
+# Drawing between ticks
+
+The game decides everything in ticks (30 a second) and draws on every refresh in between, given the elapsed fraction of
+a tick. The port sets the game's values to the blend at that fraction for the drawing only and restores the tick's
+values afterwards, so the game's decisions see the original's state. The picture is up to one tick behind, as the game's
+own pose blending already is. Player view and switches: `FEATURES.md`.
+
+## The tick and draw loop
+- **Ticks:** input reaches the game only on a tick; UI logic runs at 30 Hz too. Drawing runs at the display rate.
+- **The fraction** (`main_loop`): ticks fall on a fixed grid from the tick timer's start (tick n due n / 30 s after it,
+  run at the loop's first look after that), and just before drawing the game takes ((clock − zero) × 30) mod 1. A
+  drawing starts a varying time after the refresh `Flip` waited for (the game thread's wake-up, the window's messages,
+  on some frames a whole tick), but the display shows frames at even intervals, so blended at the drawing's time a
+  steady move draws uneven steps (an edge scroll of 23 pixels a tick: 9.9 to 13.2 a frame for an even 11.5). The port
+  computes the fraction the game's way from the refresh's time instead (`frame_time.rs`: the display link's `timestamp`,
+  or the timer's refresh), 0 when the last tick fell between the refresh and the drawing, the game's own for a frame
+  more than a tick late and in deterministic runs; the game's value is put back after the drawing. `--fraction-at-draw`
+  keeps the game's.
+- **The game's blending:** only model poses are blended by the fraction (between keyframes, and into the next
+  animation). The hold at the end of an animation change is the original's (`TODO.md`).
+- **Deterministic runs:** the location takes two refreshes per frame, because the virtual clock moves on every timer
+  read.
+- **Debug turbo:** key 8 gives one tick per drawn frame, key 7 restores 30.
+- **Entry point:** `ui_mouse.rs` hooks the game's draw step and calls `frame_time.rs`, then `camera.rs`, which runs the
+  rest on the location screen.
+
+## The mouse between ticks
+- **Original:** the game's mouse position updates only on a tick, so dragged items, tooltips and highlights lag the Mac
+  cursor in 33 ms steps.
+- **Port:** the drawing uses the newest queued position (the one the next tick would set anyway); hit-testing and clicks
+  still wait for the tick.
+- **Repro:** `Source/Verify/Inputs/InventoryDrag.txt`: with the original behaviour each drag picture repeats twice;
+  blended, every one differs.
+
+## The camera
+- **Original:** the camera position is whole map pixels and moves only on ticks; every mover truncates before
+  `camera_move_to`: a DOLLY's straight line (`zoom_step`: start × (1 − p) + goal × p, p growing by 1 / (0.3 × time) a
+  tick, the script's time in hundredths of a second), a glide's quarter sine over 15 ticks (`camera_glide_update`), the
+  follow of the party (`camera_centre_party`, also in cutscenes) or of a unit, edge scrolling. The 3D projection and 2D
+  world drawing are rebuilt from it on every draw, so at 60 Hz the scenery stands still every other frame, then jumps by
+  uneven whole pixels, and a slow pan goes 1, 1, 0, 1 pixels a tick.
+- **Port:** each tick's position between pixels: exact for a DOLLY (from its state) and a glide (its tick, hooked),
+  checked against the truncated camera; otherwise a tracker (a position and a speed toward the middle of the tick's
+  pixel, never leaving it, since the mover's meant position lies there); at the map's edge, the whole pixel. While the
+  whole pixel stays, the tracker goes on only the way it last changed (a slow move between two changes), never back and
+  never from rest, and once the move has ended it stays where it is: pulled to the pixel's middle or settled back onto
+  the whole pixel, a still camera moves the picture by up to a pixel, about 5 screen pixels in full screen on a Retina
+  display. Blended between the last two ticks along a cubic curve whose speed at each tick is the step that led there
+  (limited so it never overshoots: a steady move stays straight, a start eases in), so a slowing move's speed changes
+  smoothly instead of once a tick. The curve is worked out as the last tick's position plus the way from it, so a
+  standing axis is exactly its pixel: as a weighted sum of the two positions, -62 came out a hair below it at about 4%
+  of fractions, was drawn at -63 moved by almost a pixel, and at the edge of the camera's range (a narrow battle map in
+  widescreen) the game clamped it back while the world kept the shift, so the still background jumped by a pixel now and
+  then (the display link's fractions hit it, the background runs' 60 Hz timer did not). Big moves, map changes and a
+  camera or zoom changed without a tick are cuts, and several ticks at once (a slow frame) show the last one as it is,
+  the tracker carrying on at its speed. Shake applies on top.
+- **Drawn between pixels** (Direct3D only): the game draws at the whole pixel below and the renderer moves the world by
+  the rest times the zoom: the paints into the render target and its depths, the zoom's stretch (its source rectangle,
+  where it is used) and every 3D vertex, from the drawing's start to the location's interface pass. Pinned turn texts
+  stay; the shadow pass maps pixels back without the shift; uncovered edge pixels show the map beyond the view where the
+  background is drawn as a plane ("The location's background" in `Direct3D.md`), else repeat the picture's edge; a
+  changed shift repaints every pixel. The Software Renderer, `--no-skip-empty-locks` (the renderer can't tell its
+  interface pass) and `--whole-pixel-camera` round to whole pixels.
+- **Limits:** the tracker aims at the middle of the tick's pixel, so a move of whole pixels a tick (edge scrolling) is
+  drawn up to a pixel ahead, and a camera that has stopped stays up to a pixel off the game's whole pixel (holding the
+  shift costs nothing measurable: `PERFORMANCE.md`, background Lock), except while F1 fades to the original's look,
+  which draws the whole pixel: then a still camera goes onto it, a tenth of a pixel a tick (within the fade's 12 ticks),
+  and back from the original's look the first drawing is a cut on the whole pixel. Left off it, the scenery and the
+  characters jumped by up to a pixel (about 5 screen pixels in full screen) at the switch (checked: after an edge scroll
+  to the right in the Trabant battle at 768, the last port frame of the fade and the first after the return match the
+  original's picture to the pixel). The interface pass's world-anchored sprites (the selection brackets) stay on the
+  whole pixel, so up to a pixel off the world, also while the camera stands between pixels. A screen-anchored 3D draw
+  other than a turn text would move with the world (none seen). The deterministic Metal pictures depend by a few faint
+  pixels on where earlier frames drew the camera.
+- **After a cutscene** (`camera_return.rs`; off: `--no-smooth-camera-return`): the scriptlet command `GUI_NORMAL` gives
+  control back (`return_control`, also run on entering a location) and centres the camera on the active hero in one
+  tick, wherever the cutscene left it; from the next tick on the walk's follow (`camera_follow`, run every tick by the
+  walk's edge scrolling) goes there anyway, a sixth of the way a tick. The port leaves out that one move and glides, its
+  steps growing by 2 pixels a tick to at most 60 (under the blending's cut) and then a sixth of the way left, to where
+  the original put the camera. The goal is kept in the camera's range (the follow clamps for 640, so in a wide frame it
+  ran into the edge at full speed). A DOLLY the cutscene leaves running still moves the camera until the scriptlet ends
+  (in the original it pulls it back off the hero), so the glide starts anew after it. Faded out (`FADE_LEVEL` or its
+  target not 0) the camera jumps, the fade in showing the hero at once. `ReproCameraReturn.sh LOCATION SCRIPTLET` plays
+  any cutscene and prints the camera's last moves.
+- **Checking:** `--log-camera` prints each drawing's position between pixels, where the tick's came from (`dolly`,
+  `glide`, `tracked`) and the refresh's time; the step from frame to frame over the refreshes' times should stay even.
+  Real-time runs: the Trabant battle (`--level 01__port_trabant`) with the mouse held at each screen edge (edge
+  scrolling, 23 pixels a tick), the new game's opening (the pontoon's arrival, party follow) and the arrival cutscene's
+  DOLLYs (click through its dialogue); a stop: the first battle (`--level 01__port_bulldozer --widescreen-width 768`,
+  the full-screen width of a 14-inch MacBook Pro) with the mouse a moment at the bottom edge (input `1200 move 384 479`,
+  `1206 move 384 240`), after which `exact` must not change while `camera` stays, and the Trabant battle's opening pan,
+  which ends at 549,0; a full-screen run (`--fullscreen --level 01__port_bulldozer`: the display link's fractions),
+  where no drawing whose `exact` is a whole pixel may be `shown` at another and the tick's `camera` may not change
+  within a tick; `--save-screens` with `--screens-every 1` frames move by the logged amounts
+  (`Tools/Analysis/Scripts/ShiftBmp.py`: how far a region moved between two frames). Deterministic test runs don't
+  exercise the blending.
+
+## Characters between ticks
+- **Original:** characters (battles included) and ground items move only on ticks (about 5 units a tick walking; units ≈
+  map pixels); poses are blended, positions and facing are not.
+- **Port:** position and angle (shorter way round) are blended; a big move or turn in one tick is a placement. After
+  slow frames (2–8 ticks) the move is spread over the gap; this is covered by a unit test only, and camera and effects
+  still restart their tracks after a gap.
+- **A held character** (the Cutter Pill lifts its target on its claw, the Hornet on its sting): the holder's draw state
+  3 (`f_00496d10` starts it: the held character by name at +0x3248, the attachment's index at +0x3128, a lift at +0x3210,
+  from the step's text "hand,-400") raises a weight (+0x312c) by 0.1 a tick to 1, and draw state 4 lowers it to 0, then
+  clears the state, the hold and the held one's draw offset (`f_00497150`, the draw states' tick). `character_draw` of
+  the holder, after drawing its model, works out the attachment in the pose just drawn and sets the held one's draw
+  offset (+0x31f4..+0x31fc, which `character_draw_model` adds to x, y, z) to (attachment − its place) × the weight, z
+  lifted. The held one is drawn after the holder in the object list (its attack moves the holder to the front), so it
+  follows the hand as drawn.
+  - **The original's timing misses the animation:** the attack's steps are a wait, the grab, a wait, the hit, a wait,
+    the release and a wait, in fixed ticks (`attack_cutterpill_short_delay1`-`3` 37, 15, 50, then 80;
+    `attack_hornet_delay1`-`3` 40, 5, 30, then 30), and the weight's ramps take 10 ticks whatever the arm does. The
+    Cutter Pill's claw passes the height it grips at in frame 503 of its attack (481-646), is up at 508 and comes down
+    from 587 to 595, but its target rises over 508-518 and is down at 581. The Hornet's sting presses its target up to 8
+    units into the ground (frames 299-318), then puts it down over 327-337 while the sting rises until 339 (down at
+    346).
+  - **Port, in step with the claw** (`claw_lift.rs`): the share of the way to the claw the held one is drawn at is the
+    claw's height above the height it grips at, over 15 units (0 below it, 1 above), instead of the weight; so it leaves
+    the ground and lands with the claw. The grab and the release step are moved within the attack when it is queued (the
+    waits before and after each trade ticks: the Cutter Pill's grab 5 earlier and release 14 later, the Hornet's 4 and
+    10 later), so the hit and the attack's end stay. Check: `--log-camera` prints a `claw lift` line per drawing with
+    the animation's frame, the claw's height and the share; `ReplayBattle.sh` on a battle with a Cutter Pill (add
+    `--fix-claw-lift` to a replay whose `Settings.ini` lacks it), or `--level 01__port_park` with the heroes' turns
+    ended, where the Hornets attack.
+  - **Port, between ticks** (`characters.rs`): with `--no-fix-claw-lift` the weight steps once a tick, so the lift and
+    the release would move in 10 steps of about 3 units: it is blended like a position. On the tick the release ends,
+    the last offset (kept per unit of weight) is drawn shrinking to nothing. Check: `--log-camera` prints `hold weight`
+    lines.
+
+## The brackets and the status over characters
+- **Original:** a character's screen rectangle and nearest depth are worked out only on a tick (`character_screen_rect`,
+  vtable +0x5c, called per object by the location's tick) from the tick's position and camera. Two draws place screen
+  sprites by them: the four corner brackets around the active hero (interface pass) and the character's status
+  (`character_status_draw`, late pass): the "Flame" sprite of a burning character, a quad as big as the rectangle raised
+  by an eighth of its height, at the nearest depth, its frame by the tick count; then the state label over the top.
+  Characters and camera moved on ticks too, so they matched.
+- **Problem with blending:** with the characters and the camera drawn between ticks, these stand still between ticks and
+  jump 30 times a second: up to a tick ahead of a walking hero, and while the camera pans by a whole tick's scroll (half
+  of it, up to 12 pixels, at edge scrolling's 23 pixels a tick).
+- **Port** (`screen_rects.rs`): both draws are hooked; inside a blended drawing they call the game's rectangle function
+  again for the character, so it projects what this drawing shows, draw there, then put back the tick's rectangle and
+  nearest depth (+0x325c, also written by the function). The function restores the attachments' offset points itself.
+  The status is redone only while it shows something (a state set). The late pass is moved between whole pixels with the
+  world, so the flame follows the camera exactly; the brackets stay on the whole pixel (camera above). Cost: one more
+  projection of each such character a frame (`PERFORMANCE.md`).
+- **Checking:** `--log-camera` prints a `brackets:` and a `status:` line per drawing with the tick's rectangle and the
+  one drawn. Walking in `Source/Verify/Inputs/Battle.txt` (frames 210–330) shows the brackets apart by up to about 10
+  pixels. `Source/Verify/Inputs/BattleStatusScroll.txt` (its header has the command) edge-scrolls the Trabant battle
+  with Sullivan burning: the drawn rectangle plus the drawn camera stays within a pixel (the idle animation) while the
+  tick's wanders by 25. Not checked on screen in real time.
+
+## The flame and the characters in front
+- **Original:** the "Flame" quad stands upright at one depth, the nearest of the burning model and its attachments, so
+  that it covers the whole body. Where a limb reaches past another character, the quad cuts through that one: parts
+  nearer than the limb's tip are clean, the rest burns.
+- **Why not by depth:** a quad farther back leaves the burning body's own limbs sticking out of the flame, and one faded
+  near what it meets (soft particles) turns the cut into a gradient and thins the flame on the burning body.
+- **Port** (`render/flame.rs`): decided by character. The bodies' outlines the rim light uses (each pixel's nearest body
+  and its depth) are drawn also without a rim light, and are kept from the pass that drew the bodies to the late pass,
+  which the shadows separate. A fighter or obstacle whose place on the ground projects lower on the map than the burning
+  one's (`world_to_map`) has none of its flame; the burning one and those behind it have all of it, as far as the
+  scenery doesn't hide them; animated scenery, items and the scenery meet it by the quad's depth. The outlines have one
+  sample a pixel, so the flame fades over the pixels around an edge.
+- **Limits:** a body fading out is not in the outlines and meets the flame as in the original, as do bodies past the
+  frame's first 64. The late pass's other fire (the flame thrower's stream, explosions, burning ground) is drawn apart
+  and unchanged.
+- **Checking:** a replay turn with a hero beside a burning enemy, with `--deterministic --save-screens`, once with
+  `--flame-behind-characters` and once with the `--no-` form. Name the switch: a replay's own settings file turns off
+  what its build didn't have. `--repair-items "FRAME;state Sullivan 1"` sets him burning too (a FRAME after the replay
+  has restored its turn).
+
+## Projectiles and effects between ticks
+- **Original:** effects draw in a late pass, each class with its own draw and layout
+  (`Tools/Analysis/Scripts/ObjectClasses.py`). All projectiles share one base class and move on ticks.
+- **Two kinds of draws:** many effects pass a pointer to a persistent point to three shared draw functions; these are
+  hooked and heap points blended by address (stack and globals aren't persistent). Others compute their point on the
+  stack; these are blended per class in the object before drawing.
+- **Tick-locked by design:** frames chosen by a counter or the tick count (explosions, fire), the burning-ground grid,
+  lightning's random bolts, integer-counter growth, the enemies' growing beam (new jittered point each tick).
+- **Battle messages** (damage numbers, `message_update`/`message_draw`): stage 1 fades in (+0x308 is the alpha), stage 2
+  flashes opaque (+0x308 is a colour mix falling from 1 to 0, and the draw skips it at 0), stage 3 holds at alpha 1 and
+  rises, stage 4 fades out. The value changes meaning with the stage, so it is blended only between ticks of one stage:
+  across 2→3 the blend of the flash's last ~0 with the hold's 1 drew the text nearly transparent for a tick.
+- **Repro setup:** ammo must be made as an item, not with `Weapon_New` (that ends the game). The first battle has no
+  enemy projectiles (melee only).
+- **Checking:** `TestRuntime.sh rocket`; `Source/Verify/Measure/SurveyWeapon.sh`.
+- **Not checked** (`TODO.md`): enemy attack effects on screen; which enemy uses which attack kind is unread.
+
+## Shots from the gun
+- **Original:** heroes' and enemies' attack effects start in `attack_effect_start` by attack kind (0x19 the
+  flamethrower, 0x1a the Ion Rifle, 0x1c the energy thrower, 0x23 the Guard's eye lasers "oko1"/"oko2"). Most start at
+  the shooter's feet plus a fixed height, a tuning variable `attack_*_start_level` (flamethrower 360, Ion Rifle 465;
+  `Tools/Analysis/Scripts/ReadAdjust.py` prints the shipped values) times the battle's world scale (0x51e24c, 0.82 to
+  1.25 in the city battles). The flame's first particle also starts a reach ahead of the feet (scaled the same way),
+  along the line toward the model's "two_hands" attachment turned by the stream's angle. The Ion Rifle's beam runs level
+  through "two_hands" at the origin's height, along the attachment's direction, from behind the shooter far past the
+  target. The energy thrower and the eye lasers use the attachment's own height, so they are not affected.
+- **Why it misses:** a hero's gun is part of the animated model, with no attachment of its own; "two_hands" (bone 28,
+  the grip) is the nearest. The model's width follows the world scale (the hands are 100 × scale from the feet across
+  the ground in every battle), but its height also follows the level's camera `aspectRatio` (hotel entrance 1.5, the
+  truck trap 0.97), which the start levels ignore. So the shot starts near the muzzle where the scale is about 1.25
+  (back of the video shop) and well below it elsewhere (hotel entrance: 15 pixels at 640×480, 30 in Lucky's 2× zoom).
+  The Software Renderer shows the same.
+- **Port** (`gun_height.rs`): `character_attachment_point` gives the hands in the pose of the moment, following the
+  drawing. The beam's height is the hands'. Each new flame particle and the stream's mouth go to 0.88 of the way from
+  the feet up to the hands (the barrels hang below the grip) and 0.8 of the reach, fitted on a side view (hotel
+  entrance, zoomed) and a front view (back of the video shop); the stream's origin and aim stay the game's. Enemies keep
+  the original's.
+- **Checking:** a replay of a battle where a hero fires the flamethrower or the Ion Rifle (`ReplayBattle.sh` from that
+  turn, `--no-fix-weapon-effects` for the original), with `--save-screens` and `--screens-every 1` around the shot; the
+  log's `gun height` line gives the height before and after. The fit was made on Sullivan's shots at the hotel entrance
+  and behind the video shop; other heroes' models (Ovitz's shots seen only from behind) and other camera angles are not
+  checked.
+
+## The light around the active hero's square
+- **Original:** 50 flat dots (`sel.3df`, added onto the picture in dark orange, tested against the depths) 0.08 of a
+  side apart on the square's edge, in two trails two sides long whose dots grow toward the head. Each tick moves every
+  dot by exactly that gap, so the dots seem to stand still while their sizes run around in steps. They are worked out on
+  the tick (`square_marks_draw`) and drawn every frame (`selection_marks_draw`), a Direct3D draw per dot.
+- **Port** (`square_marks.rs`): the game's draws are intercepted in ddraw.rs: the first dot's becomes one mesh along the
+  four sides, in the dot's render states and colour, the others are left out. The trails keep the original's speed,
+  blended between ticks. The line is as thick on the screen on all four sides; flat on the ground like the dots, the
+  sides across the view would be a third as thick as the others.
+- **The ground's projection** comes from the game drawing the square itself (`battle_square_draw`): x, y, z over w and 1
+  over w grow evenly over the ground, so three corners give every point. The game clips to a thousandth of the picture's
+  size inside its edge, and a square cut straight along one side still has four corners: one with a corner there is not
+  used but a whole neighbour, whose projection is the same.
+- **Checking:** `--level 04__city_hotelentrance --skip-videos --skip-dialogues`: the hero at the left, from about frame
+  990 of a deterministic run. In `01__port_trabant` and `01__port_silos` the mouse in the screen's corners scrolls the
+  square over its edge.
+
+## The facing arrows
+- **Original:** the arrows' pulse phase advances one radian per **drawn frame**, so it speeds up with the frame rate
+  (about 4.8 pulses/s at 30 fps, 9.5 at 60). Arrows show in the facing mode, entered by clicking the hero's tile.
+- **Port:** phase is driven by ticks plus fraction: the original speed at 30 fps, smooth at any rate. F1's original look
+  takes it by whole ticks (the original at 30 fps); left to the game's step per drawn frame, it pulsed 2–4× as fast at
+  the window's 60–120 Hz.
+- **Game texture:** 32×32 ARGB4444, binary alpha, a symmetrical arrow with a dark brown drop shadow on the right and
+  bottom only. The game samples with wrap addressing, so our replacement (`render/textures/arrow.rs`, generated) keeps
+  its edge texels clear.
+- **Smooth models:** an arrow's quad must never be taken for a pending character part; the general leak of a noted part
+  is a bug in `TODO.md`.
+- **Repros:** `Source/Verify/Inputs/TrabantFacing.txt` (frame 1330); `Source/Verify/Inputs/BattleFacing.txt` via
+  `ReproBattle.sh` (frame 1170).
+
+## The interaction markers
+- **Original:** an active area (class 0x50e118: a place to examine or use, or an exit) shows its marker, `strzalki.3df`
+  (four arrows pointing in), while a hero stands within 250 units of its point, looked at every 10 ticks
+  (`active_area_update`). Its late draw (`active_area_draw`) takes the pulse from the clock (QueryPerformanceCounter) on
+  every drawn frame, in 0.5..1, and draws the marker with `draw_sprite` in whole pixels of the 640×480 picture: the
+  pulse × 35 truncated (17 to 35), its corner the point less half that, dimmer as it grows. Its brightness changes each
+  frame, but its size about every 30 ms, so at 60 fps or more it grows in steps about 30 times a second, each several
+  screen pixels at the window's size, and an odd size puts it half a pixel off its point.
+- **Port** (`area_markers.rs`): the game's draw runs as it is; ddraw.rs stretches the quad of the marked `draw_sprite`
+  call about the area's point to the pulse's exact size (Metal only). A quad clipped at the screen's edge is left as it
+  is.
+- **Checking:** `--level 01_port --skip-dialogues`: the marker by the first location's scaffolding, about 2300 frames in
+  a real-time background run; `--save-screens` with `--screens-every 1` shows its size change every frame.
+  `--no-smooth-markers` gives the original.
+
+## The screen shake
+- **Sources:** the scriptlet `EARTHQUAKE(n)` (tunnel blast, and probably Sullivan's rocket at the hotel doors) and the
+  Squeaker's attack.
+- **Original:** counts down once per **drawn frame** with a fresh `rand()` offset (right and down only) each frame,
+  disabling map clamping while drawing. `EARTHQUAKE(50)` lasts 1.7 s at 30 fps but 0.42 s at 120; fades between
+  locations also step it.
+- **Port:** counts down per tick, offsets from a hash of the tick (no `rand()` call, so the game's random sequence
+  doesn't depend on frame rate), blended between ticks.
+- **Repro:** `Source/Verify/Inputs/BattleSqueaker.txt` with level `04__city_hotelentrance`: five attacks, each counting
+  30 down one tick at a time.
+- **Not checked:** the two `EARTHQUAKE` cutscenes (no save near them).
+
+## The side popups and the level-up slide
+- **Original:** the weapon skills and stats popups (the stats one is also the level-up screen) slide in x once per tick:
+  each tick moves a sixth of the whole-pixel distance to the state's target (an int table per state) and snaps onto it
+  under 4 pixels, after a long slowing tail. Reaching the target in the closing state (weapon skills 0, stats 9) closes
+  the popup. The stats popup slides only with +0x18 set and not while its +0x50 counter runs. The draws read the float x
+  every frame, so at 60–120 fps a place also repeats two to four times. The weapon skills update places its weapon list
+  in whole pixels, 117 off the popup.
+- **Openings** set x to the start (-150 for weapon skills, 700 for stats) and the open state (1, 10).
+- **Port** (`popup_slide.rs`): every slide runs 22 updates (0.73 s of game time, the original weapon skills opening with
+  its snap) on `cubic-bezier(0.2, 0, 0, 1)`: a gentle start over about two ticks, then most of the way in the first
+  third and a long slowing tail like the original's, stopping on the target without a snap. A new target, or x moved by
+  the game, starts a new slide from x. Each update the game's own slide is made to land on the curve's whole pixel (x
+  there and the open state's target there for that update, so a closing popup doesn't close early; both put back
+  afterwards), so the list and the mouse tests follow the curve. Drawings put x on the curve at the updates plus the
+  fraction of a tick, the list with it. The widescreen level-up shift is computed from that x.
+- **Known limit:** a state change made by the update itself (the level-up's Accept starts closing) is kept; any other
+  state the game sets to the open one during an update would be put back.
+- **Checking:** `--log-camera` prints a `popup:` line per drawing during a slide;
+  `ReproWidescreen.sh 1 1000 854 --level-up 600` with `INPUT=Source/Verify/Inputs/WideLevelUp.txt` logs the level-up's
+  drawn x (`level-up popup x … drawn at`). `--no-smooth-popups` gives the original.
+- **Not checked on screen.**
+
+## The zoom
+- **Original:** one zoom factor (1.0–2.0) steps once per tick toward a target, set by the battle camera (e.g. Lucky's
+  critical hits), the scriptlet `ZOOM` and debug keys. The `combat_zoom_*` and `zoom_disable` config names are
+  registered but never read.
+- **Two paths:** if the driver reports stretch-blit (and "Disable hardware zoom" is off), the game draws the background
+  unscaled into an offscreen surface and stretch-`Blt`s the visible rectangle; otherwise it stretches on the CPU,
+  nearest neighbour. Depths are always stretched on the CPU.
+- **Even speed:** the zoom and a DOLLY's move go by the same step a tick, start and stop at once and take the same time
+  (a cutscene's are often 15 ticks), so both ends show as a jerk however finely the ticks are blended.
+- **Port, the picture:** the zoom is only a part of where a map point lies on the screen (zoom.rs, `View`: from the
+  camera's whole pixel, around the frame's middle), and everything that needs it takes it from there: the background's
+  plane with its depths and animated sprites, the scenery's depths for the shadows, the scenery's light. So there is one
+  way to draw the background at every zoom, a narrow map's fit and the critical hits' included, with the same sharpness
+  and the same crossfaded water. While zoomed the camera's clip rectangle is the visible part of the unzoomed picture,
+  so the plane fills the frame instead; and the game puts the view on whole pixels, up to one past the map's edge, where
+  the plane repeats the edge.
+- **Where the plane isn't used** (`--no-upscale-whole-map`, other filters) the port takes the game's own way: it reports
+  stretch-blit on the Direct3D path and draws the game's one `Blt` form on the GPU, from the exact rectangle the 3D
+  projection uses instead of the game's truncated one, so the background sits under the characters. The animated scenery
+  then changes only when the game's picture does.
+- **Kept on the map tick by tick:** the camera's range grows with the zoom (by half the view less half the view / zoom
+  at each edge), and the game clamps to it at every tick. A zoom out near the map's edge therefore runs into the edge on
+  the way and is pushed along it, a DOLLY whose goal lies past the range too (in widescreen more do: the arrival
+  cutscene's zoom out at 854 aims at x 1225, the unzoomed view reaches 1146).
+- **Port, the motion** (camera.rs): the zoom is blended between ticks as the camera is. Eased (off: `--no-eased-zoom`),
+  what is shown goes over the same ticks from where the picture was to the game's goal along a smoothstep of the game's
+  own progress. The camera goes in step with the zoom shown, straight to where it will be at the end, worked out at the
+  start: a DOLLY's goal in the range of the zoom at the DOLLY's end, or, with no DOLLY, the place it is at in the range
+  of the zoom's goal. The range widens ever more slowly with the zoom, so a straight way between two places in range
+  never meets an edge. A critical hit's DOLLY takes half its zoom's time (10 ticks of 20); shown, it takes the whole. If
+  something else moves the camera meanwhile, the way leads to where that puts it. A DOLLY that only pans keeps its even
+  speed; one with time 0 is a cut. The game's zoom and camera go as ever, so its decisions are unchanged; its clamp is
+  off during the drawing, the position being kept in the range of the zoom shown without the game's truncations.
+- **Checking:** `Source/Verify/Repro/ReproCutsceneZoom.sh` (the first cutscene's zoom in and out over the water, whose
+  goal lies past the map's right edge at 854); with `--save-screens` of every frame, the water away from the characters
+  changes on each. `--log-camera`'s `exact` goes straight to its end, its source `zoom`. A battle replay with a critical
+  hit (`ReplayBattle.sh REPLAY --deterministic --log-camera --eased-zoom`: a replay recorded without the setting has it
+  off) shows a zoom out with no DOLLY. A battle fitted at 854 shows the plane at a steady zoom. `ReproZoom.sh` runs a
+  battle at 640.

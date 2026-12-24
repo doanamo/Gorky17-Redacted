@@ -1,6 +1,6 @@
 //! Direct3D 6 on Metal: the game's triangles drawn by the GPU at a higher resolution.
 //!
-//! **What the game sends** (RUNTIME.md, "What the game draws through Direct3D"): pretransformed
+//! **What the game sends** (Runtime/Direct3D.md, "What the game draws through Direct3D"): pretransformed
 //! vertices only (screen x and y in 640×480 pixels, z, 1/w, two colours, texture coordinates),
 //! triangle lists and fans and some lines, 16-bit textures, and D3D5-style render states. So the
 //! GPU only rasterizes; scaling the picture means scaling x and y, which are floats.
@@ -289,7 +289,7 @@ struct Target {
     /// covers it: `drawn_over`). A pixel the game writes with the colour already painted and not
     /// drawn over since is not painted again: the game redraws its whole background every
     /// frame, so otherwise the whole twin was painted (and upscaled) every frame even with the
-    /// camera standing still (`RUNTIME.md`, "Painting only what changed").
+    /// camera standing still (`Runtime/FramePacing.md`, "Painting only what changed").
     painted: Vec<u16>,
     drawn: Vec<bool>,
     /// What the GPU drew over since `drawn` was last brought up to date, not marked there yet

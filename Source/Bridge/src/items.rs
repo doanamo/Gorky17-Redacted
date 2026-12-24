@@ -202,7 +202,7 @@ pub const DAMAGE_TYPES: [u32; 8] = [1, 3, 0xc, 0xb, 2, 9, 5, 0xe];
 /// target burning and clears its flammable count: Garcia Long Attack (`wp_garcialong.ss`, 102)
 /// and the Headnail's attack (`wp_headnail.ss`, 115). The human enemies' pistols and rifles
 /// (0x7e, 0x7f) do it too but never meet a flammable hero (only the park battle has Hornets, with
-/// Garcias), and so do most of the heroes' guns and explosives (`RUNTIME.md`, "States and the
+/// Garcias), and so do most of the heroes' guns and explosives (`Runtime/Interface.md`, "States and the
 /// status label").
 pub const IGNITING_ATTACK_KINDS: [i32; 2] = [102, 115];
 

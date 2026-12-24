@@ -2,7 +2,7 @@
 //! RegCloseKey), kept in a readable text file, `Saves/Registry.ini`, with the port's own
 //! remembered state (the window). The player's settings are elsewhere (settings.rs).
 //!
-//! The game keeps its settings in two keys (RUNTIME.md, "The registry"):
+//! The game keeps its settings in two keys (Runtime/Platform.md, "The registry"):
 //! - `HKEY_LOCAL_MACHINE\Software\Metropolis\G17`: what the installer wrote: `src` (the install
 //!   folder: without it the game stops with "Game not installed!") and `dst`; the game itself
 //!   adds `rlist`.

@@ -58,7 +58,7 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/Effects.c" 0x49b6e0 0x49b6f0 0x49ca40 0x49bab0 0x49b980 0x49c3f0 0x49c620 0x49d440 0x4a8760 0x4a8990 0x49eec0 0x49ed60 0x49f520 0x49f360 0x4a49d0 0x49df20 0x4cd4a0 0x4cd2b0 0x4cce20 0x4cca30 0x4cc8b0 0x4c8d50 0x4c8c20 0x4cb8b0 0x4cb800 0x4cb9d0 0x4cc1b0 0x4cc040 0x4cfd70 0x4cfd50 0x4d0ea0 0x4d0df0 0x4260a0 0x425f10 0x4a6a70 0x4a7350 0x4a7260 0x4a7ac0 0x4a7a70 0x4aa7e0 0x4aa730 0x45e150 0x44f400 \
     -postScript Decompile.java "out=$out/Decompiled/EnemyEffects.c" 0x4863c0 0x49fdc0 0x4a0270 0x4a0bf0 0x4a0fb0 0x4a1840 0x4a18d0 0x4a2d00 0x4a3000 0x4a3ba0 0x4a3c30 0x4a4f00 0x4a4f80 0x4a5c80 0x4a6280 0x4a9030 0x4a9150 0x4a9820 0x4a9b90
 L=$logs/Reports.out.txt
-# The game's clock (RUNTIME.md, "The tick and draw loop"): main_loop starts
+# The game's clock (Runtime/Motion.md, "The tick and draw loop"): main_loop starts
 # the ticks at the rate 0x51c7c0 (30.0 = 0x41f00000; the debug keys 8 and 7 set 0, one tick per
 # drawn frame, and 30 again), runs screen_update when game_tick returns 0 and draws otherwise,
 # with the fraction since the last tick in 0x535958, which only animation_blend reads.
@@ -67,7 +67,7 @@ expect "ticks: main_loop starts the clock at the rate" "$(grep -c 'FUN_00403e80(
 expect "ticks: screen_update sets 30 and 0" "$(grep -c '_DAT_0051c7c0 = 0x41f00000;\|_DAT_0051c7c0 = 0;' "$T" | tr -d ' ')" 2
 expect "ticks: the fraction, written and read" "$(grep -c 'DAT_00535958' "$T" | tr -d ' ')" 4
 expect "ticks: main_loop counts its ticks (0x54c46c)" "$(grep -c 'DAT_0054c46c = DAT_0054c46c + 1;' "$T" | tr -d ' ')" 1
-# The camera between ticks (RUNTIME.md, "The camera", camera.rs):
+# The camera between ticks (Runtime/Motion.md, "The camera", camera.rs):
 # draw_screen's screen 1 is location_frame, which rebuilds the 3D projection from the camera's
 # integers (0x54c158/0x54c15c) on every drawing, and adds the screen shake to them while it
 # draws and puts them back.
@@ -76,7 +76,7 @@ lf() { sed -n '/FUN_004205b0 @/,/FUN_00430200 @/p' "$C"; }
 expect "camera: draw_screen's screen 1 is location_frame" "$(grep -c 'thunk_FUN_004205b0();' "$C" | tr -d ' ')" 1
 expect "camera: location_frame rebuilds the projection" "$(lf | grep -c 'FUN_0042cf60();' | tr -d ' ')" 1
 expect "camera: location_frame's shake saves and restores" "$(lf | grep -c 'DAT_00591770 = DAT_0054c158;\|DAT_0054c158 = DAT_00591770;' | tr -d ' ')" 2
-# The characters between ticks (RUNTIME.md, "Characters between ticks",
+# The characters between ticks (Runtime/Motion.md, "Characters between ticks",
 # characters.rs): the character classes' draw entry (vtable +0x50) is character_draw, which
 # draws through character_draw_model; that reads x, y, z and the angle through the pointers at
 # +0x2456c/+0x24570/+0x24574/+0x2457c and sets the model's transform from them.
@@ -88,7 +88,7 @@ expect "characters: draw entry of class 0x50868c" "$(vt50 0x50868c)" "+0x50 0x42
 expect "characters: character_draw calls the model draw" "$(sed -n '/FUN_0042a2e0 @/,/FUN_0042a080 @/p' "$CH" | grep -c 'FUN_0042a080(0);' | tr -d ' ')" 5
 expect "characters: the model's position and angle pointers" "$(dm | grep -o 'param_1 + 0x2457[04c]\|param_1 + 0x2456c' | sort -u | paste -sd, -)" "param_1 + 0x2456c,param_1 + 0x24570,param_1 + 0x24574,param_1 + 0x2457c"
 expect "characters: the transform set from them" "$(dm | grep -c 'FUN_0044f260(&local_30' | tr -d ' ')" 1
-# Projectiles and effects between ticks (RUNTIME.md, "Projectiles and effects between ticks",
+# Projectiles and effects between ticks (Runtime/Motion.md, "Projectiles and effects between ticks",
 # effects.rs): the world object classes (vtables starting 0x431d30, 0x431ee0), those drawing in
 # the late pass (+0x54), the 13 projectile classes (+0x20 projectile_setup) and the 3 particle
 # classes (+0x24 particles_update); what the updates move per tick (4 move +0x2e0, 3 of them
@@ -103,7 +103,7 @@ expect "effects: projectile ticks move +0x2e0 and the spin +0x320" "$(grep -c 'p
 expect "effects: projectile sprite and model drawn at +0x2e0" "$(grep -c 'FUN_0045e150(param_1 + 0x2e0,\|FUN_0044f400(param_1 + 0x2e0,' "$EF" | tr -d ' ')" 4
 expect "effects: particles of 0x2c bytes (update, draw)" "$(grep -c 'pfVar6 = pfVar6 + 0xb;' "$EF" | tr -d ' ')" 2
 expect "effects: sparks at +0x348" "$(grep -c 'pfVar6 = (float \*)(param_1 + 0x348);' "$EF" | tr -d ' ')" 1
-# The enemies' attack effects (RUNTIME.md, "Projectiles and effects between ticks", enemy
+# The enemies' attack effects (Runtime/Motion.md, "Projectiles and effects between ticks", enemy
 # attacks): attack_effect_start makes the hand stream for 3 attack kinds and the spray, the
 # growing beam and the spinning tile for one each; the stream's and spray's particles (0x1c
 # bytes) move each tick; 9 draws set the model matrix from points on the stack (f_0044f5d0, not
@@ -114,7 +114,7 @@ expect "enemy effects: attack kinds making stream, spray, beam, tile" "$(grep -c
 expect "enemy effects: particles of 0x1c bytes moved (stream, spray)" "$(grep -c 'pfVar5 = pfVar5 + 7;' "$EE" | tr -d ' '),$(grep -c 'pfVar6 = pfVar6 + 7;' "$EE" | tr -d ' ')" "1,1"
 expect "enemy effects: model matrix from the stack, sprite_draw_world" "$(grep -c 'FUN_0044f5d0(&local' "$EE" | tr -d ' '),$(grep -c 'FUN_0045e150(iVar1,' "$EE" | tr -d ' ')" "9,3"
 expect "enemy effects: beam point a tick, tile turn" "$(grep -c '+ 0x314 + \*(int \*)(param_1 + 0x7c4) \* 0xc' "$EE" | tr -d ' '),$(grep -c '(param_1 + 0x2fc) + (float10)_DAT_0050b450' "$EE" | tr -d ' ')" "1,1"
-# The facing arrows (RUNTIME.md, "The facing arrows", facing_arrows.rs):
+# The facing arrows (Runtime/Motion.md, "The facing arrows", facing_arrows.rs):
 # facing_arrows_draw loads facingArrow.3df and adds the step 0x5247a0 (1.0) to the phase
 # 0x651c9c on every call (every drawn frame); facing_arrow_draw sizes each arrow by its sine.
 FA=$out/Decompiled/FacingArrow.c
@@ -123,11 +123,11 @@ expect "facing arrows: the step" "$($P/ReadValue.py "$EXE" 0x5247a0 | grep -oE '
 expect "facing arrows: the phase, used by" "$($P/FindReferences.py "$EXE" "$out/Functions.json" 0x651c9c 0x5247a0 | grep -oE 'function 0x[0-9a-f]+' | sort | uniq -c | sed 's/^ *//' | paste -sd, -)" "1 function 0x00453040,3 function 0x00453380"
 expect "facing arrows: phase += step per drawing" "$(grep -c '_DAT_00651c9c = _DAT_005247a0 + _DAT_00651c9c;' "$FA" | tr -d ' ')" 1
 expect "facing arrows: size from the phase's sine" "$(grep -c 'fsin((float10)_DAT_00651c9c)' "$FA" | tr -d ' ')" 1
-# The sprite packs: one pixel format in all (RUNTIME.md, "Files in `Saves/`": the r-files).
+# The sprite packs: one pixel format in all (Runtime/Platform.md, "Files in `Saves/`": the r-files).
 expect "sprite packs: their pixel formats" "$($P/SpritePackFormats.py "$(dirname "$EXE")" | tail -1)" "68 packs, formats: 1"
-# The items' pictures: a large one and an icon (RUNTIME.md, "The items' icons").
+# The items' pictures: a large one and an icon (Runtime/InterfaceDrawing.md, "The items' icons").
 expect "sprites: the items' sets" "$($P/ItemPictures.py | tail -1)" "93 sets of two frames, 83 of them items"
-# The JPEG pictures in the sprite packs: how they were compressed (RUNTIME.md, "Full colour").
+# The JPEG pictures in the sprite packs: how they were compressed (Runtime/Direct3D.md, "Full colour").
 expect "sprite packs: their JPEGs" "$($P/JpegBackgrounds.py "$(dirname "$EXE")" | tail -1 | sed -E 's/, sizes \{[^}]*\}//')" "jpegs 71, sampling {1x1 1x1 1x1: 12, 2x2 1x1 1x1: 59}, frames {baseline: 71}, luma DC steps {1: 12, 12: 12, 3: 47}"
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
@@ -524,7 +524,7 @@ if [ -d Build/Generated ]; then
     expect "screen size: renderer size reads" "$(num $L 'RESULT' 'renderer-size-reads=[0-9]+' | grep -oE '[0-9]+')" 12
     expect "screen size: renderer size functions" "$(num $L 'RESULT' 'renderer-size-functions=[0-9]+' | grep -oE '[0-9]+')" 9
     expect "screen size: camera code with 320/240" "$(num $L 'RESULT' 'camera-centring=[0-9]+' | grep -oE '[0-9]+')" 5
-    # The interface (RUNTIME.md, "The battle panel").
+    # The interface (Runtime/Widescreen.md, "The battle panel").
     $P/ListCalls.py 004b1d50 > "$logs/PanelDrawCalls.txt"
     expect "interface: battle_panel_draw's calls" "$(num "$logs/PanelDrawCalls.txt" 'RESULT' 'calls=[0-9]+' | grep -oE '[0-9]+')" 34
     $P/FindCallers.py 004b1d50 > "$logs/PanelDrawCallers.txt"
@@ -532,7 +532,7 @@ if [ -d Build/Generated ]; then
 else
     skip "screen size and interface" 8 "no Build/Generated (run Source/Build.sh)"
 fi
-# The battle summary (RUNTIME.md, "Screen texts and boxes"): the victory mode's vtable (its
+# The battle summary (Runtime/Widescreen.md, "Screen texts and boxes"): the victory mode's vtable (its
 # update plays "victory") and the summary's (its start).
 $P/FindVTable.py 0x004548f0 > "$logs/VictoryVTable.txt"
 expect "battle summary: the victory mode's vtable" "$(grep -oE '^vtable 0x[0-9a-f]+' "$logs/VictoryVTable.txt" | paste -sd, -)" "vtable 0x00508d34"
@@ -576,13 +576,13 @@ expect "content: dialogue pages never shown" "$(res unused-pages)" 21
 expect "content: dialogues named but missing" "$(res missing-dialogues)" 0
 expect "content: scriptlets never started"  "$(res dead-scriptlets)" 9
 
-echo "== The healing items and the heroes' ids (HealingItems.py; walk_heal.rs, RUNTIME.md \"Healing items\")"
+echo "== The healing items and the heroes' ids (HealingItems.py; walk_heal.rs, Runtime/Items.md \"Healing items\")"
 $P/HealingItems.py > "$logs/HealingItems.txt"
 L=$logs/HealingItems.txt
 expect "healing items: id=value" "$(grep '^item' $L | sed -E 's/item id=([0-9]+) hp=([0-9]+).*/\1=\2/' | paste -sd, -)" "72=30,71=35,1042=40,1043=100,69=20,1044=0,1045=50,83=10,1047=10,1048=80,1049=120"
 expect "heroes: MacFadden's id (0x18)" "$(grep -o 'hero id=[0-9]* .*macfadden.hro' $L | grep -oE 'id=[0-9]+')" "id=24"
 
-echo "== The enemies' health in a normal battle (BattleHealth.py; dynamic_loot.rs, RUNTIME.md \"Dynamic loot\")"
+echo "== The enemies' health in a normal battle (BattleHealth.py; dynamic_loot.rs, Runtime/Items.md \"Dynamic loot\")"
 $P/BattleHealth.py > "$logs/BattleHealth.txt"
 expect "normal battles: part=average health" "$(grep '^RESULT' "$logs/BattleHealth.txt" | sed -E 's/RESULT ([0-9]+) .* average ([0-9]+)/\1=\2/' | paste -sd, -)" "01=214,02=190,03=349,04=392,05=400"
 $P/LootBalance.py > "$logs/LootBalance.txt"

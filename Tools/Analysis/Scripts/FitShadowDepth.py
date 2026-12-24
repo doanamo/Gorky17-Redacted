@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The shadow map study: how a Direct3D vertex's screen depth relates to the camera space the
-game's shadow code uses (RUNTIME.md, "Shadow maps").
+game's shadow code uses (Runtime/Light.md, "Shadow maps").
 
 Reads a `--log-shadow` run's `shadow: pair` lines (testing/studies.rs: per character draw, the vertex
 nearest the caster's feet on screen, and the feet in camera space from `shadow_project_caster`'s

@@ -4,7 +4,7 @@
 //! removed, and so is the Invisible's wait once it has faded out). Walking, attacks and their
 //! animations keep their own timing.
 //!
-//! **The original** (`RUNTIME.md`, "Enemy turn pauses"): the enemy turn mode's update
+//! **The original** (`Runtime/EnemyTurns.md`, "Enemy turn pauses"): the enemy turn mode's update
 //! (`enemy_turn_mode_update` `f_00454c80`, once per tick) runs the turn's controller
 //! (`enemy_turn_update` `f_00498650`), which waits while these countdowns run:
 //! - the turn's start: 80 ticks (the "Enemy Turn" text), and 90 after each time bomb or Incubus mine

@@ -5,7 +5,7 @@
 //! **The original:** a stun gun's hit queues on the target the draw state `DRAW_ELECTRIFIED`, its
 //! hit animation, a wait of a set number of ticks, then the end of the state (`QueuedAction`).
 //! While the state lasts, `character_draw` (`f_0042a2e0`) draws an effect pass over the model:
-//! `current.3df`, additive, scrolled by the frame count (RUNTIME.md, "Effect passes over a
+//! `current.3df`, additive, scrolled by the frame count (Runtime/Models.md, "Effect passes over a
 //! model"). When the wait runs out, the state goes back to 0 and the current vanishes in one
 //! frame.
 //!

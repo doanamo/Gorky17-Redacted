@@ -2,7 +2,7 @@
 //! every hurt hero of the party with the party's healing items, the weakest that do the job, and
 //! never more than a hero lacks.
 //!
-//! **The original** (`RUNTIME.md`, "The panel's buttons"): the panel has 15 buttons, and
+//! **The original** (`Runtime/Interface.md`, "The panel's buttons"): the panel has 15 buttons, and
 //! `panel_button_available` (`f_004b18a0`) says which it offers; out of battle it never offers the
 //! push (4), defend (5) or end of turn (12), whose shutters stay shut. Healing out of battle is
 //! one item at a time: picked from the item list, then clicked on a hero (`item_reuse.rs`).

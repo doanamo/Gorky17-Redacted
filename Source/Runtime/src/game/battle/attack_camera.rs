@@ -1,7 +1,7 @@
 //! attack_camera.rs: the camera shows a boss's attack where it lands. Off:
 //! `--no-fix-boss-attack-camera`.
 //!
-//! **The original** (`RUNTIME.md`, "The camera on a boss's attack"): while an enemy's attack
+//! **The original** (`Runtime/EnemyTurns.md`, "The camera on an attack"): while an enemy's attack
 //! shows, `enemy_turn_camera` eases the camera between the enemy and the square it attacks
 //! (`ENEMY_CAMERA_TARGET_X`, `_Y`), which the enemy's commit sets from its plan. The Schizo's
 //! (the Mutated Dobrovsky) and the Puppet's commits of their own never set it, so their attacks

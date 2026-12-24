@@ -2,7 +2,7 @@
 //! heroes. A Hornet's sting makes a hero flammable; Garcia's Long Attack (and the Headnail's)
 //! then sets that hero burning, which the original's planner never aims for.
 //!
-//! **The original** (`RUNTIME.md`, "Enemy AI"): the planner's score sums each attack's hit cells,
+//! **The original** (`Runtime/EnemyAI.md`, "Enemy AI"): the planner's score sums each attack's hit cells,
 //! a hero counting (the attack's damage + 5) × the reach tile's range efficiency; it reads
 //! neither the target's flammable count nor what the attack's hit does, so a flammable hero
 //! counts as any other. Garcia's own copy of the score (`garcia_plan_score`) weighs its Long

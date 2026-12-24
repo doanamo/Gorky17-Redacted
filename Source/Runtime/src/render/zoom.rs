@@ -1,6 +1,6 @@
 //! zoom.rs: the location's zoom (Lucky's critical hits, scriptlet `ZOOM`) drawn by the GPU.
 //!
-//! **The original** (RUNTIME.md, "The zoom"): one float, the zoom (`camera::ZOOM`, 1.0 to
+//! **The original** (Runtime/Motion.md, "The zoom"): one float, the zoom (`camera::ZOOM`, 1.0 to
 //! 2.0), moved toward its target once per tick by `zoom_step` (`f_0041fe80`) and given to the
 //! camera's scale (`camera_set_scale`, `f_004302b0`). The game draws a zoomed frame in one of two
 //! ways. If the driver can stretch-blit (`DDCAPS_BLTSTRETCH`), `create_zoom_surface`

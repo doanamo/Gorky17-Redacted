@@ -24,7 +24,7 @@
 //! (item_tooltip.rs): the damage of a weapon the item box shows stats for, the level text the
 //! game's tooltip shows (string 0x241, "Lv." in English, "Poz." in Polish). A damage of 0 is not
 //! shown, nor the Decoy's: its template sets `max_damage = 20`, but its hit only places the decoy
-//! and deals no damage (`RUNTIME.md`, the Decoy).
+//! and deals no damage (`Runtime/EnemyAI.md`, the Decoy).
 
 use crate::game::items::item_list::number_colour;
 use crate::game::items::item_order::DECOY_CLASS;

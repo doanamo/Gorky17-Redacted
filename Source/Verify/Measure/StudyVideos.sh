@@ -1,5 +1,5 @@
 #!/bin/bash
-# The cinematics study (RUNTIME.md, "Video layer"): checks every
+# The cinematics study (Runtime/SoundVideo.md, "Video layer"): checks every
 # number it documents. Decodes four videos with the built game (`--dump-video`: luma planes, in
 # Build/Video, read-only on the game folder), measures them with VideoFields.py (picture rate, detail down
 # vs across, field shifts, grain), then plays the opening cutscene (ReproVideo.sh) and measures

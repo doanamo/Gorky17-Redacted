@@ -1,0 +1,147 @@
+# Models
+
+## Smooth models
+Characters' models drawn as curved surfaces (`render/models/mod.rs`, `loop_subdivision.rs`; Metal only). Costs:
+PERFORMANCE.md; open work: TODO.md.
+
+### The models' shapes
+- **Characters:** one body mesh (≈176–640 faces) plus 1–7 small parts (12–54 faces); other objects are small and boxy.
+- **Clean meshes:** each edge has one or two faces, no degenerate faces, one consistent winding. Several vertices on one
+  position are texture seams, so neighbours must be found by position, not vertex.
+- **Vertex animation:** poses are written into the positions every frame, so normals change each frame; topology does
+  not.
+- **No facet/crease gap:** bends spread evenly from 0° to over 100° (median ≈30°); an angle alone can't tell a modelled
+  crease from a coarse curve. Check: `Source/Verify/Measure/StudyMeshes.sh`.
+
+### Which parts are smoothed
+- **Only the game's object-part draw:** the mesh routines also draw enemy attack effects and facing arrows; those must
+  stay untouched, so the caller is checked (`Source/Verify/Measure/SurveySmoothCallers.sh` counts per call site).
+- **Whose body:** the character is `character_draw_model`'s own (its this, still in edi when it calls `object_draw` for
+  the body), not the location's current object (0x592868). The location sets that only in its main pass; a dead enemy is
+  drawn only in the late pass (class entry +0x54, `character_status_draw` → `character_draw_fading`) while its fade-out
+  counter +0x311c falls from 255, with blend mode 2 and alpha +0x311c / 255, and there 0x592868 still names the main
+  pass's last object (an item on the ground in the first battle). Repro: `ReproDeath.sh`, then `--wireframe-characters`
+  (a smoothed part draws as lines).
+- **Bodies, and items by name:** weapons in hands (mostly right angles, they would inflate) and items on the ground are
+  left alone, but for the items whose model is a named one (below): the oxygen cylinders (`tlen` in `01_port`) and the
+  barrel under the yellow card in `03_museum_forgotten` (`03mf_beczka`, the battles' barrel model). A model's name is
+  looked up once per location, as another model can lie at its address in the next.
+- **By class:** only heroes and fighters (`.hro`, `.ftr`); the shared character draw also draws scenery.
+  (`CharacterClasses.py`).
+- **Named actors:** actors (`.act`, animated scenery) include people, creatures, corpses and the pontoon, which are
+  smoothed by name; props (pipes, logs, machines, barriers, bathtubs) are not. `ListActors.py` lists all 44 actors.
+  Unverified in a run: thieves, hounds, museum soldiers, Spetsnaz, corpses.
+- **Named models:** the barrel (sides curve, rims stay creases; the Trabant battle, `--level 01__port_trabant`, at the
+  right), the sphinx (large flat plates at 90–150° that swell, so a lower sharp angle and less size correction), the
+  pontoon (open shells with coarse rings and outline, sides up to 15 units long: its collars' and floor's corners,
+  turning 81° and more, stay put, its rings, up to 72°, round off; and half a round of size correction, as a surface
+  passing through its corners bowed out past its ends and long sides, none shrank it inside them), the Hornet (its sting
+  and feet, spikes whose edges run 9–13° from their middle, the next sharpest point 48°, were rounded off to blunt
+  noses, so their points stay put) and the oxygen cylinders (`butlatlen`: two six-sided bottles, their sides, 60° apart,
+  round off, while level edges, the same height at both ends, stay sharp from 30°: the shoulders' 45° and necks' 67° are
+  less than or near the sides' angle, so no angle alone tells them apart, and rounded with the size correction they
+  swelled into domes, with less of it the bottles thinned out). The same rule at 25° for every model changes 29 of the
+  37 kinds of enemy, some tips to thin needles, so it is the Hornet's alone. Check: `--level 01_port`, the pontoon at
+  frame 600, the Hornet's picture by `EnemyPictures.sh 01__port_park`, the cylinders from a save in `01_port` before
+  they are taken (left of the wall, by the fallen tree), and the museum's barrel by
+  `--level 03_museum_forgotten --repair-items "900;enable 03mf_beczka"` with the camera scrolled to the upper right,
+  against `--no-smooth-models`.
+- **Texture slips on the barrel:** the curved surface takes each original face's texture coordinates as they are, so
+  where neighbouring faces disagree on a shared corner the texture jumps along the old edge. The barrel's (`beczka`, 28
+  faces) do by up to 0.013 (also between a side's two triangles), its real seams (its sides in two strips of the
+  texture, the lids) by 0.1 and more: on facets the jumps read as edges, on the curved sides as broken bands. So its
+  corners within 0.02 are averaged first (`weld_uv`). The strips' seams lie on opposite side edges and their art doesn't
+  meet, so the label (sides and lids alike) is turned by whole sides until both lie on the outline as the camera sees
+  the barrel (`label_turn`: the drawn sides are the half toward the camera), chosen at its first drawing in each
+  placement so it never moves. Characters' differences run evenly from 0.005 to 0.1, with no gap to tell a slip from a
+  seam, so they are left as drawn. Check: `--log-meshes` prints each corner's coordinates.
+
+### Effect passes over a model
+- **Frozen and electrified** are drawn by `character_draw` (`f_0042a2e0`) as a second pass over each mesh part: it sets
+  a callback (0x64ea14) that the part draw (`f_0044e3e0`) runs instead of its plain draw, once the part's vertices and
+  indices are built. The callback draws the triangles, then again with the effect's texture (`f_0040aa30`).
+- **Frozen:** an ice level (+0x3268, 0-4) eases toward +0x3264 (capped at 4; `fighter_start_state` sets 100) one step
+  every other tick; level L uses `(5 - L).3df`. **Electrified** (state 2 in +0x3120, started by a queued action) uses
+  `current.3df`, its coordinates tiled by 0x5928fc and offset by the frame count (u by t, v by cos 2t), so the pattern
+  moves.
+- **The second pass:** on Direct3D additive (blend mode 1), depth as for the body, stage 0 reading the vertices' second
+  coordinate set (TEXCOORDINDEX 1) with wrapping, set back after; in the Software Renderer at 0.6 alpha (blend mode 2)
+  without depth writes. A model vertex is 40 bytes: position, rhw, diffuse, specular, then two coordinate pairs; the
+  second is the model's second set times (0x51c9bc, 0x51c9c0) plus (0x54b194, 0x54b198), where the electrified tiling
+  and scroll go.
+- **On Metal:** stage 0's coordinate set (TEXCOORDINDEX) picks which pair of a vertex is read (`ddraw.rs`), and its
+  addressing is kept as render states 44 and 45, which are the same setting in Direct3D 6 (the game sets both ways). The
+  smooth models curve a draw straight after a refined part with the same indices and screen positions (the pass) the
+  same way, its coordinates from the new set; else the coarse pass fails the depth test under the curved body. With
+  `--smooth-method loop` the faces the game culled still take the first set. Repros: `ReproFreeze.sh`, `ReproShock.sh`
+  (the stun gun).
+- **Electrified fade-out** (`shock_fade.rs`): a stun gun's hit (`f_00491920`, weapons 0x34, 0x37, 0x5c) queues on the
+  target four steps: draw state 2, the hit animation, a wait of 0x6b6864 ticks (kind 0x16: `f_00424df0` takes one from
+  its count each tick and is done at 0), then the end of the state (0x2e); the current vanishes on the tick the wait
+  runs out. The time left is therefore known while the wait is the current step (+0x24568) and the step at the queue's
+  read index (+0x30cc) ends the state: the count less the tick fraction. Over its last 0.4 s the port scales that pass's
+  vertex colours down (additive: black adds nothing), so the fade ends when the original's cut happens and the effect
+  lasts no longer. Not with the Software Renderer (a fixed 0.6 alpha there). Repro: `ReproShock.sh`, the fade in frames
+  1782-1800, the cut at 1804.
+
+### Finding the part's draw
+- **One triangle per visible face:** the game culls faces itself and writes the visible faces, in order, into an index
+  list; the next indexed draw is the part, triangle t = visible face t. The triangle count alone is not proof: a clipped
+  draw can match it, so corners are checked too.
+- **Clipped at the screen edge:** the game clips faces against the view planes into fans with new vertices; corners are
+  then recovered from the game's vertex cache, and faces not wholly recoverable are treated as culled. A part with no
+  whole face on screen is drawn as the game made it.
+- **Back to the screen:** the draw's projection is fitted to its vertices; any miss over 0.02 px keeps the game's draw.
+
+### Loop subdivision
+- **Default method;** sharp edges after Hoppe et al. (1994). New points lie in the old hull, so nothing swells, but
+  plain Loop thins bodies; a few rounds of size correction move the originals out so the surface passes through them.
+  Too few rounds open gaps between overlapping shells (armpits, collar); on coarse shapes it bows the surface out
+  between the corners (the pontoon's own setting).
+- **Corners (the pontoon's only):** a point where two sharp edges turn by over a model's corner angle stays put, as
+  Hoppe's corners; moved along its edges it is cut off, and the size correction then pushes the rest out past the
+  original's sides (the pontoon's collars). Only in small shells: the pontoon's hull lacks faces on its underside, so
+  its open border turns up to 108° at points that, kept, stick out of the rounded tube at both ends. No angle tells
+  those from the collars' corners, the shell's size does (150 faces against at most 22). A collar's kept corner beside
+  that border moves with its nearest point, or the collar's end stands off the hull. Other models keep the plain rule,
+  so they are drawn as before.
+- **Two steps** (16 triangles a face; `--smooth-steps`): one leaves corners in the outline, which the rim light draws as
+  an angular line.
+- **Layout fixed at first drawing:** sharp edges are chosen from the first pose so they don't switch mid-animation. The
+  layout also keeps each step's sums, so a frame turns only the original points to the camera and works the final ones
+  out from the step before (four terms on an edge, where sums of the original points take up to a dozen); every face is
+  cut alike and shares one set of weights.
+- **Culled neighbours drawn:** the curved surface turns culled faces along the outline toward the camera, leaving holes;
+  those faces are drawn too, but only pieces wound toward the camera (else the backs of open plates show).
+
+### PN triangles with rounded bands
+- **Alternative method** (Vlachos et al. 2001). PN pushes out along normals, so plates at 90–150° swell; Phong
+  tessellation swells the same and is not built.
+- **Crack-free:** shared edge points are computed from one side, bit for bit; sharp edges get rounded bands tangent to
+  both faces.
+
+### Smooth shading
+- The game lights per vertex with hard-edge corners split, so each face has its own shade; corners are averaged over
+  their smooth group to remove the steps.
+
+### Checking
+- `Source/Verify/Measure/CompareSmooth.sh`; `FrameOutliers.py` finds one-frame fallbacks to the coarse mesh.
+- `direct3d` test group hashes include smoothing; `TEST_OPTIONS=--no-smooth-models` runs without.
+- **Not done:** the shadow map and shadow-light character lighting use the coarse faces.
+
+## See-through models drawn whole
+- **Original:** blend mode 2 (`set_blend_mode`: SRCALPHA over INVSRCALPHA, MODULATEALPHA, alpha blending on) lays each
+  face over the picture by the model's alpha, in the model's face order, with the depth test and writes as set. A face
+  drawn before a nearer one shows through it; one drawn after a nearer one is hidden: the faces show as a patchwork (an
+  open chest's inside walls through its front). `object_draw` is called in this mode from `item_draw`'s pulse
+  (`ITEM_PULSE_DRAW`) and for a dying body (`character_draw_fading`, through `BODY_DRAW` like the body's normal draw,
+  which runs in mode 0). The current mode is kept at 0x54b1dc.
+- **Port** (`whole_fade.rs`, Metal): such an `object_draw` runs twice, the renderer told which pass (`ModelPass`): first
+  only depths, always written, no colour; then the colours with LESS taken as LESSEQUAL, so only the faces whose depths
+  are the model's nearest pass. Both passes use the same vertex function and the same vertices, so the depths match
+  exactly (no fighting seen). The flip resets the pass. The shadow pass's `object_draw` (casters only) is left alone.
+  `--no-whole-fades` keeps the original. Cost: none in the Trabant profile (no such draws there); the model's CPU work
+  is done twice while it fades.
+- **Checked:** the port store's chest opened and left full (`--level 01_port_store`, Open, Cancel), F2 shots while it
+  pulses: with the switch its inside walls show through its front, without it the front fades as one; `ReproDeath.sh`
+  frames 1680-1755 differ in the body only.

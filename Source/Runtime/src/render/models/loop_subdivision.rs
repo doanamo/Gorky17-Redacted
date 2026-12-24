@@ -1,6 +1,6 @@
 //! loop_subdivision.rs: the characters' models smoothed by Loop subdivision with sharp edges
 //! (the default; `--smooth-method pn` for the PN triangles; a child of render/models/mod.rs, which picks the parts and hands over each
-//! part's draw; `RUNTIME.md`, "Loop subdivision").
+//! part's draw; `Runtime/Models.md`, "Loop subdivision").
 //!
 //! **Why**: PN triangles pass through the model's corners and push the
 //! surface out along their normals, so large plates meeting at 90–150° (the sphinx's head and hind

@@ -1,6 +1,6 @@
 # Decisions in force, by area
 
-Read the area a task touches before designing a change there. The decisions that apply to all work are in `PROJECT.md`. Each is one line, with its reason when that isn't obvious. Features are listed in `FEATURES.md`, not here; the reasons behind gameplay changes are in their `RUNTIME.md` sections.
+Read the area a task touches before designing a change there. The decisions that apply to all work are in `PROJECT.md`. Each is one line, with its reason when that isn't obvious. Features are listed in `FEATURES.md`, not here; the reasons behind gameplay changes are in their sections in `Docs/Runtime/`.
 
 **Product and licensing**
 - One language, no switching: the launcher's "Extract from GOG installer" extracts one GOG release of any language (through innoextract, which the player installs).
@@ -30,5 +30,5 @@ Read the area a task touches before designing a change there. The decisions that
 - The picture is in layers: the game's 640×480 drawing is the base, and Direct3D draws on Metal at the window's size. Lock reads back; Unlock paints the changes in. The window has its own Metal queue, kept in step with the game's through two shared events, and the game never waits for it. `--no-metal` gives the game's Software Renderer (the tests' pictures) as a B5G6R5 texture.
 - Deterministic runs: a virtual clock (1 ms per reading), input as Windows messages from a frame-based script (`--input`). The golden run checks the pictures.
 - Sound: Miles' quick API on our own mixer through `cpal`. Video: FFmpeg's libraries, unmodified and dynamic, in a minimal LGPL-only build; FFmpeg's source never enters the repo, and our own Rust calls it.
-- Texts the port adds come from `Data/text_localization.txt` in all six GOG languages (English fallback), not from code (`RUNTIME.md`, "The port's own texts").
+- Texts the port adds come from `Data/text_localization.txt` in all six GOG languages (English fallback), not from code (`Runtime/Interface.md`, "The port's own texts").
 - The driver dialog is answered automatically: "Direct3D HAL", or "Software Renderer" with `--no-metal`.

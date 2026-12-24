@@ -1,6 +1,6 @@
 //! gas_antidote.rs: the combat gas antidote ("Odtrutka na gaz bojowy") cures a poisoned hero.
 //!
-//! **The original** (`RUNTIME.md`, "Healing items"): `hero_apply_healing_item` has a case for the
+//! **The original** (`Runtime/Items.md`, "Healing items"): `hero_apply_healing_item` has a case for the
 //! antidote's item id that clears the poisoned count and heals nothing, but the function first
 //! returns without doing anything when the item's healing value is 0, and the antidote's script
 //! (`ci_gas_antidotes.s`) sets `hp = 0`. The antidote is used up and nothing happens.

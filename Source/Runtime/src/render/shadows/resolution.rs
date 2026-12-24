@@ -31,7 +31,7 @@ pub const ORIGINAL: u32 = 0x100;
 /// The side the setting `shadow-texture` names (main.rs): 256, 512 or 1024. The default, 512,
 /// has twice as many texels each way as the game's; not 1024: with the soft edge, 1024 costs
 /// about 1.5 ms a frame and 512 about 0.2 ms, and the blur hides the difference except right at
-/// the feet (`RUNTIME.md`, "The game's shadows sharper and soft-edged").
+/// the feet (`Runtime/Light.md`, "The game's shadows sharper and soft-edged").
 pub fn parse(text: &str) -> Option<u32> {
     text.parse().ok().filter(|n| [256, 512, 1024].contains(n))
 }

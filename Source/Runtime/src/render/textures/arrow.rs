@@ -1,7 +1,7 @@
 //! A new texture for the facing arrows (facing_arrows.rs): the game's `facingArrow.3df` arrow
 //! redrawn smooth and symmetrical, in its style, by our own code (no game file is copied).
 //!
-//! **The game's texture** (32×32 ARGB 4444; `PrintTextureDump.py`, RUNTIME.md "The facing
+//! **The game's texture** (32×32 ARGB 4444; `PrintTextureDump.py`, Runtime/Motion.md "The facing
 //! arrows"): its alpha is a symmetrical arrow, but its colours put a dark brown drop shadow
 //! (51,34,0) two texels wide on the right and bottom only, so the gold arrow inside sits up and to
 //! the left and looks lopsided; at the window's size its texel steps show too.

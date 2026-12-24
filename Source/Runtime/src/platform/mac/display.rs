@@ -40,7 +40,7 @@
 //! **Two command queues** on one Metal device (`metal`): the game's (render/renderer.rs) and the
 //! window's (here). With one shared queue the GPU runs the window's present in between the game's
 //! work, the present waits for the display, and the game's next read-back (`shrink`) waits
-//! behind it: every frame is paced by the screen, the CPU waiting up to 6 ms (`RUNTIME.md`,
+//! behind it: every frame is paced by the screen, the CPU waiting up to 6 ms (`Runtime/FramePacing.md`,
 //! "The window's own command queue"). Two shared events keep the
 //! queues in step without the game ever waiting for the window: `ready` (the game's queue has
 //! copied frame n into its texture; the window's queue waits for it before drawing it) and

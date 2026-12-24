@@ -1,0 +1,257 @@
+# The picture: Direct3D on Metal
+
+The game's Direct3D 6 drawing runs on Metal (`render/renderer.rs`) at the window's resolution; this is the default, the
+Software Renderer the alternative. Tests and repro scripts use the Software Renderer except the `direct3d` group.
+
+## What the game draws through Direct3D
+- **Pretransformed vertices only:** the game transforms and lights everything itself; Direct3D only rasterizes, so
+  scaling the picture means scaling screen x and y.
+- **Little of the API is used:** indexed triangle lists (characters), 4-vertex fans (effects, the menu's flare), line
+  lists; D3D5-style render states only. No vertex buffers, texture stages, transforms or lights.
+- **Textures** are 8×8 to 256×256 (plus a 1024×1024 shadow), mostly RGB565, a few ARGB 4444 (3D fonts, blood). The game
+  makes no mipmaps and uses no colour key: RGB565 transparency comes from blend modes where black adds nothing or white
+  changes nothing.
+- **Mixed CPU and GPU drawing:** background, panel, portraits, text and cursor are drawn by the game's own code into the
+  same back buffer and Z-buffer, through several `Lock`s a frame, before and after the 3D scene. Only characters and
+  effects are 3D.
+- **The driver dialog** picks the first device that isn't "Software Renderer", so the hardware device is reported first.
+
+## Twins, Locks and Flips
+- **Why twins:** the game reads and writes 640×480 16-bit surfaces on the CPU, so each GPU target has a high-resolution
+  twin; a `Lock` after GPU drawing must shrink the twin into guest memory (the only CPU waits), and an `Unlock` paints
+  back only the pixels the game changed.
+- **Colour marking:** shrunk colours have their low bits flipped so a game write of the same colour still counts as a
+  change; the game reads colours at most one step off. Without it, old frames survived under redrawn pixels.
+- **Depth:** guest memory holds only one 16-bit depth per game pixel; pixels whose twin depths differ are repainted on
+  every Z-buffer write, or the battle grid's tiles z-fight.
+- **Ordering:** both threads share one Metal device and queue, so the GPU runs work in submission order without fences.
+- **Tracing** needs the real picture in memory, so it reads back at every flip. Costs: `PERFORMANCE.md`, "How a frame's
+  Locks work".
+
+## Resolution and multisampling
+- **Twins follow the window** (640×480 up to 8×, lowered by the render scale), are remade on resize, and are shown 1:1;
+  MSAA defaults to 4×. The game interrupts its scene several times a frame, so the multisampled targets persist between
+  passes and resolve at each pass's end.
+
+## How triangles are drawn
+- **Pixel centres:** Direct3D 6 has them at whole coordinates, Metal at .5: every vertex moves half a pixel.
+- **Depth** is rounded to 16 bits as the original Z-buffer stored it, and clamped rather than clipped.
+- **Perspective-correct** by default; the original turns perspective correction off.
+- **Main menu brightness:** art multiplied onto a grey clear (DESTCOLOR, ZERO). Metal follows Direct3D's definition; the
+  Software Renderer comes out about 1.7× brighter, so the Metal menu is darker. Not checked against Windows.
+- **Translucency** is smooth where the Software Renderer dithers.
+
+## Characters behind scenery: the Z-buffer calibration
+- **How the game hides characters:** per pixel, not with layers: every frame it writes each background pixel's depth
+  from the location's depth picture, then draws characters with LESSEQUAL. A GPU background would have to carry that
+  depth picture.
+- **Calibration:** while a location loads, the game draws 256×256 one-pixel triangles at known depths and reads the
+  Z-buffer back into a depth → Z table; if the table is uniform after 10 tries it quits with "DirectX initialization
+  failure". At most window sizes the shrink missed these tiny triangles and characters showed in front of walls, so
+  `depth_calibration.rs` answers that Lock with an exact CPU rasterization under Direct3D 6's rules.
+- **Repro:** `ReproSave.sh`; quick save slot 31 (Cole by a wall and lamp post).
+
+## The game's own pixels: filters
+- **No hidden detail:** a location's scenery is one picture of the whole map at the screen's scale (no high-resolution
+  backgrounds in the data), reaching the screen 1:1.
+- **MetalFX spatial** (macOS 13+, FSR-1-like) is the default upscaler of the game's pixels, called through the
+  Objective-C runtime; sharp bilinear if unavailable. The temporal scaler and frame interpolation need motion vectors
+  and depth: useless for a 2D picture.
+- **MetalFX's input is compared in 16 bits and goes through a buffer:** the spatial upscale depends only on its input,
+  so the same picture again (a camera standing still) reuses the last output. The paint compares the picture's game
+  colours (RGB 565, half the bytes of its 32-bit values) row by row with the last upscaled picture's, and only a changed
+  picture is widened into opaque values in a shared buffer, which a blit copies into the private input texture on the
+  GPU. Filling a texture from the CPU (`replaceRegion`) rearranges the pixels into the GPU's tiled layout on the CPU:
+  about 2% of a walk's game thread. The renderer's values buffers are reused once the GPU is done with them, so a
+  buffer's identity never stands for its contents (the shadow pass's smoothed depths are keyed on the depth cache's
+  version).
+- Compare: `CompareFilters.sh`.
+
+## The location's background
+- **Original:** the camera object holds the location's background and depth pictures, loaded with the location by
+  `camera_load_background` (`f_00430310`) from `background\<name>` in the location's `sprite.dat` and never changed
+  while it lasts. A `.jpg` (59 of them, 640×480 up to 1640×480) is decoded into one whole picture (kind 0x457); a `.bkg`
+  (8 maps, up to 2600×1916 in `04_city`) is raw RGB 565 pieces, mostly 256×256, read in place from the pack. The depths
+  (`.zbf`, the game's 16-bit Z values) are laid out the same way.
+- **The same background is not loaded again:** `camera_load_background` keeps the name it loaded (camera +0x80) and
+  returns at once when given it again (the location loaded anew: a save of it loaded there, also after leaving and
+  coming back), though `change_location` has unmapped the pack and mapped it again (`location_data_load`). A `.bkg`'s
+  pieces then stay pointers into the old view (the depths of `01_port` are one whole picture, not in the pack). On
+  Windows an unmap and a map of the same size most likely give the same address (not checked); the port's
+  `MapViewOfFile` takes freed address space wherever it fits best, and the save's other locations' `other.dat` views
+  come and go in between, so the pack could land elsewhere and the pieces were read from it shifted or from another
+  file: the scenery black or garbled for good, in the original's look too, and the characters not drawn (why was not
+  traced; they show again with the fix). Repro: `--level 01_port_chief`, then F9 twice with a quick save in `01_port`
+  (the second load maps the pack 0x190000 lower). **Port** (hooks.rs, on `location_data_load`): the name is cleared, so
+  every location load reads its background from the pack as mapped now.
+- **Each frame** `location_frame` locks the Z-buffer (`lock_depths`), blits the view's part of the depths
+  (`camera_draw_depths`) and lets each enabled object draw its depths (vtable +0x3c), then locks the picture and blits
+  the colours (`camera_draw_background`) and the objects' colours (+0x40). The blits (`camera_blit`) are opaque copies
+  at the camera's whole-pixel position, clipped to the camera's clip rectangle, MMX copies ending in `emms`; they leave
+  alone what lies outside the map (the camera goes up to 50 rows below its bottom) and outside the clip rectangle: there
+  the panel's rows stay as drawn, and the game redraws them only where they change. If a Lock fails, its whole block is
+  skipped and the frame goes on.
+- **Background sprites:** only the .ba and .aba classes (`background_sprite_draw`, `_draw_depths`; every other class's +0x3c
+  and +0x40 are empty) draw on the CPU: animated scenery, a frame of their .spr over the colours and of their .spz over
+  the depths, written unconditionally (key colour or runs left out), reading neither the picture nor the Z-buffer. Few
+  have a .spz (`01_port`, `03_museum_observator`, `05_laboratory` one each). Nothing else reads the Z-buffer during a
+  frame.
+- **Port** (`background_plane.rs`, Direct3D on Metal with MetalFX): the renderer holds the whole map once per location
+  and twin size: the colours upscaled by MetalFX (the next whole scale up, at most 8192 pixels a side; a fraction such
+  as 3.5× samples between its pixels), the depths as the game's 16-bit values (an R16 texture) and upscaled as the
+  colours (`upscale_depths`, below). Both are drawn at the camera's position between pixels and at its zoom ("The zoom"
+  in `Motion.md`), inside the clip rectangle and the map only. The colour Lock is skipped, so the game draws none of it:
+  the port draws the enabled background sprites itself, in the game's order, each frame upscaled once per frame picture
+  at the map's scale (MetalFX, its shape upscaled into the alpha as the interface's pictures) and blended over the plane
+  at its map point, placed and clipped as the plane. The Z-buffer's Lock is skipped too unless an enabled sprite has a
+  .spz: then the blit is skipped, and memory is filled with a value the sprites' depths are told apart from (0xfffe;
+  zoomed, also the camera's zoom buffer, which the sprites write and the game stretches into the Z-buffer). The game
+  steps these animations far slower than the port draws (the port's water: a new picture every third frame of a
+  deterministic run), so with `smooth-scenery-animation` each new picture fades in over the last one, premultiplied and
+  in one pass, over as many draws as the last one lasted (counted per sprite and sprite set, so the deterministic runs
+  stay the same): a frame later than the game's, which a looping animation never shows. Their depths are still written,
+  and the Z-buffer's Unlock paints only those over the plane's depths. The picture's memory is filled with one colour
+  (`PLANE_FILL`), which the interface's Lock flips `MARK` in: flipping what memory happened to hold left pixels plain
+  every other frame, so an interface pixel left out for a frame and drawn again the same was missed (with a `MARK` flip
+  at the hook and none back, the whole panel was). Memory holds no background then; every Lock that needs the picture
+  reads the twin back (it is marked as lagging). The scenery's depths for the shadow pass are made on the GPU from the
+  depth map and the sprites' painted depths (`plane_scenery`), and the shadows' feet calibration reads them from the
+  map's CPU copy (`scenery_depth`), both at the map point each game pixel's middle shows. The key is both pictures'
+  layouts plus pixels sampled across them (a new location may reuse the last one's memory). The depths' hook leaves the
+  x87 stack as the blit's `emms` does.
+- **The game's depth picture is a rough hull of its scenery:** blocky (steps of about two game pixels) and off by
+  several pixels (the observatory's telescope: its wheel's outline a few pixels out, the depth under the bracket about
+  10 pixels below the metal, the bracket's holes much smaller), so at a high scale characters were cut by edges that
+  weren't the scenery's. Picking among the 2×2 nearest game pixels by colour moves an edge by one game pixel at most:
+  not enough.
+- **The depths upscaled and cut again along the colours** (`recut_depths`, once with the colours; the observatory's map
+  about 70 ms on the GPU, `04_city` 160): each fine pixel lies among the 2×2 nearest game pixels. With no depth edge
+  within 8 game pixels (`depth_range_x`, `_y`: each game pixel's depth range there) it takes their bilinear blend: one
+  surface, its depth steps smoothed. Near an edge the window's game pixels are split into a near and a far side (by the
+  middle of its range) and each votes for its side, weighted by how alike its upscaled colour (the fine colour at its
+  centre) is to the pixel's and how close it is; the game's own side starts a little ahead, so where colours tell
+  nothing the hull stays. The depth is the four nearest on that side, blended, else the window's mean on it. Where the
+  two sides' colours are close a wrong side is hard to see anyway. The cut of a character behind scenery then follows
+  the edge MetalFX drew (the observatory's telescope at frame 1200 of `--level 03_museum_observator`; the Trabant
+  battle's boulders, and a battle tile beside a pipe ends along its own edge instead of the pipe's steps). The shadow
+  pass tells characters from scenery by the same fine depths (`fine_scenery`: the fine map where the plane drew, the
+  game pixel's where a sprite wrote its own); its scenery depths, its feet calibration and the sprites' depths stay at
+  the game's resolution.
+- **Kept the game's blits:** F1's original look and the Software Renderer (the original's way, on the CPU),
+  `--no-skip-empty-locks`, the zoom with `--no-sharp-zoom`, the camera's row spans (`+0x40`, set by nothing seen), and
+  the sharp and smooth filters. `--no-upscale-whole-map` keeps them everywhere.
+- **Pictures:** the same as the blits' but for MetalFX's output depending a little on the whole picture (the whole map
+  instead of the view, each sprite frame on its own; no pixel more than about 130 off in a channel at 3×); characters
+  are cut by scenery along its upscaled edges. Checking:
+  `--level 01_port --skip-dialogues --save-screens DIR --screens-from 900 --screens-every 300 --quit-after-frames 1500 --metal-scale 3`
+  against the same with `--no-upscale-whole-map`, `CompareBmp.py`; `--log-bridge` prints the map's upscale
+  (`background map`) and shows only the interface's Lock in a battle without sprites.
+- **Limits:** a big map's upscale is held whole (`04_city` at 3×: about 180 MB, its fine depths 90 MB more). The
+  sprites' depths are not upscaled. A sprite's frame is upscaled on its own, so where its opaque edge meets the scenery
+  the two are blended along the frame's upscaled outline rather than upscaled together (the port's water: no seam seen
+  at 3×). A sprite's depth path (a .spz on screen) has not been seen in a run. A sprite depth of exactly the fill's
+  value is not painted.
+
+## Textures through MetalFX
+- **Measured:** characters' skins land near one texel per screen pixel at 3.5×; the logo, fonts, flare glow and some
+  objects are stretched far more. Study: `StudyTextures.sh`.
+- **Upscaled only once stable** for a couple of flips; textures rewritten every frame (the shadow) never are. Mipmaps
+  are generated because the game has none and shrunk textures shimmer.
+- **MetalFX outputs no alpha** (alpha 1) and keeps pure black black, so blend-based transparency survives, but alpha
+  textures take alpha from the original texture. Repro: `BattleTurnText.txt`; `CompareTextures.sh`.
+
+## Full colour
+- **Original:** every picture ends up in RGB 565, which shows as bands in dark gradients. The sources differ: the 59
+  JPEG backgrounds (the battles and some rooms, such as the port's radiator room) have 8 bits a channel, decoded by
+  libjpeg 6b into 24-bit rows and narrowed by a generated converter (3 bytes, red first, to 565); the textures are
+  `.3df` with 8-bit palettes, narrowed by palette converters (4-byte entries, red in the low byte). Both converters keep
+  the high bits (truncate), so the 565 picture is on average half a step darker than its source. The 8 walk maps
+  (`.bkg`) and the sprites (`.spr`, animated scenery) are stored in 565: their low bits do not exist.
+- **Port** (`full_colour.rs`, on the Direct3D path only): the converter dispatch hands each such row's 8-bit colours,
+  read from the converter's own channel masks, to the runtime, kept by the row's guest address (at most 24 M pixels, the
+  oldest dropped). The map's colours (below) and the texture uploads take a pixel's 8-bit colour only while memory still
+  holds exactly the 565 value it narrows to, so a picture rewritten or memory reused shows at worst a colour that
+  narrows the same. Measured: every pixel of a JPEG map and of every texture uploaded (`--log-bridge`).
+- **JPEG blocks** (`deblock.rs`, `deblock-scenery`): of the sprite packs' 71 JPEGs (`JpegBackgrounds.py`, checked in
+  `RunReports.sh`), 47 backgrounds are 4:2:0 at about IJG quality 90 (luma DC step 3, first AC steps 2), 12 backgrounds
+  sampled 1×1 at nearly lossless steps, and 12 small 112-wide pictures at coarse ones (DC 12); all baseline. At quality
+  90 the blocks are faint in the 640 picture (luma steps across 8-pixel block edges about 15 % larger than inside), but
+  MetalFX's sharpening makes the grid and the flat patches show in dark, flat areas (the radiator room's window glass).
+  The hook on `jpeg_start_decompress` reads the picture's own tables from libjpeg's decompressor (its 6b layout with
+  single-byte booleans: `num_components` +0x24, `quant_tbl_ptrs` +0x90, natural order, `comp_info` +0xc4, 0x54 a
+  component); the next 8-bit row's destination is the picture's start. A JPEG map with every pixel in 8 bits is then
+  deblocked once on the CPU (4 bands of rows on threads; 640×480 about 36 ms, 1360×1280 about 70): smoothed in YCbCr
+  where it is smooth (5×5, neighbours unlike the pixel left out), then each whole 8×8 block's DCT coefficients clamped
+  to within half a quantizer step of the decoded ones, chroma on its own 8×8 samples. What the file says stays; only
+  what its rounding left open is filled in. Tables of all 1s are skipped. The result is the map's colours (below).
+- **Pixels known only in 565** (the 8 walk maps, all at least 1280 wide; any JPEG pixel not seen in 8 bits) are smoothed
+  on the CPU (`deband.rs`, 4 bands of rows on threads): each takes the mean of the samples on rings of 2 to 32 pixels
+  round it that lie within one 565 step in every channel, clamped to the colours its own 565 value stands for. Steps
+  become ramps, edges and detail stay, and the map never leaves what its 16 bits say. On the CPU rather than the GPU so
+  that every user takes the same values: `04_city` about 155 ms once, against about 20 on the GPU.
+- **The map's colours** (background_plane.rs, `MapColours`): the JPEG's or smoothed colours with the 565 picture they
+  stand for, made once per map (its key). The plane uploads them; the zoom's stretch, where the plane isn't used, takes
+  them for each zoom buffer pixel that still equals the map's 565 pixel at its place (the buffer's rows are the map's
+  moved by the camera's position, as `camera_blit` copied them). An animated scenery frame (water, 565) takes them where
+  its pixel is still the map's under it, so it meets the map without a seam; its own pixels are smoothed like the map's,
+  with the map's colours where it is transparent; once per frame picture and place. Checked on `01_port`'s water at 8×
+  brightness.
+- **Limits:** the Software Renderer, F1's original look and the other filters keep 16 bits. Check: `--save-screens` with
+  and without `--no-full-colour`, the darkest areas brightened.
+
+## Picture edges
+- **Edge slivers:** Direct3D 6 covers an edge pixel whole or not at all, by its centre; finer sampling sees the
+  uncovered part. The main menu's meshes end at 0.64/639.36 and 0.48/479.52 (a light line along the edges) and the
+  location fade misses the top row and left column. Vertices within a pixel of the picture's edge are therefore snapped
+  just past it, inside interpolated from the triangle's plane.
+- **Columns past a 640 frame** in a wide surface are ignored: the game writes into columns 640–643 itself (the flare),
+  which lit the last column. Repro: `ReproWidescreen.sh` with `WideEscapeMenu.txt`.
+- **The main menu's black frame** (four lines the game draws each frame) is not drawn with Metal, whose frame is drawn
+  whole each time. The Software Renderer (and so the original's look) draws it as the game does: its mesh leaves the
+  bottom and right lines uncovered, and without the frame nothing cleared them, so the flare cursor's pixels stayed
+  there. A location's dark bottom row is the panel's own edge.
+- Studies: `MenuEdge.txt`, `EdgeProfile.py`.
+
+## Locks that skip the read-back
+- **Measured** (`StudyLockReads.sh`: fill memory with two colours, compare): at every Z-buffer Lock the game writes all
+  depths; colour Locks only write, except the carried item's soft shadow (`sprite_shadow_draw` `f_0041bdb0`, seen in the
+  battle item list run), which darkens the pixels under the item to ½, ⅝ or ¾ per channel by reading them.
+- **So** Z-buffer Locks and the location's interface pass don't read back, and the interface pass paints over the twin
+  (with the interface on the GPU it isn't read at all and paints nothing: "The interface drawn on the GPU" in
+  `InterfaceDrawing.md`). Nor does the location's background pass, which writes the whole picture, read back a twin the
+  interface pass left behind memory, also when the GPU drew into it after that pass (the toast, quick_save.rs; texts
+  during a dialogue): read back, the twin counted as the interface's, so the background was painted with the sharp
+  filter instead of MetalFX while the toast showed, each frame waiting for the GPU (with `--filter sharp` the pictures
+  differ only by the read-back's 16-bit rounding). A Z-buffer Lock doesn't even read memory: its Unlock paints every
+  depth. The game doesn't write the Z-buffer between that Unlock and the shadow pass (`shadow_texture_upload`
+  `f_0040d150`), so the pass takes the depths the Unlock painted without reading them again (pictures the same as
+  reading them, battle and walk). Inside the rectangles `sprite_shadow_draw` was called for in that Lock (hooked: its
+  frame moved 3 rows down, the only pixels it writes) and those the port darkens itself (the tooltip's box,
+  `pictures::darken`), a written pixel that is exactly such a darkening of what memory held is painted as black with
+  alpha over the twin, darkening the GPU's picture (`shadow_alpha`), and left out of the interface layer. Painted as a
+  colour, it showed the background without the 3D and the GPU's shadows: bright pixels under the item over characters
+  and in dark places. Tested everywhere, any interface colour that happened to equal such a darkening of memory's
+  background (often dark over dark) let the GPU's picture through: specks in the level-up screen over fire. A colour
+  drawn over the shadow's rectangle that happens to equal one is still taken as shadow. Check: carry an item over the
+  party and compare the strip under it with `--no-skip-interface-lock` (`CompareBmp.py`); the level-up screen over a
+  bright 3D background shows no specks.
+- **A GPU draw inside a colour Lock is painted over:** the Unlock paints every pixel memory changed since the Lock, and
+  memory there came from the twin read back with the last frame's draw, then the game drew its screen over it. The game
+  makes no such draw, but the inventory screen calls `tooltip_draw` with the render target locked, so the port's toast
+  drawn from there with Direct3D showed only for the two frames after a switch of the looks. It waits for the Unlock
+  instead (hooked `unlock_render_target`, quick_save.rs). Check: the `direct3d` group's look switch in the inventory.
+- **Skipped Locks** (`empty_locks.rs`): the main menu's Lock when no visible item draws anything, the console's when it
+  is closed, and the 1-pixel black border (original bug). A skipped Lock returns failure and the game skips that
+  drawing, so the main menu frame is pure GPU work. Repro: `CompareMenuLocks.sh`.
+
+## The game's other per-frame work on this path
+- **Shadow fill skipped:** with shadow maps nothing reads the game's CPU shadow buffer, so filling it is skipped; its
+  settings are still made.
+- Profiling: `ProfileRender.sh`, `ProfileBridge.sh`, `ProfileMenu.sh`.
+
+## Software Renderer: the wrong span patch
+- **Original-game bug 2** (`TODO.md`): in the span drawer (`f_0043ca40`), the multi-level-texture branch for lit,
+  textured, translucent triangles with depth test and write both off calls the wrong patcher (`f_0043d880` instead of
+  `f_0043d8d0`) on the shared span routine. On Windows this corrupts that code for good; here the copied-code check
+  would stop the program. `span_patch.rs` redirects only that call.
+- **Never seen reached**, in any test run; which draws trigger it is unknown. Check: `TestCopiedCode.sh`.

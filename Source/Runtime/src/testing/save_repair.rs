@@ -1,5 +1,5 @@
 //! save_repair.rs: `--repair-items "FRAME;ACTION;ACTION..."` repairs the items of a loaded game at
-//! that flipped frame with the game's own functions, for saves hurt by a bug (RUNTIME.md, "Items
+//! that flipped frame with the game's own functions, for saves hurt by a bug (Runtime/Items.md, "Items
 //! of heroes who leave or die"). A save made after it
 //! (F5, quick_save.rs) keeps the result. Actions:
 //!

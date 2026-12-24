@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""How dark the game's shadows are, against the shadow maps' pass (RUNTIME.md,
+"""How dark the game's shadows are, against the shadow maps' pass (Runtime/Light.md,
 "Shadow maps", step 3).
 
 Reads two 24-bit BMPs of the same frame: GAME (the game's shadows) and OURS (the shadow maps'

@@ -144,7 +144,7 @@ Facts (Phase 1 steps 3, 10, 14): 35 `throw` sites, 29 `catch` blocks in 25 funct
 ## 10. Threads
 - The game calls `CreateThread` (purpose not known yet). Each guest thread becomes a real host thread with its own `Cpu`, guest stack and `fs:[0]` block. The memory is shared, as on Windows.
 - The game imports **no synchronization functions** at all: no critical sections, mutexes, events, semaphores, `WaitForSingleObject`, `Interlocked…` or thread-local storage. The only thread functions are `CreateThread` and `ExitThread` (checked 2026-11-13). So the threads coordinate through plain shared variables and `Sleep`. We keep real threads unless that causes trouble; logging will show what the thread does.
-- **Update 2026-11-14 (plan review):** one thread, created by `f_00410ef0`, body `f_00410f50`, probably a loading-screen animation. Recommended instead of freely running threads: only one runs at a time, switching at `Sleep`. Decided 2026-11-15 (`RUNTIME.md`, "The second thread and how threads run").
+- **Update 2026-11-14 (plan review):** one thread, created by `f_00410ef0`, body `f_00410f50`, probably a loading-screen animation. Recommended instead of freely running threads: only one runs at a time, switching at `Sleep`. Decided 2026-11-15 (`Runtime/Platform.md`, "The second thread and how threads run").
 
 ## 11. Testing
 0. **Reference without downloads: Rosetta.** Apple's x86 translator is installed on this Mac. A test compiled for x86_64 runs the *real* instructions with inline assembly and compares them with our C helpers (`Source/Native/tests/test_flags.c`: 51 instruction/size combinations, about 20,700 cases each, all ok). It works for every integer instruction that exists in 64-bit mode; Unicorn may only be needed for x87 details and 32-bit-only instructions.
@@ -192,6 +192,6 @@ Applies to the Phase 3 runtime **and to every part re-implemented in Rust in Pha
 3. **Use the `extern "C-unwind"` ABI** for Rust functions called from generated C, and for C functions Rust calls that may jump, so the compiler doesn't assume nothing can leave them early.
 4. **A Rust function rewritten in Phase 5 that the game catches across** (it sits between a `throw` and its `catch`) either follows rule 2, or is rewritten together with its catching function, so the error becomes a normal Rust `Result` and no `longjmp` crosses it. The Step 14 list (`Tools/Analysis/Scripts/ExceptionUsage.py`) names the throwing and catching functions to watch.
 5. **Never `panic!` across generated code.** A Rust panic must not unwind through C frames: abort with a clear message, or catch it with `catch_unwind` at the boundary.
-6. **In the port**, the bridge (`Source/Bridge`) is where Rust meets the generated C: its own frames hold nothing, and the hooks it calls follow rule 2 (`RUNTIME.md`, "The bridge and the hooks").
+6. **In the port**, the bridge (`Source/Bridge`) is where Rust meets the generated C: its own frames hold nothing, and the hooks it calls follow rule 2 (`Runtime/Platform.md`, "The bridge and the hooks").
 7. **Test it:** M5's `test_exceptions` jumps over a C frame of the test (the "load method" standing in for runtime code that calls back into the game); add a test like it for each Rust function that may be jumped over.
 

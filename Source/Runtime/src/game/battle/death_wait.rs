@@ -1,7 +1,7 @@
 //! death_wait.rs: the enemies' turn goes on once a unit that died there has played its death
 //! animation, instead of waiting for its body to fade out.
 //!
-//! **The original** (`RUNTIME.md`, "Deaths in the enemies' turn"): the effect phases of
+//! **The original** (`Runtime/EnemyTurns.md`, "Deaths in the enemies' turn"): the effect phases of
 //! `enemy_turn_update` (`f_00498650`: the start-of-turn effects on the enemies, the end-of-turn
 //! ones on the heroes) show each effect on a unit (ACTING_ENEMY) and wait while that unit is
 //! dead (`Unit::away`). Only `fighter_tick` (`f_0048e970`) clears it, when the body's fade-out has

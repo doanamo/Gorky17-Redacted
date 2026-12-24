@@ -1,0 +1,219 @@
+# Shadows and light
+
+## Shadows
+Direct3D (Metal) only; the Software Renderer draws the game's shadows unchanged. Entry points: `render/shadows/map.rs`
+(default), `render/shadows/resolution.rs` and `render/shadows/penumbra.rs` (the game's shadows, sharper and soft-edged).
+Effect: `FEATURES.md`; costs: `PERFORMANCE.md`, "The shadow pass".
+
+### How the game draws its shadows
+- **Real silhouettes:** per caster the game projects the bounding box from the light onto the ground to claim cells of
+  an 8 × 8 screen grid, then rasterises the caster's mesh triangles from the light into a byte buffer (0/1 per point)
+  covering the whole screen.
+- **Texture:** once a frame, after the 3D scene, each used cell's 2 × 2 buffer blocks become one texel of five grey
+  levels; the cells are drawn as textured squares (depth test on, no depth writes) after the characters. The buffer side
+  is twice the texture side; at 256² a texel is about 2.5 × 1.9 screen pixels, and the only softening is the 2 × 2
+  shrink and texture filtering. The texture is recreated at half size on a display-mode change.
+- **Culling:** Direct3D culls nothing; the game drops back faces itself before submitting, so only camera-facing
+  triangles reach Direct3D. Shadow maps therefore hook the game's face loops to see every face.
+- The per-frame double object draw is read from the decompile only, not run-tested.
+
+### The game's shadows sharper and soft-edged (`--no-real-shadows`)
+- **Resolution:** raising the texture size argument is enough; everything downstream (buffer, fill scale, shrink
+  routine, cell coordinates) follows it.
+- **Rewrites:** the game relocks the shadow texture every frame, so a stale texture must never be refilled while an
+  earlier draw of the open pass still reads it.
+- **Soft edge:** grows with distance from the caster's feet; levels 0x40..0xff reproduce the game's texels exactly, and
+  under half a texel of radius the texel is the game's.
+- **Known gap:** a soft edge reaching a cell the game did not mark used is cut at the cell border (cells cover the
+  projected box, not the blur).
+- **Check:** a penumbra just above 0 must give the same pictures as 0.
+
+### Shadow maps
+- **Depends on the penumbra hook** for the casters' feet; with penumbra 0 there are no shadow maps.
+- **The feet are the model's origin** (the character's place) on the ground, not the middle of the box the game
+  projects: the box is the pose's, so it follows what the pose reaches out with. In Garcia's roar (arms thrown forward)
+  its middle moves by up to 9 of the model's 12 units of width, over 20 pixels on screen, which would slide the shadow's
+  depth anchor and soft edge while the feet stand still. Some poses leave the origin outside the box: Garcia's lunge by
+  half a unit, an animation of two units in `01__port_silos` by up to 11. The feet are then the footprint's nearest
+  point to the origin, so they never jump; at the box's middle, 57 pixels away for Garcia, the light from the scenery
+  changed too and the whole body flashed with each blow. Check: `--log-shadow` `feet` lines (Garcia's x stays within a
+  few pixels of its place, in the Trabant battle's roar and through its attack in a replay).
+- **Character depth** is linear: screen z = 0.998 × camera depth, so screen points map back to camera space exactly.
+  Battles use a perspective camera, walks an orthographic one.
+- **The walk is a flattened world:** characters stand on a plane at depth ≈ 0.50 facing the camera (height toward the
+  camera); painted ground behind that plane lies ≈ 0.02 deeper, so a shadow there can land up to ~30 px from where the
+  game's flat world would put it. The walk light is effectively a direction (sun); the battle light a single point.
+- **Scenery depth has no known encoding:** the game writes each location's depth picture as A · value / 65536 + B with
+  A, B from the location settings, but the first battle (no settings) encodes it differently and nothing in the data
+  gives the line. It is therefore measured at run time from the Z-buffer under each caster's feet before it draws, and
+  restarts per location load. Slopes differ by location (the first battle 0.90, the lab's generator entrance 1.32), so a
+  refit from slope 1 alone can settle on the feet of two heroes at near depths and drop back to slope 1, moving every
+  shadow off the ground once one of them walks; each refit therefore also refines the previous line and keeps whichever
+  holds more samples. Three samples are enough for a slope, so the first frame of a battle (three heroes' feet) has it;
+  waiting for a fourth moved the shadows once, a fraction of a second in. Check: `ReplayBattle.sh` of a
+  `05__lab_generatorentrance` battle with `--log-shadow` (`scenery line` stays near 1.3).
+- **Each character stands at its own depth against the painted ground:** the scenery's Z under a character's feet lies
+  off the location's line by an amount of its own, the same wherever it walks (museum guard battle: from −0.0052 to +0.0062
+  in Z, the Z-buffer's steps being 0.0023; the Trabant battle up to ±0.006). The drawn model agrees with its box (its
+  lowest vertex is off by the same amount), so the game places characters in depth only well enough for the Z test. With
+  one line for all, the ground rebuilt around such a character lay above or below its feet and its shadow started up to
+  a dozen pixels off them, in some battles and not others. So each caster's feet depth and the ground's depth under them
+  are kept (eased, only from feet on visible ground), its offset taken against the current line so a refit changes
+  nothing at the feet, and the shadow pass bends the line toward it, weighted by 1 / distance² from the feet. The offset
+  is measured against the ground as the shadow pass smooths it, not the raw Z-buffer: an idle character's feet sway
+  across the picture's steps, which flipped a raw offset by a whole step and slid its shadow back and forth every few
+  seconds. Check: `--level 03__museum_guard` or `01__port_trabant` with `--shadow-strength 2`, the feet at frame 600.
+- **Depth pictures have ~8 bits** of precision (3–4 px steps), hence the edge-preserving smoothing before use.
+- **Second-depth mapping:** only faces turned away from the light go into the map, so bodies don't shade themselves from
+  their own far side while heads, shoulders and other characters still cast.
+- **Map cracks:** a model's animated pieces leave gaps up to 4 texels; the map is morphologically closed. Pixels outside
+  the map count as lit, so the light view is widened by the widest soft edge.
+- **Soft edge:** on the scenery only, growing from the shadow owner's feet with the distance to the power 1.5, to 0.07
+  of the shadow's length at its tip (wider blurs the tips too much), at most 16 game pixels.
+- **The light is worked out at half resolution** and scaled up by depth: only the low-resolution samples within 0.0005
+  of the pixel's depth are blended, else the nearest in depth. A plain bilinear upscale leaves halos along the
+  characters' outlines and streaks along shadow edges by the feet.
+- **Scenery bias stays tiny** (the map holds only casters); a larger bias opens a gap between feet and shadow.
+- **Not through floors:** the map holds only casters, so a caster's shadow also reached through the floor it stands on
+  onto any lower level seen beside it (the game's own shadows lie only around the feet): in a walk, a hero on a walkway
+  over water shadowed the water beside the walkway (the user's quick save, `ReproSave.sh 31` [unverified: a local
+  save]). Each caster's ground is kept as a plane in camera space giving height in model units (planes survive the
+  walk's squashed space); a scenery point more than 1.5 units below the ground of the caster whose shadow it is (as for
+  the soft edge) is lit in a walk; in a battle, when its way to the light runs under the scenery (some step of it lies
+  below the scenery seen there by over 3 units, or where it crosses the ground the scenery seen lies on it or higher:
+  the floor, a railing or pipe on it). Beyond a ledge, the way in the open, the shadow stays. The walk's world is
+  flattened and its light a made-up direction, so its way to the light says nothing: there it crossed the floor's height
+  out over the water. Its depths put a walkway's floor within 1.5 units of its characters' ground and the water beside
+  it 2 to 4 lower. `--shadow-debug 11` shows the height against the nearest caster's ground (within 1.5 green, below
+  red, above blue).
+- **Characters' own lighting:** the original lights bodies evenly. The walk's matrices share no space with true angles
+  (a plain scale times an isometric projection), so n · L is computed in model space, with each corner's normal summed
+  over the faces at its position. The light is the previous frame's.
+- **Positions move, their numbers don't:** the game writes each pose into a mesh's positions before drawing it, so they
+  differ every frame, but the corners at one position share a position number that stays. The corners are grouped by
+  number once per mesh; each frame only the numbers' positions are checked (two numbers at one point are merged, one
+  number's corners apart fall back to grouping by position), so the groups are exactly those of the positions.
+- **Depth twin shrink** must take exactly the twin pixels whose centres lie in the game pixel, or stale character depth
+  shows as lit specks.
+- **Checks:** the `direct3d` group of `TestRuntime.sh`; `StudyShadowMap.sh` (battle with shadow logging),
+  `CompareShadowFrames.sh`, `ProfileShadows.sh`; street battle/walk via `ReproSave.sh 31` [unverified: slot 31 is a
+  local save].
+- **Known gap:** silhouette pixels with no match in the facing buffer (1–2 px) miss the characters' own lighting.
+
+## Light from the scenery
+Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.rs`; effect: `FEATURES.md`.
+
+- **The original lights bodies evenly:** a character's colours come from the model and the game's own lighting, never
+  from the painted scenery, so a hero looks the same in a dark corner and in a pool of light.
+- **The source is the location's whole map as the game holds it** (its 565 colours and its depth picture, by
+  `background_plane.rs`'s key), which stays in memory while the location lasts: only the cells are kept, and the pixels
+  under a character's feet are read from it when needed. It is shrunk into 8-pixel cells: mean colour in linear light
+  and mean Z over the pixels with a depth (`u16::MAX` marks none). Every location has both pictures, so this works with
+  any filter and without the GPU background plane.
+- **The background sprites are drawn over it** (.ba, .aba), as they are not only fire and lamps but also scenery that
+  changes state: a hut's open door is an opaque 90×126 frame with the shadow the door throws painted in, over a map that
+  shows lit gravel there. Many have no depth frames (`depth_sprites` none): they lie on the map's depths. When a
+  sprite's frame changes, only its rectangle and the cells over it are made anew, and only for sprites within 96 pixels
+  of the view: a 477×194 animation far away doubled the slowest frames.
+- **The body's light, per draw on the CPU:** the cells around where the object stands (9 across, 8 rows from 5 above to
+  2 below the feet, Gaussian weight of 2.5 cells around a point one cell above them), each weighted by how near its Z is
+  to the Z of the ground under the feet (`--scenery-light-depth`, default 0.05). A vertex's own depth is the wrong
+  reference: seen from above, the ground just below a character's head on screen lies 0.1–0.2 deeper than the head, so
+  an upper body gated on its own depth ignored the ground it stands on. Where little scenery is near in depth, the
+  picture's mean fills in.
+- **The legs' light:** a shadow painted on the ground says nothing about the height of what throws it, so how far it
+  climbs a body is a chosen fall-off. A grid of 3 × 4 samples, 6 game pixels apart on screen, from the feet up, each
+  from the map's own pixels there (cells blur a hard shadow's edge into the ground beside it); a row's own light counts
+  in full at the feet and a quarter in the fourth row, the body's the rest, and the 3D shader blends between them by the
+  pixel's place from the feet. The columns darken one side of a character standing half in a shadow. The samples follow
+  the ground twice as strongly as the body (`LEG_CONTRAST`), down to 0.1.
+- **Wide objects** (over 60 game pixels: the dinghy, 165, and large monsters) have the body's light gathered over an
+  area as many times wider and higher, and the legs' light fades out, gone at twice that width: its few pixels stand for
+  the ground under a person, and stretched over the dinghy each painted glint on the water flashed over half the hull.
+  The wider area also steadies the depth gate: where the dinghy passes behind the scrap in front of the camera, the
+  ground's Z under it is the scrap's (0.42–0.45, the water's 0.525), so for a moment the scrap lit it. The width is the
+  widest draw so far, so a pose does not change the light.
+- **In the dinghy** (the actor `ponton`; the party arrives in it) the characters take its light: the ground under their
+  feet is the water beneath it. It gives way to their own light toward the edge of its drawn size, as they step out.
+- **The tint** is the ground's colour against grey or against the mean's, whichever is less, and none where the two
+  disagree; half of it is kept, limited to 0.75–1.3. Against the mean alone, bright cyan water in view turned every
+  character on a grey floor pink.
+- **Against the running mean of the cells in view** (inside the camera's clip, so not the panel's rows), eased in log
+  space over 3 s and restarted per location. A plain mean: a log mean sank with a picture's dark and black parts and lit
+  almost every character brighter than the original (park, hotel entrance and four more locations: on average brighter
+  by 8–22% with it, 0.83–1.12 with the plain mean). The ratio to the mean is raised to `scenery-light-strength` (0.5),
+  limited to 0.2–1.6 (a higher floor left a character deep inside a black shadow standing out of it), and applied in
+  gamma 2.2 terms to the draw's colours in the 3D shader.
+- **Where an object stands:** a shadow caster's feet from the soft shadows' caster hook (`penumbra.rs`), else the draw's
+  lowest vertex (items, crates). Every part of an object uses its feet, so body and weapon agree. A body's object is its
+  character (`body_owner`), anything else the location's drawing object.
+- **Which draws:** `object_draw` called from the body draw (characters, actors such as the dinghy, a dying enemy's
+  fade-out), the held weapon's draw and `item_draw` (both calls), on the location screen only. Its other callers are the
+  effects' models (glowing), the battle's tile marker (`kwadrat`), the main menu. The inventory screen keeps the
+  location's screen number, and its hero's parts are drawn without `object_draw` (no call of it while the inventory is
+  up), so a lit model ends when `object_draw` returns.
+- **The rim light is stylised**, a back-light as a film would set it: brighter than the backdrop. The light the scenery
+  would really give an edge hardly showed: it is as dim as the backdrop, so dark clothes' edges melted into it. One
+  light per character, from one side only: where the scenery around it is brightest (gathered on screen around the body,
+  its height as drawn in the frame before, up to 470 game pixels out, the farther the less; not gated by depth). What is
+  dimmer than the picture's mean counts little: beside a character far from the lamp a slightly paler patch of earth
+  outweighed the lamp and lit the wrong side. For a character standing in strongly coloured light, only scenery of that
+  colour counts: in the red glow by the Trabant the white ground and orange leaves beyond it are brighter than the red
+  wall, and lit the far side. At rest it stands a little above that side, never straight above or behind. Lit on both
+  sides, the figure looks cut out. It has the colour of the light the character stands in: of all the scenery close
+  around it, its own side counting a little more. That side alone can be a nearly black strip at the edge of a red glow
+  (by the Trabant), whose last red then lit a character on the grey ground beside it. How much of that gathered light
+  reaches the character, against the picture's mean, sets three levels, eased over half a second: none in the dark, the
+  same faint one across half-dark places, and bright and a little wider close to a strong light. About as bright
+  everywhere, it stood out of dark places. The scenery close around the character dims it further where that is dark on
+  average: beside the harbour's forklift, a few bright orange bars among black, the hue alone drew a bright orange line.
+  The bright level needs scenery that is bright in itself, not only for its picture: in a dark sewer a dim yellow floor
+  is far above the mean, and gave the brightest rim of all. It keeps its side until the other is clearly brighter, then
+  swings there over the top, past the head and shoulders, as bright all the way, as a critically damped spring over half
+  a second: as if the character passed under the light. Going over must not show: a swap in a third of a second gave the
+  trick away, and fading out on one side and in on the other left a moment without any. On a short walk that alone ended
+  after the character had arrived, so its side is looked for up to 0.7 s further along the walk, never past its end: the
+  walk's queued steps (`ACTION_WALK`, with a turn before each) give the way left, and the pace the time. With the end in
+  sight nothing is gained by waiting until the other side is clearly brighter, so there it goes over at once. Looking
+  ahead by the speed alone overshot the end and brought a late swap of its own. A lunge has no queued way and only
+  follows. The nearer its colour is to that scenery's, the better it looks, so it is neither deepened nor weakened, and
+  no white is mixed in (a pale line in coloured light). Deepening it for coloured light did harm: brown earth (58, 48,
+  40 by the truck battle's barrel) drew an orange rim, and nearly black rust (43, 15, 0 by the harbour's forklift),
+  which has hardly any green or blue and so looks as pure as a red glow, a strong red one.
+- **The scenery's shadow takes it away**, by two measures: the body's own light, so a character deep in a shadow has
+  hardly any but one in a merely dim place most of it, and at each pixel how much darker the legs are than the body, so
+  a leg standing in a hard shadow has none.
+- **It follows the outline of the whole figure**, brightest right at the outline and fading softly inward: a light, not
+  a drawn line. Taken from the angle of the surface instead, it broke into short lines of different widths on a detailed
+  body (Trantigne's gear), and lit folds and the arm's edge against the chest; only a smooth, large one (Garcia) had it
+  even. How far a pixel is from the outline is asked toward the light: the share of a small cone there (3 game pixels,
+  3.6 close to a strong light) that lies outside the figure, to a high power, so it falls off steeply from the first
+  pixel and thins where the outline turns away. A plateau at the outline reads as a line, and about 5 pixels as a bevel.
+- **The outline is known before the figure is drawn:** the bodies drawn in a render pass are kept, and when the pass
+  ends they are drawn once more into a texture of object numbers and depths, submitted before the pass that reads it. So
+  it is of the same frame, though the pass's draws came first; taken from the frame before, it would lag behind a walk.
+  One pass holds the whole 3D scene (the game rarely reads the picture back in between). Everything an object draws is
+  one shape to the body's rim, the held weapon too, so a gun beside the body cuts no line into it. The weapon's own rim
+  follows the weapon alone: as part of the figure's shape, a gun held before the body had almost no outline. It is half
+  as wide as the body's: in full a thin rifle became a white stick, and at three quarters its whole barrel paled. A
+  chest has one like a body's, also while it pulses see-through near a hero (blended by the same alpha, so it pulses
+  with it), and so have the items whose models are smoothed by name (the oxygen cylinders, a barrel). Other items have
+  none, being as small as guns, nor has a dying body fading out. Another body in front is no outline. Nor is an edge
+  that faces the ground, the light standing above. For the same reason it weakens down the body, to half at the feet: as
+  strong all the way, it drew a line around the figure. It fades out over the last 12 game pixels above the character's
+  root, with none below it: the boots had their soles outlined on the ground.
+- **What it falls on:** partly the material's own brightness with a third of its colour, partly a sheen (with all its
+  colour, a rusty barrel's rim was orange in any light), dimmed only by half as much as the cloth is darker than a
+  middling one (on a log scale): dimmed in full, dark camouflage had half the rim of a monster's skin, and not dimmed at
+  all, it looked painted on black. It nears white softly instead of being cut off there: a plain sum was, on bright
+  textures. The game's specular colour takes no part (a shot's flash is in every character's).
+- **Zoomed** (critical hits, narrow battles fitted), an object's feet and size on screen are taken back onto the map
+  through the zoom ("The zoom" in `Motion.md`).
+- **A GPU version was slower:** gathering from the twin and the depth twin at the frame's first lit draw split the
+  frame's render pass (the multisampled twin stored, resolved and loaded once more), +0.5 ms a frame at 3.5× and +0.7 at
+  4.5× in the Trabant battle. The CPU gather costs nothing measurable.
+- **Check:** `--scenery-light-debug 1` shows each lit draw's factor as grey (mid grey 1), `2` the share of the weight
+  the depth gate let through, `3` the rim light alone. Weapons in hand: the Trabant battle (`--level 01__port_trabant`)
+  with `--repair-items "1250;equip cw_riffle.s Sullivan"`, by the headlights. Chests: `--level 01_port_castle` and
+  `04_city_shop` (bright), `01_port_store` with `StoreChest.txt` (dim; pulsing from frame 2600, open at 2900). A
+  location's effect: pictures with and without `--no-scenery-light` and the mean brightness of the pixels that differ.

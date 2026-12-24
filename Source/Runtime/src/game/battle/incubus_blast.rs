@@ -3,7 +3,7 @@
 //! the game's planner nor ours knows where the blasts lie, so an Incubus can walk onto its own or
 //! another Incubus's and kill itself.
 //!
-//! **The original** (`RUNTIME.md`, "Delayed blasts"): the blast object holds the weapon and the
+//! **The original** (`Runtime/Attacks.md`, "Delayed blasts"): the blast object holds the weapon and the
 //! attacker and, when its count runs out, calls the weapon's `weapon_hit` with them; the hit
 //! lands on every unit in the area through `fighter_take_hit`, the Incubi included.
 //!

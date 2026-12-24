@@ -1,6 +1,6 @@
 //! party_level.rs: companions follow the leader up and down between a location's levels.
 //!
-//! **The original** (`RUNTIME.md`, "The party on two levels"): a location with two levels has a
+//! **The original** (`Runtime/Widescreen.md`, "The party on two levels"): a location with two levels has a
 //! walk grid for each, and a character changes grids only by stepping into one of the
 //! location's change regions. The party's walk picks the companions' squares on the leader's
 //! grid, then sends each there on its own: a companion left on the other level walks to the

@@ -1,7 +1,7 @@
 //! immunity_messages.rs: an enemy's immunity says so every time it holds, not only the first
 //! time its kind shows it.
 //!
-//! **The original** (`RUNTIME.md`, "The bestiary"): `bestiary_reveal` answers whether a unit's
+//! **The original** (`Runtime/Attacks.md`, "The bestiary"): `bestiary_reveal` answers whether a unit's
 //! kind is immune in a slot (1-8: a damage type, a state, a Decoy). The first time it finds the
 //! immunity, it floats "Osłona przed …" (`string.tab` 800 + slot) over the unit and marks the
 //! slot shown; after that it answers the same without a message, so a player who missed the

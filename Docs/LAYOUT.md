@@ -8,7 +8,7 @@ Every folder and script. `PROJECT.md` has the short map and the everyday command
 |---|---|---|
 | `Game/`, `Installer/`, `Soundtrack/` | Ignored folders where the user may keep the game, GOG's installer and soundtrack; nothing in them is tracked. The game and soundtrack folders are wherever the settings `game-folder` and `soundtrack-folder` say (chosen in the launcher; empty by default) | Never |
 | `Saves/` | Everything the running game writes, read before the game folder: the saves directly in it, one zip archive each (the game's `SaveGame\` is `Saves/` itself), `Backup/` (the loose files of the original's saves the game packed), `Registry.ini` (the game's registry and the window), `Settings.ini` (the player's settings, written from `Source/Settings`), `Logs/` (the output of a game the launcher started), `Crashes/` (crash reports), `Screenshots/` (F2's and F3's pictures) | Never |
-| `Replays/` | The battle replays the running game records (one folder per battle, its `RunReplay.sh` starts the game at a turn, to play on or watch; `RUNTIME.md`, "Battle replays") | Never |
+| `Replays/` | The battle replays the running game records (one folder per battle, its `RunReplay.sh` starts the game at a turn, to play on or watch; `Runtime/Testing.md`, "Battle replays") | Never |
 | `Tools/Analysis/` | `Scripts/` (Python, shell), `Ghidra/Scripts/` (Java), `Ghidra/SKILL.md`, `Analyzer/` (Rust; its PE reader is shared) | Yes |
 | `Tools/Analysis/Data/` | The recompiler's inputs `Functions.json` and `Exceptions.json` and the SHA-256 of the `gorky17.exe` they were made from: addresses and Ghidra's automatic or library names, no bytes or text of the game, so building needs no Ghidra (`AnalysisData.sh`) | Yes |
 | `Tools/Analysis/Output/`, `Tools/Analysis/Backup/` | Everything the analysis generates (Ghidra project, logs, exports) | Never |
@@ -19,19 +19,19 @@ Every folder and script. `PROJECT.md` has the short map and the everyday command
 | `Source/Native/` | Hand-written C: `include/guest.h`, exceptions, copied and generated code, memory guard, `hooks.txt` (width patches); tests in `tests/` | Yes |
 | `Source/Bridge/` | The bridge (Rust): the guest CPU and memory, and the game's functions, globals and objects as named, typed items (`src/lib.rs`; the game's function names live here); `macros/`: its declaration attributes (syn, quote) | Yes |
 | `Source/Runtime/` | The Rust runtime (builds `Game`; every switch in `src/main.rs`, every hook in `src/hooks.rs`). `src/`: `platform/` the Windows stand-ins and, under `platform/mac/`, the window, display, cursor, sound and FFmpeg; `render/` the Direct3D path on Metal (`renderer.rs`) and its improvements, with `models/`, `shadows/` and `textures/`; `game/` the game's fixes and improvements by area (`battle`, `items`, `menus`, `motion`, `widescreen`); `testing/` studies and test tools. Metal shaders are `.metal` files next to their module. | Yes |
-| `Data/text_localization.txt` | The port's own texts in the six GOG languages and its corrections of the game's texts, built into the program (`RUNTIME.md`, "The port's own texts") | Yes |
+| `Data/text_localization.txt` | The port's own texts in the six GOG languages and its corrections of the game's texts, built into the program (`Runtime/Interface.md`, "The port's own texts") | Yes |
 | `Data/enemy_damage.txt` | The enemy attack damage table, built into the program (`enemy_damage.rs`) | Yes |
 | `Data/Fonts/` | The fonts the port draws with, built into the program: the replacements for the game's pixel fonts, its caption pictures and its 3D battle font, each in its own folder with its licence (Jura, Josefin Sans, TT2020, Oswald) | Yes |
 | `Source/SaveFile/` | The saves' archives (`3 - Lab.sav`: the game's files of a save in one zip), their names, the packing of the original's loose saves; shared by the runtime and the launcher | Yes |
 | `Source/Settings/` | Every setting defined in code (`table.rs`: section, default, kind, description), shared by the runtime and the launcher; reads and writes the player's `Saves/Settings.ini`; also tells the game's language (`release.rs`) | Yes |
-| `Source/Launcher/` | The launcher (Rust, egui): the settings in tabs and sections that open, with a revert per setting and section, the game and soundtrack folders checked, Play, Continue, the battle replays (`RUNTIME.md`, "The launcher") | Yes |
+| `Source/Launcher/` | The launcher (Rust, egui): the settings in tabs and sections that open, with a revert per setting and section, the game and soundtrack folders checked, Play, Continue, the battle replays (`Runtime/Settings.md`, "The launcher") | Yes |
 | `Source/Verify/` | `TestRuntime.sh`; input scripts in `Inputs/`; bug repros in `Repro/`; profiling, comparison and study runs in `Measure/` | Yes |
 | `Source/Version.txt` | The port's version, its one source: `settings::VERSION` reads it for the game's and the launcher's title bars | Yes |
 | `Source/Build.sh` | Builds the game and the launcher: recompile, compile, FFmpeg, runtime, launcher; skips what is up to date | Yes |
 | `RunGame.sh` | Builds when anything changed, then runs `Build/Game` with the given options | Yes |
 | `RunLauncher.sh` | Builds when anything changed, then runs `Build/Launcher` | Yes |
 | `README.md` | The project's introduction (the user writes it; leave it to them) | Yes |
-| `Docs/` | The project documents | Yes |
+| `Docs/` | The project documents; `Runtime/` holds the runtime's, one file per topic | Yes |
 | `Build/` | Generated C (`Generated/`), objects, `Game` and its `Build.txt` (when it was built, from which commit and the port's version: saves and replays record it, the launcher shows it as "Commit <hash> v<version>"), `Launcher`, FFmpeg, downloads, test outputs, logs | Never |
 
 ## Commands

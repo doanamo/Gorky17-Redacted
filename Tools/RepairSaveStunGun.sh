@@ -1,7 +1,7 @@
 #!/bin/bash
 # RepairSaveStunGun.sh: takes the museum observatory's Stun Gun (`03mob_shocker01`) out of a saves
 # folder's newest save and adds a stack of 5 darts to its owner's darts instead, as stun_guns.rs
-# now gives a party that has the port chief's Stun Gun already (RUNTIME.md, "The observatory's
+# now gives a party that has the port chief's Stun Gun already (Runtime/Items.md, "The observatory's
 # Stun Gun"). The port chief's Stun Gun (`01pch_shocker`) stays.
 #
 # Loads the newest save of the folder (the main menu's continue), runs save_repair.rs's

@@ -3,7 +3,7 @@
 //! The game moves its effects only on a tick, 30 a second (each object's tick update), and the
 //! location's drawing shows them where the last tick left them. Every effect is an object of the
 //! game's list with a layout of its own; `ObjectClasses.py` lists the 66 classes that draw in
-//! the location's late pass and RUNTIME.md, "Projectiles and effects
+//! the location's late pass and Runtime/Motion.md, "Projectiles and effects
 //! between ticks", what each one moves per tick (read from the decompiled updates). Two ways
 //! cover them, both working like characters.rs (the values set to the blend of the last two
 //! ticks by the game's fraction before the drawing, and put back after it):

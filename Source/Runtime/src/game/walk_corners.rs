@@ -1,6 +1,6 @@
 //! walk_corners.rs: a walk round a blocked corner no longer gets stuck.
 //!
-//! **The original** (`RUNTIME.md`, "Walking round blocked corners"): a walk step that would enter
+//! **The original** (`Runtime/Widescreen.md`, "Walking round blocked corners"): a walk step that would enter
 //! a blocked square goes along its edge instead, into the open square beside it nearer to the
 //! step's point: left or right, else above or below. For a point in the square's lower half it
 //! looks at the square above and then moves to the one below, so an open square below is missed

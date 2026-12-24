@@ -79,10 +79,10 @@ A console left in the exe, closed in normal play (read from the decompiled code 
 - **Drawn** by `console_lines_draw` (`f_00417f40`): text lines at the top left over every screen. Typed keys, Enter runs the line (`console_execute_line` `f_004179e0`), Backspace, Tab completes, page up/down scroll, up/down recall earlier lines.
 - **Commands** (`console_command_register` `f_00418ca0`, run by `console_run_command` `f_004177f0`), among them `heal`, `level`, `LogicRateF`, `gamma`, `vid_mode`, `vid_describemodes`, `mvol`, `svol`, `GUI_Lang`, `shadow_intensity`, `setAmbient`, `setDirectional`, `Dialog_SetBlending`, `invalltex`, `showVals`, `list`, `help`, `index`.
   - `heal` (`console_heal` `f_00410920`): the active hero's health back to full. No command gives items, experience or levels, or makes monsters (the game's scripts can: `Item_New`, `Weapon_New`, but the console does not run script commands).
-  - `level NAME` (`console_level` `f_00405c30`): starts a new game (`new_game_start` `f_00411800`: the game's state reset, the GameStart script, the start location), then goes to NAME, a folder of `dat/` (a location such as `03_museum`, or a battle such as `01__port_bulldozer`, the default with no name). The party is the new game's; the target's scripts may expect story progress that is not there. Seen in the port: `level 03_museum` (`RUNTIME.md`, "The developer console").
+  - `level NAME` (`console_level` `f_00405c30`): starts a new game (`new_game_start` `f_00411800`: the game's state reset, the GameStart script, the start location), then goes to NAME, a folder of `dat/` (a location such as `03_museum`, or a battle such as `01__port_bulldozer`, the default with no name). The party is the new game's; the target's scripts may expect story progress that is not there. Seen in the port: `level 03_museum` (`Runtime/Testing.md`, "The developer console").
 - **Variables** (`console_variable_register` `f_00418120`, read or set by `console_run_variable` `f_00417750`): hundreds of tuning values (menu flare and lens, effect timings and sizes, zoom speeds, `show_bounding_boxes`, `disable_shadows`, `fps`, the balance values `cfcHpGain`, `cfcHpLoss`, `cfcSkillGain`, `cfcExpGain`, ...). The first registration loads their values from `adjust.dat` or, failing that, the encrypted `adjust.kdt` (records of a 32-bit length and that many bytes, each byte XORed with its index × 0x65 + the record's length × 0x1f; a record is a line such as `float attack_ion_start_level = 465.000000;`); the game ships `adjust.kdt`, and `Tools/Analysis/Scripts/ReadAdjust.py [PATTERN]` prints its values.
-  - `fps` (0x592794): the game's own frame counter, at the top left of a location (`fps_counter_draw` `f_0040fee0`: "%dfps, tm: %.1f MB (%d) %d, %d,  snd:%d", and a count at x 400). In the port our command `fps` (a timing overlay) hides it; `fps game` reaches it (`RUNTIME.md`, "The fps overlay").
-- **In the port** it opens by default without the switch (`console.rs`; `RUNTIME.md`, "The developer console"); `GetCommandLineA` (`kernel32.rs`) still answers `gorky17.exe`, so the rest of the developer mode stays off.
+  - `fps` (0x592794): the game's own frame counter, at the top left of a location (`fps_counter_draw` `f_0040fee0`: "%dfps, tm: %.1f MB (%d) %d, %d,  snd:%d", and a count at x 400). In the port our command `fps` (a timing overlay) hides it; `fps game` reaches it (`Runtime/FramePacing.md`, "The fps overlay").
+- **In the port** it opens by default without the switch (`console.rs`; `Runtime/Testing.md`, "The developer console"); `GetCommandLineA` (`kernel32.rs`) still answers `gorky17.exe`, so the rest of the developer mode stays off.
 
 ## Catalogue
 
@@ -219,7 +219,7 @@ Boss fights (their `.lev` sets `bossmonsterLevel = 1`; the game plays boss music
 
 ### Monster attacks
 
-Min dmg is None (not set) in every used template: an attack's damage is its Max dmg, and its reach, area and state come from its class in the exe (`RUNTIME.md`, "Enemy attack damage"). The port changes some of them (`enemy_damage.txt`).
+Min dmg is None (not set) in every used template: an attack's damage is its Max dmg, and its reach, area and state come from its class in the exe (`Runtime/EnemyAI.md`, "Enemy attack damage"). The port changes some of them (`enemy_damage.txt`).
 
 **Reach** (the reach pattern each weapon class's constructor writes, `Item::reach_step`; `Source/Verify/Measure/ListEnemyReach.sh` dumps it in every battle of the table below). Range distance is the larger of the x and y steps; every enemy attack hits at 100% across its whole reach, except where noted:
 
@@ -232,7 +232,7 @@ Min dmg is None (not set) in every used template: an attack's damage is its Max 
 | 4 | Sister of Mercy, *Guard Attack 3* (from 2), the Mutated Dobrovsky of the last battle (three attacks) |
 | 1–3 | the rest: most monsters 2, Hound, Lilith, Pain God, Invisible, Medusa, Lucy Short Attack, Nato captain's Energy Thrower and the Judge's and Grandma's children 1, *Stinger*'s other attack 3 |
 
-The heroes' guns are the other way round: the starting rifles and pistols reach 6 but hit at 100% only to 3, then 75%, 50% and 25%; bayonets, matches and Medusa's two attacks reach 1. The port gives the soldiers' guns the heroes' drop (`RUNTIME.md`, "Port, the soldiers' guns").
+The heroes' guns are the other way round: the starting rifles and pistols reach 6 but hit at 100% only to 3, then 75%, 50% and 25%; bayonets, matches and Medusa's two attacks reach 1. The port gives the soldiers' guns the heroes' drop (`Runtime/Attacks.md`, "Port, the soldiers' guns").
 
 | Template | Name | Min dmg | Max dmg | Range | Max range | Given | Status |
 |---|---|---|---|---|---|---|---|

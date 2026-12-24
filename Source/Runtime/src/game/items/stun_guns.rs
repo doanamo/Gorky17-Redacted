@@ -14,7 +14,7 @@
 //! script text after the original appends them: the row becomes "03mob_darts1" and the item
 //! `Item_New("03mob_darts1","ca_darts.s")`, one stack of 5 darts like every other in the game.
 //! The heroes and their items are objects of the level already when its chest is made
-//! (`RUNTIME.md`, "The observatory's Stun Gun"). Prints `gorky17: stun guns: …` with what it did.
+//! (`Runtime/Items.md`, "The observatory's Stun Gun"). Prints `gorky17: stun guns: …` with what it did.
 //!
 //! **Loading a save** (`load_game`, hooked to know when it runs) compiles the chest's script
 //! again, as every object's of every location in the save, while the object list holds no

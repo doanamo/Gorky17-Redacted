@@ -366,7 +366,7 @@ pub struct State {
     /// --smooth-corner F: corners pushed in by F times the edges' rule (0-3, default 2).
     pub smooth_corner: f32,
     /// --log-bridge: a study, a line per Lock, Unlock and Flip of Direct3D's twins on Metal
-    /// (render/renderer.rs; `RUNTIME.md`, "The window's own command queue").
+    /// (render/renderer.rs; `Runtime/FramePacing.md`, "The window's own command queue").
     pub log_bridge: bool,
     /// --log-frame-timing: `--log-bridge`'s timing line at each Flip alone, without the per-Lock
     /// lines and the counting they do (about a millisecond a frame in a battle), for profiling.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# The models' shapes (RUNTIME.md, "The models' shapes"):
+# The models' shapes (Runtime/Models.md, "The models' shapes"):
 # plays the battle repro (1200 frames) and a location with the heroes (the MacFadden repro's
 # 02_serwers, 1100 frames: before she is deleted) deterministically in the background with
 # --log-meshes, and measures

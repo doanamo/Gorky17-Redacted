@@ -3,7 +3,7 @@
 //! keep up with the rest. `--enemy-damage FILE` reads another table (playtesting without a
 //! build); `--no-stronger-weak-enemies` keeps every template's damage.
 //!
-//! **The original** (`RUNTIME.md`, "Enemy attack damage"): an enemy's attack is a weapon whose
+//! **The original** (`Runtime/EnemyAI.md`, "Enemy attack damage"): an enemy's attack is a weapon whose
 //! `.wpn` file includes its attack template (`wp_*.ss`) in its `init`; the template's
 //! `max_damage` is the weapon's damage, which `weapon_init` binds by pointer. Two templates can
 //! share a class and a name (the Nato's and the Specnaz's rifles), so the template's file name

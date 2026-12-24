@@ -1,7 +1,7 @@
 //! gun_height.rs: the heroes' flamethrower flame and Ion Rifle beam start at the gun. Off:
 //! `--no-fix-weapon-effects`.
 //!
-//! **The original** (`RUNTIME.md`, "Shots from the gun"): both shots start at a fixed height
+//! **The original** (`Runtime/Motion.md`, "Shots from the gun"): both shots start at a fixed height
 //! above the shooter's feet (the tuning variables attack_flameth_start_level and
 //! attack_ion_start_level times the battle's world scale), while the shooter's model is drawn
 //! taller or shorter than that scale says (a battle's camera aspectRatio stretches it), so the

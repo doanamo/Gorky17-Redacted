@@ -1,4 +1,4 @@
-//! The Saves tab's list: the game's saves in `Saves/` (`RUNTIME.md`, "The launcher"), the quick
+//! The Saves tab's list: the game's saves in `Saves/` (`Runtime/Settings.md`, "The launcher"), the quick
 //! save on top and the load menu's slots newest first, each with its picture; Load starts the
 //! game straight into one (`--load`, with the intro videos skipped).
 //!

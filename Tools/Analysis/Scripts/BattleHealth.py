@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The enemies' health in a normal battle, by part of the game: what dynamic_loot.rs measures the
-party's stock against (RUNTIME.md, "Dynamic loot").
+party's stock against (Runtime/Items.md, "Dynamic loot").
 
 Usage: python3 -I Tools/Analysis/Scripts/BattleHealth.py [Game folder]
 Reads (read only) every dat/<battle>/other.dat of the game folder. For each battle (a folder
