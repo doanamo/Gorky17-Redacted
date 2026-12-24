@@ -169,8 +169,10 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.
   around it, its own side counting a little more. That side alone can be a nearly black strip at the edge of a red glow
   (by the Trabant), whose last red then lit a character on the grey ground beside it. How much of that gathered light
   reaches the character, against the picture's mean, sets three levels, eased over half a second: none in the dark, the
-  same faint one across half-dark places, and bright and a little wider close to a strong light. About as bright
-  everywhere, it stood out of dark places. The scenery close around the character dims it further where that is dark on
+  same faint one across half-dark places, and bright and a little wider close to a strong light. The mean here is the
+  view's own at that moment, not the running one of the body's light: when the enemies' turn moved the camera from a
+  bright deck to the Singing Mutant in its dark corner, against the running mean it had no rim for seconds. About as
+  bright everywhere, the rim stood out of dark places. The scenery close around the character dims it further where that is dark on
   average: beside the harbour's forklift, a few bright orange bars among black, the hue alone drew a bright orange line.
   The bright level needs scenery that is bright in itself, not only for its picture: in a dark sewer a dim yellow floor
   is far above the mean, and gave the brightest rim of all. It keeps its side until the other is clearly brighter, then

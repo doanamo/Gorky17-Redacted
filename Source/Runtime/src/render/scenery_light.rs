@@ -23,7 +23,8 @@
 //! the large items the smooth models name, not see-through bodies): a stylised back-light along the outline, from the one side where the scenery is brightest (`Cells::surroundings`, `rim`),
 //! in its colour, and brighter than the backdrop, to lift the figure off it. The shader finds the
 //! outline in the bodies the pass draws (`Renderer::draw_outlines`) and fades the light
-//! where the light above is dark: a leg in a hard shadow has none.
+//! where the light above is dark: a leg in a hard shadow has none. It goes by the mean of the cells
+//! in view at that moment, not the running one.
 //!
 //! **What is lit:** on the location's screen, what `object_draw` draws for a character's body
 //! (the dinghy and other actors too, and a dying one's fade-out), the weapon in its hands and an
@@ -340,6 +341,8 @@ struct State {
     cells: Option<Cells>,
     /// The log of the running mean colour of the cells in view.
     mean: Option<[f32; 3]>,
+    /// The mean brightness of the cells in view now, which the rim light goes by.
+    in_view: f32,
     /// When the mean last moved (`Clock::now`).
     moved: Option<Duration>,
     /// A location was loaded: the mean starts over.
@@ -528,7 +531,7 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
             };
             let time = left.map_or(0.0, |left| (left / pace.max(1e-3)).min(SIDE_AHEAD));
             let ahead = std::array::from_fn(|k| place[k] + walking[k] * time);
-            let Surroundings { brighter, reach } = cells.surroundings(ahead, height, luminance(mean));
+            let Surroundings { brighter, reach } = cells.surroundings(ahead, height, st.in_view);
             let end = left.is_some() && time < SIDE_AHEAD;
             let wanted = side_of(brighter, last.map(|l| l.side), if end { RIM_KEEP_AT_END } else { RIM_KEEP });
             side = wanted;
@@ -594,6 +597,9 @@ impl State {
         let view = [at[0] + camera.clip_left().get(), at[1] + camera.clip_top().get(), at[0] + camera.clip_right().get() + 1, at[1] + camera.clip_bottom().get() + 1];
         cells.show(sprites_shown(view), new);
         let Some(view) = cells.mean(view) else { return };
+        // The rim light doesn't wait for the running mean: where the camera had just come from a bright
+        // place, a character in a dark one counted as far from any light and had none for seconds.
+        self.in_view = luminance(view);
         let view = view.map(|v| v.max(1e-4).ln());
         let rate = match (self.moved, self.mean) {
             (Some(t), Some(_)) if !self.reset => 1.0 - (-now.saturating_sub(t).as_secs_f32() / ADAPT_SECONDS).exp(),
