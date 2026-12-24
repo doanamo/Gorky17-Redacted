@@ -182,9 +182,9 @@ fn is_spike(edges: &[[f32; 3]], most: f32) -> bool {
     ways.len() >= 3 && middle.is_some_and(|m| ways.iter().all(|&w| dot(w, m) > cos))
 }
 
-/// The subdivision of `faces` (`steps` times; sharp from `crease_cos`; `ring`, `corner` and `spike`:
-/// the edges and points a model of its own settings keeps, `Named`).
-pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<CornerRule>, spike: Option<f32>, steps: u32) -> LoopLayout {
+/// The subdivision of `faces` (`steps` times; sharp from `crease_cos`; `ring`, `corner`, `spike` and
+/// `block`: the edges and points a model of its own settings keeps, `Named`).
+pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<CornerRule>, spike: Option<f32>, block: Option<BlockRule>, steps: u32) -> LoopLayout {
     let mut slot_of: QuickMap<u32, u32> = QuickMap::default();
     let mut slots: Vec<(u32, u8)> = Vec::new();
     for (f, face) in faces.iter().enumerate() {
@@ -210,6 +210,9 @@ pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<
         let d = sub(at(b), at(a));
         d[1].abs() < 0.01 * dot(d, d).sqrt()
     };
+    // With `block` (a model's own) every edge of its faces beyond that one's angle.
+    let in_block: Vec<bool> = faces.iter().map(|f| block.is_some_and(|b| b.has(f))).collect();
+    let block_cos = block.map_or(-2.0, |b| b.crease.to_radians().cos());
     let normals: Vec<Option<[f32; 3]>> = faces.iter().map(face_normal).collect();
     let mut edge_faces: QuickMap<(u32, u32), Vec<usize>> = QuickMap::default();
     for (f, t) in tris.iter().enumerate() {
@@ -223,7 +226,7 @@ pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<
     let mut crease: QuickMap<(u32, u32), ()> = QuickMap::default();
     for (&e, list) in &edge_faces {
         let sharp = match list.as_slice() {
-            &[f, g] => matches!((normals[f], normals[g]), (Some(u), Some(v)) if dot(u, v) < crease_cos || ring_cos.is_some_and(|c| dot(u, v) < c && level(e))),
+            &[f, g] => matches!((normals[f], normals[g]), (Some(u), Some(v)) if dot(u, v) < crease_cos || ring_cos.is_some_and(|c| dot(u, v) < c && level(e)) || (in_block[f] || in_block[g]) && dot(u, v) < block_cos),
             _ => true,
         };
         if sharp {
@@ -259,7 +262,12 @@ pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<
         near_at[a as usize].push(sub(at(b), at(a)));
         near_at[b as usize].push(sub(at(a), at(b)));
     }
-    let is_spike: Vec<bool> = near_at.iter().map(|edges| spike.is_some_and(|most| is_spike(edges, most))).collect();
+    let mut stays: Vec<bool> = near_at.iter().map(|edges| spike.is_some_and(|most| is_spike(edges, most))).collect();
+    // And so do a block's points: its corners are not cut off, and the borders of a texture seam,
+    // which lie on each other but are separate points, stay together.
+    for (t, _) in tris.iter().zip(&in_block).filter(|x| *x.1) {
+        t.1.iter().for_each(|&v| stays[v as usize] = true);
+    }
     // A kept corner lying on the border of a large shell (a collar's end on the pontoon's hull)
     // moves as that border point does, or it would stand off the rounded shell.
     let follows: Vec<Option<u32>> = (0..slots.len() as u32)
@@ -305,7 +313,7 @@ pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<
         let mut rules: Vec<Stencil> = Vec::with_capacity(n + edges.len());
         for v in 0..n {
             let rule_of = |v: usize| -> Vec<(u32, f32)> { match near_sharp[v].len() {
-                _ if is_spike.get(v).copied().unwrap_or(false) => vec![(v as u32, 1.0)],
+                _ if stays.get(v).copied().unwrap_or(false) => vec![(v as u32, 1.0)],
                 0 | 1 if near[v].len() >= 3 => {
                     let m = near[v].len();
                     let beta = if m == 3 { 3.0 / 16.0 } else { 3.0 / (8.0 * m as f32) };
@@ -558,7 +566,7 @@ mod tests {
     fn a_subdivided_cube_has_no_cracks_and_stays_inside() {
         let (faces, vertices, drawn) = cube_draw();
         for (crease, steps) in [(60.0f32, 1), (60.0, 2), (150.0, 1), (150.0, 2), (150.0, 3)] {
-            let layout = build(&faces, crease.to_radians().cos(), None, None, None, steps);
+            let layout = build(&faces, crease.to_radians().cos(), None, None, None, None, steps);
             let (v, i) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, 0.0).expect("subdivided");
             assert_eq!(i.len() / 3, faces.len() * 4usize.pow(steps));
             // Every edge, by its ends' exact bits, is shared by exactly two triangles.
@@ -593,10 +601,31 @@ mod tests {
         for (tall, spike, stays) in [(10.0, Some(25.0), true), (2.0, Some(25.0), false), (10.0, None, false)] {
             let faces = spire(tall);
             for steps in 1..=2 {
-                let layout = build(&faces, 150f32.to_radians().cos(), None, None, spike, steps);
+                let layout = build(&faces, 150f32.to_radians().cos(), None, None, spike, None, steps);
                 let place: Vec<[f32; 4]> = layout.slots.iter().map(|&(f, k)| { let [x, y, z] = faces[f as usize].at[k as usize]; [x, y, z, 0.0] }).collect();
                 let point = place.iter().position(|p| p[2] == tall).expect("the point");
                 assert_eq!(layout.image.of(point, &place) == place[point], stays, "{tall} high, {steps} steps");
+            }
+        }
+    }
+
+    #[test]
+    fn a_block_keeps_its_shape_amid_rounded_faces() {
+        // Two cubes with the same angles, told apart by their texture: the block's comes out as it
+        // was, with or without the size kept, the other's corners are pulled in.
+        let (faces, vertices, drawn) = cube_draw();
+        let rule = BlockRule { crease: 60.0, areas: &[[0.4, 0.4, 0.6, 0.6]] };
+        for (uv, stays) in [([0.5, 0.5], true), ([0.5, 0.7], false)] {
+            let faces: Vec<Face> = faces.iter().map(|f| Face { uv: [uv; 3], ..*f }).collect();
+            for steps in 1..=2 {
+                let layout = build(&faces, 150f32.to_radians().cos(), None, None, None, Some(rule), steps);
+                let place: Vec<[f32; 4]> = layout.slots.iter().map(|&(f, k)| { let [x, y, z] = faces[f as usize].at[k as usize]; [x, y, z, 0.0] }).collect();
+                assert!((0..place.len()).all(|i| (layout.image.of(i, &place) == place[i]) == stays), "{steps} steps: corners");
+                for keep in [0.0, 3.0] {
+                    let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("subdivided");
+                    let corner = v.iter().any(|p| (p.x - 200.0).abs() < 0.01 && (p.y - 200.0).abs() < 0.01);
+                    assert!(!stays || corner && v.iter().all(|p| (199.99..=400.01).contains(&p.x) && (199.99..=400.01).contains(&p.y)), "{steps} steps, keep {keep}: the block changed");
+                }
             }
         }
     }
@@ -611,7 +640,7 @@ mod tests {
         let drawn: Vec<[u16; 3]> = open.iter().map(|&f| drawn[f]).collect();
         let rule = |most_faces| Some(CornerRule { turn: 60.0, most_faces, follow: 0.0 });
         for keep in [0.0, 3.0] {
-            let layout = build(&faces, 150f32.to_radians().cos(), None, rule(faces.len()), None, 1);
+            let layout = build(&faces, 150f32.to_radians().cos(), None, rule(faces.len()), None, None, 1);
             let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("subdivided");
             for (x, y) in [(200.0, 200.0), (200.0, 400.0), (400.0, 200.0), (400.0, 400.0)] {
                 assert!(v.iter().any(|p| (p.x - x).abs() < 0.01 && (p.y - y).abs() < 0.01 && (p.z - 3.0).abs() < 0.0001), "keep {keep}: corner {x}, {y} moved");
@@ -630,7 +659,7 @@ mod tests {
         let mut faces: Vec<Face> = faces.into_iter().filter(|f| f.at.iter().any(|p| p[2] < 0.0)).collect();
         let boxed = faces.len();
         faces.push(super::super::tests::face([1000, 1001, 1002], [[1.25, 1.0, 1.0], [6.0, 1.0, 1.0], [1.25, 6.0, 1.0]]));
-        let layout = build(&faces, 150f32.to_radians().cos(), None, Some(CornerRule { turn: 60.0, most_faces: boxed - 1, follow: 0.5 }), None, 1);
+        let layout = build(&faces, 150f32.to_radians().cos(), None, Some(CornerRule { turn: 60.0, most_faces: boxed - 1, follow: 0.5 }), None, None, 1);
         let place: Vec<[f32; 4]> = layout.slots.iter().map(|&(f, k)| { let [x, y, z] = faces[f as usize].at[k as usize]; [x, y, z, 0.0] }).collect();
         for (i, &(f, _)) in layout.slots.iter().enumerate() {
             let rim = place[i][2] > 0.0;
@@ -747,7 +776,7 @@ mod tests {
         };
         let (welded_faces, welded_vertices) = weld_uv(&faces, &drawn, &vertices, 0.02, |_| 0);
         for (steps, keep) in [(1, 0.0), (2, 0.0), (2, 3.0)] {
-            let layout = build(&faces, 60f32.to_radians().cos(), None, None, None, steps);
+            let layout = build(&faces, 60f32.to_radians().cos(), None, None, None, None, steps);
             let (plain, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("smoothed");
             let (welded, _) = smooth(&welded_faces, &drawn, &welded_vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("smoothed");
             let ((plain_jump, _), (jump, du)) = (measure(&plain), measure(&welded));
@@ -799,7 +828,7 @@ mod tests {
         let (faces, vertices, drawn) = barrel();
         assert_eq!(faces.len(), 28);
         for (steps, keep) in [(1, 0.0), (1, 3.0), (2, 3.0)] {
-            let layout = build(&faces, 60f32.to_radians().cos(), None, None, None, steps);
+            let layout = build(&faces, 60f32.to_radians().cos(), None, None, None, None, steps);
             let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, keep).expect("smoothed");
             let (mut lid, mut side, mut rmin, mut rmax, mut lmin, mut lmax) = (0, 0, f32::MAX, 0.0f32, f32::MAX, 0.0f32);
             for x in &v {
@@ -847,7 +876,7 @@ mod tests {
         let (faces, vertices, drawn) = solid(tris, at);
         // How far the surface goes out past the turned outline.
         let past = |ring: Option<f32>| {
-            let layout = build(&faces, 80f32.to_radians().cos(), ring, None, None, 2);
+            let layout = build(&faces, 80f32.to_radians().cos(), ring, None, None, None, 2);
             let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, 3.0).expect("smoothed");
             v.iter().fold(f32::MIN, |most, x| {
                 let (px, py, pz) = ((x.x - 300.0) / 100.0, (x.y - 300.0) / 100.0, x.z - 2.0);
