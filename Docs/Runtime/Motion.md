@@ -155,19 +155,25 @@ own pose blending already is. Player view and switches: `Features.md`.
 - **Original:** the "Flame" quad stands upright at one depth, the nearest of the burning model and its attachments, so
   that it covers the whole body. Where a limb reaches past another character, the quad cuts through that one: parts
   nearer than the limb's tip are clean, the rest burns.
-- **Why not by depth:** a quad farther back leaves the burning body's own limbs sticking out of the flame, and one faded
-  near what it meets (soft particles) turns the cut into a gradient and thins the flame on the burning body.
-- **Port** (`render/flame.rs`): decided by character. The bodies' outlines the rim light uses (each pixel's nearest body
-  and its depth) are drawn also without a rim light, and are kept from the pass that drew the bodies to the late pass,
-  which the shadows separate. A fighter or obstacle whose place on the ground projects lower on the map than the burning
-  one's (`world_to_map`) has none of its flame; the burning one and those behind it have all of it, as far as the
-  scenery doesn't hide them; animated scenery, items and the scenery meet it by the quad's depth. The outlines have one
-  sample a pixel, so the flame fades over the pixels around an edge.
+- **Why not by the view's depth:** a quad farther back leaves the burning body's own limbs sticking out of the flame, and
+  one faded near what it meets (plain soft particles) turns the cut into a gradient and thins the flame on the burning
+  body. The camera looks down, so by the view's depth a head is also nearer than the feet under it.
+- **Why not by the feet alone:** the place of a character that dies stays where it stood while its body falls up to a
+  square past it, so one it fell past looked as if in front of the fire.
+- **Port** (`render/flame.rs`): a soft depth, taken on the ground. The bodies' outlines the rim light uses (each pixel's
+  nearest body and its depth) are drawn also without a rim light, and are kept from the pass that drew the bodies to the
+  late pass, which the shadows separate. A pixel's depth and place on the screen give its distance along the ground
+  whatever its height, by the way up in the view's transform. The burning body's vertices give the middle line of the
+  body over the ground and how far its parts lie from it (standard deviation). On other fighters and obstacles the flame
+  grows from none to all from 1.5 of these before the line to 1.5 behind it; the burning body has all of it; animated
+  scenery, items and the scenery meet it by the quad's depth. A line and a deviation, not the nearest point: an arm
+  reaching past counts little, a body lying across counts whole, at a slant too. The outlines have one sample a pixel,
+  so the flame fades over the pixels around an edge.
 - **A dying body** keeps burning while it fades out, drawn see-through in the late pass, just before its flame. A
   burning one is added to the outlines then, where it is nearer than the bodies there, so its flame keeps to the same
-  rules as before the fade; no other flame takes it for a body in front, which would leave a hole as it vanishes.
+  rules as before the fade; no other flame does so with it, which would leave a hole as it vanishes.
 - **Limits:** another's flame meets a body fading out as in the original, and so do bodies past the
-  frame's first 64. The late pass's other fire (the flame thrower's stream, explosions, burning ground) is drawn apart
+  frame's first 64 and all with the walk's flattened camera. The late pass's other fire (the flame thrower's stream, explosions, burning ground) is drawn apart
   and unchanged.
 - **Checking:** a replay turn with a hero beside a burning enemy, with `--deterministic --save-screens`, once with
   `--flame-behind-characters` and once with the `--no-` form. Name the switch: a replay's own settings file turns off

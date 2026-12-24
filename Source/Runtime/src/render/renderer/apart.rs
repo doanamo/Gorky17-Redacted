@@ -172,6 +172,7 @@ impl Renderer {
                 [right, down, light.reach * tall, tall],
                 [[0; 2]; 2],
                 [0; 4],
+                [[0.0; 4]; 3],
             );
             // SAFETY: buffers and textures as the shader declares them.
             unsafe {

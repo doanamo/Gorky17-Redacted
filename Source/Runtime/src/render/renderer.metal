@@ -42,15 +42,17 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 // `outlines` (`fragment_outline`); `rim_from.xy` where it stands (right, down), z how far it
 // reaches into the body and w how tall that is (game pixels). `flame`, on the flame over a burning
 // character (render/flame.rs; `flame_fades.x` above 0): the places (half their number in
-// `outlines`, less 1) of the bodies it leaves out (x, y) and of those it covers whatever their
-// depths (z, w), as 64 bits each; it fades by its alpha (`flame_fades.x` 1) or its colours (2).
+// `outlines`, less 1) of the bodies it covers by where they stand (x, y) and of its own (z, w), as
+// 64 bits each; it fades by its alpha (`flame_fades.x` 1) or its colours (2). `flame_across`,
+// `flame_along`: a pixel's place on the ground, its depth times these times (x, y, 1);
+// `flame_line`: the burning body's there (`flame_left`).
 #define LEG_COLUMNS 3
 #define LEG_ROWS 4
 #define RIM_SHEEN 0.22
 #define RIM_DARKEST 0.42
 #define RIM_ROOT 12.0
 #define RIM_LEGS 0.5
-struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; uint4 flame; uint4 flame_fades; };
+struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; uint4 flame; uint4 flame_fades; float4 flame_across; float4 flame_along; float4 flame_line; };
 
 static float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
@@ -115,19 +117,32 @@ static bool among(uint2 bits, uint texel) {
     return i < 64 && (bits[i / 32] >> (i % 32) & 1) != 0;
 }
 
-// The flame at a pixel: how much of it is left (the share of the pixels around, weighted as a tent,
-// without a body it leaves out), and its depth: on a body it covers, a little before that body's
-// (its depth differs between a pixel's samples), so that only what hides the body hides the flame.
+// The flame at a pixel: how much of it is left, and its depth. On its own body all of it; on
+// another it grows from none to all with how much of the burning body lies nearer the camera than
+// this pixel does, on the ground, whatever their heights (`flame_line`: the body's middle line there
+// and how far to either side). Both by the bodies' own depths, a little before them (a body's depth
+// differs between a pixel's samples), so that only what hides the body hides the flame. Weighted
+// over the pixels around as a tent, as the outlines have one sample a pixel.
 #define FLAME_BEFORE (8.0 / 65535.0)
 static float flame_left(constant Shading &s, texture2d<uint> outlines, float2 at, thread float &depth) {
-    int2 here = int2(at), last = int2(outlines.get_width(), outlines.get_height()) - 1;
+    float2 size = float2(outlines.get_width(), outlines.get_height());
+    int2 here = int2(at), last = int2(size) - 1;
     uint own = outlines.read(uint2(clamp(here, int2(0), last))).r;
-    if (among(s.flame.zw, own)) depth = min(depth, float(own & 0xffffff) / 16777215.0 - FLAME_BEFORE);
+    if (among(s.flame.xy | s.flame.zw, own)) depth = min(depth, float(own & 0xffffff) / 16777215.0 - FLAME_BEFORE);
     float left = 0.0;
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
-            uint texel = outlines.read(uint2(clamp(here + int2(x, y), int2(0), last))).r;
-            left += among(s.flame.xy, texel) ? 0.0 : float((2 - abs(x)) * (2 - abs(y))) / 16.0;
+            uint2 p = uint2(clamp(here + int2(x, y), int2(0), last));
+            uint texel = outlines.read(p).r;
+            float part = 1.0;
+            if (among(s.flame.xy, texel)) {
+                float3 g = float3((float2(p) + 0.5) / size * float2(GAME_W, 480.0) - 0.5, 1.0);
+                float z = float(texel & 0xffffff) / 16777215.0;
+                float across = z * dot(s.flame_across.xyz, g), along = z * dot(s.flame_along.xyz, g);
+                float behind = along - s.flame_line.x - s.flame_line.y * across;
+                part = smoothstep(-s.flame_line.z, s.flame_line.z, behind);
+            }
+            left += part * float((2 - abs(x)) * (2 - abs(y))) / 16.0;
         }
     }
     return left;

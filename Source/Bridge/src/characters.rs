@@ -213,20 +213,6 @@ impl Character {
     pub fn placement(self) -> Option<[Var<f32>; 4]> {
         Some([self.x().get_checked()?, self.y().get_checked()?, self.z().get_checked()?, self.angle().get_checked()?])
     }
-    /// How far down the map its place on the ground is drawn (`world_to_map`): the larger, the
-    /// nearer the camera.
-    pub fn ground_row(self) -> Option<f32> {
-        let [x, y, z, _] = self.placement()?;
-        let mut bytes = [0; 20];
-        for (at, v) in bytes[8..].chunks_exact_mut(4).zip([x, y, z]) {
-            at.copy_from_slice(&v.get().to_le_bytes());
-        }
-        crate::value::with_stack_bytes(&bytes, |at| {
-            let (column, row) = (Var::at(at.get()), Var::at(at.get() + 4));
-            world_to_map(column, row, crate::world::Point(at.checked_add(8)?));
-            Some(row.get()).filter(|v: &f32| v.is_finite())
-        })
-    }
     /// The world point of its model's attachment `name` (such as `two_hands`) in its current
     /// pose, by `character_attachment_point`; None when the model has no such attachment.
     pub fn attachment_point(self, name: &[u8]) -> Option<[f32; 3]> {

@@ -410,7 +410,7 @@ const LEGS: usize = crate::render::scenery_light::LEG_COLUMNS * crate::render::s
 
 /// The shader's `Shading`, field by field.
 #[repr(C)]
-struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [[f32; 4]; LEGS], [f32; 4], [f32; 4], [[u32; 2]; 2], [u32; 4]);
+struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [[f32; 4]; LEGS], [f32; 4], [f32; 4], [[u32; 2]; 2], [u32; 4], [[f32; 4]; 3]);
 
 /// A body's draw of the open pass: its object's number (`Renderer::outline_number`) and
 /// its vertices and indices in the pass's buffers.
@@ -830,9 +830,9 @@ pub struct Renderer {
     scenery_scratch: Vec<u16>,
     /// The bodies' outlines (`draw_outlines`), which the rim light follows and a flame looks up
     /// (flame.rs): the frame's objects of the last pass with any (their place gives their number,
-    /// `outline_number`) and whether they fade out, kept until the next one's first, the open pass's
+    /// `outline_number`), kept until the next one's first, the open pass's
     /// draws, whether they are added to the last pass's, and the texture they go into with its depths.
-    outline_objects: Vec<(WorldObject, bool)>,
+    outline_objects: Vec<crate::render::flame::Body>,
     outline_draws: Vec<OutlineDraw>,
     outlines_added: bool,
     outlines: Option<Texture>,
@@ -1508,8 +1508,8 @@ impl Renderer {
                 self.outline_objects.clear();
             }
         }
-        let at = self.outline_objects.iter().position(|&(o, _)| o == object).unwrap_or_else(|| {
-            self.outline_objects.push((object, fading));
+        let at = self.outline_objects.iter().position(|b| b.object == object).unwrap_or_else(|| {
+            self.outline_objects.push(crate::render::flame::Body { object, fading, spread: Default::default() });
             self.outline_objects.len() - 1
         });
         if at < 127 { 2 * (at as u32 + 1) + weapon as u32 } else { 0 }
@@ -2666,10 +2666,13 @@ impl Renderer {
         let rim = light.and_then(|l| l.rim);
         let number = light.and_then(|l| l.outline).map_or(0, |object| self.outline_number(object, rim.is_some_and(|r| r.weapon), light.is_some_and(|l| l.fading)));
         let rim = rim.filter(|_| number > 0);
-        // The flame over a burning character (render/flame.rs): the bodies it leaves out and those
-        // it covers, and how it fades: 1 by its alpha, 2 by its colours (0: no flame).
-        let flame = crate::render::flame::burning().filter(|_| self.outlines.is_some()).and_then(|b| crate::render::flame::sides(b, &self.outline_objects));
-        let sides = flame.unwrap_or_default().map(|bits| [bits as u32, (bits >> 32) as u32]);
+        // The flame over a burning character (render/flame.rs): the bodies it covers by where they
+        // stand and its own, how it fades (1 by its alpha, 2 by its colours; 0: no flame), and the
+        // place on the ground of a point on screen, with where the body lies there.
+        let flame = crate::render::flame::burning().filter(|_| self.outlines.is_some()).and_then(|b| crate::render::flame::flame(b, &self.outline_objects));
+        let f = flame.unwrap_or_default();
+        let ground = [f.across, f.along, f.line].map(|[a, b, c]| [a, b, c, 0.0]);
+        let sides = f.sides.map(|bits| [bits as u32, (bits >> 32) as u32]);
         let fades = flame.map_or(0, |_| 1 + premultiplied as u32);
         let (body, feet, mut scale, legs) = match light {
             Some(l) => {
@@ -2689,7 +2692,7 @@ impl Renderer {
         }
         let rim = rim.unwrap_or_default();
         let ([r, g, b], [right, down]) = (rim.colour, rim.from);
-        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, [r, g, b, 0.0], [right, down, rim.width, rim.tall], sides, [fades, 0, 0, 0]);
+        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, [r, g, b, 0.0], [right, down, rim.width, rim.tall], sides, [fades, 0, 0, 0], ground);
         let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
         // Geometry ending inside the picture's first or last pixel: see `snap_to_picture_edge`.
         let mut indices = indices;
@@ -2730,6 +2733,11 @@ impl Renderer {
         }
         // A model faded as a whole is drawn twice, the same: once is enough.
         if number > 0 && self.model_pass != ModelPass::Front {
+            if let Some(body) = self.outline_objects.get_mut(number as usize / 2 - 1).filter(|b| crate::render::flame::burns(b.object)) {
+                if let Some(ground) = crate::render::flame::Ground::now() {
+                    body.spread.add(&ground, vertices);
+                }
+            }
             self.outline_draws.push(OutlineDraw { number, primitive, vertices: (vertex_buffer, vertex_offset), indices: index_slice, count: indices.as_ref().map_or(vertices.len(), |i| i.len()) });
         }
         self.mark_newer(target.surface);

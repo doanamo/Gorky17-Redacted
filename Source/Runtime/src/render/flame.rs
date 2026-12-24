@@ -7,23 +7,35 @@
 //! nearer than the claw's tip hides the flame and the rest burns, cut off along a hard line.
 //! No other single depth is right: farther back, the burning body's own limbs stick out of the flame.
 //!
-//! **How:** the flame's draw is marked (`draw`), and at each of its pixels the renderer looks up which
-//! body is nearest there, in the texture the rim light uses (`Renderer::draw_outlines`, kept up for
-//! this also without a rim light), and `sides` says what becomes of the flame on each body:
-//! - on a fighter or obstacle standing in front of the burning one (lower on the map, by the
-//!   feet): none, faded over the outline's pixel;
-//! - on the burning one and those behind it: all of it, whatever their depths;
+//! **How:** the flame gets a soft depth, taken on the ground. Its draw is marked (`draw`), and at each of
+//! its pixels the renderer looks up which body is nearest there, and how near, in the texture the
+//! rim light uses (`Renderer::draw_outlines`, kept up for this also without a rim light):
+//! - on the burning one: all of the flame;
+//! - on another fighter or obstacle: from none to all, by how much of the burning body lies nearer
+//!   the camera than the pixel's place on the ground (`Ground`), whatever the heights: the middle
+//!   line of the burning body over the ground, and how far its parts lie from it (`Spread`, from the
+//!   vertices of its draws). So one standing in front of it is clear though an arm reaches past,
+//!   and one it has fallen past stands in the fire;
 //! - elsewhere (scenery, animated scenery, items): by the quad's depth, as the original.
 //!
 //! A dying body fading out is drawn after the others, see-through, just before its flame. A burning
 //! one is added to the texture then (`fading`), so its flame keeps to the rules above; another's
 //! flame meets any fading body by the quad's depth, as in the original.
 //!
-//! Metal only, not in the original's look. `--no-flame-behind-characters` turns this off (the original).
+//! Metal only, not in the original's look, and in battles only (the walk's camera has no true depth). `--no-flame-behind-characters` turns this off (the original).
 
 use bridge::characters::Character;
+use bridge::models::{PERSPECTIVE, PERSPECTIVE_SCALE, VIEW_TRANSFORM};
+use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH};
 use bridge::world::WorldObject;
 use std::cell::Cell;
+
+use crate::render::renderer::Vertex;
+use crate::render::shadows::map::SCREEN_DEPTH;
+
+/// How far from its body's middle line the flame goes from none to all, in standard deviations of
+/// the body's parts from it.
+const SOFTNESS: f32 = 1.5;
 
 thread_local! {
     /// The character whose status is drawn (`status`).
@@ -57,43 +69,157 @@ pub fn burning() -> Option<Character> {
     BURNING.get()
 }
 
-/// The bodies (by their place in `bodies`, each with whether it fades out, the first 64) the flame
-/// leaves out and those it covers whatever their depth, as bits; None when the burning one has no place on the ground.
-pub fn sides(burning: Character, bodies: &[(WorldObject, bool)]) -> Option<[u64; 2]> {
-    let own = bodies.iter().take(64).position(|&(b, _)| b == burning.object());
-    let row = burning.ground_row()?;
-    let rows: Vec<Option<f32>> = bodies.iter().take(64).map(|&(b, fading)| b.as_character().filter(|_| !fading && !b.is_actor())?.ground_row()).collect();
-    Some(split(own, row, &rows))
+/// The camera of a battle, as the flame needs it: a point on screen at a depth, taken to its place
+/// on the ground, `across` the view and `along` it (away from the camera), whatever its height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Ground {
+    /// Each place is depth · (these · (x, y in game pixels, 1)).
+    pub across: [f32; 3],
+    pub along: [f32; 3],
 }
 
-/// `sides` from the bodies' places down the map (None: left to its depth).
-fn split(own: Option<usize>, row: f32, rows: &[Option<f32>]) -> [u64; 2] {
-    let mut bits = [0, own.map_or(0, |i| 1 << i)];
-    for (i, r) in rows.iter().enumerate().filter(|&(i, _)| Some(i) != own) {
-        if let Some(r) = r {
-            bits[if *r > row { 0 } else { 1 }] |= 1 << i;
+impl Ground {
+    /// The camera now; None with the walk's (orthographic, its world flattened: no true angles).
+    pub fn now() -> Option<Ground> {
+        if !PERSPECTIVE.get() {
+            return None;
+        }
+        // The view's space has y up.
+        let m = VIEW_TRANSFORM.matrix().values();
+        Ground::new([m[1], m[4], m[7]], PERSPECTIVE_SCALE.get(), PROJECTION_WIDTH.get() as f32, PROJECTION_HEIGHT.get() as f32)
+    }
+
+    /// From the way up in camera space (y up, looking along -z) and the projection
+    /// (`screen_to_camera`, render/shadows/map.rs).
+    fn new(up: [f32; 3], k: f32, w: f32, h: f32) -> Option<Ground> {
+        let length = up.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let up = up.map(|v| v / length);
+        // The view's own way without its part up or down.
+        let flat = [up[2] * up[0], up[2] * up[1], up[2] * up[2] - 1.0];
+        let length = flat.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if !(length > 0.05) {
+            return None;
+        }
+        let along = flat.map(|v| v / length);
+        let across = [along[1] * up[2] - along[2] * up[1], along[2] * up[0] - along[0] * up[2], along[0] * up[1] - along[1] * up[0]];
+        let k = k * SCREEN_DEPTH;
+        let on_screen = |d: [f32; 3]| [-2.0 * d[0] / (w * k), 2.0 * d[1] / (h * k), (d[0] - d[1]) / k - d[2]].map(|v| v / SCREEN_DEPTH);
+        Some(Ground { across: on_screen(across), along: on_screen(along) })
+    }
+
+    fn place(&self, v: &Vertex) -> [f32; 2] {
+        [self.across, self.along].map(|a| v.z * (a[0] * v.x + a[1] * v.y + a[2]))
+    }
+}
+
+/// Where the parts of a burning body lie on the ground, gathered from its draws of a frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Spread {
+    count: f64,
+    sum: [f64; 2],
+    /// Across², across · along, along².
+    products: [f64; 3],
+}
+
+impl Spread {
+    pub fn add(&mut self, ground: &Ground, vertices: &[Vertex]) {
+        for v in vertices {
+            let [x, y] = ground.place(v).map(f64::from);
+            self.count += 1.0;
+            self.sum = [self.sum[0] + x, self.sum[1] + y];
+            self.products = [self.products[0] + x * x, self.products[1] + x * y, self.products[2] + y * y];
         }
     }
-    bits
+
+    /// Its middle line over the ground (along = 0 + 1 · across) and how far its parts lie from it
+    /// (their standard deviation).
+    fn line(&self) -> Option<[f32; 3]> {
+        if self.count < 3.0 {
+            return None;
+        }
+        let [x, y] = self.sum.map(|v| v / self.count);
+        let xx = self.products[0] / self.count - x * x;
+        let xy = self.products[1] / self.count - x * y;
+        let yy = self.products[2] / self.count - y * y;
+        let slope = if xx > 1e-12 { xy / xx } else { 0.0 };
+        let off = (yy - slope * xy).max(0.0).sqrt();
+        Some([(y - slope * x) as f32, slope as f32, off as f32])
+    }
+}
+
+/// Whether a body's draws are gathered (`Spread`): it burns, and its flame is ours.
+pub fn burns(object: WorldObject) -> bool {
+    crate::state().flame_behind_characters && object.as_character().is_some_and(|c| !object.is_actor() && c.burning().get() != 0)
+}
+
+/// A body of the frame, in the order of their numbers in the outlines.
+pub struct Body {
+    pub object: WorldObject,
+    /// It fades out (`fading`).
+    pub fading: bool,
+    /// Of a burning one.
+    pub spread: Spread,
+}
+
+/// What the renderer needs to draw a flame.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Flame {
+    /// The bodies (by their place, the first 64, as bits) it covers by where they stand, and its own.
+    pub sides: [u64; 2],
+    pub across: [f32; 3],
+    pub along: [f32; 3],
+    /// Its body's middle line over the ground (offset, slope) and how far to either side of it the
+    /// flame goes from none to all.
+    pub line: [f32; 3],
+}
+
+/// The flame of `burning` among the frame's `bodies`; None (as the original) when its own body is
+/// not among them.
+pub fn flame(burning: Character, bodies: &[Body]) -> Option<Flame> {
+    let own = bodies.iter().take(64).position(|b| b.object == burning.object())?;
+    let ground = Ground::now()?;
+    let [offset, slope, off] = bodies[own].spread.line()?;
+    let others = bodies.iter().take(64).enumerate().filter(|&(i, b)| i != own && !b.fading && !b.object.is_actor() && b.object.as_character().is_some());
+    let soft = others.fold(0, |bits, (i, _)| bits | 1 << i);
+    Some(Flame { sides: [soft, 1 << own], across: ground.across, along: ground.along, line: [offset, slope, off * SOFTNESS] })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn those_in_front_are_left_out_and_those_behind_covered() {
-        let rows = [Some(300.0), Some(200.0), None, Some(250.0), Some(400.0)];
-        assert_eq!(split(Some(3), 250.0, &rows), [0b10001, 0b01010]);
+    /// A camera looking 30 degrees down, and a point `across`, `along` the ground and `up` from it
+    /// (the camera 100 above) as it draws it. The game's projection scale is negative.
+    fn camera() -> Ground {
+        let (sin, cos) = 30f32.to_radians().sin_cos();
+        Ground::new([0.0, cos, sin], -2.0, 640.0, 480.0).unwrap()
+    }
+    fn drawn(across: f32, along: f32, up: f32) -> Vertex {
+        let (sin, cos) = 30f32.to_radians().sin_cos();
+        let (up, k) = (up - 100.0, 2.0 * SCREEN_DEPTH);
+        let (y, depth) = (along * sin + up * cos, along * cos - up * sin);
+        Vertex { x: (across * k / depth + 1.0) * 320.0, y: (1.0 - y * k / depth) * 240.0, z: depth * SCREEN_DEPTH, rhw: 1.0 / depth, diffuse: 0, specular: 0, u: 0.0, v: 0.0 }
     }
 
     #[test]
-    fn a_flame_whose_body_is_missing_keeps_off_those_in_front() {
-        assert_eq!(split(None, 250.0, &[Some(300.0), Some(200.0), None]), [0b001, 0b010]);
+    fn a_place_on_the_ground_is_the_same_at_any_height() {
+        for up in [0.0, 10.0, 25.0] {
+            let [across, along] = camera().place(&drawn(7.0, 300.0, up));
+            assert!((across - 7.0).abs() < 0.01 && (along - 300.0).abs() < 0.01, "{across} {along}");
+        }
     }
 
     #[test]
-    fn the_burning_one_is_covered_even_without_a_place() {
-        assert_eq!(split(Some(1), 250.0, &[None, None]), [0, 0b10]);
+    fn a_lying_bodys_line_runs_along_it() {
+        let mut spread = Spread::default();
+        let body: Vec<Vertex> = (0..20).map(|i| drawn(i as f32, 300.0 - 0.5 * i as f32, (i % 3) as f32)).collect();
+        spread.add(&camera(), &body);
+        let [offset, slope, off] = spread.line().unwrap();
+        assert!((offset - 300.0).abs() < 0.05 && (slope + 0.5).abs() < 0.01 && off < 0.05, "{offset} {slope} {off}");
+    }
+
+    #[test]
+    fn a_body_without_draws_has_no_line() {
+        assert_eq!(Spread::default().line(), None);
     }
 }
