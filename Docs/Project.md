@@ -52,6 +52,7 @@ Source/Build.sh                              # builds the game and the launcher,
 ./RunGame.sh [options]                       # builds when anything changed, then runs Build/Game
 ./RunLauncher.sh                             # the same for Build/Launcher
 Source/Verify/TestRuntime.sh [group|all]     # runtime tests: smoke by default; groups listed in its header
+Source/Verify/TestRuntime.sh merge [group]   # the check before a merge: smoke, the groups named, and what the changes call for
 Tools/Recompiler/TestRecompiler.sh           # recompiler tests
 Source/Verify/CheckBoundary.sh               # no raw game addresses, offsets or registers in the runtime (part of smoke)
 Tools/GameFolder.sh                          # prints the game folder chosen in the launcher

@@ -29,9 +29,13 @@
 #   recompiler  the recompiler's tests (Tools/Recompiler/TestRecompiler.sh)
 #   all      every group (smoke too), a few side by side (TEST_JOBS=N: how many)
 #            on battery only on the efficiency cores: slower, for far less energy
+#   merge [group ...]  before merging a branch into main: smoke, the groups named (those that cover
+#                      the change), and what the branch's changes since main call for: build and
+#                      recompiler if they touch what those test, native for Source/Native/. Run like `all`
 # No run plays the start-up intro videos (--skip-intro-videos: not important for testing); the
 # new game's cutscene ends after 3 s (--skip-videos-after) and `save` skips its cutscene with Escape.
-# Before a commit, run only the groups that test what changed, if any; `all` before merging a change to game code into main.
+# Before a commit, run only the groups that test what changed, if any; `merge` with those groups before
+# merging a change to game code into main. `all` runs daily on main (Docs/Testing.md).
 # Default output folder: Build/Tests/Runtime (one subfolder per group).
 # Picture hashes are not committed: they change with the game's language and release, not only
 # with our code. Each run records them in <out>/values/<group>.txt; `--baseline Dir` compares
@@ -44,8 +48,8 @@
 #
 # Every group but `build`, `native` and `recompiler` uses the program Build.sh makes in Build/ (built
 # first, once per call). The groups that load the battle save start from the one kept for repros
-# (Build/Repro/BattleSave, as ReproBattle.sh; made first if missing); under `all` they wait for the
-# `save` group and use its fresh save instead. Deterministic runs go as fast as the Mac can run
+# (Build/Repro/BattleSave, as ReproBattle.sh; made first if missing); when `all` or `merge` runs the
+# `save` group too, they wait for it and use its fresh save instead. Deterministic runs go as fast as the Mac can run
 # the game, mostly the Software Renderer's drawing: fewer frames make a test quicker, and so does
 # --trace-game instead of --trace, whose lines for every Windows call take about as long as the
 # game itself. Use --trace only in a run whose checks read those calls.
@@ -69,7 +73,7 @@ done
 [ ${#groups[@]} = 0 ] && groups=(smoke)
 ALL_GROUPS="build start golden newgame save battle cursor aim decoy cards stun items direct3d rocket replay levelup hotel native recompiler"
 for g in "${groups[@]}"; do
-    case " smoke all $ALL_GROUPS " in *" $g "*) ;; *) echo "TestRuntime: unknown group '$g' (smoke, all, $ALL_GROUPS)" >&2; exit 2 ;; esac
+    case " smoke all merge $ALL_GROUPS " in *" $g "*) ;; *) echo "TestRuntime: unknown group '$g' (smoke, all, merge, $ALL_GROUPS)" >&2; exit 2 ;; esac
 done
 mkdir -p "$out"
 # `sort -u` in the checks must order the same in every locale (en_NZ ignores the "::" and puts
@@ -1118,7 +1122,31 @@ build_program() {
     Source/Build.sh > "$out/build_game.txt" 2>&1 || { echo "TestRuntime: Build.sh failed (log: $out/build_game.txt)" >&2; tail -5 "$out/build_game.txt" >&2; exit 1; }
 }
 
-if [ "${groups[*]}" = all ]; then
+# The groups `merge` adds for the branch's changes since it left main (uncommitted ones too).
+groups_for_changes() {
+    local base changed
+    base="$(git merge-base main HEAD)"
+    changed="$(git diff --name-only "$base"; git ls-files --others --exclude-standard)"
+    # What the fresh build and the recompiler's tests check: the recompiler and its inputs (the
+    # bridge's `hook =` declarations among them), the hand-written C, the build and FFmpeg's bindings.
+    if grep -qE '^(Tools/Recompiler/|Tools/Bindings/|Tools/Analysis/Data/|Source/Native/|Source/Build\.sh$|Source/Bridge/(macros/|build\.rs$|declared_hooks\.rs$)|Source/Runtime/build\.rs$|Source/Runtime/Cargo\.|Source/Runtime/src/platform/mac/ffmpeg)' <<< "$changed" ||
+        grep -qE '^[-+]#\[game_function.*hook = (entry|replace)' <<< "$(git diff "$base" -- Source/Bridge/src)"; then
+        echo build recompiler
+    fi
+    if grep -q '^Source/Native/' <<< "$changed"; then echo native; fi
+}
+
+selected=
+case " ${groups[*]} " in
+    *" all "*) selected=" smoke $ALL_GROUPS "; suite=all ;;
+    *" merge "*)
+        added="$(groups_for_changes)"
+        selected=" smoke ${groups[*]} $(echo $added) "; suite=merge
+        echo "== Before a merge: smoke, named: $(echo "${groups[*]}" | sed -E 's/(^| )merge( |$)/ /; s/^ *$/none/'), for the changes: ${added:-none}" | tr '\n' ' '; echo ;;
+esac
+is_selected() { case "$selected" in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+
+if [ -n "$selected" ]; then
     # On battery, this process and all it starts (the builds too) run as background work, which
     # macOS keeps on the efficiency cores. TEST_JOBS stays: there, fewer at a time only take
     # longer, for the same energy (Runtime/Testing.md, "Tests and repros").
@@ -1127,28 +1155,37 @@ if [ "${groups[*]}" = all ]; then
         taskpolicy -b -p $$
     fi
     build_program
+    # Without the `save` group, the groups share the kept battle save: made here if missing, so that
+    # two groups never make it at once.
+    is_selected save || { mkdir -p "$out/kept_save"; use_battle_save "$out/kept_save/Copy"; }
     # Every group in a process of its own, TEST_JOBS at a time (default 4: more only heats a
     # laptop, as each game keeps a core busy), in this order: `save` and `build`, which others wait
     # for, then the longest first, so that no long one is left running alone at the end. The
     # groups that start from the battle save wait for `save` and use its fresh save; `recompiler` waits
-    # for `build` where it needs the built game. Then the outputs in order and one total.
-    export self="$root/Source/Verify/TestRuntime.sh" out baseline
+    # for `build` where it needs the built game (each only if the other runs too). Then the outputs in
+    # order and one total.
+    export self="$root/Source/Verify/TestRuntime.sh" out baseline selected
     rm -f "$out/save.done" "$out/build/Build.done"
     for g in smoke $ALL_GROUPS; do rm -f "$out/$g.log"; done
     # shellcheck disable=SC2016
-    printf '%s\n' save build recompiler replay direct3d decoy hotel smoke levelup rocket items stun aim cards newgame start cursor battle golden native |
+    for g in save build recompiler replay direct3d decoy hotel smoke levelup rocket items stun aim cards newgame start cursor battle golden native; do
+        if is_selected "$g"; then echo "$g"; fi
+    done |
         xargs -P "${TEST_JOBS:-4}" -I{} bash -c '
             case "$1" in
                 battle|cursor|aim|decoy|cards|stun|items|direct3d|rocket|replay|levelup)
-                    until [ -e "$out/save.done" ]; do sleep 0.2; done
-                    export BATTLE_SAVE="$PWD/$out/save/BattleSaves" ;;
-                recompiler) export FRESH_BUILD="$out/build/Build" ;;
+                    case "$selected" in *" save "*)
+                        until [ -e "$out/save.done" ]; do sleep 0.2; done
+                        export BATTLE_SAVE="$PWD/$out/save/BattleSaves" ;;
+                    esac ;;
+                recompiler) case "$selected" in *" build "*) export FRESH_BUILD="$out/build/Build" ;; esac ;;
             esac
             "$self" "$1" --no-build --out "$out" ${baseline:+--baseline "$baseline"} > "$out/$1.log" 2>&1
             # Also when the group failed: whoever waits then reports what is missing.
             case "$1" in save) touch "$out/save.done" ;; build) mkdir -p "$out/build"; touch "$out/build/Build.done" ;; esac
         ' _ {} || true
     for g in smoke $ALL_GROUPS; do
+        is_selected "$g" || continue
         cat "$out/$g.log"
         expect_count=$((expect_count + $(grep -cE '^  (ok|DIFF) ' "$out/$g.log" || true)))
         expect_fails=$((expect_fails + $(grep -cE '^  DIFF ' "$out/$g.log" || true)))
@@ -1156,7 +1193,7 @@ if [ "${groups[*]}" = all ]; then
         # A group that stopped part-way (a script error) has no summary line: one more difference.
         grep -qE "^TestRuntime \($g\): " "$out/$g.log" || expect "group $g finished" "no (log: $out/$g.log)" yes
     done
-    expect_summary "TestRuntime (all)"
+    expect_summary "TestRuntime ($suite)"
     exit 0
 fi
 

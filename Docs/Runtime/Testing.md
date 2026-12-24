@@ -171,13 +171,15 @@
 - Repro: `ConsoleOpen.txt` with `ReproSave.sh`.
 
 ## Tests and repros
-- **`TestRuntime.sh`:** no argument runs the smoke test; `all` runs every group and the recompiler's tests, a few at a
-  time (`TEST_JOBS`), and builds the game from nothing once for both. On battery `all` puts itself and all it starts,
-  the builds too, on the efficiency cores (`taskpolicy -b`): the same deterministic run takes about a fifth of the
-  energy there and three times as long, with the same pictures. macOS also delays such work's timers (an 8 ms sleep can
-  pass 50 ms), so the runtime's unit tests run outside it. Fewer groups side by side on those cores take longer for the
-  same energy, so `TEST_JOBS` keeps its default. (Measured as each process's `ri_energy_nj`, `proc_pid_rusage`.) Picture
-  hashes are not committed; compare with `--baseline`. When to run what: `Testing.md`.
+- **`TestRuntime.sh`:** no argument runs the smoke test; `merge` with the groups that cover a change is the check before
+  a merge (it reads from git whether the fresh build and the recompiler's tests are needed); `all` runs every group and
+  the recompiler's tests, a few at a time (`TEST_JOBS`), and builds the game from nothing once for both. On battery
+  `all` and `merge` put themselves and all they start, the builds too, on the efficiency cores (`taskpolicy -b`): the
+  same deterministic run takes about a fifth of the energy there and three times as long, with the same pictures. macOS
+  also delays such work's timers (an 8 ms sleep can pass 50 ms), so the runtime's unit tests run outside it. Fewer
+  groups side by side on those cores take longer for the same energy, so `TEST_JOBS` keeps its default. (Measured as
+  each process's `ri_energy_nj`, `proc_pid_rusage`.) Picture hashes are not committed; compare with `--baseline`. When
+  to run what: `Testing.md`.
 - **Deterministic runs are not paced**, so a test takes what its frames and its log cost. `--trace` prints every Windows
   call (most of them render states) and can take as long as the game itself; `--trace-game` prints only the port's own
   messages and each frame's picture hash. A run whose checks read no Windows call uses `--trace-game`.

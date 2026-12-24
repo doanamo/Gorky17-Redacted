@@ -26,7 +26,7 @@ Then read `Docs/Project.md`: the project's facts, conventions, commands, and whi
    - If the user has you work directly on `main`, ask before committing.
 4. **Merge** only when the user's own message says to merge ("looks good" is not that).
    1. If `main` has moved on, run `git rebase main` in the worktree. If there are more than trivial conflicts, stop and ask.
-   2. If the branch changes game code (`Docs/Testing.md` says what counts), run the whole test suite once, after the rebase. Merge only if it passes. If `main` moves on again, rebase without repeating it.
+   2. If the branch changes game code (`Docs/Testing.md` says what counts), run `Source/Verify/TestRuntime.sh merge` with the groups that cover the change, once, after the rebase. Merge only if it passes. If `main` moves on again, rebase without repeating it.
    3. If the main checkout has uncommitted changes to `Docs/Todo.md` (the user's), copy them into the branch's `Todo.md` and commit them there. Once the copy matches, restore the file in the main checkout.
    4. In the main checkout: `git merge --ff-only <branch>`.
 5. **Clean up, without asking,** once all of the session's changes are on `main`: remove its worktree and branch. If anything is left over, tell the user.
