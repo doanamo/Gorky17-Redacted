@@ -46,11 +46,14 @@ Performance.md; open work: Todo.md.
   they are taken (left of the wall, by the fallen tree), and the museum's barrel by
   `--level 03_museum_forgotten --repair-items "900;enable 03mf_beczka"` with the camera scrolled to the upper right,
   against `--no-smooth-models`.
-- **Blocks within a model:** Garcia's feet stand in cement blocks, which are one shell with his legs, so a setting for
-  the whole model would sharpen his body too. A pose moves every position, so the blocks' faces are told by their part of
-  the texture (his weapon arm uses what lies beside the soles). Their edges bend 72° and more, the folds within a side at
-  most 18°, so edges are sharp from 60° there, and every point stays put: a side's texture seam is two borders lying on
-  each other, which would part if only one of them moved. Check: `EnemyPictures.sh 01__port_park`.
+- **Pieces within a model:** Garcia's feet stand in cement blocks and his arm carries a gun, all in one mesh with his
+  body (the blocks even in one shell with his legs), so a setting for the whole model would sharpen the body too. A pose
+  moves every position, so these faces are told by their part of the texture. The blocks, the gun's two boxes and its
+  handle (a square bar) keep their shape: their edges bend 47° and more, the folds within a side at most 18°, so edges
+  are sharp from 40° there, and every point stays put, as a side's texture seam is two borders lying on each other,
+  which would part if only one of them moved. The barrel is a five-sided tube (72° apart) with a flat end (95°): sharp
+  from 80°, and its seam's points joined, or the seam's side stays an edge. Check: `EnemyPictures.sh 01__port_park`,
+  against the same with `--no-smooth-models`.
 - **Texture slips on the barrel:** the curved surface takes each original face's texture coordinates as they are, so
   where neighbouring faces disagree on a shared corner the texture jumps along the old edge. The barrel's (`beczka`, 28
   faces) do by up to 0.013 (also between a side's two triangles), its real seams (its sides in two strips of the

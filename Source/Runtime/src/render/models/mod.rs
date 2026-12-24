@@ -146,8 +146,8 @@ struct Part {
     corner: Option<CornerRule>,
     /// Its spikes' angle (`Named::spike`).
     spike: Option<f32>,
-    /// Its blocks (`Named::block`).
-    block: Option<BlockRule>,
+    /// Its pieces with a shape of their own (`Named::pieces`).
+    pieces: &'static [PieceRule],
 }
 
 /// The part last refined and the draw it was refined at (`same_draw`): the effect pass over a
@@ -263,7 +263,7 @@ pub fn note_part(faces: Option<MeshFaces>, count: i32) {
     // the models named.
     let named = named_model();
     let smoothed = named.is_some() || BODY.get() && smoothed_object(object);
-    PART.set(if smoothed { read_part(faces, count).map(|p| Rc::new(Part { crease: named.and_then(|x| x.crease), ring: named.and_then(|x| x.ring), keep: named.and_then(|x| x.keep), weld: named.and_then(|x| x.weld), corner: named.and_then(|x| x.corner), spike: named.and_then(|x| x.spike), block: named.and_then(|x| x.block), ..p })) } else { None });
+    PART.set(if smoothed { read_part(faces, count).map(|p| Rc::new(Part { crease: named.and_then(|x| x.crease), ring: named.and_then(|x| x.ring), keep: named.and_then(|x| x.keep), weld: named.and_then(|x| x.weld), corner: named.and_then(|x| x.corner), spike: named.and_then(|x| x.spike), pieces: named.map_or(&[], |x| x.pieces), ..p })) } else { None });
 }
 
 /// Whether the part noted (`note_part`), at the screen's edge, is to be drawn uncut: the game would
@@ -376,19 +376,29 @@ struct CornerRule {
     follow: f32,
 }
 
-/// Faces that keep a block's shape in Loop subdivision, amid a model that is rounded off: their
-/// edges stay sharp and their points stay put.
+/// Faces of a model smoothed in Loop subdivision by a rule of their own, amid others that are not.
 #[derive(Clone, Copy)]
-struct BlockRule {
+struct PieceRule {
+    /// They are the faces wholly in this part of the texture (least u and v, most u and v).
+    texture: [f32; 4],
     /// Their edges are sharp from this angle (degrees), also those shared with other faces.
     crease: f32,
-    /// They are the faces wholly in one of these parts of the texture (least u and v, most u and v).
-    areas: &'static [[f32; 4]],
+    shape: PieceShape,
 }
 
-impl BlockRule {
+#[derive(Clone, Copy, PartialEq)]
+enum PieceShape {
+    /// Its points stay put: it keeps its flat sides and its corners.
+    Block,
+    /// Rounded, its points that lie on each other joined: the seam of its texture along a side
+    /// would else be two borders, and the side an edge.
+    Tube,
+}
+
+impl PieceRule {
     fn has(&self, face: &Face) -> bool {
-        self.areas.iter().any(|&[left, top, right, bottom]| face.uv.iter().all(|&[u, v]| (left..=right).contains(&u) && (top..=bottom).contains(&v)))
+        let [left, top, right, bottom] = self.texture;
+        face.uv.iter().all(|&[u, v]| (left..=right).contains(&u) && (top..=bottom).contains(&v))
     }
 }
 
@@ -411,9 +421,25 @@ struct Named {
     /// A point whose edges all run within this many degrees of their middle stays put as a
     /// spike's (None: rounded off).
     spike: Option<f32>,
-    /// Its faces that keep a block's shape (None: none).
-    block: Option<BlockRule>,
+    /// Its pieces with a shape of their own.
+    pieces: &'static [PieceRule],
 }
+
+/// Garcia's pieces that are not flesh, told by their part of the texture, as a pose moves everything
+/// else: rounded off as the rest, his feet's cement blocks (one shell with his legs) looked like
+/// boots and his gun like a balloon. The blocks, the gun's two boxes and its handle (a square bar)
+/// keep their shape: their edges bend 47° and more, the folds within a side at most 18°. The
+/// barrel, five-sided (72° apart) with a flat end (95°), is a tube.
+const GARCIA_PIECES: &[PieceRule] = &[
+    PieceRule { texture: [0.56, 0.24, 1.01, 0.44], crease: 40.0, shape: PieceShape::Block },
+    // The soles.
+    PieceRule { texture: [0.88, 0.42, 1.01, 0.52], crease: 40.0, shape: PieceShape::Block },
+    // The gun's large box, its small one, the handle and the barrel.
+    PieceRule { texture: [0.31, 0.24, 0.615, 0.54], crease: 40.0, shape: PieceShape::Block },
+    PieceRule { texture: [0.62, 0.42, 0.835, 0.66], crease: 40.0, shape: PieceShape::Block },
+    PieceRule { texture: [0.32, 0.545, 0.54, 0.67], crease: 40.0, shape: PieceShape::Block },
+    PieceRule { texture: [0.8, 0.5, 0.995, 0.75], crease: 80.0, shape: PieceShape::Tube },
+];
 
 /// Models smoothed whatever their object's class, by the start of their name, each with its own
 /// settings: `beczka` (Polish: barrel), the exploding barrels in battles (the crates'
@@ -442,17 +468,14 @@ struct Named {
 /// The oxygen cylinders (`butlatlen`, an item in the port): two six-sided bottles. 80°: their sides
 /// (60° apart) round, their bottoms (90°) stay edges; and level edges from 30°, or the shoulders
 /// (45°) and necks (67°) swell into a dome, and with less size correction the bottles thin out.
-/// Garcia (`garcia`) stands with his feet in cement blocks, in one shell with his legs: rounded off
-/// as the rest, they looked like boots. Their faces are told by their part of the texture (the
-/// second rectangle is the soles', as the weapon arm uses what lies beside them), as a pose moves
-/// everything else; their edges bend 72° and more, the folds within a side at most 18°.
+/// Garcia (`garcia`) has pieces that are no part of a body (`GARCIA_PIECES`).
 const SMOOTH_MODELS: [Named; 6] = [
-    Named { name: "beczka", crease: Some(60.0), ring: None, keep: None, weld: Some(0.02), corner: None, spike: None, block: None },
-    Named { name: "sfinks", crease: Some(90.0), ring: None, keep: Some(1.0), weld: None, corner: None, spike: None, block: None },
-    Named { name: "ponton", crease: None, ring: None, keep: Some(0.5), weld: None, corner: Some(CornerRule { turn: 75.0, most_faces: 40, follow: 2.0 }), spike: None, block: None },
-    Named { name: "hornet", crease: None, ring: None, keep: None, weld: None, corner: None, spike: Some(25.0), block: None },
-    Named { name: "garcia", crease: None, ring: None, keep: None, weld: None, corner: None, spike: None, block: Some(BlockRule { crease: 60.0, areas: &[[0.56, 0.24, 1.01, 0.44], [0.88, 0.42, 1.01, 0.52]] }) },
-    Named { name: "butlatlen", crease: Some(80.0), ring: Some(30.0), keep: None, weld: None, corner: None, spike: None, block: None },
+    Named { name: "beczka", crease: Some(60.0), ring: None, keep: None, weld: Some(0.02), corner: None, spike: None, pieces: &[] },
+    Named { name: "sfinks", crease: Some(90.0), ring: None, keep: Some(1.0), weld: None, corner: None, spike: None, pieces: &[] },
+    Named { name: "ponton", crease: None, ring: None, keep: Some(0.5), weld: None, corner: Some(CornerRule { turn: 75.0, most_faces: 40, follow: 2.0 }), spike: None, pieces: &[] },
+    Named { name: "hornet", crease: None, ring: None, keep: None, weld: None, corner: None, spike: Some(25.0), pieces: &[] },
+    Named { name: "garcia", crease: None, ring: None, keep: None, weld: None, corner: None, spike: None, pieces: GARCIA_PIECES },
+    Named { name: "butlatlen", crease: Some(80.0), ring: Some(30.0), keep: None, weld: None, corner: None, spike: None, pieces: &[] },
 ];
 
 /// Whether a model is named in `SMOOTH_MODELS`: as an item on the ground it is a large, rounded
@@ -506,7 +529,7 @@ fn read_part(faces: Option<MeshFaces>, count: i32) -> Option<Part> {
     }
     let ((a, ta), (b, tb)) = (crate::render::shadows::map::transform_values(VIEW_TRANSFORM), crate::render::shadows::map::transform_values(MESH_TRANSFORM));
     let transform = Transform { a, ta, b, tb };
-    Some(Part { list: place(list), faces, transform, perspective, crease: None, ring: None, keep: None, weld: None, corner: None, spike: None, block: None })
+    Some(Part { list: place(list), faces, transform, perspective, crease: None, ring: None, keep: None, weld: None, corner: None, spike: None, pieces: &[] })
 }
 
 /// `--log-smooth`: how finely a new layout is cut (some parts, the feet and
@@ -617,7 +640,7 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
             let ids = ids_hash(faces);
             let steps = st.smooth_steps;
             if layouts.get(&part.list).is_none_or(|x| x.faces != faces.len() || x.ids != ids || x.steps != steps) {
-                layouts.insert(part.list, loop_subdivision::build(faces, settings.crease_cos, part.ring, part.corner, part.spike, part.block, steps));
+                layouts.insert(part.list, loop_subdivision::build(faces, settings.crease_cos, part.ring, part.corner, part.spike, part.pieces, steps));
             }
             loop_subdivision::smooth(faces, &drawn, vertices, &part.transform, part.perspective, &layouts[&part.list], settings.shading, part.keep.unwrap_or(st.smooth_keep))
         })
