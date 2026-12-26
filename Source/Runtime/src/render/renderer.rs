@@ -3528,6 +3528,7 @@ impl Renderer {
             encoder.setComputePipelineState(&self.depth_upscale[4]);
             encoder.setTexture_atIndex(Some(&sides), 0);
             encoder.setTexture_atIndex(Some(&edges), 1);
+            encoder.setTexture_atIndex(Some(&out), 2);
             encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: w, height: h, depth: 1 }, threads);
         }
         encoder.endEncoding();

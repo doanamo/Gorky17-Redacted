@@ -535,7 +535,7 @@ kernel void recut_votes(texture2d<float> depths [[texture(0)]], texture2d<float>
             depth[side] += nearby * dn;
         }
     }
-    float z[2], hull = 0.0;
+    float z[2];
     for (int side = 0; side < 2; side++) {
         float sum = 0.0, total = 0.0;
         for (int k = 0; k < 4; k++) {
@@ -545,10 +545,11 @@ kernel void recut_votes(texture2d<float> depths [[texture(0)]], texture2d<float>
             }
         }
         z[side] = total > 0.0 ? sum / total : depth[side] / max(close[side], 1e-30);
-        if (side == 0) hull = total;
     }
-    // The game's own side's head start, by how much of the four nearest lie on each side: by the
-    // pixel's own game pixel alone the edge kept that pixel's corners wherever colours tell nothing.
+    // The game's own side's head start, by how much of the game pixels around lie on each side (a
+    // Gaussian of one game pixel): by the pixel's own game pixel alone, or the four nearest, the
+    // edge kept the game's stairs wherever colours tell nothing.
+    float hull = close[0] / (close[0] + close[1]);
     float near_votes = score[0] + hull * p.prior, far_votes = score[1] + (1.0 - hull) * p.prior;
     out.write(float4(near_votes / max(near_votes + far_votes, 1e-12), z[0], z[1], split), q);
 }
@@ -587,32 +588,34 @@ kernel void recut_depths(texture2d<float> votes [[texture(0)]], texture2d<float,
 }
 
 // The edges' soft form, for what must meet the scenery softly (the ground mist): how much of what
-// is around a fine pixel lies on the near side (a Gaussian half a game pixel wide over `sides`:
-// 1/2 on the edge itself, 0 and 1 a game pixel off it), and its depth on the other side (0: no
-// edge near). Not the votes' own share: that is no measure of place, and far from 0 or 1 well off
-// an edge.
+// is around a fine pixel lies on its own side (a Gaussian 0.8 game pixels wide: 1/2 on the edge
+// itself, 1 some two game pixels off it; wide, as the painted edge itself has stairs a narrow one keeps), and its depth on the other side (0: no edge near). A pixel
+// around is on this one's side if its depth is nearer this one's than the other side's: by depths,
+// so it holds where three surfaces meet and the pixels around split theirs elsewhere. Not the
+// votes' own share: that is no measure of place, and far from 0 or 1 well off an edge.
 kernel void recut_edges(texture2d<float> sides [[texture(0)]], texture2d<float, access::write> edges [[texture(1)]],
+                        texture2d<float> fine [[texture(2)]],
                         constant Recut &p [[buffer(0)]], uint2 q [[thread_position_in_grid]]) {
     if (q.x >= edges.get_width() || q.y >= edges.get_height()) return;
-    float2 v = sides.read(q).rg;
-    if (v.g == 0.0) {
+    float other = sides.read(q).g;
+    if (other == 0.0) {
         edges.write(float4(1.0, 0.0, 0.0, 0.0), q);
         return;
     }
+    float own = fine.read(q).r;
     int2 last = int2(sides.get_width() - 1, sides.get_height() - 1);
-    float spread = 0.5 * float(p.scale);
+    float spread = 0.8 * float(p.scale);
     int reach = int(ceil(2.2 * spread));
     float sum = 0.0, total = 0.0;
     for (int dy = -reach; dy <= reach; dy++) {
         for (int dx = -reach; dx <= reach; dx++) {
-            float2 n = sides.read(uint2(clamp(int2(q) + int2(dx, dy), int2(0), last))).rg;
-            // Beyond the edge's window: as this pixel.
+            float z = fine.read(uint2(clamp(int2(q) + int2(dx, dy), int2(0), last))).r;
             float weight = exp(-float(dx * dx + dy * dy) / (2.0 * spread * spread));
-            sum += weight * (n.g == 0.0 ? v.r : n.r);
+            sum += abs(z - own) <= abs(z - other) ? weight : 0.0;
             total += weight;
         }
     }
-    edges.write(float4(sum / total, v.g, 0.0, 0.0), q);
+    edges.write(float4(sum / total, other, 0.0, 0.0), q);
 }
 
 // The scenery's depths for the shadow pass (render/shadows/map.rs) as the game's Z-buffer would

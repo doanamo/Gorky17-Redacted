@@ -276,7 +276,13 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **Where the scenery's depths end, the mist meets them in a ramp:** the mist would end with the depths from one twin
   pixel to the next (a pipe before the misty ground behind it). Near an edge a pixel of the scenery takes the mist of
   both sides' surfaces, as it is at that pixel, by the edge's soft form the depths' upscaling keeps beside them
-  (`Direct3D.md`, "The edges' soft form"): a smooth ramp along the painted edge, a game pixel to either side.
+  (`Direct3D.md`, "The edges' soft form"): a smooth ramp along the painted edge, some two game pixels to either side.
+- **Both sides' mist at every low texel near an edge:** a pass after the evening out gives each such texel the evened
+  mist of the surface across the edge from it (the nearest that is not its own), with its depth. For each of a
+  pixel's surfaces a texel then gives whichever of its two lies nearer in depth, and the four around are blended as
+  anywhere else. Taking only the texels within a limit of the surface's depth, and the nearest when none was, showed
+  the low texels as blocks along an edge, and up a steep wall (whose texels lie steps off a pixel's depth and are its
+  surface all the same) made a line where the edges' work ends.
 - **Without upscaled depths** (the depth twin holds the game's own, one per game pixel) the pixel takes the mist of
   each of the 3 × 3 game pixels' surfaces around it, by how near each lies (a quadratic B-spline). That softens the
   game's pixels but keeps their stairs, so it is only the fallback.
@@ -296,7 +302,8 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   had long come to rest. `the_picture_shows_the_fluid_as_it_is_at_any_frame_rate` checks it.
 - **The fluid's picture follows the view at once:** when the grid moves on by a cell in a frame too short for a step,
   the picture is painted anew; else that frame had none, and the paths were gone for it.
-- **Check:** `--ground-mist-debug 1` shows heights (under the ground blue, in the mist's reach green to yellow, above
+- **Check:** `--ground-mist-debug 7` shows the edges the scaling up works on (black where it does not; a character's
+  pixel red, one surface blue, an edge grey by its side's share, by the game's pixels green). `--ground-mist-debug 1` shows heights (under the ground blue, in the mist's reach green to yellow, above
   red), `2` the mist's amount as grey, `3` the light it is in, `4` the fluid, `5` the casters' shadows in it, `6` the drift
   around the scenery, `9` logs the glows. A location not in the list gives the same pictures with
   and without `--no-ground-mist`.

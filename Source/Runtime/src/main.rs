@@ -622,7 +622,8 @@ pub struct State {
     /// `--ground-mist-debug N`: 1: heights over the ground (under it blue, in the mist's reach green
     /// to yellow, above red), 2: how much mist each pixel has, as grey, 3: the light it is in, 4: the fluid
     /// (carried to the right redder, down the picture greener, less mist darker, churned up paler), 5: the casters'
-    /// shadows in it, 6: the drift around the scenery (held up bluer, sped on redder), 9: a line per glowing draw
+    /// shadows in it, 6: the drift around the scenery (held up bluer, sped on redder), 7: the edges its scaling up
+    /// works on (a character's pixel red, one surface blue, an edge grey by its side's share), 9: a line per glowing draw
     /// gathered into a light and per attack.
     pub ground_mist_debug: u32,
     /// --shadow-light-scale N: the shadow pass's light at 1/N of the twin's size, scaled up by depth
