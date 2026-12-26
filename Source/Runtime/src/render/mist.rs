@@ -57,16 +57,16 @@ const MIST: &[(&str, f32, Option<f32>)] = &[
 ];
 
 /// How dense the mist is at `ground-mist-strength` 1 where a location has the most of it (as an
-/// optical depth for each of its measures of height: its thinnest then hides 1 − exp(−1.5 × this)
-/// of lit ground, a crest 1 − exp(−4 × this)), and the most at any strength.
-const STRENGTH: f32 = 0.62;
+/// optical depth for each of its measures of height at its foot: its thinnest then hides about
+/// 1 − exp(−this) of lit ground, a crest 1 − exp(−2.6 × this)), and the most at any strength.
+const STRENGTH: f32 = 0.8;
 const MOST: f32 = 2.5;
 /// How much of what it covers the mist hides, as a share of its own opacity.
 const HIDES: f32 = 0.85;
 /// The mist's measure of height, in game pixels of something upright in the picture's middle (a
 /// character is some 65 tall): it stands one and a half of it high where it is thinnest and four on
-/// a wisp's crest, to the knees (the shader's `MIST_LOW`, `MIST_TOP`).
-const HEIGHT: f32 = 6.0;
+/// a wisp's crest, above the knees (the shader's `MIST_LOW`, `MIST_TOP`).
+const HEIGHT: f32 = 7.5;
 /// How fast it drifts, in widths of a 640-pixel picture a second, and how the pace swells and
 /// ebbs: shares of it, each with its turns a second.
 const SPEED: f64 = 0.016;

@@ -7,9 +7,10 @@ drift), `render/mist/flow.rs` (the wake), `render/lights.rs` (attacks and fire),
 ## Where it lies
 - **Which locations have mist** nothing in the data says: `mist.rs` lists them with how much each has (the port, the
   sewers, the city's streets; no interiors, no roofs).
-- **It is a sheet with a top of its own, marched through:** the mist stands 9 game pixels high where it is thinnest and
-  24 on a wisp's crest (of an upright thing in the picture's middle, where a character is some 65 tall), as dense all
-  the way up and ending softly at its top. From the highest crest down to what a pixel shows, six steps go along the
+- **It is a sheet with a top of its own, marched through:** the mist stands 11 game pixels high where it is thinnest and
+  30 on a wisp's crest (of an upright thing in the picture's middle, where a character is some 65 tall), dense over
+  the lowest third and thinning out evenly from there to its top: with a top that ended within its last third it
+  looked cut off at the knee. From the highest crest down to what a pixel shows, six steps go along the
   way to the camera, each with the sheet of the place that way passes over at that height (a walking map is seen from
   one side everywhere, a battle's picture from its camera's place). Front to back, so a crest stands in front of what
   is behind it and over the shins of who stands in it; a crate or a car rises out of it, with no line where anything

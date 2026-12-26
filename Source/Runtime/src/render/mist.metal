@@ -91,8 +91,8 @@ static float4 mist_at(float2 pixel, float d, constant Mist &m, constant Fit &f,
     #define MIST_CREST(at) (MIST_LOW + (1.0 - MIST_LOW) * smoothstep(0.32, 0.72, \
         0.64 * pattern.sample(repeated, (at) * float2(1.3, 3.2) + m.drift.xy).r + 0.36 * pattern.sample(repeated, (at) * float2(3.0, 7.0) + m.drift.zw).r))
     // Through it from the highest crest down to what is seen, a few steps along the way to the
-    // camera: at each the sheet of the place the way passes over, as dense all the way up and
-    // ending softly at its top. Front to back: what is nearer hides what is behind, so a crest
+    // camera: at each the sheet of the place the way passes over, dense at its foot and
+    // thinning out over most of its height to its top. Front to back: what is nearer hides what is behind, so a crest
     // stands before the ground beyond it and before the shins of who stands in it.
     float top = MIST_TOP * m.body.y, from = max(up - m.body.z, 0.0);
     float stride = (top - from) / float(MIST_STEPS);
@@ -102,7 +102,7 @@ static float4 mist_at(float2 pixel, float d, constant Mist &m, constant Fit &f,
         float2 p = (place + lean * (z - up)) * m.pitch.z - carried;
         float2 s = float2(dot(p, along), dot(p, across)) + bend;
         float crest = top * MIST_CREST(s);
-        float inside = 1.0 - smoothstep(0.7 * crest, crest, z);
+        float inside = 1.0 - smoothstep(0.3 * crest, crest, z);
         float a = 1.0 - exp(-m.body.x * gate * inside * stride / m.body.y);
         // Brighter toward its top, which the light reaches, than deep in it.
         lit += left * a * mix(0.62, 1.1, saturate(z / crest));
