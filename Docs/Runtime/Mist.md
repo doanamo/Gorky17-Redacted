@@ -208,6 +208,10 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   missile 1.17 s, measured in the first battle, the SmokeRider's rocket 0.5 s in its own; the others by guess). The guided missile shares class 8 with the Energy Generator and the
   Thunderbolt and is told from them by its kind number (13, theirs 11). A tile's place on the map comes from the
   battle's own picking run backwards (`unit_cards::grid_on_map`).
+- **A strike waits for its landing:** a rocket is on its way for as long as the way is far (some 220 pixels a
+  second), so a time by its row came early for a far target and late for a near one. Its trail goes by that pace; its
+  strike comes when `weapon_hit` says so, and by itself only after 1.6 times the flight, for a class whose hit the
+  game never tells of.
 - **One attack, once:** an effect of several parts calls `attack_effect_start` again for each part, and the impact
   comes after: an attack of the same class on the same tile within two seconds is the same attack. An impact with no
   effect before it (a blast set off by something else) moves the mist as a whole attack.
@@ -218,8 +222,8 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   same blast. A barrel caught in another blast's area, not on its target tile, still comes at its impact.
 - **The rows:** guns stir the mist at the muzzle (11 to 30 pixels around, the dart gun's and the pistol's the
   smallest, the shotgun's the widest) and take a quarter of it or so away there, back within seconds, with a smaller
-  patch where the bullet lands: a shot is a plain disturbance, not a hole. The Uzi's comes eight times through its
-  burst, the flame thrower's stream ten times while it blazes. A launcher leaves a small puff at its barrel, the
+  patch where the bullet lands: a shot is a plain disturbance, not a hole. The Uzi's comes twelve times through its
+  burst, from its muzzle's flash on (the game queues that flash and the effect's start together), the flame thrower's stream ten times while it blazes. A launcher leaves a small puff at its barrel, the
   rocket's blown back. A rocket (the launcher's, the SmokeRider's, Jet Elmer's, the guided missile) leaves a trail
   along its way, a narrow lane stirred and blown after it, each part as it passes and the rest when it lands. Blasts (grenades, rockets, the time bomb, a barrel, the Incubus's) empty some 50 to 66 pixels
   around them for long, the guided missile's 165 (it stirs no more than a grenade's: over that width more wound the whole battle's mist up for

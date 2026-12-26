@@ -60,7 +60,9 @@ pub enum Part {
 // reaches wide and stirs the mist plainly, but takes only part of it away.
 const PISTOL_SHOT: Option<Puff> = puff(15.0, 0.2, 0.1, 0.85, 150.0);
 const RIFLE_SHOT: Option<Puff> = puff(22.0, 0.25, 0.1, 0.85, 180.0);
-const BURST_SHOT: Option<Puff> = puff(19.0, 0.2, 0.15, 0.75, 150.0);
+const BURST_SHOT: Option<Puff> = puff(22.0, 0.25, 0.15, 1.0, 190.0);
+// Where a burst's bullets land, one after another.
+const BURST_STRIKE: Option<Puff> = puff(13.0, 0.2, 0.1, 0.8, 80.0);
 const SHOTGUN_SHOT: Option<Puff> = puff(30.0, 0.3, 0.15, 1.1, 220.0);
 const HEAVY_SHOT: Option<Puff> = puff(27.0, 0.28, 0.15, 1.0, 200.0);
 const DART_SHOT: Option<Puff> = puff(11.0, 0.12, 0.0, 0.6, 110.0);
@@ -138,7 +140,7 @@ const EFFECTS: &[(i32, Effect)] = &[
     (10, effect(None, None, BLOW)),                     // cw_axe.s, cw_baseball.s, cw_bayonet.s, cw_crowbar.s
     (11, flown(None, BLAST, 0.9)),                       // cw_grenade.s
     (12, flown(None, DART, 0.4)),                        // cw_knife_throwing.s
-    (13, repeated(BURST_SHOT, None, BULLET, 8, 0.14)),   // cw_chaingun.s: a burst of a second
+    (13, repeated(BURST_SHOT, None, BURST_STRIKE, 12, 0.14)), // cw_chaingun.s: its burst, from the muzzle's flash on
     (14, effect(SHOTGUN_SHOT, None, BUCKSHOT)),         // cw_shotgun.s
     (15, flown(None, BIG_FIRE, 0.9)),                    // cw_molotov.s
     (16, flown(LAUNCH, BIG_FIRE, 0.87)),                 // cw_napalm_launcher.s
@@ -206,13 +208,17 @@ pub fn parts(kind: i32, from: [f32; 2], to: [f32; 2], larger: f32, flat: f32) ->
     let shots = (0..e.shots.0.max(1)).map(|i| i as f32 * e.shots.1);
     let mut parts: Vec<(Part, f32, bool)> = shots.clone().map(|t| (Part::Shot, t, false)).collect();
     if e.flight > 0.0 {
+        let far = ((to[0] - from[0]) / larger).hypot((to[1] - from[1]) / larger / flat);
+        // A rocket's flight is as long as its way; what is thrown takes its row's time. The strike
+        // waits for the game's word that it has landed, and comes by itself only well after the
+        // flight should be over (a class whose hit the game never tells of).
+        let flight = if e.trail.is_some() { far / ROCKET_PACE } else { e.flight };
         if let Some(p) = e.trail {
             // One for each of its reaches along the way, past the muzzle and short of the target.
-            let far = ((to[0] - from[0]) / larger).hypot((to[1] - from[1]) / larger / flat);
             let count = (((far - 2.0 * MUZZLE) / p.reach).floor().max(0.0) as usize).min(LANE);
-            parts.extend((1..=count).map(|i| (MUZZLE + i as f32 * p.reach) / far).map(|share| (Part::Trail(share), e.flight * share, false)));
+            parts.extend((1..=count).map(|i| (MUZZLE + i as f32 * p.reach) / far).map(|share| (Part::Trail(share), flight * share, false)));
         }
-        parts.push((Part::Strike, e.flight, true));
+        parts.push((Part::Strike, flight.max(e.flight) * LATE + 0.2, true));
     } else {
         parts.extend(shots.map(|t| (Part::Strike, t, false)));
     }
@@ -265,6 +271,10 @@ pub fn gusts(kind: i32, part: Part, from: [f32; 2], to: [f32; 2], larger: f32, f
     gusts
 }
 
+/// How fast a rocket flies (a walking map's pixels over the ground a second: 156 in 0.65 s and 103
+/// in 0.5 s in two battles), and how many times its flight a strike waits for its landing at most.
+const ROCKET_PACE: f32 = 220.0;
+const LATE: f32 = 1.6;
 /// How far before the attacker's middle a muzzle is, and the most gusts along a beam's way.
 const MUZZLE: f32 = 14.0;
 const LANE: usize = 24;
@@ -296,7 +306,7 @@ mod tests {
         // The Uzi's burst and the flame thrower's stream come again and again; the stream is a
         // lane all the way, which stays.
         let shots = |kind: i32| plan(kind).into_iter().filter(|p| p.0 == Part::Shot).map(|p| p.1).collect::<Vec<f32>>();
-        assert!(shots(13).len() >= 6 && shots(13).last().copied().unwrap_or(0.0) > 0.8 && shots(4).len() >= 8);
+        assert!(shots(13).len() >= 10 && shots(13).last().copied().unwrap_or(0.0) > 1.4 && shots(4).len() >= 8);
         let flame = at(4, Part::Shot);
         assert!(flame.len() > 8 && flame.iter().all(|g| g.at[0] >= 100.0 && g.at[0] <= 300.0 && g.lasts >= 0.6));
         // Liquid nitrogen makes mist and takes none.
@@ -307,7 +317,11 @@ mod tests {
         assert!(at(class_of(8, 11), Part::Strike)[0].reach < 0.5 * missile[0].reach);
         // A rocket leaves a trail along its way, each part as it passes, before it lands.
         let trail: Vec<(f32, f32)> = plan(1001).into_iter().filter_map(|(part, after, _)| if let Part::Trail(share) = part { Some((share, after)) } else { None }).collect();
-        assert!(trail.len() >= 8 && trail.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1) && trail.iter().all(|t| t.0 > 0.0 && t.0 < 1.0 && t.1 < 0.5), "{trail:?}");
+        assert!(trail.len() >= 8 && trail.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1) && trail.iter().all(|t| t.0 > 0.0 && t.0 < 1.0 && t.1 < 1.0), "{trail:?}");
+        // Twice as far away it is twice as long on its way, and the strike waits for its landing.
+        let far_off = parts(1001, [100.0, 200.0], [500.0, 200.0], 1.0, 0.5);
+        let lands = |plan: &[(Part, f32, bool)]| plan.iter().find(|p| p.0 == Part::Strike).map(|p| (p.1, p.2)).unwrap_or((0.0, false));
+        assert!(lands(&far_off).1 && lands(&far_off).0 > 1.9 * lands(&plan(1001)).0 - 0.3 && lands(&plan(1001)).0 > 200.0 / ROCKET_PACE);
         let passed = at(1001, Part::Trail(0.5));
         assert!(passed.len() == 1 && (passed[0].at[0] - 200.0).abs() < 0.01 && passed[0].jet > 0.0);
         assert!(plan(11).iter().all(|p| !matches!(p.0, Part::Trail(_))));
