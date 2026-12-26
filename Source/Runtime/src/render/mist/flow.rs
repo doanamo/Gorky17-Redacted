@@ -60,7 +60,7 @@ const BLOWN: f32 = 3.0;
 const WHIRLS: f32 = 1.6;
 /// How fast the mist creeps from where there is more of it to where there is less (map pixels
 /// squared a second for each unit of it): a trodden path closes from its banks.
-const CREEPS: f32 = 16.0;
+const CREEPS: f32 = 32.0;
 /// The least and the most mist a place can hold, against 1 at rest.
 const LEAST: f32 = 0.04;
 const MOST: f32 = 2.4;
@@ -68,7 +68,7 @@ const MOST: f32 = 2.4;
 const CALMS: f32 = 2.4;
 const RETURNS: f32 = 5.0;
 const SETTLES: f32 = 1.6;
-const FILLS: f32 = 20.0;
+const FILLS: f32 = 10.0;
 /// How long the banks and puffs the flow carries last (seconds, to a third).
 const THINS: f32 = 7.0;
 /// How much of how far the flow has carried the mist a path's edge goes with it.
@@ -974,7 +974,7 @@ mod tests {
             wake.cleared[i] + wake.blown[i]
         };
         assert!(left(0.0, 1) > 0.4 && left(1.0, 1) > 0.4, "{} {}", left(0.0, 1), left(1.0, 1));
-        assert!(left(0.0, 8) < 0.08 && left(1.0, 8) > 0.3, "{} {}", left(0.0, 8), left(1.0, 8));
+        assert!(left(0.0, 6) < 0.08 && left(1.0, 4) > 0.25, "{} {}", left(0.0, 6), left(1.0, 4));
         // A jet blows the mist along its way.
         let mut wake = open();
         wake.frame([512.0, 320.0], 0.0, &[], &[], 0.5);

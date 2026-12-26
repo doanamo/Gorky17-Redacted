@@ -259,18 +259,21 @@ pub fn attack_class(weapon: bridge::items::Item) -> Option<i32> {
 /// An attack's effect starts (the game's `attack_effect_start`: a shot, a launch, a blow, a blast
 /// going off): of the weapon's class `kind`, from the attacker's tile to the target's on the
 /// battle's grid. It moves the mist there (attacks.rs), now and as its row says.
-pub fn effect_started(kind: i32, from: (i32, i32), to: (i32, i32)) {
-    attack(kind, from, to, false);
+/// `sets_off`: an explosive barrel stands on the target's tile and the attack hits: its blast is
+/// the mist's when the attack strikes. The game deals the barrel's damage half a second after
+/// its explosion shows, and tells nothing of it before.
+pub fn effect_started(kind: i32, from: (i32, i32), to: (i32, i32), sets_off: bool) {
+    attack(kind, from, to, false, sets_off);
 }
 
 /// An attack's impact (the game's `weapon_hit`, which most classes' hits go through): what was on
 /// its way has landed, so its strike comes now. An impact of an attack whose effect never
 /// started (a blast set off by something else) moves the mist as a whole attack would.
 pub fn impact(kind: i32, from: (i32, i32), to: (i32, i32)) {
-    attack(kind, from, to, true);
+    attack(kind, from, to, true, false);
 }
 
-fn attack(kind: i32, from: (i32, i32), to: (i32, i32), landed: bool) {
+fn attack(kind: i32, from: (i32, i32), to: (i32, i32), landed: bool, sets_off: bool) {
     if !here() {
         return;
     }
@@ -299,6 +302,15 @@ fn attack(kind: i32, from: (i32, i32), to: (i32, i32), landed: bool) {
         let after = |t: f32| if landed { now } else { now + t as f64 };
         s.coming.extend(shots.iter().map(|&t| Coming { attack, part: attacks::Part::Shot, due: after(t), places: [a, b], waits: false }));
         s.coming.extend(strikes.iter().map(|&t| Coming { attack, part: attacks::Part::Strike, due: after(t), places: [a, b], waits }));
+        if let (true, Some(&first)) = (sets_off, strikes.first()) {
+            // The barrel there goes off as the attack strikes; its own impact, later, is this blast.
+            let blast = Attack { kind: attacks::BARREL, from: to, to, at: after(first) };
+            if log {
+                eprintln!("gorky17: mist: it sets off the barrel there, at {:.2} s", blast.at);
+            }
+            s.attacks.push(blast);
+            s.coming.push(Coming { attack: blast, part: attacks::Part::Strike, due: blast.at, places: [b, b], waits: false });
+        }
         s.coming.truncate(256);
     });
 }

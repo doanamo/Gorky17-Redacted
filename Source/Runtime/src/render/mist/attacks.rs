@@ -52,12 +52,12 @@ pub enum Part {
 
 // At the attacker: a gun's blast at its muzzle, blown toward the target and back within seconds. It
 // reaches wide and stirs the mist plainly, but takes only part of it away.
-const PISTOL_SHOT: Option<Puff> = puff(22.0, 0.2, 0.1, 0.85, 170.0);
-const RIFLE_SHOT: Option<Puff> = puff(34.0, 0.25, 0.1, 0.85, 200.0);
-const BURST_SHOT: Option<Puff> = puff(30.0, 0.2, 0.15, 0.75, 160.0);
-const SHOTGUN_SHOT: Option<Puff> = puff(46.0, 0.3, 0.15, 1.1, 250.0);
-const HEAVY_SHOT: Option<Puff> = puff(40.0, 0.28, 0.15, 1.0, 220.0);
-const DART_SHOT: Option<Puff> = puff(16.0, 0.12, 0.0, 0.6, 120.0);
+const PISTOL_SHOT: Option<Puff> = puff(15.0, 0.2, 0.1, 0.85, 150.0);
+const RIFLE_SHOT: Option<Puff> = puff(22.0, 0.25, 0.1, 0.85, 180.0);
+const BURST_SHOT: Option<Puff> = puff(19.0, 0.2, 0.15, 0.75, 150.0);
+const SHOTGUN_SHOT: Option<Puff> = puff(30.0, 0.3, 0.15, 1.1, 220.0);
+const HEAVY_SHOT: Option<Puff> = puff(27.0, 0.28, 0.15, 1.0, 200.0);
+const DART_SHOT: Option<Puff> = puff(11.0, 0.12, 0.0, 0.6, 110.0);
 // What leaves a launcher's barrel: a small puff there; a rocket's, blown back from it.
 const LAUNCH: Option<Puff> = puff(16.0, 0.2, 0.1, 0.55, 90.0);
 const BACKBLAST: Option<Puff> = puff(24.0, 0.3, 0.1, 0.8, -140.0);
@@ -65,9 +65,9 @@ const ENERGY_SHOT: Option<Puff> = puff(16.0, 0.55, 0.3, 0.35, 110.0);
 const FLAME_SHOT: Option<Puff> = puff(13.0, 0.6, 0.6, 0.3, 80.0);
 const COLD_SHOT: Option<Puff> = Some(Puff { reach: 12.0, clears: 0.0, lasts: 0.0, stirs: 0.3, jet: 70.0, adds: 0.3 });
 // At the target: what a bullet, a blade, a claw or a bolt does where it lands.
-const BULLET: Option<Puff> = puff(16.0, 0.2, 0.1, 0.65, 70.0);
-const BUCKSHOT: Option<Puff> = puff(28.0, 0.25, 0.15, 0.7, 90.0);
-const DART: Option<Puff> = puff(11.0, 0.12, 0.0, 0.4, 40.0);
+const BULLET: Option<Puff> = puff(11.0, 0.2, 0.1, 0.65, 70.0);
+const BUCKSHOT: Option<Puff> = puff(19.0, 0.25, 0.15, 0.7, 90.0);
+const DART: Option<Puff> = puff(8.0, 0.12, 0.0, 0.4, 40.0);
 const BLOW: Option<Puff> = puff(11.0, 0.3, 0.05, 0.3, 55.0);
 const HEAVY_BLOW: Option<Puff> = puff(16.0, 0.45, 0.1, 0.45, 75.0);
 const SPLASH: Option<Puff> = puff(13.0, 0.3, 0.1, 0.3, 0.0);
@@ -126,7 +126,7 @@ const EFFECTS: &[(i32, Effect)] = &[
     (14, effect(SHOTGUN_SHOT, None, BUCKSHOT)),         // cw_shotgun.s
     (15, flown(None, BIG_FIRE, 0.9)),                    // cw_molotov.s
     (16, flown(LAUNCH, BIG_FIRE, 0.87)),                 // cw_napalm_launcher.s
-    (17, effect(None, None, BIG_BLAST)),                // wp_barrel_explode.ss
+    (BARREL, effect(None, None, BIG_BLAST)),            // wp_barrel_explode.ss
     (18, effect(None, None, DART)),                     // cw_actracting_device.s
     (19, effect(COLD_SHOT, COLD_STREAM, COLD)),         // cw_nitrogen_thrower.s
     (20, flown(None, SPLASH, 0.9)),                      // cw_gasoline.s, cw_vodka.s
@@ -159,6 +159,9 @@ const EFFECTS: &[(i32, Effect)] = &[
     (1019, effect(None, None, HEAVY_BLOW)),             // wp_messiahleft.ss
     (1020, effect(None, None, HEAVY_BLOW)),             // wp_messiahright.ss
 ];
+
+/// The barrel's blast.
+pub const BARREL: i32 = 17;
 
 /// The guided missile's row: it shares its class (8) with the Energy Generator and the
 /// Thunderbolt, and is told from them by its kind number (`Item::kind_number`, the template's

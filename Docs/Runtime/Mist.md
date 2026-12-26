@@ -167,8 +167,8 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   turns, and throws a puff aside and a little back. Keeping its volume, the flow turns each puff into a pair of whirls
   that goes on outward: a row of curls rolls off either side of a path.
 - **It creeps back:** mist goes between two cells by their difference times how much of it the two have, as a heavy gas
-  spreads over the ground: an edge that moves in from the banks, not a blur. With that a path is half filled after some
-  five seconds; it also fills evenly, to a third in 20 s. The banks spread the same way and thin in 7 s.
+  spreads over the ground: an edge that moves in from the banks, not a blur. With that a path is half filled after two
+  to three seconds; it also fills evenly, to a third in 10 s. The banks spread the same way and thin in 7 s.
 - **The scenery stands in it:** the cells under what rises well over the mist's crests are solid (found once per map
   from its depth picture: every point of a wall lies over its foot, every point of a crate's top over the ground it
   stands on, and a cell is solid with a sixth of its points). Nothing flows into them, and nothing is shoved or thrown
@@ -208,7 +208,12 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **One attack, once:** an effect of several parts calls `attack_effect_start` again for each part, and the impact
   comes after: an attack of the same class on the same tile within two seconds is the same attack. An impact with no
   effect before it (a blast set off by something else) moves the mist as a whole attack.
-- **The rows:** guns stir the mist widely at the muzzle (16 to 46 pixels around, the dart gun's and the pistol's the
+- **A barrel goes off with the hit that breaks it:** the game shows its explosion then, but deals its damage (the
+  barrel's own `weapon_hit`, with no effect before it) half a second later, and tells nothing of it sooner. So an
+  attack that hits a tile where an explosive barrel stands (the one obstacle with a single health point: `obs_barrel.ss`,
+  the crates have 10,000) brings the barrel's blast with its own strike, and the barrel's impact after it is that
+  same blast. A barrel caught in another blast's area, not on its target tile, still comes at its impact.
+- **The rows:** guns stir the mist at the muzzle (11 to 30 pixels around, the dart gun's and the pistol's the
   smallest, the shotgun's the widest) and take a quarter of it or so away there, back within seconds, with a smaller
   patch where the bullet lands: a shot is a plain disturbance, not a hole. The Uzi's comes eight times through its
   burst, the flame thrower's stream ten times while it blazes. A launcher leaves a small puff at its barrel, the
