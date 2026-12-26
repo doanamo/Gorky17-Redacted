@@ -488,7 +488,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "cloud-shadows",
         default: "true",
         kind: Kind::Switch,
-        description: "Faint shadows of clouds drift over the outdoor locations, less where lamps light the ground. Off: as the original, no such shadows.",
+        description: "Shadows of clouds drift over the outdoor locations, a little weaker where lamps light the ground. Off: as the original, no such shadows.",
     },
     Setting {
         section: "Lighting",

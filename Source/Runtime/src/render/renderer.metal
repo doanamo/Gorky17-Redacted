@@ -901,8 +901,9 @@ static float cloud_light(float2 pixel, float d, const device float *scenery, con
     }
     float share = sky.sample(near_edge, (character ? below : at) / (c.cell * float2(sky.get_width(), sky.get_height()))).r;
     float2 p = (place + up * c.moon) * c.per_unit;
-    float n = 0.65 * pattern.sample(repeated, p * 0.37 + c.drift_a).r + 0.35 * pattern.sample(repeated, float2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8) * 0.61 + c.drift_b).r;
-    float cloud = smoothstep(0.42, 0.62, n);
+    // Small and close enough that a view of any battle has both clouds and gaps in it.
+    float n = 0.65 * pattern.sample(repeated, p * 0.65 + c.drift_a).r + 0.35 * pattern.sample(repeated, float2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8) * 1.1 + c.drift_b).r;
+    float cloud = smoothstep(0.40, 0.56, n);
     if (c.debug == 1.0) return share;
     if (c.debug == 2.0) return 1.0 - 0.8 * cloud;
     return pow(1.0 - c.strength * cloud * share, 1.0 / 2.2);

@@ -243,9 +243,11 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/clouds.rs`, th
 - **The place of a pixel** needs no difference between scenery and characters outdoors: the game compares the two depths
   as they are. Only the sky's share of a character is looked up at the ground below it, not at what it stands before.
 - **The sky's share of the light:** the painting has all light mixed in. A cloud takes a part of the moon's light only,
-  about the same everywhere, so the share is a dim level of the map (at 35% of its brightnesses, black left out) over the
-  brightness of the place, less in warm colours. **Known gap:** a pool of bright white moonlight passes for a lamp's, and
-  gets little shadow.
+  about the same everywhere, so the share is the map's middle brightness (black left out) over the brightness of the
+  place, less in warm colours. Taken strictly it left lit ground a few percent of shadow, which nobody sees, so a lit
+  place keeps at least about half. **Known gap:** a pool of bright white moonlight passes for a lamp's.
+- **To be seen at all** in such dark pictures the clouds must be strong (a full one darkens dark ground by about half)
+  and small: with clouds wider than the view, a battle's still camera could stand in a gap for a long time.
 - **With the shadow pass:** the clouds multiply the light it works out, at its half resolution. Without a caster in view,
   or with `--no-real-shadows`, the same pass runs for the clouds alone, or they would vanish with the last character.
 - **Check:** `--cloud-shadow-debug 1` dims the picture by the sky's share (black in the dome's room), `2` by the clouds as

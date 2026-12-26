@@ -74,7 +74,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 ## Lighting
 - **Light from the scenery**: characters, the weapons in their hands and items on the ground take light and colour from the scenery they stand in: darker in shadow (the legs most), brighter and tinted on lit ground. `render/scenery_light.rs`. Off: `--no-scenery-light` (`--scenery-light-strength`).
 - **Rim light**: a thin, soft back-light along characters, their weapons, chests, barrels and oxygen cylinders, on the side of the strongest light and in its colour: bright close to it, none in the dark. `render/scenery_light.rs`. Off: `--no-rim-light` (`--rim-light-strength`).
-- **Cloud shadows**: faint shadows of clouds drift over the outdoor locations and all that stands there, bending over walls and cars, less where lamps light the ground (Metal). `render/clouds.rs`. Off: `--no-cloud-shadows` (`--cloud-shadow-strength`).
+- **Cloud shadows**: shadows of clouds drift over the outdoor locations and all that stands there, bending over walls and cars, a little weaker where lamps light the ground (Metal). `render/clouds.rs`. Off: `--no-cloud-shadows` (`--cloud-shadow-strength`).
 - **Flames behind characters**: the flame over a burning character burns behind those standing in front of it and softly over those it stands or has fallen before, instead of cutting through them along a hard line, also while a dying one fades out. `render/flame.rs`. Off: `--no-flame-behind-characters`.
 
 ## Widescreen (full screen)

@@ -74,15 +74,15 @@ const OUTDOORS: &[(&str, Kind)] = &[
 /// and half its size, map pixels). The observatory's dome.
 const ROOMS: &[(&str, [f32; 2], [f32; 2])] = &[("03_museum_observator", [535.0, 215.0], [521.0, 306.0])];
 
-/// How much of the sky's light a full cloud takes at `cloud-shadow-strength` 1: a moonlit night's
-/// clouds are faint. And the most of it at any strength.
-const STRENGTH: f32 = 0.6;
+/// How much of the sky's light a full cloud takes at `cloud-shadow-strength` 1: at 0.6 the shadows
+/// were lost in the dark pictures. And the most of it at any strength.
+const STRENGTH: f32 = 0.8;
 const MOST: f32 = 0.95;
 /// Toward the moon, per unit of height: right and away from the camera.
 const MOON: [f32; 2] = [0.6, 0.45];
 /// How fast the clouds' two layers drift, in periods of their pattern a second: apart, so the
 /// clouds change shape on their way.
-const DRIFT: [[f64; 2]; 2] = [[0.0085, 0.0030], [0.0150, 0.0085]];
+const DRIFT: [[f64; 2]; 2] = [[0.0240, 0.0085], [0.0450, 0.0250]];
 /// Game pixels a side of a cell of the sky's share.
 const CELL: usize = 8;
 /// The walking maps' camera looks down by 30 degrees (every such map's .cfg).
@@ -90,9 +90,12 @@ const WALK_PITCH: f32 = std::f32::consts::FRAC_PI_6;
 /// A place counts as warm by how far its red is over its blue, against its brightness; a fully
 /// warm one's share of the sky is this much smaller.
 const WARM: f32 = 1.2;
-const WARM_LESS: f32 = 0.6;
+const WARM_LESS: f32 = 0.3;
+/// The least share of the sky in a lit place, before its warmth: by its brightness alone a lit
+/// street had so little that no cloud showed on it.
+const LEAST: f32 = 0.55;
 /// The place in the brightnesses of a map (black left out) taken as lit by the sky alone.
-const SKY_LEVEL: f32 = 0.35;
+const SKY_LEVEL: f32 = 0.5;
 const BLACK: f32 = 0.0015;
 
 /// The shader's `Clouds`, in its order.
@@ -265,7 +268,7 @@ fn sky_share(cells: &[[f32; 3]], cols: usize) -> Vec<f32> {
         .map(|c| {
             let l = luminance(c).max(1e-5);
             let warm = ((c[0] - c[2]) / l / WARM).clamp(0.0, 1.0);
-            (sky / l).min(1.0).powf(0.8) * (1.0 - WARM_LESS * warm)
+            (LEAST + (1.0 - LEAST) * (sky / l).min(1.0).powf(0.8)) * (1.0 - WARM_LESS * warm)
         })
         .collect()
 }
@@ -389,7 +392,7 @@ mod tests {
         }
         let share = sky_share(&cells, 40);
         let (dim, white, warm) = (share[25 * 40 + 20], share[10 * 40 + 10], share[10 * 40 + 30]);
-        assert!(dim > 0.9 && white < 0.2 && warm < white, "{dim} {white} {warm}");
+        assert!(dim > 0.9 && white < 0.7 && warm < white && warm > 0.3, "{dim} {white} {warm}");
     }
 
     #[test]
