@@ -159,8 +159,10 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   more the nearer walking pace. A character put elsewhere (over 500 map pixels a second) moves nothing. The mist
   within 8 pixels of the feet takes 0.55 of their speed (legs are no wall) and is churned up.
 - **A trodden path:** a walker shoves the mist from under its feet, all of it within some 12 pixels and less out to
-  50, into a ring around them, beside its way and ahead (hardly behind, where it would fill the path at once), so none
-  is lost.
+  50, into a ring around them: beside its way, less ahead, hardly behind (where it would fill the path at once), so
+  none is lost. It shoves what the flow has brought under its feet too, first of all: the bank it shoved up ahead a
+  moment ago lies in its way at the next step, and left there (with only the mist at rest taken) it stayed in the
+  path behind the walker, which was then more than half full as soon as it was trodden.
 - **Footfalls:** every half stride (13 pixels) a foot comes down 6 pixels beside the walker's way, left and right by
   turns, and throws a puff aside and a little back. Keeping its volume, the flow turns each puff into a pair of whirls
   that goes on outward: a row of curls rolls off either side of a path.

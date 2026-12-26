@@ -447,14 +447,18 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
     /// ring around it (`bank` of a cell's share and way), so none is lost.
     fn shove(&mut self, cells: &[(usize, f32, [f32; 2])], rate: f32, bank: impl Fn(f32, [f32; 2]) -> f32) {
         let (mut taken, mut ring) = (0.0, 0.0);
+        let extra = &mut self.fields[EXTRA];
         for &(i, share, way) in cells {
-            // All of it within half the reach, less toward its rim.
-            let take = (1.0 - self.cleared[i] - LEAST).max(0.0) * rate * (share * 1.6).min(1.0);
-            self.cleared[i] += take;
+            // All of it within half the reach, less toward its rim: first what the flow has brought
+            // there (a bank shoved up ahead a moment ago, which is then in the walker's way), then
+            // the mist that lay there.
+            let take = (1.0 - self.cleared[i] + extra[i] - LEAST).max(0.0) * rate * (share * 1.6).min(1.0);
+            let brought = take.min(extra[i]);
+            extra[i] -= brought;
+            self.cleared[i] += take - brought;
             taken += take;
             ring += bank(share, way);
         }
-        let extra = &mut self.fields[EXTRA];
         for &(i, share, way) in cells {
             extra[i] = (extra[i] + taken * bank(share, way) / ring.max(1e-6)).min(MOST - 1.0);
         }
@@ -511,11 +515,12 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
                 self.fields[V][i] += (TAKEN * speed[1] - self.fields[V][i]) * drag * share;
                 self.fields[LIFT][i] = (self.fields[LIFT][i] + CHURN * pace * share * STEP).min(CHURNED);
             }
-            // Beside the walker's way and ahead, hardly behind: there the path would fill at once.
+            // Beside the walker's way, less ahead (what lies there is shoved again at the next step,
+            // and a heap would grow before the walker), hardly behind: there the path would fill at once.
             let cells = self.around(at, TRODDEN, flat);
             self.shove(&cells, 1.0 - (-STEP * SHOVE * pace).exp(), |share, way| {
-                let behind = (-(way[0] * heading[0] + way[1] * heading[1])).max(0.0);
-                bank(share) * (1.0 - 0.92 * behind * behind)
+                let along = way[0] * heading[0] + way[1] * heading[1];
+                bank(share) * (1.0 - if along < 0.0 { 0.92 } else { 0.6 } * along * along)
             });
         }
         let (hx, hy) = (CELL, CELL / flat);
@@ -872,6 +877,25 @@ mod tests {
         let before = trodden(&wake).expect("a path");
         assert!(wake.frame([512.0 + CELL, 320.0], 1.0 + 0.001, &[(1, [460.0, 320.0])], &[], 0.5));
         assert_eq!(trodden(&wake), Some(before - 1));
+    }
+
+    #[test]
+    fn a_path_is_trodden_while_the_view_follows() {
+        // The view's middle goes along with the walker, as the camera does on a walking map: the
+        // path lies behind it on the map all the same, and the picture shows it.
+        for rate in [60.0, 144.0] {
+            let mut wake = open();
+            let mut at = [400.0, 320.0];
+            for i in 0..=(3.0 * rate) as usize {
+                let time = i as f64 / rate;
+                at = [400.0 + time as f32 * 60.0, 320.0 + time as f32 * 20.0];
+                wake.frame(at, time, &[(1, at)], &[], 0.5);
+            }
+            let behind = cell_of(&wake, [at[0] - 60.0, at[1] - 20.0]);
+            assert!(wake.cleared[behind] > 0.5, "at {rate}: {}", wake.cleared[behind]);
+            let texel = &wake.picture.bytes[behind * 8..behind * 8 + 8];
+            assert!(u16::from_le_bytes([texel[4], texel[5]]) < 14000, "at {rate}: {}", u16::from_le_bytes([texel[4], texel[5]]));
+        }
     }
 
     #[test]
