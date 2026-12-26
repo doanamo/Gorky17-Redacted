@@ -26,6 +26,9 @@ pub mod background_plane;
 pub mod full_colour;
 pub mod deblock;
 pub mod deband;
+// Unsafe: Metal (objc2 bindings).
+#[allow(unsafe_code)]
+pub mod scenery_detail;
 pub mod shadows;
 pub mod scenery_light;
 pub mod clouds;

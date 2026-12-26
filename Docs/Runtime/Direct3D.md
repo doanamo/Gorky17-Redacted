@@ -146,6 +146,19 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   pass tells characters from scenery by the same fine depths (`fine_scenery`: the fine map where the plane drew, the
   game pixel's where a sprite wrote its own); its scenery depths, its feet calibration and the sprites' depths stay at
   the game's resolution.
+- **Fine detail** (`scenery_detail.rs`, `scenery-detail`): MetalFX sharpens edges but makes no texture, so from about 3×
+  rough surfaces look soft. A noise in map coordinates is multiplied into the upscaled map once, after the depths are cut
+  along its clean colours, and into the background sprites' frames at their map point, so the water doesn't stand out;
+  drawing a frame costs nothing more, and a load needs a second copy of the upscaled map for a moment.
+  - **How fine:** two layers, 1.5 map pixels and three of the upscale's pixels (0.75 at 4×). Finer noise would change
+    strength with the camera's place between pixels, as the plane samples the map bilinearly: a shimmer while scrolling.
+  - **How strong:** by how much the painting itself varies there (the mean root of its luma's distance from its 3×3
+    mean, so many small differences count and one edge hardly does, less what JPEG and 565 leave in flat areas), limited
+    to that of the quietest places 4 and 8 pixels around. Without that limit smooth things look sandy along their
+    outlines (the Trabant's window frames). Near-black takes none.
+  - **No depths used:** the grain does not shrink with distance or follow a surface's slope.
+  - **Check:** two runs with `--save-screens`, one with `--no-scenery-detail`. The picture's mean stays within 0.02 of
+    255 in each channel, and flat or dark places within 0.1.
 - **Kept the game's blits:** F1's original look and the Software Renderer (the original's way, on the CPU),
   `--no-skip-empty-locks`, the zoom with `--no-sharp-zoom`, the camera's row spans (`+0x40`, set by nothing seen), and
   the sharp and smooth filters. `--no-upscale-whole-map` keeps them everywhere.

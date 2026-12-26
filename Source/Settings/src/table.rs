@@ -344,6 +344,20 @@ pub const SETTINGS: &[Setting] = &[
         description: "Smooths the 8 by 8 pixel blocks of the scenery stored as JPEG (the battles and some rooms), staying within what the file allows, so no grid shows in dark and flat areas. Needs full colour. Off: as the original, the blocks stay.",
     },
     Setting {
+        section: "Picture",
+        name: "scenery-detail",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Adds fine grain, smaller than the original's pixels, to the scenery's rough surfaces (gravel, brick, rust), so they look less soft when enlarged. Smooth and dark areas stay as they are. Needs the scenery drawn from its whole map. Off: as the original, no added detail.",
+    },
+    Setting {
+        section: "Picture",
+        name: "scenery-detail-strength",
+        default: "1",
+        kind: Kind::Number { min: 0.0, max: 2.0 },
+        description: "How strong the scenery's added detail is, 0-2.",
+    },
+    Setting {
         section: "Textures",
         name: "perspective-textures",
         default: "true",

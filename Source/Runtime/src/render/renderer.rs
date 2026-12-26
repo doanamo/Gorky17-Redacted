@@ -45,6 +45,7 @@ use objc2_metal::*;
 use std::collections::{BTreeMap, HashMap};
 use std::ptr::NonNull;
 
+use crate::render::scenery_detail::SceneryDetail;
 use crate::render::zoom::View;
 use crate::platform::mac::cursor::Frame;
 
@@ -732,6 +733,8 @@ pub struct Renderer {
     overlay_locked: HashMap<u32, bool>,
     /// The location's whole background upscaled once (`background_map`).
     background_map: Option<BackgroundMap>,
+    /// Adds the fine detail to it and to the background sprites (scenery_detail.rs); None: off.
+    scenery_detail: Option<SceneryDetail>,
     /// The background's depths drawn from the map this frame (`plane_depths`; None: the
     /// game's blit wrote them), and the versions given out for them.
     plane_depth_state: Option<PlaneDepths>,
@@ -1257,6 +1260,10 @@ impl Renderer {
             locked: HashMap::new(),
             pictures: Vec::new(),
             overlay_locked: HashMap::new(),
+            scenery_detail: match crate::state().scenery_detail {
+                s if s > 0.0 => SceneryDetail::new(&metal.device).map_err(|e| eprintln!("gorky17: warning: no scenery detail: {e}")).ok(),
+                _ => None,
+            },
             background_map: None,
             plane_depth_state: None,
             plane_versions: 0,
@@ -3350,8 +3357,8 @@ impl Renderer {
         if from[0] >= to[0] || from[1] >= to[1] {
             return;
         }
-        let Some((colour, shape)) = self.plane_sprite_textures(layers[0].0, layers[0].1, layers[0].3, scale) else { return };
-        let Some((colour_before, shape_before)) = self.plane_sprite_textures(layers[1].0, layers[1].1, layers[1].3, scale) else { return };
+        let Some((colour, shape)) = self.plane_sprite_textures(layers[0].0, layers[0].1, layers[0].2, layers[0].3, scale) else { return };
+        let Some((colour_before, shape_before)) = self.plane_sprite_textures(layers[1].0, layers[1].1, layers[1].2, layers[1].3, scale) else { return };
         let (sx, sy) = (self.size.0 as f32 / cols() as f32, self.size.1 as f32 / H as f32);
         let twin = |g: f32, shift: f32, s: f32, limit: u32| ((g + shift) * s).clamp(0.0, limit as f32);
         let (x1, y1) = (twin(from[0], plane[4], sx, self.size.0).floor() as usize, twin(from[1], plane[5], sy, self.size.1).floor() as usize);
@@ -3385,8 +3392,9 @@ impl Renderer {
 
     /// A background sprite's frame (`key`; `wide`, its colours as drawn when not its 565
     /// values: background_plane.rs) upscaled `scale` times, its colours and its shape
-    /// (pictures.rs, `upscaler_input`), made the first time it is drawn at that scale.
-    fn plane_sprite_textures(&mut self, frame: &Frame, key: u64, wide: Option<&[u32]>, scale: usize) -> Option<(Texture, Texture)> {
+    /// (pictures.rs, `upscaler_input`), made the first time it is drawn at that scale; `at`, its
+    /// corner's map point, for the scenery's detail (scenery_detail.rs).
+    fn plane_sprite_textures(&mut self, frame: &Frame, key: u64, at: [i32; 2], wide: Option<&[u32]>, scale: usize) -> Option<(Texture, Texture)> {
         if let Some(made) = self.plane_sprite_looks.get(&(key, scale)) {
             return made.clone();
         }
@@ -3422,9 +3430,11 @@ impl Renderer {
                 let commands = self.queue.commandBuffer()?;
                 scaler.encode_into(&commands, &colour, &colour_out);
                 scaler.encode_into(&commands, &shape, &shape_out);
+                // The map's own detail where the frame lies, so it doesn't stand out from it.
+                let detailed = self.scenery_detail.as_ref().and_then(|d| d.add(device, &commands, &colour, &colour_out, at, scale, crate::state().scenery_detail));
                 commands.commit();
                 commands_made = Some(commands);
-                Some((colour_out, shape_out))
+                Some((detailed.unwrap_or(colour_out), shape_out))
             });
             upscaled.unwrap_or((colour, shape))
         });
@@ -3547,12 +3557,15 @@ impl Renderer {
             (Some((low, _)), true) => self.encode_depth_upscale(&commands, low, &output, scale),
             _ => None,
         };
+        // After the depths, which follow the colours' own edges.
+        let detail = crate::state().scenery_detail;
+        let texture = self.scenery_detail.as_ref().and_then(|d| d.add(&self.device, &commands, &source, &output, [0, 0], scale, detail)).unwrap_or(output);
         commands.commit();
         if self.log {
             eprintln!("bridge: background map {w}x{h} upscaled {scale}x for twins {}x{} ({:.1?} on the CPU)", self.size.0, self.size.1, started.elapsed());
         }
         self.committed("background map", &commands);
-        Some(BackgroundMap { key, size, twins: self.size, texture: output, depths, fine_depths })
+        Some(BackgroundMap { key, size, twins: self.size, texture, depths, fine_depths })
     }
 
     /// Lock of a surface: if it has a twin (or is the Z-buffer) that the GPU drew into since,
