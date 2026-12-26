@@ -82,7 +82,8 @@ const FIRE: Option<Puff> = puff(30.0, 0.9, 1.0, 0.5, 0.0);
 const BIG_FIRE: Option<Puff> = puff(46.0, 1.0, 1.0, 0.8, 0.0);
 const STRIKE_FROM_ABOVE: Option<Puff> = puff(58.0, 1.0, 0.8, 1.2, 0.0);
 // The guided missile's, the largest of all by far.
-const MISSILE_BLAST: Option<Puff> = puff(165.0, 1.0, 0.9, 2.0, 0.0);
+// It stirs no more than a grenade's does: over that width more wound the whole battle's mist up for half a minute.
+const MISSILE_BLAST: Option<Puff> = puff(165.0, 1.0, 0.9, 0.9, 0.0);
 // What makes mist instead: liquid nitrogen's cold, a gas grenade's cloud.
 const COLD: Option<Puff> = Some(Puff { reach: 28.0, clears: 0.0, lasts: 0.0, stirs: 0.6, jet: 0.0, adds: 0.9 });
 const GAS: Option<Puff> = Some(Puff { reach: 34.0, clears: 0.25, lasts: 0.2, stirs: 0.7, jet: 0.0, adds: 0.45 });

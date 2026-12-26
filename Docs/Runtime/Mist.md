@@ -218,7 +218,8 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   patch where the bullet lands: a shot is a plain disturbance, not a hole. The Uzi's comes eight times through its
   burst, the flame thrower's stream ten times while it blazes. A launcher leaves a small puff at its barrel, the
   rocket's blown back. Blasts (grenades, rockets, the time bomb, a barrel, the Incubus's) empty some 50 to 66 pixels
-  around them for long, the guided missile's 165. Fire (the flame thrower's stream and where it ends, the Molotov,
+  around them for long, the guided missile's 165 (it stirs no more than a grenade's: over that width more wound the whole battle's mist up for
+  half a minute). Fire (the flame thrower's stream and where it ends, the Molotov,
   napalm, matches) keeps the mist away longest. The Ion Rifle and the Energy Thrower cut a lane. Liquid nitrogen and
   gas make mist instead of taking it. A blow of a blade, a claw or a bat stirs a small patch where it lands; an attack
   with no row of its own counts as such a blow.
@@ -262,6 +263,10 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   offsets each starts at, so a place keeps both as the camera goes. On the screen's own grid the mist at every edge of
   the scenery, where a low pixel is taken or left by its depth, changed with each pixel the camera went and flickered
   while walking. Where a game pixel is not a whole number of twin pixels, up to half a twin pixel of that is left.
+- **The fluid's picture is painted anew whenever the settling cells were stepped,** not at every fourth step by its
+  count: frames of two steps each (a tick's length) starting on an odd step never end on a fourth one, and the picture
+  then stood still from the moment the flow had calmed, a blast's whirls frozen over the battle while the fluid itself
+  had long come to rest. `the_picture_shows_the_fluid_as_it_is_at_any_frame_rate` checks it.
 - **The fluid's picture follows the view at once:** when the grid moves on by a cell in a frame too short for a step,
   the picture is painted anew; else that frame had none, and the paths were gone for it.
 - **Check:** `--ground-mist-debug 1` shows heights (under the ground blue, in the mist's reach green to yellow, above

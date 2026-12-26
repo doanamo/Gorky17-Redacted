@@ -400,7 +400,16 @@ pub fn pass() {
         // The parts of attacks whose time has come.
         let (due, later): (Vec<Coming>, Vec<Coming>) = std::mem::take(&mut state.coming).into_iter().partition(|c| c.due <= seconds);
         state.coming = later;
+        if debug == 9 && !gusts.is_empty() {
+            eprintln!("gorky17: mist: {} lights come up as blasts at {seconds:.2} s", gusts.len());
+        }
         gusts.extend(due.iter().flat_map(|c| attacks::gusts(c.attack.kind, c.part, c.places[0], c.places[1], larger, flat)));
+        if debug == 9 && seconds.fract() < 0.02 {
+            let (fastest, carried, away, moving, flowing) = wake.state();
+            if moving > 0 {
+                eprintln!("gorky17: mist: fluid at {seconds:.2} s: fastest {fastest:.1}, carried {carried:.1}, away {away:.2}, {moving} cells not at rest, {flowing} flowing");
+            }
+        }
         let flow = match wake.frame(small(view.map_point(view.centre)), seconds, &feet, &gusts, flat) {
             true => {
                 let [x, y, across, down] = wake.place();

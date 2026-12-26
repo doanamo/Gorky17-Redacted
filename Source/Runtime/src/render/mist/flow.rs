@@ -246,8 +246,10 @@ pub struct Wake<Who> {
     moving: Option<[usize; 4]>,
     /// Those among them where the mist still flows: only these take the fluid's whole step.
     flowing: Option<[usize; 4]>,
-    /// The cells whose picture is not as at rest.
+    /// The cells whose picture is not as at rest, and whether those that only settle have
+    /// changed since they were painted.
     painted: Option<[usize; 4]>,
+    settled: bool,
     picture: Flow,
 }
 
@@ -283,6 +285,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             moving: None,
             flowing: None,
             painted: None,
+            settled: false,
             picture: Flow { version: 0, width: ACROSS, height: DOWN, bytes: Vec::new() },
         };
         wake.stand();
@@ -380,6 +383,14 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             self.paint(flat);
         }
         !self.picture.bytes.is_empty()
+    }
+
+    /// For the log: the fastest flow (map pixels a second), the farthest the mist is carried (map
+    /// pixels), the most of it away at one place, and how many cells are not at rest and still flow.
+    pub fn state(&self) -> (f32, f32, f32, usize, usize) {
+        let most = |f: &[f32]| f.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+        let cells = |r: Option<[usize; 4]>| r.map_or(0, |r| (r[2] + 1 - r[0]) * (r[3] + 1 - r[1]));
+        (most(&self.fields[U]).max(most(&self.fields[V])), most(&self.fields[X]).max(most(&self.fields[Y])), most(&self.cleared).max(most(&self.blown)), cells(self.moving), cells(self.flowing))
     }
 
     /// The fluid's picture as last painted.
@@ -635,6 +646,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
     /// cells that still flow and those not at rest are found anew.
     fn settle(&mut self, hx: f32, hy: f32) {
         let Some([x0, y0, x1, y1]) = self.moving else { return };
+        self.settled = true;
         let passed = STEP * SLOW as f32;
         self.creep([x0, y0, x1, y1], hx, hy, passed);
         let (back, fill, thin, settle) = ((-passed / RETURNS).exp(), (-passed / FILLS).exp(), (-passed / THINS).exp(), (-passed / SETTLES).exp());
@@ -792,7 +804,8 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         }
         // The cells that flow; when the others were stepped, those too, and the ones painted last
         // that are at rest again.
-        let whole = self.steps % SLOW == 0 || self.painted.is_none();
+        // (Not by the count of steps: a frame of two steps each time can pass every fourth by.)
+        let whole = std::mem::take(&mut self.settled) || self.painted.is_none();
         let [x0, y0, x1, y1] = match (if whole { self.moving } else { self.flowing }, self.painted.filter(|_| whole)) {
             (Some(a), Some(b)) => [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])],
             (Some(a), None) | (None, Some(a)) => a,
@@ -984,6 +997,55 @@ mod tests {
         }
         let i = cell_of(&wake, [524.0, 320.0]);
         assert!(wake.fields[X][i] > 2.0, "{}", wake.fields[X][i]);
+    }
+
+    #[test]
+    fn the_picture_shows_the_fluid_as_it_is_at_any_frame_rate() {
+        // After a wide blast, while the mist no longer flows but is on its way back: the picture's
+        // cells say what the fluid's do, whatever the frame's length.
+        for rate in [24.0, 30.0, 46.0, 60.0, 75.0, 120.0, 144.0] {
+            let mut wake = open();
+            let gust = Gust { at: [512.0, 320.0], reach: 165.0, clears: 1.0, lasts: 0.9, throws: 52.0, whirls: 300.0, churns: 2.6, ..Gust::default() };
+            wake.frame([512.0, 320.0], 0.0, &[], &[], 0.5);
+            // One step first, so frames of two steps never end on a fourth one.
+            wake.frame([512.0, 320.0], 1.0 / 60.0, &[], std::slice::from_ref(&gust), 0.5);
+            for i in 1..=(25.0 * rate) as usize {
+                wake.frame([512.0, 320.0], 1.0 / 60.0 + i as f64 / rate, &[], &[], 0.5);
+            }
+            assert!(wake.flowing.is_none() && wake.moving.is_some(), "at {rate}: {:?} {:?}", wake.flowing, wake.moving);
+            let worst = (0..ACROSS * DOWN).map(|i| {
+                let shown = (u16::from_le_bytes([wake.picture.bytes[i * 8], wake.picture.bytes[i * 8 + 1]]) as f32 / 65535.0 - 0.5) * 2.0 * REACH;
+                (shown - wake.fields[X][i]).abs()
+            }).fold(0.0f32, f32::max);
+            assert!(worst < 1.0, "at {rate}: the picture is {worst} map pixels off");
+        }
+    }
+
+    #[test]
+    fn the_widest_blast_dies_down_too() {
+        // The guided missile's blast: its whirls calm and the fluid comes to rest.
+        for flat in [0.5, 0.56] {
+            // Among scenery: a wall and two crates.
+            let mut scenery = Scenery { cols: 400, rows: 200, solid: vec![false; 400 * 200] };
+            for (x0, y0, x1, y1) in [(40, 30, 140, 33), (70, 60, 76, 64), (100, 45, 104, 50)] {
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        scenery.solid[y * 400 + x] = true;
+                    }
+                }
+            }
+            let mut wake = Wake::<u32>::new(1, scenery);
+            let gust = Gust { at: [512.0, 320.0], reach: 165.0, clears: 1.0, lasts: 0.9, throws: 52.0, whirls: 300.0, churns: 2.6, ..Gust::default() };
+            wake.frame([512.0, 320.0], 0.0, &[], &[], flat);
+            let mut rests = None;
+            for i in 1..=120 * 60 {
+                let moving = wake.frame([512.0, 320.0], i as f64 / 60.0, &[], if i == 1 { std::slice::from_ref(&gust) } else { &[] }, flat);
+                if !moving && rests.is_none() && i > 1 {
+                    rests = Some(i / 60);
+                }
+            }
+            assert!(rests.is_some_and(|s| s < 100), "flat {flat}: {rests:?}");
+        }
     }
 
     #[test]
