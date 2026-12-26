@@ -29,34 +29,73 @@ use crate::render::renderer::Mem;
 use crate::render::shadows::map::SCREEN_DEPTH;
 use crate::render::zoom::View;
 
-/// The locations with mist (their backgrounds' names, which ground.rs must have): how much of it,
-/// 1 the most, and where it drifts if not from right to left: the way on screen in degrees, 0 to
-/// the right and 90 away from the camera.
+/// The locations with mist (their backgrounds' names, which ground.rs must have): how much of it
+/// (a share of `STRENGTH`), and where it drifts if not from right to left: the way on screen in degrees, 0 to
+/// the right and 90 away from the camera. The open air has the most, by the shore more than
+/// further inland (the museum's grounds, the city), the damp sewers as much as inland, a room a
+/// trace. The hotel's roof, high over the streets, has none.
 const MIST: &[(&str, f32, Option<f32>)] = &[
-    ("01_port", 0.8, None),
-    ("01__port_barge", 0.9, None),
-    ("01__port_bulldozer", 0.8, None),
-    ("01__port_bulldozer2", 0.8, None),
-    ("01__port_castlegate", 0.8, None),
-    ("01__port_citadel", 0.8, None),
-    ("01__port_courtyard", 0.8, None),
-    ("01__port_heavy", 0.8, None),
-    ("01__port_park", 1.0, None),
-    ("01__port_trabant", 0.8, None),
-    ("01__port_truck", 0.8, None),
-    ("02_serwers", 1.0, None),
-    ("02__sewers_shogoth", 1.0, None),
-    ("04_city", 0.6, None),
-    ("04__city_backofvideoshop", 0.6, None),
-    ("04__city_crossing", 0.5, None),
-    ("04__city_factoryentrance", 0.6, None),
-    ("04__city_highway", 0.6, None),
-    ("04__city_hotelentrance", 0.5, None),
-    ("04__city_mfd", 0.6, None),
-    ("04__city_passing", 0.6, None),
-    ("04__city_streentotenenment", 0.6, None),
-    ("04__city_trapatthetruck", 0.6, None),
+    ("01_port", SHORE, None),
+    ("01__port_barge", SHORE, None),
+    ("01__port_bulldozer", SHORE, None),
+    ("01__port_bulldozer2", SHORE, None),
+    ("01__port_castlegate", SHORE, None),
+    ("01__port_citadel", SHORE, None),
+    ("01__port_courtyard", SHORE, None),
+    ("01__port_heavy", SHORE, None),
+    ("01__port_park", SHORE, None),
+    ("01__port_trabant", SHORE, None),
+    ("01__port_truck", SHORE, None),
+    ("03_museum_observator", INLAND, None),
+    ("03__museum_chopper", INLAND, None),
+    ("03__museum_medusa'sdeath", INLAND, None),
+    ("03__museum_redcard", INLAND, None),
+    ("03__museum_stinger", INLAND, None),
+    ("04_city", INLAND, None),
+    ("04__city_backofvideoshop", INLAND, None),
+    ("04__city_crossing", INLAND, None),
+    ("04__city_factoryentrance", INLAND, None),
+    ("04__city_highway", INLAND, None),
+    ("04__city_hotelentrance", INLAND, None),
+    ("04__city_mfd", INLAND, None),
+    ("04__city_passing", INLAND, None),
+    ("04__city_streentotenenment", INLAND, None),
+    ("04__city_trapatthetruck", INLAND, None),
+    ("02_serwers", SEWERS, None),
+    ("02__sewers_shogoth", SEWERS, None),
+    ("01__port_silos", INSIDE, None),
+    ("01__port_store", INSIDE, None),
+    ("01_port_chief", INSIDE, None),
+    ("01_port_silos", INSIDE, None),
+    ("03_museum", INSIDE, None),
+    ("03_museum_forgotten", INSIDE, None),
+    ("03_museum_oldship", INSIDE, None),
+    ("03__museum_child", INSIDE, None),
+    ("03__museum_corner", INSIDE, None),
+    ("03__museum_fatman", INSIDE, None),
+    ("03__museum_guard", INSIDE, None),
+    ("03__museum_lumber", INSIDE, None),
+    ("03__museum_monitor", INSIDE, None),
+    ("03__museum_monuments", INSIDE, None),
+    ("03__museum_orangecard", INSIDE, None),
+    ("03__museum_osdn", INSIDE, None),
+    ("03__museum_stairs", INSIDE, None),
+    ("04__elevator_messiah", INSIDE, None),
+    ("05_laboratory", INSIDE, None),
+    ("05_laboratory_duty", INSIDE, None),
+    ("05_laboratory_reactor", INSIDE, None),
+    ("05__lab_generatorentrance", INSIDE, None),
+    ("05__lab_group3", INSIDE, None),
+    ("05__lab_incubus", INSIDE, None),
+    ("05__lab_lamare", INSIDE, None),
+    ("05__lab_rightlowercorner", INSIDE, None),
+    ("05__lab_thelastbattle", INSIDE, None),
 ];
+/// How much mist the open air has by the shore and inland, the sewers and a room.
+const SHORE: f32 = 0.5;
+const INLAND: f32 = 0.4;
+const SEWERS: f32 = 0.4;
+const INSIDE: f32 = 0.2;
 
 /// The locations whose black under the ground is water (the sea at night, painted as nothing):
 /// elsewhere black is the void around the scenery, which has no mist.
@@ -68,7 +107,8 @@ const ON_WATER: [f32; 3] = [0.0030, 0.0036, 0.0045];
 /// opening in a wall, but over water, which lies some five of them under the quay.
 const UNDER: f32 = 6.0;
 const OVER_WATER: f32 = 60.0;
-/// How dense the mist is at `ground-mist-strength` 1 where a location has the most of it (as an
+/// How dense the mist is at `ground-mist-strength` 1 where a location has 1 of it, twice what the
+/// open air has (as an
 /// optical depth for each of its measures of height at its foot: a crest then hides most of lit
 /// ground, a gap between two wisps little), and the most at any strength.
 const STRENGTH: f32 = 1.3;
@@ -635,7 +675,7 @@ mod tests {
     fn every_misty_location_has_its_ground() {
         for (i, (name, much, _)) in MIST.iter().enumerate() {
             assert!(MIST[i + 1..].iter().all(|(n, ..)| n != name), "{name} twice");
-            assert!(*much > 0.0 && *much <= 1.0, "{name}");
+            assert!(*much > 0.0 && *much <= SHORE, "{name}");
             ground::background_loaded(name.as_bytes());
             assert_eq!(ground::name(), Some(*name));
         }
