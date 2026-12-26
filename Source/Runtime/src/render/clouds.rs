@@ -6,9 +6,7 @@
 //! location and dims it by the cloud between that place and the moon. So a shadow climbs a wall
 //! and bends over a car instead of sliding over the picture. Once per location this module works
 //! out what the shader needs from the map the game holds:
-//! - **the ground** (`Ground`): a battle's picture is in perspective, and its depths lie on a line
-//!   with the distance, so the flat ground, most of the picture, gives the camera (`fit`); a
-//!   walking map's depths are heights over a flat map, whose scale is in `OUTDOORS`;
+//! - **the ground** (ground.rs): where a pixel lies in the location, from its depth;
 //! - **the sky's share of the light** (`sky_share`): the painting mixes the moon's light with the
 //!   lamps', and a cloud takes only the moon's. The sky gives about the same light everywhere, so
 //!   its share is the smaller the brighter a place is, and smaller still in a lamp's warm colour.
@@ -20,54 +18,39 @@ use std::cell::RefCell;
 
 use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION};
 
-use crate::render::background_plane::{map_for_light, map_part};
+use crate::render::background_plane::map_part;
+use crate::render::ground::{self, Found};
 use crate::render::zoom::View;
 
-/// How a location's depths give places in it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Kind {
-    /// A battle: in perspective (`fit`), the camera looking down by this many degrees (from its
-    /// place and target in the location's .cfg, `PITCH` where it has none: the ground alone
-    /// doesn't tell it from the focal length).
-    Battle(f32),
-    /// A walking map (and one battle): heights, a vertical wall rising this many map pixels for each of the depth
-    /// picture's steps.
-    Walk(f32),
-}
-
-/// The pitch of a battle's camera where it is not known: about the others' mean.
-const PITCH: f32 = 34.0;
-
-/// The locations under the open sky (their backgrounds' names), with the numbers of
-/// `Tools/Analysis/Scripts/BackgroundDepths.py`.
-const OUTDOORS: &[(&str, Kind)] = &[
-    ("01_port", Kind::Walk(1.56)),
-    ("03_museum_observator", Kind::Walk(2.0)),
-    ("04_city", Kind::Walk(3.10)),
-    ("01__port_barge", Kind::Battle(48.0)),
-    ("01__port_bulldozer", Kind::Battle(PITCH)),
-    ("01__port_bulldozer2", Kind::Battle(29.2)),
-    ("01__port_castlegate", Kind::Battle(PITCH)),
-    ("01__port_citadel", Kind::Battle(39.2)),
-    ("01__port_courtyard", Kind::Battle(31.4)),
-    ("01__port_heavy", Kind::Walk(1.67)),
-    ("01__port_park", Kind::Battle(26.0)),
-    ("01__port_trabant", Kind::Battle(PITCH)),
-    ("01__port_truck", Kind::Battle(34.6)),
-    ("03__museum_chopper", Kind::Battle(39.5)),
-    ("03__museum_medusa'sdeath", Kind::Battle(25.7)),
-    ("03__museum_redcard", Kind::Battle(41.8)),
-    ("03__museum_stinger", Kind::Battle(35.7)),
-    ("04__city_backofvideoshop", Kind::Battle(37.8)),
-    ("04__city_crossing", Kind::Battle(41.2)),
-    ("04__city_factoryentrance", Kind::Battle(35.5)),
-    ("04__city_highway", Kind::Battle(32.0)),
-    ("04__city_hotelentrance", Kind::Battle(36.0)),
-    ("04__city_hotelroof", Kind::Battle(27.9)),
-    ("04__city_mfd", Kind::Battle(33.0)),
-    ("04__city_passing", Kind::Battle(23.5)),
-    ("04__city_streentotenenment", Kind::Battle(21.0)),
-    ("04__city_trapatthetruck", Kind::Battle(29.4)),
+/// The locations under the open sky (their backgrounds' names, which ground.rs must have).
+const OUTDOORS: &[&str] = &[
+    "01_port",
+    "03_museum_observator",
+    "04_city",
+    "01__port_barge",
+    "01__port_bulldozer",
+    "01__port_bulldozer2",
+    "01__port_castlegate",
+    "01__port_citadel",
+    "01__port_courtyard",
+    "01__port_heavy",
+    "01__port_park",
+    "01__port_trabant",
+    "01__port_truck",
+    "03__museum_chopper",
+    "03__museum_medusa'sdeath",
+    "03__museum_redcard",
+    "03__museum_stinger",
+    "04__city_backofvideoshop",
+    "04__city_crossing",
+    "04__city_factoryentrance",
+    "04__city_highway",
+    "04__city_hotelentrance",
+    "04__city_hotelroof",
+    "04__city_mfd",
+    "04__city_passing",
+    "04__city_streentotenenment",
+    "04__city_trapatthetruck",
 ];
 
 /// Rooms shown cut open on an outdoor map, where no cloud's shadow falls: an ellipse (its middle
@@ -85,8 +68,6 @@ const MOON: [f32; 2] = [0.6, 0.45];
 const DRIFT: [[f64; 2]; 2] = [[0.0240, 0.0085], [0.0450, 0.0250]];
 /// Game pixels a side of a cell of the sky's share.
 const CELL: usize = 8;
-/// The walking maps' camera looks down by 30 degrees (every such map's .cfg).
-const WALK_PITCH: f32 = std::f32::consts::FRAC_PI_6;
 /// A place counts as warm by how far its red is over its blue, against its brightness; a fully
 /// warm one's share of the sky is this much smaller.
 const WARM: f32 = 1.2;
@@ -109,28 +90,15 @@ pub struct Share {
     pub values: Vec<u8>,
 }
 
-/// The ground of a battle's picture: Z = `z0` + `height` / (sin + y cos), y the way down from the
-/// picture's middle over the focal length `focal` (map pixels).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Ground {
-    z0: f32,
-    height: f32,
-    focal: f32,
-    pitch: f32,
-    /// A walking map instead: how many map pixels a wall rises for a Z of 1.
-    rise: f32,
-}
-
 struct Place {
-    ground: Ground,
-    size: [f32; 2],
+    found: Found,
     share: Share,
 }
 
 #[derive(Default)]
 struct State {
     /// The background loaded now, if it is outdoors.
-    outdoors: Option<(&'static str, Kind)>,
+    outdoors: Option<&'static str>,
     place: Option<Place>,
 }
 
@@ -140,7 +108,7 @@ thread_local! {
 
 /// A location's background was loaded (background_plane.rs).
 pub fn background_loaded(name: &[u8]) {
-    let outdoors = OUTDOORS.iter().find(|(n, _)| n.as_bytes().eq_ignore_ascii_case(name)).copied();
+    let outdoors = OUTDOORS.iter().find(|n| n.as_bytes().eq_ignore_ascii_case(name)).copied();
     STATE.with_borrow_mut(|s| *s = State { outdoors, place: None });
 }
 
@@ -152,11 +120,11 @@ pub fn with_clouds<R>(draw: impl FnOnce(Option<(&Params, &Share)>) -> R) -> R {
     }
     let s = crate::state();
     STATE.with_borrow_mut(|state| {
-        let (Some((name, kind)), Some((key, width, height))) = (state.outdoors, map_for_light()) else {
+        let (Some(name), Some(found)) = (state.outdoors, ground::now()) else {
             return draw(None);
         };
-        if state.place.as_ref().is_none_or(|p| p.share.key != key) {
-            state.place = Some(Place::new(name, kind, key, width, height));
+        if state.place.as_ref().is_none_or(|p| p.share.key != found.key) {
+            state.place = Some(Place::new(name, found));
         }
         let place = state.place.as_ref().expect("made above");
         let params = place.params(View::now(), s.clock.now().as_secs_f64(), (s.cloud_shadow_strength * STRENGTH).min(MOST), s.cloud_shadow_debug);
@@ -171,26 +139,22 @@ pub fn here() -> bool {
 }
 
 impl Place {
-    fn new(name: &str, kind: Kind, key: u64, width: usize, height: usize) -> Place {
+    fn new(name: &str, found: Found) -> Place {
         let started = std::time::Instant::now();
+        let (key, width, height) = (found.key, found.size[0] as usize, found.size[1] as usize);
         let (cols, rows) = (width.div_ceil(CELL), height.div_ceil(CELL));
         let mut cells = vec![[0.0f32; 3]; cols * rows];
-        let mut depths = Vec::new();
-        let step = (width * height / 6000).isqrt().max(1);
         // A strip of cells at a time: a large map's copy is tens of megabytes. Every other pixel
         // each way is enough.
         for row in 0..rows {
             let (top, bottom) = (row * CELL, ((row + 1) * CELL).min(height));
-            let (colours, z) = map_part([0, top, width, bottom]);
+            let (colours, _) = map_part([0, top, width, bottom]);
             for y in (top..bottom).step_by(2) {
                 for x in (0..width).step_by(2) {
                     let c = linear(colours[(y - top) * width + x]);
                     let cell = &mut cells[row * cols + x / CELL];
                     (0..3).for_each(|k| cell[k] += c[k]);
                 }
-            }
-            for y in (top..bottom).filter(|y| y % step == 0) {
-                depths.extend((0..width).step_by(step).map(|x| ([x as f32, y as f32], z[(y - top) * width + x])).filter(|&(_, z)| z != u16::MAX));
             }
         }
         for (i, cell) in cells.iter_mut().enumerate() {
@@ -206,27 +170,21 @@ impl Place {
                 *v *= ((out - 0.98) / 0.04).clamp(0.0, 1.0);
             }
         }
-        let step = depth_step(&depths);
-        let (ground, on) = match kind {
-            Kind::Battle(pitch) => fit(&depths, [width as f32, height as f32], step, pitch.to_radians()),
-            Kind::Walk(rise) => (Ground { z0: 0.5, rise: rise / step, pitch: WALK_PITCH, ..Ground::default() }, 1.0),
-        };
         if crate::state().log_shadow {
-            eprintln!("gorky17: clouds: {name} {ground:?} on the ground {on:.2} depth step {step:.6}, made in {:.1} ms", started.elapsed().as_secs_f32() * 1000.0);
+            eprintln!("gorky17: clouds: {name} the sky's share made in {:.1} ms", started.elapsed().as_secs_f32() * 1000.0);
         }
         let values = share.iter().map(|v| (v * 255.0).round() as u8).collect();
-        Place { ground, size: [width as f32, height as f32], share: Share { key, width: cols, height: rows, values } }
+        Place { found, share: Share { key, width: cols, height: rows, values } }
     }
 
     fn params(&self, view: View, seconds: f64, strength: f32, debug: u32) -> Params {
-        let g = &self.ground;
-        let walk = g.rise > 0.0;
+        let (g, size) = (&self.found.ground, self.found.size);
         // Places are counted in the width of a 640-pixel picture at the ground.
-        let unit = if walk { 640.0 } else { 640.0 / g.focal.max(1.0) * g.height / g.pitch.sin().max(0.1) };
+        let (walk, unit) = (g.walk(), g.unit());
         let drift = DRIFT.map(|d| d.map(|v| (seconds * v).fract() as f32));
         [
             view.camera[0] as f32, view.camera[1] as f32, view.centre[0], view.centre[1],
-            self.size[0], self.size[1], drift[0][0], drift[0][1],
+            size[0], size[1], drift[0][0], drift[0][1],
             drift[1][0], drift[1][1], MOON[0], MOON[1],
             view.pull(), if walk { 2.0 } else { 1.0 }, strength, 1.0 / unit.max(1e-6),
             g.z0, g.height, g.focal.max(1.0), g.pitch.sin(),
@@ -273,58 +231,6 @@ fn sky_share(cells: &[[f32; 3]], cols: usize) -> Vec<f32> {
         .collect()
 }
 
-/// The Z between two neighbouring values of the depth picture, which has 8 bits.
-fn depth_step(depths: &[([f32; 2], u16)]) -> f32 {
-    let mut values: Vec<u16> = depths.iter().map(|d| d.1).collect();
-    values.sort_unstable();
-    values.dedup();
-    let gaps: Vec<f32> = values.windows(2).map(|w| (w[1] - w[0]) as f32).filter(|&g| g > 8.0).collect();
-    let least = gaps.iter().copied().fold(f32::MAX, f32::min);
-    let (sum, n) = gaps.iter().filter(|&&g| g < least * 1.5).fold((0.0, 0.0), |(s, n), g| (s + g, n + 1.0));
-    if n > 0.0 { sum / n / 65535.0 } else { 1.0 / 256.0 }
-}
-
-/// The ground of a picture in perspective, and the share of the points on it: for each focal
-/// length the ground's Z lies on a line with 1 / (sin + y cos), so two points give one, and
-/// the line with the most points within a depth step wins.
-fn fit(depths: &[([f32; 2], u16)], size: [f32; 2], step: f32, pitch: f32) -> (Ground, f32) {
-    // The top of a picture is walls and what lies far away.
-    let points: Vec<(f32, f32)> = depths.iter().filter(|(p, _)| p[1] > size[1] / 6.0).map(|&(p, z)| (p[1] - size[1] / 2.0, z as f32 / 65535.0)).collect();
-    let mut best = (Ground { z0: 0.0, height: 0.5, focal: size[0] * 2.0, pitch, rise: 0.0 }, 0);
-    if points.len() < 16 {
-        return (best.0, 0.0);
-    }
-    let mut seed = 1u32;
-    let mut pick = || {
-        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        (seed >> 8) as usize % points.len()
-    };
-    let mut line = vec![0.0f32; points.len()];
-    // Up to a picture seen from so far that it is hardly in perspective.
-    for focal in (0..16).map(|i| 0.6 * 1.17f32.powi(i) * size[0]) {
-        line.iter_mut().zip(&points).for_each(|(u, p)| *u = 1.0 / (pitch.sin() + p.0 / focal * pitch.cos()));
-        if line.iter().any(|&u| u <= 0.0) {
-            continue;
-        }
-        for _ in 0..80 {
-            let (a, b) = (pick(), pick());
-            if (line[a] - line[b]).abs() < 0.03 {
-                continue;
-            }
-            let height = (points[a].1 - points[b].1) / (line[a] - line[b]);
-            if height <= 0.0 {
-                continue;
-            }
-            let z0 = points[a].1 - height * line[a];
-            let on = line.iter().zip(&points).filter(|(u, p)| (z0 + height * **u - p.1).abs() < 1.2 * step).count();
-            if on > best.1 {
-                best = (Ground { z0, height, focal, pitch, rise: 0.0 }, on);
-            }
-        }
-    }
-    (best.0, best.1 as f32 / points.len() as f32)
-}
-
 /// A side of the clouds' pattern, which repeats.
 pub const PATTERN: usize = 256;
 
@@ -360,27 +266,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_ground_is_found_among_other_things() {
-        let true_one = Ground { z0: 0.2, height: 0.3, focal: 1500.0, pitch: 37f32.to_radians(), rise: 0.0 };
-        let size = [1000.0, 800.0];
-        let depths: Vec<_> = (0..5000)
-            .map(|i| {
-                let p = [(i % 100) as f32 * 10.0, (i / 100) as f32 * 16.0];
-                let ground = true_one.z0 + true_one.height / (true_one.pitch.sin() + (p[1] - 400.0) / 1500.0 * true_one.pitch.cos());
-                // A wall over the left third.
-                let z = if p[0] < 300.0 { 0.55 } else { ground };
-                (p, ((z * 256.0).round() * 255.0) as u16)
-            })
-            .collect();
-        let (found, on) = fit(&depths, size, depth_step(&depths), true_one.pitch);
-        assert!(on > 0.6, "{found:?} {on}");
-        for y in [-250.0, 0.0, 350.0] {
-            let z = |g: &Ground| g.z0 + g.height / (g.pitch.sin() + y / g.focal * g.pitch.cos());
-            assert!((z(&found) - z(&true_one)).abs() < 0.01, "{found:?} at {y}");
-        }
-    }
-
-    #[test]
     fn lamps_leave_the_sky_a_smaller_share() {
         // Dim ground, with a white and a warm lamp's pool in it.
         let mut cells = vec![[0.02f32, 0.02, 0.022]; 40 * 30];
@@ -406,9 +291,9 @@ mod tests {
 
     #[test]
     fn no_location_is_listed_twice() {
-        for (i, (name, _)) in OUTDOORS.iter().enumerate() {
-            assert!(OUTDOORS[i + 1..].iter().all(|(n, _)| n != name), "{name}");
+        for (i, name) in OUTDOORS.iter().enumerate() {
+            assert!(!OUTDOORS[i + 1..].contains(name), "{name}");
         }
-        assert!(ROOMS.iter().all(|r| OUTDOORS.iter().any(|o| o.0 == r.0)));
+        assert!(ROOMS.iter().all(|r| OUTDOORS.contains(&r.0)));
     }
 }

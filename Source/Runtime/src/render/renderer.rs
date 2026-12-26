@@ -50,6 +50,7 @@ use crate::render::zoom::View;
 use crate::platform::mac::cursor::Frame;
 
 mod apart;
+mod mist;
 pub use apart::{Apart, ApartDraw, ApartLight};
 
 const H: usize = HEIGHT;
@@ -468,7 +469,7 @@ const PLANE_FILL: u16 = 0xf81f ^ MARK;
 pub const PLANE_DEPTH_FILL: u16 = 0xfffe;
 
 
-const SHADER: &str = include_str!("renderer.metal");
+const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"));
 
 /// How the game's own 640×480 picture is scaled into the twins (`--filter`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -720,6 +721,8 @@ pub struct Renderer {
     cloud_maps: Option<(u64, Texture, Texture)>,
     /// The twin whose next pass is to be multiplied by `light` first (`apply_light`).
     pending_light: Option<Mem>,
+    /// The ground mist's pictures (renderer/mist.rs).
+    mist: mist::Mist,
     stretch_upscaled: Pipeline,
     pass: Option<Pass>,
     /// Guest memory as it was at Lock, by surface.
@@ -1256,6 +1259,7 @@ impl Renderer {
             light_low: None,
             cloud_maps: None,
             pending_light: None,
+            mist: mist::Mist::new(),
             pass: None,
             locked: HashMap::new(),
             pictures: Vec::new(),
@@ -1410,6 +1414,10 @@ impl Renderer {
         if self.pending_light.is_some_and(|m| m.surface == target.surface) {
             self.pending_light = None;
             self.apply_light(&encoder);
+        }
+        if self.mist.pending.is_some_and(|m| m.surface == target.surface) {
+            self.mist.pending = None;
+            self.apply_mist(&encoder);
         }
         if new {
             let all = read_surface(target.pixels, target.pitch);
@@ -2528,9 +2536,10 @@ impl Renderer {
     }
 
     /// A light still waiting for its twin's next pass is applied now (that pass opened), before
-    /// the twin is read (a Flip, a shrink, a saved picture) or another shadow pass.
+    /// the twin is read (a Flip, a shrink, a saved picture) or another shadow pass; the ground
+    /// mist too.
     fn settle_light(&mut self) {
-        if let Some(m) = self.pending_light {
+        if let Some(m) = self.pending_light.or(self.mist.pending) {
             let _ = self.encoder(m, None);
         }
     }
@@ -4431,6 +4440,7 @@ impl Renderer {
         self.pending_light = None;
         self.light = None;
         self.light_low = None;
+        self.mist.resized();
         self.targets.clear();
         self.size = wanted;
         crate::render::fonts::drop_drawn();

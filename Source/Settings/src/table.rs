@@ -512,6 +512,20 @@ pub const SETTINGS: &[Setting] = &[
         description: "How dark the clouds' shadows are, 0-2.",
     },
     Setting {
+        section: "Lighting",
+        name: "ground-mist",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Low mist drifts over the ground of the damp locations, takes the light around it and of attacks and fire, and swirls around those who walk through it. Off: as the original, clear air.",
+    },
+    Setting {
+        section: "Lighting",
+        name: "ground-mist-strength",
+        default: "1",
+        kind: Kind::Number { min: 0.0, max: 2.0 },
+        description: "How dense the ground mist is, 0-2.",
+    },
+    Setting {
         section: "Motion",
         name: "smooth-camera",
         default: "true",

@@ -868,6 +868,32 @@ struct Clouds {
     float z0; float height; float focal; float pitch_sin; float pitch_cos; float rise;
     float debug; float cell;
 };
+// Where what is seen at game position `g` with depth `z` lies in the location (render/ground.rs,
+// `Ground::place`; `kind` 1 a battle's picture in perspective, 2 a walking map of heights): `at` its
+// map point, `below` the map point of the ground under it, `place` across and away over the
+// ground and `up` its height over it. A character's depth is near enough to the scenery's: the
+// game compares the two.
+static void location_place(float2 g, float z, float2 camera, float2 centre, float2 map_size, float pull, float kind,
+                           float z0, float height, float focal, float pitch_sin, float pitch_cos, float rise,
+                           thread float2 &at, thread float2 &below, thread float2 &place, thread float &up) {
+    at = camera + g + (g - centre) * pull;
+    below = at;
+    if (kind == 2.0) {
+        float risen = (z0 - z) * rise;
+        below.y = at.y + risen;
+        place = float2(at.x, -below.y / pitch_sin);
+        up = risen / pitch_cos;
+    } else {
+        float2 p = (at - 0.5 * map_size) / focal;
+        float away = max(z - z0, 1e-4);
+        up = height - away * (pitch_sin + p.y * pitch_cos);
+        place = float2(p.x * away, away * (pitch_cos - p.y * pitch_sin));
+        // Straight down on the ground, and that on the picture.
+        float r = place.y / height;
+        float y = (pitch_cos - r * pitch_sin) / max(r * pitch_cos + pitch_sin, 1e-3);
+        below = float2(place.x * (pitch_sin + y * pitch_cos) / height, y) * focal + 0.5 * map_size;
+    }
+}
 // The light the clouds leave at a twin pixel, 0 to 1 (a factor on its gamma-encoded colour): its
 // place in the location from its depth, there the cloud on the way to the moon, as much as the
 // sky's share of the light. A character's share is that of the ground below it, not of what it
@@ -880,25 +906,8 @@ static float cloud_light(float2 pixel, float d, const device float *scenery, con
     float2 g = game_position(pixel, f);
     uint2 gp = game_pixel(g);
     bool character = d < scenery[gp.y * GAME_COLS + gp.x] - 0.0005;
-    // A character's depth is near enough to the scenery's: the game compares the two.
-    float z = d;
-    float2 at = c.camera + g + (g - c.centre) * c.pull, below = at;
-    float2 place; float up;
-    if (c.kind == 2.0) {
-        float risen = (c.z0 - z) * c.rise;
-        below.y = at.y + risen;
-        place = float2(at.x, -below.y / c.pitch_sin);
-        up = risen / c.pitch_cos;
-    } else {
-        float2 p = (at - 0.5 * c.map_size) / c.focal;
-        float away = max(z - c.z0, 1e-4);
-        up = c.height - away * (c.pitch_sin + p.y * c.pitch_cos);
-        place = float2(p.x * away, away * (c.pitch_cos - p.y * c.pitch_sin));
-        // Straight down on the ground, and that on the picture.
-        float r = place.y / c.height;
-        float y = (c.pitch_cos - r * c.pitch_sin) / max(r * c.pitch_cos + c.pitch_sin, 1e-3);
-        below = float2(place.x * (c.pitch_sin + y * c.pitch_cos) / c.height, y) * c.focal + 0.5 * c.map_size;
-    }
+    float2 at, below, place; float up;
+    location_place(g, d, c.camera, c.centre, c.map_size, c.pull, c.kind, c.z0, c.height, c.focal, c.pitch_sin, c.pitch_cos, c.rise, at, below, place, up);
     float share = sky.sample(near_edge, (character ? below : at) / (c.cell * float2(sky.get_width(), sky.get_height()))).r;
     float2 p = (place + up * c.moon) * c.per_unit;
     // Small and close enough that a view of any battle has both clouds and gaps in it.

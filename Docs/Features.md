@@ -76,6 +76,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Light from the scenery**: characters, the weapons in their hands and items on the ground take light and colour from the scenery they stand in: darker in shadow (the legs most), brighter and tinted on lit ground. `render/scenery_light.rs`. Off: `--no-scenery-light` (`--scenery-light-strength`).
 - **Rim light**: a thin, soft back-light along characters, their weapons, chests, barrels and oxygen cylinders, on the side of the strongest light and in its colour: bright close to it, none in the dark. `render/scenery_light.rs`. Off: `--no-rim-light` (`--rim-light-strength`).
 - **Cloud shadows**: shadows of clouds drift over the outdoor locations and all that stands there, bending over walls and cars, a little weaker where lamps light the ground (Metal). `render/clouds.rs`. Off: `--no-cloud-shadows` (`--cloud-shadow-strength`).
+- **Ground mist**: low, wispy mist drifts over the ground of the port, the sewers and the city's streets, around what stands in it and over boots, in the light painted around it (Metal). `render/mist.rs`. Off: `--no-ground-mist` (`--ground-mist-strength`).
 - **Flames behind characters**: the flame over a burning character burns behind those standing in front of it and softly over those it stands or has fallen before, instead of cutting through them along a hard line, also while a dying one fades out. `render/flame.rs`. Off: `--no-flame-behind-characters`.
 
 ## Widescreen (full screen)

@@ -393,10 +393,13 @@ pub fn feet_objects() -> Vec<Option<WorldObject>> {
 /// shadow maps' pass instead (render/shadows/map.rs), and the game's shadows are not drawn.
 pub fn upload() -> Flow {
     if crate::state().shadow_maps && crate::state().direct3d {
-        return crate::render::shadows::map::shadow_pass_instead();
+        let done = crate::render::shadows::map::shadow_pass_instead();
+        crate::render::mist::pass();
+        return done;
     }
-    // The clouds alone, under the game's own shadows.
+    // The clouds alone, under the game's own shadows, and the ground mist.
     crate::render::shadows::map::cloud_pass();
+    crate::render::mist::pass();
     let factor = crate::state().shadow_penumbra;
     let mut s = STATE.lock().unwrap();
     if let Some(l) = s.levels.take() {

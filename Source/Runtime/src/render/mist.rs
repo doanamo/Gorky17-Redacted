@@ -1,0 +1,281 @@
+//! mist.rs: low mist drifting over the ground of the damp locations (Direct3D on Metal only). The
+//! original's air is clear.
+//!
+//! **How** (`Runtime/Mist.md`): after the 3D scene's bodies a pass of its own (renderer/mist.rs, the
+//! shader's `mist_at`) takes each pixel, scenery or character, from its depth back to its place
+//! in the location (ground.rs) and lays over it as much mist as stands above that place: all of
+//! it on the ground, little at a character's knees, none on a roof. So it lies in the world,
+//! passes around what stands in it and stays where it is when the camera moves. This module
+//! gives the shader, once per location, the painted light the mist takes (`Glow`) and each frame
+//! how far its wisps have drifted (`drift`), the lights of attacks and fire (lights.rs) and the
+//! characters' wake (`flow`).
+//!
+//! **Which locations:** nothing in the game's data says where mist fits, so `MIST` lists them.
+
+use std::cell::RefCell;
+
+use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION};
+
+use crate::render::background_plane::map_part;
+use crate::render::ground::{self, Found};
+use crate::render::zoom::View;
+
+/// The locations with mist (their backgrounds' names, which ground.rs must have): how much of it,
+/// 1 the most, and where it drifts if not from right to left: the way on screen in degrees, 0 to
+/// the right and 90 away from the camera.
+const MIST: &[(&str, f32, Option<f32>)] = &[
+    ("01_port", 0.8, None),
+    ("01__port_barge", 0.9, None),
+    ("01__port_bulldozer", 0.7, None),
+    ("01__port_bulldozer2", 0.7, None),
+    ("01__port_castlegate", 0.7, None),
+    ("01__port_citadel", 0.6, None),
+    ("01__port_courtyard", 0.6, None),
+    ("01__port_heavy", 0.7, None),
+    ("01__port_park", 1.0, None),
+    ("01__port_trabant", 0.8, None),
+    ("01__port_truck", 0.7, None),
+    ("02_serwers", 1.0, None),
+    ("02__sewers_shogoth", 1.0, None),
+    ("04_city", 0.6, None),
+    ("04__city_backofvideoshop", 0.6, None),
+    ("04__city_crossing", 0.5, None),
+    ("04__city_factoryentrance", 0.6, None),
+    ("04__city_highway", 0.6, None),
+    ("04__city_hotelentrance", 0.5, None),
+    ("04__city_mfd", 0.6, None),
+    ("04__city_passing", 0.6, None),
+    ("04__city_streentotenenment", 0.6, None),
+    ("04__city_trapatthetruck", 0.6, None),
+];
+
+/// How much mist a pixel on the ground has at `ground-mist-strength` 1 where a location has the
+/// most of it (as an optical depth: a wisp's core then hides 1 − exp(−this) of the ground), and
+/// the most at any strength.
+const STRENGTH: f32 = 1.0;
+const MOST: f32 = 2.5;
+/// How much of what it lies over the mist hides, as a share of how bright it is itself: mist
+/// scatters more light than it takes, and what stands in it shall stay clear.
+const HIDES: f32 = 0.4;
+/// The height at which a third of the mist is left, in game pixels of something upright in the
+/// picture's middle (a character is some 65 tall): around the ankles, gone at the knees.
+const HEIGHT: f32 = 7.0;
+/// How fast it drifts, in widths of a 640-pixel picture a second, and how the pace swells and
+/// ebbs: shares of it, each with its turns a second.
+const SPEED: f64 = 0.016;
+const GUSTS: [(f64, f64); 2] = [(0.35, 0.037), (0.2, 0.097)];
+/// The wisps change as they go: the second layer goes this much faster, what bends them slower,
+/// and each slides across the drift by this many of its periods a second.
+const PACES: [f64; 3] = [1.0, 1.45, 0.6];
+const CHANGES: [f64; 3] = [0.0035, -0.0060, 0.0045];
+/// The way it drifts on screen where a location names none: to the left, a little toward the camera.
+const WAY: f32 = 188.0;
+/// The night's own light on the mist (linear), which keeps it faintly seen in the dark, and how
+/// much of the painted light around it it takes.
+const NIGHT: [f32; 3] = [0.0042, 0.0050, 0.0064];
+const PAINTED: f32 = 3.2;
+/// Game pixels a side of a cell of the painted light, and how far it is blurred (cells, three
+/// times): mist glows around a lamp's pool, not only on it.
+const CELL: usize = 8;
+const BLUR: usize = 2;
+
+/// The shader's `Mist`, in its order.
+pub type Params = [f32; 104];
+
+/// A location's painted light for the GPU: named by the map's key, four bytes a cell (the
+/// colour's square root, and how much of the cell is painted: none where the map is left black
+/// around the scenery, which has no ground for mist to lie on).
+pub struct Glow {
+    pub key: u64,
+    pub width: usize,
+    pub height: usize,
+    pub values: Vec<u8>,
+}
+
+/// The characters' wake for the GPU: its cells' picture (RGBA, 16 bits each) and which it is.
+pub struct Flow {
+    pub version: u64,
+    pub width: usize,
+    pub height: usize,
+    pub bytes: Vec<u8>,
+}
+
+/// What the renderer needs for a frame's mist.
+pub struct Frame<'a> {
+    pub params: Params,
+    pub glow: &'a Glow,
+    pub flow: Option<&'a Flow>,
+}
+
+#[derive(Default)]
+struct State {
+    /// The background loaded now, if it has mist: how much, and where it drifts.
+    misty: Option<(f32, f32)>,
+    glow: Option<Glow>,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::new(State::default());
+}
+
+/// A location's background was loaded (background_plane.rs).
+pub fn background_loaded(name: &[u8]) {
+    let misty = MIST.iter().find(|(n, ..)| n.as_bytes().eq_ignore_ascii_case(name)).map(|&(_, much, way)| (much, way.unwrap_or(WAY)));
+    STATE.with_borrow_mut(|s| *s = State { misty, glow: None });
+}
+
+/// Whether there is mist here at all.
+pub fn here() -> bool {
+    let s = crate::state();
+    s.ground_mist && s.direct3d && CURRENT_SCREEN.get() == SCREEN_LOCATION && STATE.with_borrow(|s| s.misty.is_some())
+}
+
+/// The frame's mist, after the 3D scene's bodies and their shadows (render/shadows/penumbra.rs,
+/// `upload`): over the twin when its next pass opens.
+pub fn pass() {
+    if !here() {
+        return;
+    }
+    let s = crate::state();
+    let Some((target, _)) = s.ddraw.target_and_depth() else { return };
+    let Some(found) = ground::now() else { return };
+    let seconds = s.clock.now().as_secs_f64();
+    let (strength, debug) = (s.ground_mist_strength, s.ground_mist_debug);
+    let Some(m) = s.ddraw.metal.as_mut() else { return };
+    STATE.with_borrow_mut(|state| {
+        let Some((much, way)) = state.misty else { return };
+        if state.glow.as_ref().is_none_or(|g| g.key != found.key) {
+            state.glow = Some(glow(found));
+        }
+        let glow = state.glow.as_ref().expect("made above");
+        let params = params(found, View::now(), seconds, (strength * much * STRENGTH).min(MOST), way, debug);
+        m.mist_pass(target, &Frame { params, glow, flow: None });
+    });
+}
+
+fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug: u32) -> Params {
+    let g = &found.ground;
+    let (sin, cos) = g.pitch.sin_cos();
+    let d = drift(seconds);
+    // The way over the ground of a way on screen: what goes away from the camera goes up the picture.
+    let (way_sin, way_cos) = way.to_radians().sin_cos();
+    let along = [way_cos, way_sin / sin.max(0.1)];
+    let length = along[0].hypot(along[1]);
+    let mut p = [0.0; 104];
+    p[..40].copy_from_slice(&[
+        view.camera[0] as f32, view.camera[1] as f32, view.centre[0], view.centre[1],
+        found.size[0], found.size[1], view.pull(), if g.walk() { 2.0 } else { 1.0 },
+        g.z0, g.height, g.focal.max(1.0), g.rise,
+        sin, cos, 1.0 / g.unit().max(1e-6), CELL as f32,
+        d[0][0], d[0][1], d[1][0], d[1][1],
+        d[2][0], d[2][1], along[0] / length, along[1] / length,
+        strength, g.tall(HEIGHT), 0.75 * g.step_up(found.step), debug as f32,
+        0.0, 0.0, 0.0, 0.0,
+        NIGHT[0], NIGHT[1], NIGHT[2], PAINTED,
+        0.0, 0.0, HIDES, 1.2 * found.step,
+    ]);
+    p
+}
+
+/// How far each of the three patterns (the wide wisps, the fine ones, what bends them) has gone
+/// along the drift and slid across it at `seconds`, in its own periods (the shader's scales along
+/// the drift: 0.8, 1.9 and 0.45).
+fn drift(seconds: f64) -> [[f32; 2]; 3] {
+    // The pace's swell and ebb, summed up: the way gone is uneven, and never turns back.
+    let gone = SPEED * (seconds + GUSTS.iter().map(|(share, turns)| -share * (std::f64::consts::TAU * turns * seconds).cos() / (std::f64::consts::TAU * turns)).sum::<f64>());
+    std::array::from_fn(|i| [(-gone * PACES[i] * [0.8, 1.9, 0.45][i]).rem_euclid(1.0) as f32, (seconds * CHANGES[i]).rem_euclid(1.0) as f32])
+}
+
+/// The painted light over a map: its cells' mean linear colours, blurred.
+fn glow(found: Found) -> Glow {
+    let (width, height) = (found.size[0] as usize, found.size[1] as usize);
+    let (cols, rows) = (width.div_ceil(CELL), height.div_ceil(CELL));
+    let mut cells = vec![[0.0f32; 3]; cols * rows];
+    let mut painted = vec![[0.0f32; 3]; cols * rows];
+    // A strip of cells at a time (a large map's copy is tens of megabytes), every other pixel each way.
+    for row in 0..rows {
+        let (top, bottom) = (row * CELL, ((row + 1) * CELL).min(height));
+        let (colours, _) = map_part([0, top, width, bottom]);
+        for y in (top..bottom).step_by(2) {
+            for x in (0..width).step_by(2) {
+                let colour = colours[(y - top) * width + x];
+                let c = linear(colour);
+                let cell = &mut cells[row * cols + x / CELL];
+                (0..3).for_each(|k| cell[k] += c[k]);
+                painted[row * cols + x / CELL][0] += (colour != 0) as u8 as f32;
+            }
+        }
+    }
+    for (i, cell) in cells.iter_mut().enumerate() {
+        let w = (width - i % cols * CELL).min(CELL).div_ceil(2);
+        let h = (height - i / cols * CELL).min(CELL).div_ceil(2);
+        cell.iter_mut().for_each(|v| *v /= (w * h) as f32);
+        painted[i][0] /= (w * h) as f32;
+    }
+    blur(&mut cells, cols, BLUR);
+    blur(&mut painted, cols, 1);
+    let values = cells.iter().zip(&painted).flat_map(|(c, p)| [c[0].sqrt(), c[1].sqrt(), c[2].sqrt(), p[0]].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)).collect();
+    Glow { key: found.key, width: cols, height: rows, values }
+}
+
+fn linear(p: u16) -> [f32; 3] {
+    let part = |v: u16, most: f32| (v as f32 / most).powi(2); // near enough to gamma 2.2
+    [part(p >> 11, 31.0), part(p >> 5 & 63, 63.0), part(p & 31, 31.0)]
+}
+
+/// Each cell the mean of those within `reach` of it, across then down, three times: near a Gaussian.
+fn blur(cells: &mut [[f32; 3]], cols: usize, reach: usize) {
+    let rows = cells.len() / cols.max(1);
+    for (along, across, step, skip) in [(cols, rows, 1, cols), (rows, cols, cols, 1)] {
+        for _ in 0..3 {
+            let from = cells.to_vec();
+            for line in 0..across {
+                for i in 0..along {
+                    let (first, last) = (i.saturating_sub(reach), (i + reach).min(along - 1));
+                    let mut sum = [0.0f32; 3];
+                    for k in first..=last {
+                        let c = from[line * skip + k * step];
+                        (0..3).for_each(|n| sum[n] += c[n]);
+                    }
+                    cells[line * skip + i * step] = sum.map(|v| v / (last - first + 1) as f32);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_misty_location_has_its_ground() {
+        for (i, (name, much, _)) in MIST.iter().enumerate() {
+            assert!(MIST[i + 1..].iter().all(|(n, ..)| n != name), "{name} twice");
+            assert!(*much > 0.0 && *much <= 1.0, "{name}");
+            ground::background_loaded(name.as_bytes());
+            assert_eq!(ground::name(), Some(*name));
+        }
+    }
+
+    #[test]
+    fn the_drift_never_turns_back() {
+        let mut before = drift(0.0)[0][0];
+        for i in 1..4000 {
+            let now = drift(i as f64 * 0.05)[0][0];
+            // Along the drift the offset falls, around 1 to 0.
+            let step = (before - now + 1.0f32).rem_euclid(1.0);
+            assert!(step < 0.01, "{i}: {before} to {now}");
+            before = now;
+        }
+    }
+
+    #[test]
+    fn light_spreads_beyond_its_pool() {
+        let mut cells = vec![[0.0f32; 3]; 30 * 30];
+        cells[15 * 30 + 15] = [1.0; 3];
+        blur(&mut cells, 30, BLUR);
+        let sum: f32 = cells.iter().map(|c| c[0]).sum();
+        assert!((sum - 1.0).abs() < 1e-3 && cells[15 * 30 + 15][0] < 0.1 && cells[15 * 30 + 19][0] > 0.0);
+    }
+}

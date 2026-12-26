@@ -226,7 +226,8 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.
   location's effect: pictures with and without `--no-scenery-light` and the mean brightness of the pixels that differ.
 
 ## Cloud shadows
-Direct3D (Metal) only, not in F1's original look. Module: `render/clouds.rs`, the shader's `cloud_light`; effect:
+Direct3D (Metal) only, not in F1's original look. Module: `render/clouds.rs`, the shader's `cloud_light`; a pixel's place in the
+location: `render/ground.rs` (every background's kind and numbers), the shader's `location_place`; effect:
 `Features.md`; cost: `Performance.md`, "Cost of the options".
 
 - **Which locations are outdoors** nothing in the data says: a table lists them by their background's name. The
@@ -239,7 +240,7 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/clouds.rs`, th
 - **A walking map's depths are heights**, not distances: all level ground has one value, whatever its place on screen,
   and a wall rises evenly. How many pixels a wall rises for a step of the depth picture differs by map. Its `.cfg` is of
   another kind (`rotxy` −30°, the pitch of them all). `01__port_heavy` is a battle with such a picture.
-  `BackgroundDepths.py` prints every pitch and rise, checked against the table in `RunReports.sh`.
+  `BackgroundDepths.py` prints every pitch and rise, checked against `ground.rs`'s table in `RunReports.sh`.
 - **The place of a pixel** needs no difference between scenery and characters outdoors: the game compares the two depths
   as they are. Only the sky's share of a character is looked up at the ground below it, not at what it stands before.
 - **The sky's share of the light:** the painting has all light mixed in. A cloud takes a part of the moon's light only,
