@@ -44,6 +44,7 @@ Save what you learn right away, in one place only. `Project.md` lists what each 
 
 ## Working style
 - **Read only what the task needs.** Search the large documents and read one section; never read them whole.
+- **Search with `git grep`** (or scope to `Source/*/src/` and `Tools/Analysis/Scripts/`): `target/`, `Build/`, `Game/` and `Tools/Analysis/Output/` are large ignored trees inside `Source/` and `Tools/`.
 - **Keep big output out of the conversation.** Send builds, game runs, tests and Ghidra output to a file (`Build/Logs/` or `Tools/Analysis/Output/Logs/`), then show only what matters (`tail`, `grep`, the `DIFF` lines, a count).
 - **Spare the laptop.** Avoid heavy parallel work: it overheats and drains the battery.
 - **The shell is zsh:** an unquoted `$var` is not split into words, so options in a variable silently go missing. Write the calls out, use arrays, or use `bash -c '…'`. Scripts start with `#!/bin/bash`.
