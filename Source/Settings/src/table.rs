@@ -521,7 +521,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         section: "Lighting",
         name: "ground-mist-strength",
-        default: "1",
+        default: "0.7",
         kind: Kind::Number { min: 0.0, max: 2.0 },
         description: "How dense the ground mist is, 0-2.",
     },

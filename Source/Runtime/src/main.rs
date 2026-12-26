@@ -617,7 +617,7 @@ pub struct State {
     /// `--ground-mist`: low mist drifting over the damp locations' ground (the default; off with
     /// --no-ground-mist; render/mist.rs).
     pub ground_mist: bool,
-    /// `--ground-mist-strength F`: how dense it is, 0-2 (default 1).
+    /// `--ground-mist-strength F`: how dense it is, 0-2 (default 0.7).
     pub ground_mist_strength: f32,
     /// `--ground-mist-debug N`: 1: heights over the ground (under it blue, in the mist's reach green
     /// to yellow, above red), 2: how much mist each pixel has, as grey, 3: the light it is in, 4: the fluid
