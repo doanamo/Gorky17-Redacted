@@ -33,7 +33,7 @@ const DRAG: f32 = 18.0;
 const PUSH: f32 = 70.0;
 /// How fast a walker shoves the mist out from under its feet into a ring around them (a second,
 /// at walking pace and above).
-const SHOVE: f32 = 11.0;
+const SHOVE: f32 = 20.0;
 /// How much of how far the fluid moves is taken as the wisps' being carried: all of it bent the
 /// mist's pattern so far that the wake read as a picture being distorted.
 const CARRIED: f32 = 0.22;
@@ -48,13 +48,19 @@ const BLAST_REACH: f32 = 46.0;
 /// How much of the flow's parting and meeting is taken out of it each step: all would let no mist
 /// be pushed aside, none would let it pile up without flowing around.
 const LEVELS: f32 = 0.6;
+/// How much of the flow's parting and meeting moves the mist's amount, and how much of a cell's
+/// difference from those around it seeps away each step: in full, the flow closing in behind a
+/// walker and the seeping filled its trail within two seconds, before anybody saw it.
+const PARTS: f32 = 0.3;
+const FOLLOWS: f32 = 0.15;
+const SEEPS: f32 = 0.004;
 /// The least and the most mist a place can hold, against 1 at rest.
 const LEAST: f32 = 0.05;
 const MOST: f32 = 2.4;
-/// How long the fluid's own motion, what it carried and its thinning last (seconds, to a third).
+/// How long the fluid's own motion, what it carried and a trail's emptiness last (seconds, to a third).
 const CALMS: f32 = 1.1;
 const RETURNS: f32 = 2.2;
-const FILLS: f32 = 4.5;
+const FILLS: f32 = 7.0;
 /// The rounds that keep the fluid from piling up, each step.
 const ROUNDS: usize = 6;
 /// The farthest the mist counts as carried (map pixels): the picture's range.
@@ -74,6 +80,10 @@ pub struct Wake<Who> {
     /// The map's key the fluid is of, and the grid's corner on it, in cells.
     key: u64,
     corner: [i32; 2],
+    /// How far the grid has gone with the mist's drift (map pixels): the cells go with the mist,
+    /// so what they hold stays in them. Carried through the cells instead, a fraction of a cell a
+    /// step, a trail was blurred away within two seconds.
+    slip: [f32; 2],
     /// Per cell: the velocity (map pixels a second), how far the mist was carried (map pixels),
     /// and how much more of it there is than at rest (−1 none, 0 as at rest).
     fields: [Vec<f32>; 5],
@@ -100,6 +110,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         Wake {
             key,
             corner: [0; 2],
+            slip: [0.0; 2],
             fields: std::array::from_fn(|_| vec![0.0; cells]),
             spare: vec![0.0; cells],
             pressure: vec![0.0; cells],
@@ -119,7 +130,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
 
     /// The grid's corner on the map and 1 / its size there (map pixels), for the shader.
     pub fn place(&self) -> [f32; 4] {
-        [self.corner[0] as f32 * CELL, self.corner[1] as f32 * CELL, 1.0 / (ACROSS as f32 * CELL), 1.0 / (DOWN as f32 * CELL)]
+        [self.corner[0] as f32 * CELL + self.slip[0], self.corner[1] as f32 * CELL + self.slip[1], 1.0 / (ACROSS as f32 * CELL), 1.0 / (DOWN as f32 * CELL)]
     }
 
     /// A frame: the grid follows the view's `middle` (a map point), the fluid takes what moves
@@ -131,7 +142,14 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         let passed = self.last.map_or(0.0, |last| (seconds - last).clamp(0.0, 0.25)) as f32;
         self.last = Some(seconds);
         self.frames += 1;
-        self.follow(middle);
+        self.slip = [self.slip[0] + wind[0] * passed, self.slip[1] + wind[1] * passed];
+        // Whole cells of it go to the corner: the grid lies as before, and the slip stays small.
+        for k in 0..2 {
+            let whole = (self.slip[k] / CELL).floor();
+            self.slip[k] -= whole * CELL;
+            self.corner[k] += whole as i32;
+        }
+        self.follow([middle[0] - self.slip[0], middle[1] - self.slip[1]]);
         // Who walks, and how fast: by where each stood a frame before.
         let mut walkers = Vec::new();
         for &(object, at) in feet {
@@ -172,7 +190,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         while self.owed >= STEP && steps < STEPS {
             self.owed -= STEP;
             steps += 1;
-            self.step(&walkers, wind, flat);
+            self.step(&walkers, flat);
         }
         self.owed = self.owed.min(STEP);
         if steps > 0 {
@@ -226,7 +244,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
     /// the picture), each with its share (1 at the middle, falling to 0) and the way to it from
     /// the middle, as a length of 1 on the ground.
     fn around(&self, at: [f32; 2], reach: f32, flat: f32, mut each: impl FnMut(usize, f32, [f32; 2])) {
-        let middle = [at[0] / CELL - self.corner[0] as f32 - 0.5, at[1] / CELL - self.corner[1] as f32 - 0.5];
+        let middle = [(at[0] - self.slip[0]) / CELL - self.corner[0] as f32 - 0.5, (at[1] - self.slip[1]) / CELL - self.corner[1] as f32 - 0.5];
         let (rx, ry) = (reach / CELL, reach * flat / CELL);
         let (x0, x1) = (((middle[0] - 2.0 * rx).floor() as i32).max(1), ((middle[0] + 2.0 * rx).ceil() as i32).min(ACROSS as i32 - 2));
         let (y0, y1) = (((middle[1] - 2.0 * ry).floor() as i32).max(1), ((middle[1] + 2.0 * ry).ceil() as i32).min(DOWN as i32 - 2));
@@ -256,7 +274,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         }
     }
 
-    fn step(&mut self, walkers: &[([f32; 2], [f32; 2])], wind: [f32; 2], flat: f32) {
+    fn step(&mut self, walkers: &[([f32; 2], [f32; 2])], flat: f32) {
         // Those who walk take the mist at their feet along and push it out from under them.
         for &(at, speed) in walkers {
             let pace = (speed[0].hypot(speed[1] / flat) / WALKING).min(1.0);
@@ -290,14 +308,17 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         }
         self.part();
         self.level();
-        // Everything goes where the fluid and the drift take it: each cell's values come from
-        // where its mist was a step ago.
+        // Everything goes where the fluid takes it: each cell's values come from where its mist was
+        // a step ago. (The drift moves the grid itself, `slip`.)
         let (u, v) = (self.fields[U].clone(), self.fields[V].clone());
         for field in 0..5 {
             for y in 1..DOWN - 1 {
                 for x in 1..ACROSS - 1 {
                     let i = y * ACROSS + x;
-                    let from = [x as f32 - (u[i] + wind[0]) * STEP / CELL, y as f32 - (v[i] + wind[1]) * STEP / CELL];
+                    // The mist's amount goes with the flow only a little: dragged along in full, the
+                    // mist behind a walker followed it into its trail and filled it within a second.
+                    let with = if field == EXTRA { FOLLOWS } else { 1.0 };
+                    let from = [x as f32 - with * u[i] * STEP / CELL, y as f32 - with * v[i] * STEP / CELL];
                     self.spare[i] = sample(&self.fields[field], from);
                 }
             }
@@ -327,7 +348,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
                 let i = y * ACROSS + x;
                 let parting = (u[i + 1] - u[i - 1] + v[i + ACROSS] - v[i - ACROSS]) / (2.0 * CELL);
                 let around = 0.25 * (extra[i - 1] + extra[i + 1] + extra[i - ACROSS] + extra[i + ACROSS]);
-                self.spare[i] = (extra[i] + 0.04 * (around - extra[i]) - (1.0 + extra[i]) * (parting * STEP).clamp(-0.5, 0.5)).clamp(LEAST - 1.0, MOST - 1.0);
+                self.spare[i] = (extra[i] + SEEPS * (around - extra[i]) - (1.0 + extra[i]) * (PARTS * parting * STEP).clamp(-0.5, 0.5)).clamp(LEAST - 1.0, MOST - 1.0);
             }
         }
         for y in 1..DOWN - 1 {
@@ -434,7 +455,7 @@ mod tests {
         assert!(wake.fields[X][far].abs() < 1.5 && wake.fields[EXTRA][far].abs() < 0.01, "{}", wake.fields[X][far]);
         // Standing still, it all comes to rest and the picture goes.
         let mut rests = false;
-        for i in 1..=1500 {
+        for i in 1..=3600 {
             rests = !wake.frame(middle, time + i as f64 / 60.0, &[(who, [520.0, 320.0])], &[], [0.0; 2], 0.5);
             if rests {
                 break;
@@ -470,6 +491,6 @@ mod tests {
         }
         let i = 40 * ACROSS + 64;
         assert!(wake.fields[X][i + 4] > 0.5 && wake.fields[X][i - 4] < -0.5 && wake.fields[Y][i + 4 * ACROSS] > 0.5, "{} {}", wake.fields[X][i + 4], wake.fields[X][i - 4]);
-        assert!(wake.fields[EXTRA][i] < -0.1, "{}", wake.fields[EXTRA][i]);
+        assert!(wake.fields[EXTRA][i] < -0.04, "{}", wake.fields[EXTRA][i]);
     }
 }

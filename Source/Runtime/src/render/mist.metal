@@ -54,7 +54,7 @@ static float mist_crest(float2 s, constant Mist &m, texture2d<float> pattern) {
 static float mist_density(float2 s, float h, float pile, constant Mist &m, texture2d<float> pattern, texture3d<float> detail) {
     constexpr sampler repeated(coord::normalized, filter::linear, address::repeat);
     // Where the wake has taken mist away it stands lower, where it has piled it up higher.
-    float crest = min(mist_crest(s, m, pattern) * clamp(pile, 0.12, 1.6), 1.0);
+    float crest = min(mist_crest(s, m, pattern) * clamp(pile * pile, 0.08, 1.7), 1.0);
     float body = (crest - h) / (0.8 * crest);
     if (body <= -0.5 * MIST_EAT) return 0.0;
     float lump = detail.sample(repeated, float3(s * m.lift.w + m.lift.xy, 1.7 * h - m.lift.z)).r;
