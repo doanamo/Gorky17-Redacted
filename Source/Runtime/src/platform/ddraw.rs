@@ -1210,6 +1210,9 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             let wanted = PICTURE_WANTED.lock().unwrap().take();
             crate::render::scenery_light::new_frame();
             crate::render::lights::new_frame();
+            if let Some(m) = dd.metal.as_mut() {
+                m.mist_frame_over();
+            }
             if let (true, true, Some(b), Some((_, d))) = (keep, dd.metal.is_some(), dd.mem(back), dd.target_mems()) {
                 // The original hardware look: the picture just drawn, which guest memory gets too, as
                 // the Software Renderer leaves it there (the game copies the screen for its fades).

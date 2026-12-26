@@ -173,6 +173,7 @@ impl Renderer {
                 [[0; 2]; 2],
                 [0; 4],
                 [[0.0; 4]; 3],
+                [0; 4],
             );
             // SAFETY: buffers and textures as the shader declares them.
             unsafe {

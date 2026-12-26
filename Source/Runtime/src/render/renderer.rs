@@ -139,6 +139,7 @@ impl Mem {
 }
 
 /// A texture's surface as the game filled it, for uploading.
+#[derive(Clone, Copy)]
 pub struct TextureSource {
     pub surface: u32,
     pub pixels: u32,
@@ -412,7 +413,7 @@ const LEGS: usize = crate::render::scenery_light::LEG_COLUMNS * crate::render::s
 
 /// The shader's `Shading`, field by field.
 #[repr(C)]
-struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [[f32; 4]; LEGS], [f32; 4], [f32; 4], [[u32; 2]; 2], [u32; 4], [[f32; 4]; 3]);
+struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [[f32; 4]; LEGS], [f32; 4], [f32; 4], [[u32; 2]; 2], [u32; 4], [[f32; 4]; 3], [u32; 4]);
 
 /// A body's draw of the open pass: its object's number (`Renderer::outline_number`) and
 /// its vertices and indices in the pass's buffers.
@@ -2611,6 +2612,7 @@ impl Renderer {
             eprintln!("bridge: draw {:#x}", target.surface);
         }
         self.drop_interface_layer();
+        self.note_for_mist(target, depth, kind, vertices, indices, states, texture);
         // The world's shift (camera.rs): every vertex moved by it, the coverage too, in copies
         // (moving the viewport instead would clip the right and bottom edges).
         let (moved, moved_coverage): (Vec<Vertex>, Vec<Vertex>);
@@ -2669,7 +2671,7 @@ impl Renderer {
             0 => BlendKey::opaque(colour),
             _ => BlendKey { enabled: true, source: state(D3DRENDERSTATE_SRCBLEND, 2), destination: state(D3DRENDERSTATE_DESTBLEND, 1), colour },
         };
-        if blend.enabled && primitive == MTLPrimitiveType::Triangle && crate::render::lights::gathering() {
+        if blend.enabled && primitive == MTLPrimitiveType::Triangle && crate::render::lights::gathering() && !self.mist.again {
             crate::render::lights::note(blend.source, blend.destination, vertices, indices.as_deref(), glow_texels);
         }
         let pipeline = self.pipeline(blend);
@@ -2747,7 +2749,9 @@ impl Renderer {
         }
         let rim = rim.unwrap_or_default();
         let ([r, g, b], [right, down]) = (rim.colour, rim.from);
-        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, [r, g, b, 0.0], [right, down, rim.width, rim.tall], sides, [fades, 0, 0, 0], ground);
+        // Where the draw lies in the ground mist (renderer/mist.rs, `mist_layer`).
+        let mist_layer = self.mist_layer(blend);
+        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, [r, g, b, 0.0], [right, down, rim.width, rim.tall], sides, [fades, 0, 0, 0], ground, [mist_layer, 0, 0, 0]);
         let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
         // Geometry ending inside the picture's first or last pixel: see `snap_to_picture_edge`.
         let mut indices = indices;
@@ -2777,6 +2781,7 @@ impl Renderer {
             encoder.setFragmentTexture_atIndex(Some(texture.as_ref().map(|t| &t.0).unwrap_or(&self.white)), 0);
             encoder.setFragmentSamplerState_atIndex(Some(&sampler), 0);
             encoder.setFragmentTexture_atIndex(Some(font.as_ref().map(|f| &f.fields).or(texture.as_ref().and_then(|t| t.2.as_ref())).unwrap_or(&self.white)), 1);
+            encoder.setFragmentTexture_atIndex(Some(self.mist.full.as_ref().filter(|_| mist_layer != 0).unwrap_or(&self.white)), 3);
             match &indices {
                 Some(i) => {
                     let (index_buffer, index_offset) = self.arena_slice(i);

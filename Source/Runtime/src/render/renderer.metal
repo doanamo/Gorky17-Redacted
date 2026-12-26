@@ -52,7 +52,7 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 #define RIM_DARKEST 0.42
 #define RIM_ROOT 12.0
 #define RIM_LEGS 0.5
-struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; uint4 flame; uint4 flame_fades; float4 flame_across; float4 flame_along; float4 flame_line; };
+struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; uint4 flame; uint4 flame_fades; float4 flame_across; float4 flame_along; float4 flame_line; uint4 mist; };
 
 static float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
@@ -173,10 +173,13 @@ static float field_coverage(float v) {
 }
 
 struct Shaded { float4 color [[color(0)]]; float depth [[depth(any)]]; };
+// How much of what must show through the ground mist is drawn over it again, where the mist hides all.
+#define MIST_SHOWS 0.8
 
 fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(0)]],
                             sampler smp [[sampler(0)]], constant Shading &s [[buffer(0)]],
-                            texture2d<float> alpha_tex [[texture(1)]], texture2d<uint> outlines [[texture(2)]]) {
+                            texture2d<float> alpha_tex [[texture(1)]], texture2d<uint> outlines [[texture(2)]],
+                            texture2d<float> mist [[texture(3)]]) {
     float4 c = in.diffuse;
     if (s.textured != 0) {
         float4 t = tex.sample(smp, in.uv);
@@ -231,6 +234,17 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
         if (s.flame_fades.x == 1) c.a *= left; else c.rgb *= left;
     }
     o.color = saturate(c);
+    if (s.mist.x != 0) {
+        // The frame's ground mist here (render/mist.rs; premultiplied, its alpha what it hides).
+        float4 m = mist.read(uint2(in.position.xy));
+        // What lies on the ground but is drawn after the mist (blood) takes the mist over it: blended
+        // by its alpha over the twin, which has the mist already, it then lies under it. What must
+        // show through the mist (the battle's squares) is drawn once more over it, as much of it
+        // as the mist hid.
+        if (s.mist.x == 1) o.color.rgb = m.rgb + (1.0 - m.a) * o.color.rgb;
+        else if (s.mist.x == 2) o.color.a *= MIST_SHOWS * m.a;
+        else o.color *= MIST_SHOWS * m.a;
+    }
     // The original hardware look, a blend that leaves the source's colour of what lies under it:
     // that share, for the twin's alpha (renderer.rs, `through_colour`).
     if (s.scale.w != 0.0) o.color.a = dot(o.color.rgb, float3(1.0 / 3.0));

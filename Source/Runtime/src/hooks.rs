@@ -121,7 +121,14 @@ pub fn install() {
             if bare_screen::hidden() {
                 return Flow::Done(());
             }
-            crate::render::original_look::square_draw(x, y, red, green, blue, height, flag)
+            match crate::render::original_look::square_draw(x, y, red, green, blue, height, flag) {
+                // Under the ground mist, but the player plans by them: seen through it (render/mist.rs).
+                Flow::RunOriginal if crate::render::mist::here() => {
+                    crate::render::mist::in_layer(crate::render::mist::Layer::Through, || battle::battle_square_draw::original(x, y, red, green, blue, height, flag));
+                    Flow::Done(())
+                }
+                flow => flow,
+            }
         }),
         bridge::software::set_stipple_opacity::replace(crate::render::original_look::stipple_opacity),
         battle::unit_busy::replace(enemy_moves::busy),

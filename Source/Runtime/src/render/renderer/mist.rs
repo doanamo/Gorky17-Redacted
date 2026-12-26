@@ -18,7 +18,7 @@ pub(super) struct Mist {
     pipelines: Option<Option<[Pipeline; 4]>>,
     /// The low mist, its depths and the low mist evened out, and the mist at the twin's size.
     low: Option<(Texture, Texture, Texture)>,
-    full: Option<Texture>,
+    pub(super) full: Option<Texture>,
     /// The painted light of the map it is of, and the pattern (the clouds').
     glow: Option<(u64, Texture)>,
     /// How the drift goes around the scenery of the map it is of.
@@ -33,11 +33,33 @@ pub(super) struct Mist {
     flow: Option<(u64, Texture)>,
     /// The twin whose next pass is to have the mist laid over it first (`apply_mist`).
     pub(super) pending: Option<Mem>,
+    /// Whether this frame's mist is worked out: what is drawn from then on can take it.
+    fresh: bool,
+    /// The frame's draws that must show through the mist (`Layer::Through`), drawn once more
+    /// over it; and whether that is being done now.
+    through: Vec<Through>,
+    pub(super) again: bool,
 }
+
+/// A draw kept to be drawn once more over the mist: as `Renderer::draw` took it.
+struct Through {
+    target: Mem,
+    depth: Option<Mem>,
+    kind: u32,
+    vertices: Vec<Vertex>,
+    indices: Option<Vec<u16>>,
+    states: BTreeMap<u32, u32>,
+    texture: Option<TextureSource>,
+}
+
+/// How much of what must show through the mist is drawn over it again, where the mist hides all.
+/// The shader's `fragment_3d` takes the layers' numbers: 1 under the mist with a blend by alpha,
+/// 2 over it again with such a blend, 3 over it again with another.
+const BLEND_BY_ALPHA: (u32, u32) = (5, 6);
 
 impl Mist {
     pub(super) fn new() -> Mist {
-        Mist { pipelines: None, low: None, full: None, glow: None, around: None, pattern: None, detail: None, no_shadows: None, flows: Reuse::new(), flow: None, pending: None }
+        Mist { pipelines: None, low: None, full: None, glow: None, around: None, pattern: None, detail: None, no_shadows: None, flows: Reuse::new(), flow: None, pending: None, fresh: false, through: Vec::new(), again: false }
     }
 
     /// The twins have another size: the mist's pictures are made anew.
@@ -63,6 +85,32 @@ fn fill(t: &Texture, w: usize, h: usize, bytes: &[u8]) {
 }
 
 impl Renderer {
+    /// A frame is over (a Flip): its mist and what was kept for it are no longer of use.
+    pub fn mist_frame_over(&mut self) {
+        self.mist.fresh = false;
+        self.mist.through.clear();
+    }
+
+    /// A draw the game makes under the mist that must show through it (render/mist.rs, `Layer::Through`:
+    /// the battle's squares) is kept, to be drawn once more over the mist.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn note_for_mist(&mut self, target: Mem, depth: Option<Mem>, kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, states: &BTreeMap<u32, u32>, texture: Option<TextureSource>) {
+        if crate::render::mist::layer() == crate::render::mist::Layer::Through && !self.mist.again && !self.mist.fresh && self.mist.through.len() < 4096 {
+            self.mist.through.push(Through { target, depth, kind, vertices: vertices.to_vec(), indices: indices.map(<[u16]>::to_vec), states: states.clone(), texture });
+        }
+    }
+
+    /// Where a draw with `blend` lies in the mist, for `fragment_3d`: 0 as drawn; 1 a draw that
+    /// lies on the ground but is drawn after the mist (blood): it takes the mist over it; 2 and 3
+    /// one drawn once more over the mist: as much of it as the mist hid.
+    pub(super) fn mist_layer(&self, blend: BlendKey) -> u32 {
+        let by_alpha = blend.enabled && (blend.source, blend.destination) == BLEND_BY_ALPHA;
+        if self.mist.again {
+            return if by_alpha { 2 } else { 3 };
+        }
+        (self.mist.fresh && by_alpha && crate::render::mist::layer() == crate::render::mist::Layer::Under) as u32
+    }
+
     fn mist_pipelines(&mut self) -> Option<[Pipeline; 4]> {
         if self.mist.pipelines.is_none() {
             let make = |fragment: &str, formats: &[MTLPixelFormat], over_twin: bool| -> Result<Pipeline, String> {
@@ -244,6 +292,15 @@ impl Renderer {
         self.mist.pending = Some(target);
         self.mark_newer(target.surface);
         self.drawn_over(target.surface, [0.0, 0.0, cols() as f32, H as f32]);
+        self.mist.fresh = true;
+        // What must show through the mist, once more over it: the twin's next pass opens with the
+        // mist, and these follow, behind the bodies drawn since.
+        let through = std::mem::take(&mut self.mist.through);
+        self.mist.again = true;
+        for t in &through {
+            self.draw(t.target, t.depth, t.kind, &t.vertices, t.indices.as_deref(), &t.states, t.texture, None, None);
+        }
+        self.mist.again = false;
     }
 
     /// The mist over the open pass's twin (its pass's first draw after the light, `Mist::pending`).

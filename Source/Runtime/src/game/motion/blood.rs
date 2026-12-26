@@ -162,16 +162,19 @@ pub fn tick(this: Particles) -> Flow<u32> {
 /// Hook on `particles_draw`; a hit's last drop is drawn at once rather than left queued in the
 /// sprite batch, where it would be drawn over the next object.
 pub fn draw(this: Particles) -> Flow<u32> {
-    let flow = tick_or_draw(this, |p| {
-        DRAWING.with(|d| d.set(true));
-        let result = particles_draw::original(p);
-        DRAWING.with(|d| d.set(false));
-        result
-    });
-    if matches!(flow, Flow::Done(_)) {
-        sprite_batch_flush();
-    }
-    flow
+    // The drops lie on the ground, under the ground mist, though they are drawn after it.
+    crate::render::mist::in_layer(crate::render::mist::Layer::Under, || {
+        let flow = tick_or_draw(this, |p| {
+            DRAWING.with(|d| d.set(true));
+            let result = particles_draw::original(p);
+            DRAWING.with(|d| d.set(false));
+            result
+        });
+        if matches!(flow, Flow::Done(_)) {
+            sprite_batch_flush();
+        }
+        flow
+    })
 }
 
 /// The frame a hit's drop is drawn with (from the hook on `sprite_draw_world`). The game draws a

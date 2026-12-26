@@ -58,6 +58,18 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **Two layers of the clouds' pattern**, stretched along the drift into streaks, each going at its own pace and sliding
   slowly across it, both bent by a third that goes slower still: the wisps change shape as they go. Finer than the
   clouds' shadows, which are wide dark patches.
+- **The swell:** waves of height run through the mist along its drift, 3.2 times as fast as it, their fronts across
+  it and some 180 pixels apart: in a trough the mist stands 0.62 as high as at rest, on a crest 1.42, and the lumps
+  inside ride up and down with it. Each step through the volume takes the swell between that on the ground and that
+  where the way to the camera leaves the mist's top, so a wave is seen from the side as it passes. With the wisps
+  alone the mist moved in its plane only, and looked flat.
+- **Who stands in it blocks the swell a little:** behind each shadow caster's feet, down the drift, for some 70 pixels
+  and widening, a quarter of the swell is left and the mist lies a fifth lower; before them it piles up by 0.3. From
+  the feet's places alone, in the shader: nothing is stepped for it.
+- **Every pattern's offset is turned over on its own count:** the shader gets each as a share of that pattern's
+  period, from the whole way gone. An offset made from another pattern's turned-over share (the lumps' from the wide
+  wisps', the second look-up of what bends them) jumped whenever that one turned over, every 48 s for the lumps: the
+  mist changed shape at once. `no_pattern_jumps_as_another_turns_over` checks all of them.
 - **The drift** goes from right to left on screen, a little toward the camera, unless the location's entry gives
   another way; its pace swells and ebbs (two slow sines summed into the way gone, so it never turns back). All from the
   game's clock, so a deterministic run draws the same mist.
@@ -174,6 +186,18 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **0.6 of it:** with all of it the wisps stand still in the lee of a wall and are stretched out of shape there.
 - **Check:** `--ground-mist-debug 6` (held up bluer, sped on redder); `--log-shadow` prints how many cells are solid
   and how long both took.
+
+## Under the mist and through it
+- **The game draws a hit's blood after the mist** (the late pass), though its drops lie on the ground. Such a draw
+  (`mist::Layer::Under`, set around blood.rs's draw) takes the frame's mist in `fragment_3d`: its colour becomes the
+  mist's plus what the mist leaves of it, so blended by its alpha over the twin, which has the mist already, it lies
+  under it. Only draws blended by alpha, and only our spray: with `--no-blood-mist` the original's drops are drawn
+  by the game later, over the mist.
+- **The battle's squares are drawn before the mist** (the move range, the overlays, the modes' squares: all through
+  `battle_square_draw`), and the player plans by them. Their draws are kept (`Layer::Through`) and drawn once more
+  right after the mist is laid over the twin, 0.8 of as much as the mist hid there: under thin mist they are as
+  drawn, under thick mist four fifths as strong, with the mist's shape faintly on them. Drawn again, they are tested
+  against the bodies drawn since, so they stay behind the characters' legs.
 
 ## The passes
 - After the 3D scene's bodies and the shadow pass (`shadow_texture_upload`'s hook): the mist at a third of the twin's

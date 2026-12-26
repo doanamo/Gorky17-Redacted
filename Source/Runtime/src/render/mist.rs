@@ -15,7 +15,7 @@
 
 mod flow;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
 use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION};
@@ -88,6 +88,10 @@ const CHANGES: [f64; 3] = [0.0035, -0.0060, 0.0045];
 /// how fast they rise through it, in periods a second, which makes it billow.
 const FINE: f64 = 3.4;
 const RISES: f64 = 0.035;
+/// The swell, waves of height running through the mist: how many times the drift's pace they go,
+/// how many of them lie along a 640-pixel picture's width (the shader's scale), and how fast they
+/// slide across the drift, in their periods a second.
+const SWELL: [f64; 3] = [3.2, 3.6, 0.013];
 /// The way it drifts on screen where a location names none: to the left, a little toward the camera.
 const WAY: f32 = 188.0;
 /// The night's own light on the mist (linear), which keeps it faintly seen in the dark, and how
@@ -104,7 +108,7 @@ const CELL: usize = 8;
 const BLUR: usize = 2;
 
 /// The shader's `Mist`, in its order.
-pub type Params = [f32; 180];
+pub type Params = [f32; 184];
 /// The most characters whose feet are told to the shader.
 const FEET: usize = 16;
 
@@ -163,6 +167,31 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
+    static LAYER: Cell<Layer> = const { Cell::new(Layer::None) };
+}
+
+/// Where the game's draws of the moment lie in the mist, when not where they are drawn.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Layer {
+    /// As drawn.
+    None,
+    /// On the ground, but drawn after the mist (a hit's blood): the mist is to lie over them.
+    Under,
+    /// Drawn under the mist, but to be seen through it (the battle's squares, which the player
+    /// plans by).
+    Through,
+}
+
+/// The draws the game makes in `draw` lie in `layer` of the mist (the renderer asks `layer`).
+pub fn in_layer<T>(layer: Layer, draw: impl FnOnce() -> T) -> T {
+    let before = LAYER.replace(if here() { layer } else { Layer::None });
+    let result = draw();
+    LAYER.set(before);
+    result
+}
+
+pub fn layer() -> Layer {
+    LAYER.get()
 }
 
 /// A location's background was loaded (background_plane.rs).
@@ -271,13 +300,21 @@ fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug
     let g = &found.ground;
     let (sin, cos) = g.pitch.sin_cos();
     let d = drift(seconds);
+    let far = drifted(seconds);
     // The way over the ground of a way on screen: what goes away from the camera goes up the picture.
     let (way_sin, way_cos) = way.to_radians().sin_cos();
     let along = [way_cos, way_sin / sin.max(0.1)];
     let length = along[0].hypot(along[1]);
-    let mut p = [0.0; 180];
+    let mut p = [0.0; 184];
     // The lumps go with the wide wisps and rise slowly through the mist.
-    p[172..176].copy_from_slice(&[(d[0][0] as f64 / 1.3 * FINE).rem_euclid(1.0) as f32, (d[0][1] as f64 * 2.0).rem_euclid(1.0) as f32, (seconds * RISES).rem_euclid(1.0) as f32, FINE as f32]);
+    // Each offset is a whole pattern's turn from its own count of the way gone: one made from
+    // another's turned-over share jumped whenever that one turned over.
+    let turn = |v: f64| v.rem_euclid(1.0) as f32;
+    p[172..176].copy_from_slice(&[turn(far[0][0] / 1.3 * FINE), turn(far[0][1] * 2.0), turn(seconds * RISES), FINE as f32]);
+    // What bends the wisps is looked up a second time, turned and 0.6 as far along.
+    p[178..180].copy_from_slice(&[turn(0.37 - 0.6 * far[2][1]), turn(0.37 - 0.6 * far[2][0])]);
+    // The swell: waves of height that run through the mist ahead of its drift.
+    p[180..184].copy_from_slice(&[turn(far[0][0] / 1.3 * SWELL[0] * SWELL[1]), turn(seconds * SWELL[2]), if g.walk() { 1.0 } else { BATTLE }, 0.0]);
     p[..40].copy_from_slice(&[
         view.camera[0] as f32, view.camera[1] as f32, view.centre[0], view.centre[1],
         found.size[0], found.size[1], view.pull(), if g.walk() { 2.0 } else { 1.0 },
@@ -301,9 +338,14 @@ fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug
 /// along the drift and slid across it at `seconds`, in its own periods (the shader's scales along
 /// the drift: 1.3, 3.0 and 0.45).
 fn drift(seconds: f64) -> [[f32; 2]; 3] {
+    drifted(seconds).map(|d| d.map(|v| v.rem_euclid(1.0) as f32))
+}
+
+/// The same, not turned over at each whole period.
+fn drifted(seconds: f64) -> [[f64; 2]; 3] {
     // The pace's swell and ebb, summed up: the way gone is uneven, and never turns back.
     let gone = SPEED * (seconds + GUSTS.iter().map(|(share, turns)| -share * (std::f64::consts::TAU * turns * seconds).cos() / (std::f64::consts::TAU * turns)).sum::<f64>());
-    std::array::from_fn(|i| [(-gone * PACES[i] * [1.3, 3.0, 0.45][i]).rem_euclid(1.0) as f32, (seconds * CHANGES[i]).rem_euclid(1.0) as f32])
+    std::array::from_fn(|i| [-gone * PACES[i] * [1.3, 3.0, 0.45][i], seconds * CHANGES[i]])
 }
 
 /// The sides of the lumps' pattern, which repeats: across, along and up.
@@ -444,6 +486,24 @@ mod tests {
             assert!(*much > 0.0 && *much <= 1.0, "{name}");
             ground::background_loaded(name.as_bytes());
             assert_eq!(ground::name(), Some(*name));
+        }
+    }
+
+    #[test]
+    fn no_pattern_jumps_as_another_turns_over() {
+        // Every offset the shader gets moves on by a small share of a period from frame to frame,
+        // also where a pattern's count of periods turns over.
+        let found = Found { key: 1, size: [1600.0, 640.0], ground: ground::Ground { z0: 0.5, rise: 400.0, pitch: 0.5, ..Default::default() }, step: 1.0 / 256.0 };
+        let view = View { camera: [0, 0], centre: [320.0, 240.0], zoom: 1.0 };
+        let at = |seconds: f64| params(found, view, seconds, 1.0, WAY, 0, &[]);
+        let mut before = at(0.0);
+        for i in 1..40_000 {
+            let now = at(i as f64 * 0.05);
+            for k in [16, 17, 18, 19, 20, 21, 172, 173, 174, 178, 179, 180, 181] {
+                let step = (now[k] - before[k] + 1.5f32).rem_euclid(1.0) - 0.5;
+                assert!(step.abs() < 0.02, "offset {k} at {i}: {} to {}", before[k], now[k]);
+            }
+            before = now;
         }
     }
 
