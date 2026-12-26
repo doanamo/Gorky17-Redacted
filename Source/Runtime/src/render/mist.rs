@@ -57,6 +57,16 @@ const MIST: &[(&str, f32, Option<f32>)] = &[
     ("04__city_trapatthetruck", 0.6, None),
 ];
 
+/// The locations whose black under the ground is water (the sea at night, painted as nothing):
+/// elsewhere black is the void around the scenery, which has no mist.
+const WATER: &[&str] = &["01_port", "01__port_barge"];
+/// The light the mist over such water is in (linear, before `PAINTED`): the water gives it none of
+/// its own, and in the night's alone it could hardly be seen.
+const ON_WATER: [f32; 3] = [0.0030, 0.0036, 0.0045];
+/// How far under the ground there is still mist, in its measures of height: not in a pit or an
+/// opening in a wall, but over water, which lies some five of them under the quay.
+const UNDER: f32 = 6.0;
+const OVER_WATER: f32 = 60.0;
 /// How dense the mist is at `ground-mist-strength` 1 where a location has the most of it (as an
 /// optical depth for each of its measures of height at its foot: a crest then hides most of lit
 /// ground, a gap between two wisps little), and the most at any strength.
@@ -160,6 +170,8 @@ pub struct Frame<'a> {
 struct State {
     /// The background loaded now, if it has mist: how much, and where it drifts.
     misty: Option<(f32, f32)>,
+    /// Whether its black under the ground is water (`WATER`).
+    water: bool,
     glow: Option<Glow>,
     around: Option<Around>,
     wake: Option<flow::Wake<WorldObject>>,
@@ -200,7 +212,8 @@ pub fn layer() -> Layer {
 /// A location's background was loaded (background_plane.rs).
 pub fn background_loaded(name: &[u8]) {
     let misty = MIST.iter().find(|(n, ..)| n.as_bytes().eq_ignore_ascii_case(name)).map(|&(_, much, way)| (much, way.unwrap_or(WAY)));
-    STATE.with_borrow_mut(|s| *s = State { misty, ..State::default() });
+    let water = WATER.iter().any(|n| n.as_bytes().eq_ignore_ascii_case(name));
+    STATE.with_borrow_mut(|s| *s = State { misty, water, ..State::default() });
     lights::new_location();
 }
 
@@ -231,12 +244,13 @@ pub fn pass() {
     STATE.with_borrow_mut(|state| {
         let Some((much, way)) = state.misty else { return };
         if state.glow.as_ref().is_none_or(|g| g.key != found.key) {
-            state.glow = Some(glow(found));
+            state.glow = Some(glow(found, state.water));
         }
         let glow = state.glow.as_ref().expect("made above");
         let view = View::now();
         let lit = lights::frame(found, view, seconds, debug == 9);
         let mut params = params(found, view, seconds, (strength * much * STRENGTH).min(MOST), way, debug, &lit);
+        params[183] = if state.water { OVER_WATER } else { UNDER };
         // The wake: of the shadow casters' feet (the characters) and of blasts, on the map's ground.
         let ground = found.ground;
         // The fluid counts in a walking map's pixels: a battle's picture shows all larger.
@@ -320,7 +334,7 @@ fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug
     // What bends the wisps is looked up a second time, turned and 0.6 as far along.
     p[178..180].copy_from_slice(&[turn(0.37 - 0.6 * far[2][1]), turn(0.37 - 0.6 * far[2][0])]);
     // The swell: waves of height that run through the mist ahead of its drift.
-    p[180..184].copy_from_slice(&[turn(far[0][0] / 1.3 * SWELL[0] * SWELL[1]), turn(seconds * SWELL[2]), if g.walk() { 1.0 } else { BATTLE }, 0.0]);
+    p[180..184].copy_from_slice(&[turn(far[0][0] / 1.3 * SWELL[0] * SWELL[1]), turn(seconds * SWELL[2]), if g.walk() { 1.0 } else { BATTLE }, UNDER]);
     p[..40].copy_from_slice(&[
         view.camera[0] as f32, view.camera[1] as f32, view.centre[0], view.centre[1],
         found.size[0], found.size[1], view.pull(), if g.walk() { 2.0 } else { 1.0 },
@@ -389,7 +403,7 @@ pub fn detail() -> Vec<u8> {
 }
 
 /// The painted light over a map: its cells' mean linear colours, blurred.
-fn glow(found: Found) -> Glow {
+fn glow(found: Found, water: bool) -> Glow {
     let (width, height) = (found.size[0] as usize, found.size[1] as usize);
     let (cols, rows) = (width.div_ceil(CELL), height.div_ceil(CELL));
     let mut cells = vec![[0.0f32; 3]; cols * rows];
@@ -397,14 +411,23 @@ fn glow(found: Found) -> Glow {
     // A strip of cells at a time (a large map's copy is tens of megabytes), every other pixel each way.
     for row in 0..rows {
         let (top, bottom) = (row * CELL, ((row + 1) * CELL).min(height));
-        let (colours, _) = map_part([0, top, width, bottom]);
+        let (colours, depths) = map_part([0, top, width, bottom]);
         for y in (top..bottom).step_by(2) {
             for x in (0..width).step_by(2) {
                 let colour = colours[(y - top) * width + x];
                 let c = linear(colour);
                 let cell = &mut cells[row * cols + x / CELL];
                 (0..3).for_each(|k| cell[k] += c[k]);
-                painted[row * cols + x / CELL][0] += (colour != 0) as u8 as f32;
+                // Black under the ground is water where the location has any: mist lies over it, in
+                // the night's light on the water.
+                let wet = water && colour == 0 && {
+                    let depth = depths[(y - top) * width + x];
+                    depth != u16::MAX && found.ground.place_on_map(found.size, [x as f32, y as f32], depth as f32 / 65535.0)[2] < -found.ground.tall(HEIGHT)
+                };
+                if wet {
+                    (0..3).for_each(|k| cell[k] += ON_WATER[k]);
+                }
+                painted[row * cols + x / CELL][0] += (colour != 0 || wet) as u8 as f32;
             }
         }
     }
@@ -493,6 +516,7 @@ mod tests {
             ground::background_loaded(name.as_bytes());
             assert_eq!(ground::name(), Some(*name));
         }
+        assert!(WATER.iter().all(|w| MIST.iter().any(|(n, ..)| n == w)));
     }
 
     #[test]

@@ -20,7 +20,7 @@
 // map pixels further along its drift the mist is where a texel of it is 1; then where what bends the
 // wisps is looked up a second time. `swell`: how far the waves of height have run along the drift
 // and slid across it, in their periods, and how much larger this picture shows its characters than
-// a walking map does.
+// a walking map does, and how far under the ground there is still mist, in its measures of height.
 #define MIST_LIGHTS 8
 #define MIST_FEET 16
 // The mist's highest crests, in its measures of height (`body.y`), and the steps through it.
@@ -151,7 +151,7 @@ static float4 mist_at(float2 pixel, float d, float start, constant Mist &m, cons
     // The painted light around, and how much is painted there at all.
     float4 painted = glow.sample(near_edge, below / (m.pitch.w * float2(glow.get_width(), glow.get_height())));
     // None far under the ground (an opening in a wall, a pit), nor on the black around the scenery.
-    float gate = smoothstep(-6.0, -3.0, up / m.body.y) * smoothstep(0.25, 0.75, painted.a);
+    float gate = smoothstep(-m.swell.w, -0.5 * m.swell.w, up / m.body.y) * smoothstep(0.25, 0.75, painted.a);
     // Thinner where the painting is dark: there the pale mist shows at once, and as dense as on
     // lit ground, where it must be dense to be seen at all, it would take the place over.
     gate *= mix(0.55, 1.0, smoothstep(0.02, 0.16, dot(painted.rgb * painted.rgb, float3(0.2126, 0.7152, 0.0722))));

@@ -53,8 +53,13 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   across it), only among depths within a step or two; and heights under three quarters of a step count as the ground.
 - **None where nothing is painted:** the black around a map's scenery has depths like any ground (the sewers' map), and
   mist greyed it. The share of each 8-pixel cell that is not pure black, blurred a little, gates the mist. None either
-  far under the ground (openings in a wall, whose depths lie behind it); the port's water, a little under the ground,
-  has it.
+  more than six measures of height under the ground (openings in a wall, whose depths lie behind it).
+- **But over water:** the port's sea is painted as nothing too, pure black. It is told from the void and from the
+  scenery's black shadows by its depth alone: under the ground, some five of the mist's measures below the quay, where
+  shadows and dark scenery lie on the ground or over it. In the locations that have such water (`WATER` in `mist.rs`:
+  the port's map and the barge's battle) black more than a measure under the ground counts as painted, the mist
+  reaches down to it, and it takes a faint light of the night on the water there, as the water gives it none. The
+  mist lies at the quay's height over it, not on the water.
 - **A walking map's ground is one depth** (0.5, where its characters stand), so its mist needs no fit; a map with
   floors at several heights would have mist only on that one (none of the listed maps).
 
