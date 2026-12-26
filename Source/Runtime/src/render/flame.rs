@@ -64,6 +64,12 @@ pub fn fading(object: WorldObject) -> bool {
     crate::state().flame_behind_characters && !crate::render::original_look::drawing() && OWNER.get().is_some_and(|c| c.object() == object && c.burning().get() != 0)
 }
 
+/// Whether a character's status is drawn and not its flame: its marks and texts, which glow but
+/// are no lights (lights.rs).
+pub fn marking() -> bool {
+    OWNER.get().is_some() && BURNING.get().is_none()
+}
+
 /// For the renderer, at every draw: the character whose flame it is.
 pub fn burning() -> Option<Character> {
     BURNING.get()

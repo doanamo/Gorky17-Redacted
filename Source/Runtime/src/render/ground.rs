@@ -12,7 +12,6 @@
 use std::cell::RefCell;
 
 use crate::render::background_plane::{map_for_light, map_part};
-#[cfg(test)]
 use crate::render::zoom::View;
 
 /// How a location's depths give places in it.
@@ -185,7 +184,6 @@ impl Ground {
         if self.walk() { step * self.rise / self.pitch.cos() } else { step * self.pitch.sin() }
     }
 
-    #[cfg(test)]
     /// The place in the location of what is seen at screen point `at` (game pixels) with depth `z`,
     /// on a map `size` large: across and away over the ground, and its height over it (the
     /// shaders' `location_place`).
@@ -201,7 +199,6 @@ impl Ground {
         [p[0] * away, away * (cos - p[1] * sin), self.height - away * (sin + p[1] * cos)]
     }
 
-    #[cfg(test)]
     /// The map point of the ground under `place` (its first two numbers).
     pub fn below(&self, size: [f32; 2], place: [f32; 2]) -> [f32; 2] {
         if self.walk() {

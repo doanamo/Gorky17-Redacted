@@ -383,6 +383,12 @@ pub fn grounds() -> Vec<[f32; 4]> {
     STATE.lock().unwrap().feet.iter().filter(|f| f.length.is_finite()).map(|f| f.ground).collect()
 }
 
+/// Who stands where on screen this frame (game pixels): every caster's feet, for the ground mist's
+/// wake (render/mist.rs).
+pub fn standing() -> Vec<(WorldObject, [f32; 2])> {
+    STATE.lock().unwrap().feet.iter().filter_map(|f| Some((f.object?, [f.x, f.y]))).collect()
+}
+
 /// The casters' objects, in the order of `feet`.
 pub fn feet_objects() -> Vec<Option<WorldObject>> {
     STATE.lock().unwrap().feet.iter().filter(|f| f.length.is_finite()).map(|f| f.object).collect()

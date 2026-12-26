@@ -2636,6 +2636,8 @@ impl Renderer {
         }
         let texture_surface = texture.as_ref().map(|t| t.surface);
         let texture_masks = texture.as_ref().map(|t| [t.format[4], t.format[5], t.format[6], t.format[7]]);
+        // A glowing effect's draw, for the lights (render/lights.rs).
+        let glow_texels = texture.as_ref().filter(|t| !t.facing_arrow && crate::render::lights::gathering()).map(|t| crate::render::lights::Texels { surface: t.surface, pixels: t.pixels, pitch: t.pitch, width: t.width, height: t.height, masks: [t.format[4], t.format[5], t.format[6], t.format[7]] });
         // A facing arrow: our texture instead of the game's (which is then not even uploaded).
         let texture = match texture {
             Some(t) if t.facing_arrow => self.arrow_texture().map(|a| (a, true, None)),
@@ -2667,6 +2669,9 @@ impl Renderer {
             0 => BlendKey::opaque(colour),
             _ => BlendKey { enabled: true, source: state(D3DRENDERSTATE_SRCBLEND, 2), destination: state(D3DRENDERSTATE_DESTBLEND, 1), colour },
         };
+        if blend.enabled && primitive == MTLPrimitiveType::Triangle && crate::render::lights::gathering() {
+            crate::render::lights::note(blend.source, blend.destination, vertices, indices.as_deref(), glow_texels);
+        }
         let pipeline = self.pipeline(blend);
         let (function, write) = if state(D3DRENDERSTATE_ZENABLE, 1) != 0 { (state(D3DRENDERSTATE_ZFUNC, 4), state(D3DRENDERSTATE_ZWRITEENABLE, 1) != 0) } else { (8, false) };
         // A model faded as a whole: its nearest depths first, then its colours only there.
@@ -3781,6 +3786,7 @@ impl Renderer {
     /// Unlock of a surface that isn't a screen (a texture): uploaded again when next used, into
     /// a copy the GPU is done with, only what changed (`TextureCopies`).
     pub fn texture_rewritten(&mut self, surface: u32) {
+        crate::render::lights::forget_texture(surface);
         if let Some(t) = self.textures.get_mut(&surface) {
             t.stale = true;
         }
@@ -3788,6 +3794,7 @@ impl Renderer {
 
     /// A surface released: its textures go.
     pub fn forget_texture(&mut self, surface: u32) {
+        crate::render::lights::forget_texture(surface);
         self.textures.remove(&surface);
     }
 

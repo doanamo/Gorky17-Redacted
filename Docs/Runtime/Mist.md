@@ -1,8 +1,8 @@
 # The ground mist
 
 Direct3D (Metal) only, not in F1's original look. Modules: `render/mist.rs` (the locations, the painted light, the
-drift), `render/mist.metal` (`mist_at`), `render/renderer/mist.rs` (the passes), `render/ground.rs` (a pixel's place in
-the location); effect: `Features.md`; cost: `Performance.md`, "Cost of the options".
+drift), `render/mist/flow.rs` (the wake), `render/lights.rs` (attacks and fire), `render/mist.metal` (`mist_at`),
+`render/renderer/mist.rs` (the passes), `render/ground.rs` (a pixel's place in the location); effect: `Features.md`; cost: `Performance.md`, "Cost of the options".
 
 ## Where it lies
 - **Which locations have mist** nothing in the data says: `mist.rs` lists them with how much each has (the port, the
@@ -40,11 +40,58 @@ the location); effect: `Features.md`; cost: `Performance.md`, "Cost of the optio
 - **It scatters more than it hides:** what lies under it loses 0.4 of the mist's own opacity, so tiles, items and boots
   stay clear.
 
+## Lights of attacks and fire
+- **The game has no lights, only what it draws.** Every effect that glows (a shot's flash, an explosion, the Ion Rifle's
+  beam, lightning, the flamethrower's stream, burning ground, the flame over a burning character) is drawn by adding its
+  colours to the picture (Direct3D's destination factor ONE, the source ONE or SRCALPHA), and smoke, blood and a dying
+  body's fade are blended over it instead. The effects are drawn in `location_frame`'s late pass (each object's vtable
+  +0x54) and the mode's draw after it, which come after the bodies and `shadow_texture_upload`. So the triangles the
+  renderer is given with an adding blend, from that hook to the frame's end, are the lights, whatever class drew them:
+  no effect class needs to be known.
+- **What adds but is no light:** the 3D fonts' letters (damage numbers, "Enemy Turn"), and a character's status marks
+  other than its flame; both are told apart by their hooks. The battle's tile marks and the selection's brackets are drawn
+  before the hook or blended over. A glow under about a twentieth of full strength is as good as none (the faint green
+  left by a pulsing mark).
+- **Place, colour, life:** a triangle's middle on screen and its depth give its place and height as for any pixel
+  (`ground.rs`); its size times its colour (the vertices', times the texture's mean under it, from 8 × 8 of its texels)
+  how much it adds. A frame's triangles are summed in squares of 64 game pixels, each a light: as strong as all it
+  adds, in its glow's own colour deepened (a flame's texture is mostly dark around a bright core), reaching 34 game
+  pixels and as far again as it is wide. A light takes over one fading out near it and fades to a third in 0.11 s once
+  its effect is gone, so a flash of one tick shows at any frame rate; fire flickers with its own animation. The eight
+  strongest are given out.
+- **A frame late:** the mist's pass runs before the effects are drawn, so it takes the lights of the frame before.
+- **Known gap:** fire painted into the scenery (a background sprite) lights the mist only as far as the map's painted
+  light around it does, without flickering: those are not drawn through Direct3D.
+- **Check:** `--ground-mist-debug 9` prints each glow gathered (place on screen, depth, size, colour); a replay with
+  shots and fire: `ReplayBattle.sh` of a `01__port_citadel` battle with napalm, `--ground-mist --ground-mist-debug 3`
+  for the light alone.
+
+## The wake
+- **A small fluid on the ground** (`flow.rs`): 128 × 80 cells of 8 map pixels around the view's middle, moved with it by
+  whole cells. Per cell a velocity beside the drift, how far the mist there has been carried (which bends the wisps: the
+  shader looks its pattern up that far back) and how much of it is gone.
+- **Who moves it:** each shadow caster's feet (so only with soft shadows on), by where they stood a frame before: the
+  mist within some 15 map pixels takes their speed and thins out, the more the nearer walking pace. A character put
+  elsewhere (over 500 map pixels a second) moves nothing.
+- **Kept from piling up:** each step the velocity is made free of divergence (six rounds of Jacobi, starting from the
+  last step's pressure), so mist pushed aside by a walker flows around it and curls in behind; then everything is
+  carried along by the fluid and the drift, and eases back (the motion in about a second, the carried wisps in three,
+  the thinning in two and a half): the wake closes.
+- **Blasts:** a light that comes up strong where none was throws the mist around it outward at once, up to 30 map
+  pixels, and thins its middle. Not as a push for the fluid to carry out: mist all leaving one place is just what the
+  fluid is kept from, and the push was gone after a step.
+- **On the picture, not the ground:** the cells lie on the map as painted, so in a battle a circle on the ground is
+  flatter by the camera's pitch; the feet's and a blast's reach are flattened to match.
+- **Steady and the same in every run:** steps of 1/60 s from the game's clock, at most four a frame, whatever the frame
+  rate; the mist never feeds back into the game. A fluid at rest is not stepped, uploaded or sampled.
+- **Check:** `--ground-mist-debug 4` shows the wake alone (carried to the right redder, down the picture greener, thinned
+  darker).
+
 ## The passes
 - After the 3D scene's bodies and the shadow pass (`shadow_texture_upload`'s hook): the mist at a third of the twin's
   resolution each way (half where the twin is under 1200 rows), then scaled up by depth as the shadows' light is, with
   a grain of under one of the picture's 256 levels against bands, then blended over the twin as the first draw of its
   next pass, after the light. The game's effects, flames and status texts are drawn after it, over it.
 - **Check:** `--ground-mist-debug 1` shows heights (under the ground blue, in the mist's reach green to yellow, above
-  red), `2` the mist's amount as grey, `3` the light it is in. A location not in the list gives the same pictures with
+  red), `2` the mist's amount as grey, `3` the light it is in, `4` the wake, `9` logs the glows. A location not in the list gives the same pictures with
   and without `--no-ground-mist`.

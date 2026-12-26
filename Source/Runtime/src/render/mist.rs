@@ -12,12 +12,16 @@
 //!
 //! **Which locations:** nothing in the game's data says where mist fits, so `MIST` lists them.
 
+mod flow;
+
 use std::cell::RefCell;
 
 use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION};
+use bridge::world::WorldObject;
 
 use crate::render::background_plane::map_part;
 use crate::render::ground::{self, Found};
+use crate::render::lights::{self, Light};
 use crate::render::zoom::View;
 
 /// The locations with mist (their backgrounds' names, which ground.rs must have): how much of it,
@@ -74,6 +78,8 @@ const WAY: f32 = 188.0;
 /// much of the painted light around it it takes.
 const NIGHT: [f32; 3] = [0.0042, 0.0050, 0.0064];
 const PAINTED: f32 = 3.2;
+/// How much of an attack's or a fire's light (lights.rs) the mist takes.
+const LIT: f32 = 1.6;
 /// Game pixels a side of a cell of the painted light, and how far it is blurred (cells, three
 /// times): mist glows around a lamp's pool, not only on it.
 const CELL: usize = 8;
@@ -112,6 +118,7 @@ struct State {
     /// The background loaded now, if it has mist: how much, and where it drifts.
     misty: Option<(f32, f32)>,
     glow: Option<Glow>,
+    wake: Option<flow::Wake<WorldObject>>,
 }
 
 thread_local! {
@@ -121,7 +128,8 @@ thread_local! {
 /// A location's background was loaded (background_plane.rs).
 pub fn background_loaded(name: &[u8]) {
     let misty = MIST.iter().find(|(n, ..)| n.as_bytes().eq_ignore_ascii_case(name)).map(|&(_, much, way)| (much, way.unwrap_or(WAY)));
-    STATE.with_borrow_mut(|s| *s = State { misty, glow: None });
+    STATE.with_borrow_mut(|s| *s = State { misty, glow: None, wake: None });
+    lights::new_location();
 }
 
 /// Whether there is mist here at all.
@@ -141,6 +149,7 @@ pub fn pass() {
     let Some(found) = ground::now() else { return };
     let seconds = s.clock.now().as_secs_f64();
     let (strength, debug) = (s.ground_mist_strength, s.ground_mist_debug);
+    let feet = crate::render::shadows::penumbra::standing();
     let Some(m) = s.ddraw.metal.as_mut() else { return };
     STATE.with_borrow_mut(|state| {
         let Some((much, way)) = state.misty else { return };
@@ -148,12 +157,31 @@ pub fn pass() {
             state.glow = Some(glow(found));
         }
         let glow = state.glow.as_ref().expect("made above");
-        let params = params(found, View::now(), seconds, (strength * much * STRENGTH).min(MOST), way, debug);
-        m.mist_pass(target, &Frame { params, glow, flow: None });
+        let view = View::now();
+        let lit = lights::frame(found, view, seconds, debug == 9);
+        let mut params = params(found, view, seconds, (strength * much * STRENGTH).min(MOST), way, debug, &lit);
+        // The wake: of the shadow casters' feet (the characters) and of blasts, on the map's ground.
+        let ground = found.ground;
+        let feet: Vec<(WorldObject, [f32; 2])> = feet.iter().map(|&(who, at)| (who, view.map_point(at))).collect();
+        let blasts: Vec<([f32; 2], f32)> = lights::bursts().iter().map(|&(place, strength)| (ground.below(found.size, [place[0], place[1]]), strength)).collect();
+        // The drift on the map: a way on screen, at the pace of a 640-pixel picture's widths.
+        let (way_sin, way_cos) = way.to_radians().sin_cos();
+        let wind = [way_cos, -way_sin].map(|v| v * (SPEED * 640.0) as f32);
+        let wake = state.wake.take_if(|w| w.key() == found.key).unwrap_or_else(|| flow::Wake::new(found.key));
+        let wake = state.wake.insert(wake);
+        let flat = if ground.walk() { ground.pitch.sin() } else { ground.pitch.sin().max(0.3) };
+        let flow = match wake.frame(view.map_point(view.centre), seconds, &feet, &blasts, wind, flat) {
+            true => {
+                params[28..32].copy_from_slice(&wake.place());
+                Some(wake.picture())
+            }
+            false => None,
+        };
+        m.mist_pass(target, &Frame { params, glow, flow });
     });
 }
 
-fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug: u32) -> Params {
+fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug: u32, lit: &[Light]) -> Params {
     let g = &found.ground;
     let (sin, cos) = g.pitch.sin_cos();
     let d = drift(seconds);
@@ -172,8 +200,12 @@ fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug
         strength, g.tall(HEIGHT), 0.75 * g.step_up(found.step), debug as f32,
         0.0, 0.0, 0.0, 0.0,
         NIGHT[0], NIGHT[1], NIGHT[2], PAINTED,
-        0.0, 0.0, HIDES, 1.2 * found.step,
+        lit.len().min(lights::MOST) as f32, flow::REACH, HIDES, 1.2 * found.step,
     ]);
+    for (i, l) in lit.iter().take(lights::MOST).enumerate() {
+        p[40 + 4 * i..44 + 4 * i].copy_from_slice(&[l.place[0], l.place[1], l.place[2], 1.0 / (l.reach * l.reach).max(1e-12)]);
+        p[72 + 4 * i..75 + 4 * i].copy_from_slice(&l.colour.map(|c| c * LIT));
+    }
     p
 }
 

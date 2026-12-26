@@ -32,6 +32,8 @@ static float4 mist_at(float2 pixel, float d, constant Mist &m, constant Fit &f,
     float2 at, below, place; float up;
     location_place(g, d, m.view.xy, m.view.zw, m.map.xy, m.map.z, m.map.w, m.ground.x, m.ground.y, m.ground.z,
                    m.pitch.x, m.pitch.y, m.ground.w, at, below, place, up);
+    // None beyond the map: the camera goes below its last rows, where the panel lies.
+    if (any(at < 0.0) || any(at > m.map.xy)) return float4(0.0);
     // Nothing so far above the ground (most of a wall, a character from the waist up).
     if (up - m.body.z > 8.0 * m.body.y && m.body.w != 1.0) return float4(0.0);
     // The wake: how far the mist here was carried (map pixels), and how much of it is left.
@@ -40,6 +42,8 @@ static float4 mist_at(float2 pixel, float d, constant Mist &m, constant Fit &f,
         float4 t = flow.sample(near_edge, (below - m.flow.xy) * m.flow.zw);
         wake = float3((t.xy - 0.5) * 2.0 * m.more.y, t.z * 2.0);
     }
+    // The wake alone: carried to the right redder, down the picture greener, thinned darker.
+    if (m.body.w == 4.0) return float4(0.5 + 0.5 * wake.xy / m.more.y, 0.5 * wake.z, 1.0);
     float2 q = place * m.pitch.z - float2(wake.x, -wake.y / m.pitch.x) / 640.0;
     float2 s = float2(dot(q, m.warp.zw), dot(q, float2(-m.warp.w, m.warp.z)));
     float2 bend = float2(pattern.sample(repeated, s * float2(0.45, 0.8) + m.warp.xy).r,
@@ -66,7 +70,8 @@ static float4 mist_at(float2 pixel, float d, constant Mist &m, constant Fit &f,
     float3 here = float3(place, min(up, tall));
     for (int i = 0; i < int(m.more.x); i++) {
         float3 to = m.light_at[i].xyz - here;
-        c += m.light_colour[i].rgb / (1.0 + dot(to, to) * m.light_at[i].w);
+        float far = 1.0 + dot(to, to) * m.light_at[i].w;
+        c += m.light_colour[i].rgb / (far * far);
     }
     if (m.body.w == 3.0) return float4(pow(1.0 - exp(-c), float3(1.0 / 2.2)), 1.0);
     return float4(pow(1.0 - exp(-c), float3(1.0 / 2.2)) * a, a * m.more.z);
