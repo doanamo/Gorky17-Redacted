@@ -75,9 +75,6 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **Who stands in it blocks the swell a little:** behind each shadow caster's feet, down the drift, for some 70 pixels
   and widening, a quarter of the swell is left and the mist lies a fifth lower; before them it piles up by 0.3. From
   the feet's places alone, in the shader: nothing is stepped for it.
-- **Where someone stands there is less of it,** walking or not: three quarters less at the feet, fading out over 13
-  pixels around them, and so much wider for a larger unit. From the feet's places in the shader, as the lee is: a path
-  trodden only while walking began from nothing as a unit set off, and the fluid stays at rest while all stand.
 - **Every pattern's offset is turned over on its own count:** the shader gets each as a share of that pattern's
   period, from the whole way gone. An offset made from another pattern's turned-over share (the lumps' from the wide
   wisps', the second look-up of what bends them) jumped whenever that one turned over, every 48 s for the lumps: the
@@ -164,6 +161,10 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **A larger unit moves more of it:** a battle's unit stands on 1, 4 or 9 squares (`Unit::exposed`, which is its
   size too), and its path, the mist it takes along, its stride and its footfalls' puffs are 1.7 times as wide on 2 × 2
   and 2.4 times on 3 × 3: less than its squares' side, as its body does not fill them. Outside a battle all are a man's.
+- **A walk sets in over a moment:** a walker moves the mist by the square of how far into its walk it is, which
+  takes 0.7 s for a man and so much longer for a wider unit. At once in full, a unit on 3 × 3 squares blew a hole as
+  wide as itself the moment it set off. A spot of thin mist under whoever stands was tried instead and looked wrong:
+  the mist lies around the legs of who stands in it.
 - **A trodden path:** a walker shoves the mist from under its feet, all of it within some 12 pixels and less out to
   50, into a ring around them: beside its way, less ahead, hardly behind (where it would fill the path at once), so
   none is lost. It shoves what the flow has brought under its feet too, first of all: the bank it shoved up ahead a

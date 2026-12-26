@@ -46,6 +46,8 @@ const PUFF: f32 = 130.0;
 /// How much a walker churns the mist up under its feet (a second) and a footfall at once.
 const CHURN: f32 = 2.2;
 const PUFF_CHURN: f32 = 0.55;
+/// How long a walk takes to set in (seconds, for a man): the mist is moved by its square.
+const SETS_OFF: f32 = 0.7;
 /// A character moving faster than this was put elsewhere, not walking (map pixels a second).
 const JUMP: f32 = 500.0;
 /// How far a full blast throws the mist around it at once (map pixels), how fast its whirls turn
@@ -209,6 +211,8 @@ struct Body {
     /// How far it walked since its last footfall (map pixels over the ground), and which foot is next.
     walked: f32,
     side: f32,
+    /// How far into its walk it is, 0 standing to 1 well under way: it moves the mist by so much.
+    going: f32,
 }
 
 /// The fluid; `Who` names those who walk through it.
@@ -315,14 +319,14 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         let mut footfalls = Vec::new();
         for &(object, at, wide) in feet {
             let before = self.bodies.get(&object).filter(|b| b.seen + 1 == self.frames).copied();
-            let mut body = Body { at, speed: [0.0; 2], seen: self.frames, walked: 0.0, side: 1.0 };
+            let mut body = Body { at, speed: [0.0; 2], seen: self.frames, walked: 0.0, side: 1.0, going: 0.0 };
             if let (Some(b), true) = (before, passed > 0.0) {
                 let now = [(at[0] - b.at[0]) / passed, (at[1] - b.at[1]) / passed];
                 if now[0].hypot(now[1]) < JUMP {
                     // Eased over a tenth of a second: a step's own jerks are not the walk.
                     let k = 1.0 - (-passed / 0.1).exp();
                     body.speed = [b.speed[0] + (now[0] - b.speed[0]) * k, b.speed[1] + (now[1] - b.speed[1]) * k];
-                    (body.walked, body.side) = (b.walked, b.side);
+                    (body.walked, body.side, body.going) = (b.walked, b.side, b.going);
                 }
             } else if let Some(b) = before {
                 // No time has passed (the game is paused): as it was.
@@ -331,14 +335,17 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             // Over the ground: a way down the picture is longer there.
             let ground = [body.speed[0], body.speed[1] / flat];
             let pace = ground[0].hypot(ground[1]);
+            // A walk sets in over a moment, a wider walker's over a longer one: its path opens as
+            // it goes, not all at once under where it stood.
+            body.going = if pace > 2.0 { (body.going + passed / (SETS_OFF * wide)).min(1.0) } else { (body.going - passed / SETS_OFF).max(0.0) };
             if pace > 2.0 {
-                walkers.push((at, ground, wide));
+                walkers.push((at, ground, wide, body.going * body.going));
                 body.walked += pace * passed;
                 // A wider walker's stride is longer.
                 if body.walked >= 0.5 * STRIDE * wide {
                     body.walked = (body.walked - 0.5 * STRIDE * wide).min(0.5 * STRIDE * wide);
                     body.side = -body.side;
-                    footfalls.push((at, [ground[0] / pace, ground[1] / pace], body.side, (pace / WALKING).min(1.0), wide));
+                    footfalls.push((at, [ground[0] / pace, ground[1] / pace], body.side, (pace / WALKING).min(1.0) * body.going * body.going, wide));
                 }
             }
             self.bodies.insert(object, body);
@@ -353,7 +360,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         for (at, heading, side, pace, wide) in footfalls {
             self.footfall(at, heading, side, pace, wide, flat);
         }
-        for &(at, _, wide) in &walkers {
+        for &(at, _, wide, _) in &walkers {
             self.wake_up(at, TRODDEN * wide * 2.0, flat);
         }
         if self.moving.is_none() {
@@ -561,12 +568,12 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         }
     }
 
-    fn step(&mut self, walkers: &[([f32; 2], [f32; 2], f32)], flat: f32) {
+    fn step(&mut self, walkers: &[([f32; 2], [f32; 2], f32, f32)], flat: f32) {
         self.steps += 1;
         // Those who walk take the mist at their feet along, churn it up and shove it aside.
-        for &(at, speed, wide) in walkers {
+        for &(at, speed, wide, going) in walkers {
             let walking = speed[0].hypot(speed[1]).max(1e-3);
-            let pace = (walking / WALKING).min(1.0);
+            let pace = (walking / WALKING).min(1.0) * going;
             let heading = [speed[0] / walking, speed[1] / walking];
             let drag = 1.0 - (-STEP * DRAG * pace).exp();
             for (i, share, _) in self.around(at, FEET * wide, flat) {
@@ -974,6 +981,21 @@ mod tests {
             wake.cleared[cell_of(&wake, [470.0, 320.0 + 20.0])]
         };
         assert!(beside(1.0) < 0.2 && beside(3.0) > 0.6, "{} {}", beside(1.0), beside(3.0));
+    }
+
+    #[test]
+    fn a_walk_sets_in_over_a_moment() {
+        // A quarter of a second into its walk a wide unit has cleared little where it set off;
+        // after two seconds its path is open.
+        let cleared = |frames: usize| {
+            let mut wake = open();
+            for i in 0..=frames {
+                let time = i as f64 / 60.0;
+                wake.frame([512.0, 320.0], time, &[(1, [400.0 + time as f32 * 60.0, 320.0], 2.4)], &[], 0.5);
+            }
+            wake.cleared.iter().fold(0.0f32, |m, v| m.max(*v))
+        };
+        assert!(cleared(15) < 0.1 && cleared(120) > 0.8, "{} {}", cleared(15), cleared(120));
     }
 
     #[test]
