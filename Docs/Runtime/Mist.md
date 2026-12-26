@@ -7,13 +7,17 @@ drift), `render/mist/flow.rs` (the wake), `render/lights.rs` (attacks and fire),
 ## Where it lies
 - **Which locations have mist** nothing in the data says: `mist.rs` lists them with how much each has (the port, the
   sewers, the city's streets; no interiors, no roofs).
-- **It is a volume, marched through:** from the mist's top down to what a pixel shows, six steps along the way to the
-  camera, each with the mist of the place that way passes over at that height (a walking map is seen from one side
-  everywhere, a battle's picture from its camera's place). A thin haze lies everywhere, a third left at 9 game pixels
-  of an upright thing in the picture's middle (a character is some 65 tall); the wisps are billows up to 24 high.
-  Front to back, so a billow stands in front of what is behind it, and over the shins of who stands in it; the ground
-  has all of the mist, a knee little, and a crate or a car rises out of it, with no line where anything meets it.
-  The place and height come from the pixel's depth as for the clouds' shadows (`Light.md`, "Cloud shadows").
+- **It is a sheet with a top of its own, marched through:** the mist stands 9 game pixels high where it is thinnest and
+  24 on a wisp's crest (of an upright thing in the picture's middle, where a character is some 65 tall), as dense all
+  the way up and ending softly at its top. From the highest crest down to what a pixel shows, six steps go along the
+  way to the camera, each with the sheet of the place that way passes over at that height (a walking map is seen from
+  one side everywhere, a battle's picture from its camera's place). Front to back, so a crest stands in front of what
+  is behind it and over the shins of who stands in it; a crate or a car rises out of it, with no line where anything
+  meets it. The place and height come from the pixel's depth as for the clouds' shadows (`Light.md`, "Cloud
+  shadows").
+- **Dense enough to cover the ground:** through its thinnest it hides about a third of lit ground, through a crest two
+  thirds. A thin haze with billows here and there, as it was before, read as too little on lit ground (the Trabant
+  battle) while dark ground showed it well (the port's map): so it is thinner by up to 0.45 where the painting is dark.
 - **As one layer on the ground it looked painted there**, a pattern slid over the floor with the characters drawn on
   top, and was easily taken for the clouds' shadows: only height seen from the side, and what it hides, tell mist.
 - **A character's depths are a little off the scenery's under it**, each by its own amount (`Light.md`, "Shadow maps":
@@ -47,10 +51,11 @@ drift), `render/mist/flow.rs` (the wake), `render/lights.rs` (attacks and fire),
   times a gain: mist is far paler than the ground it lies on, and with the ground's own colour it could not be seen on
   lit ground at all. A faint cool light of its own keeps it from vanishing in the dark; where the painting is dark the
   mist is dark, so it does not lift the blacks.
-- **Lit from above:** a billow is brighter at its top than at its foot, by its height in it alone (0.5 to 1.15 of the
-  light): the painting tells no direction of light.
-- **It scatters more than it hides:** what lies under it loses 0.4 of the mist's own opacity, so tiles, items and boots
-  stay clear.
+- **Lit from above, with a relief:** the mist is brighter toward its top than deep in it (0.62 to 1.1 of the light),
+  and its top is shaded by its slope: rising toward the light brighter, falling away darker. The painting tells no
+  direction of light, so it stands to the upper right in every location.
+- **It hides what it covers** by 0.85 of its own opacity: scattering alone, with little hidden, left the ground and
+  the boots as clear as without it, and the mist looked laid under them.
 
 ## Lights of attacks and fire
 - **The game has no lights, only what it draws.** Every effect that glows (a shot's flash, an explosion, the Ion Rifle's

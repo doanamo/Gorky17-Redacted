@@ -19,6 +19,10 @@
 // The billows' tops, in heights of the haze (`body.y`), and the steps through the mist.
 #define MIST_TOP 4.0
 #define MIST_STEPS 6
+// The sheet's height where it is thinnest, as a share of the crests', and the way to the light
+// over the ground, as far as the relief is taken over (the pattern's units).
+#define MIST_LOW 0.38
+#define MIST_SUN float2(0.012, 0.016)
 struct Mist {
     float4 view; float4 map; float4 ground; float4 pitch; float4 drift; float4 warp; float4 body; float4 flow; float4 tone; float4 more;
     float4 light_at[MIST_LIGHTS]; float4 light_colour[MIST_LIGHTS];
@@ -55,6 +59,9 @@ static float4 mist_at(float2 pixel, float d, constant Mist &m, constant Fit &f,
     float4 painted = glow.sample(near_edge, below / (m.pitch.w * float2(glow.get_width(), glow.get_height())));
     // None far under the ground (an opening in a wall, a pit), nor on the black around the scenery.
     float gate = wake.z * smoothstep(-6.0, -3.0, up / m.body.y) * smoothstep(0.25, 0.75, painted.a);
+    // Thinner where the painting is dark: there the pale mist shows at once, and as dense as on
+    // lit ground, where it must be dense to be seen at all, it would take the place over.
+    gate *= mix(0.55, 1.0, smoothstep(0.02, 0.16, dot(painted.rgb * painted.rgb, float3(0.2126, 0.7152, 0.0722))));
     if (m.body.w == 1.0) {
         // Heights: under the ground blue, in the mist's reach green to yellow, above it red.
         float k = up / m.body.y;
@@ -79,28 +86,33 @@ static float4 mist_at(float2 pixel, float d, constant Mist &m, constant Fit &f,
     float2 s0 = float2(dot(q, along), dot(q, across));
     float2 bend = 0.30 * (float2(pattern.sample(repeated, s0 * float2(0.45, 0.8) + m.warp.xy).r,
                                  pattern.sample(repeated, s0.yx * float2(0.7, 0.4) + 0.37 - 0.6 * m.warp.yx).r) - 0.5);
-    // Through the mist from its top down to what is seen, a few steps: at each the mist of the
-    // place the way passes over at that height. A thin haze lies everywhere, thinning out upward;
-    // the wisps are billows that stand up to `MIST_TOP` times as high, brighter at their tops,
-    // which the light reaches, than at their feet. Front to back: what is nearer hides what is behind.
+    // The mist is a sheet over the ground with a top of its own: `MIST_LOW` of its full height where
+    // it is thinnest, all of it on a wisp's crest. How high it stands at a place (0 to 1):
+    #define MIST_CREST(at) (MIST_LOW + (1.0 - MIST_LOW) * smoothstep(0.32, 0.72, \
+        0.64 * pattern.sample(repeated, (at) * float2(1.3, 3.2) + m.drift.xy).r + 0.36 * pattern.sample(repeated, (at) * float2(3.0, 7.0) + m.drift.zw).r))
+    // Through it from the highest crest down to what is seen, a few steps along the way to the
+    // camera: at each the sheet of the place the way passes over, as dense all the way up and
+    // ending softly at its top. Front to back: what is nearer hides what is behind, so a crest
+    // stands before the ground beyond it and before the shins of who stands in it.
     float top = MIST_TOP * m.body.y, from = max(up - m.body.z, 0.0);
     float stride = (top - from) / float(MIST_STEPS);
-    float3 lit = float3(0.0);
-    float left = 1.0;
+    float lit = 0.0, left = 1.0;
     for (int i = 0; i < MIST_STEPS; i++) {
         float z = top - (float(i) + 0.5) * stride;
         float2 p = (place + lean * (z - up)) * m.pitch.z - carried;
         float2 s = float2(dot(p, along), dot(p, across)) + bend;
-        float wide = pattern.sample(repeated, s * float2(1.3, 3.2) + m.drift.xy).r;
-        float fine = pattern.sample(repeated, s * float2(3.0, 7.0) + m.drift.zw).r;
-        float wisp = smoothstep(0.36, 0.72, 0.64 * wide + 0.36 * fine);
-        float crest = top * (0.2 + 0.8 * wisp);
-        float haze = 0.45 * exp(-z / (1.5 * m.body.y));
-        float billow = 0.75 * wisp * (1.0 - smoothstep(0.35 * crest, crest, z));
-        float a = 1.0 - exp(-m.body.x * gate * (haze + billow) * stride / m.body.y);
-        lit += left * a * mix(0.5, 1.15, saturate(z / max(crest, 1e-6)));
+        float crest = top * MIST_CREST(s);
+        float inside = 1.0 - smoothstep(0.7 * crest, crest, z);
+        float a = 1.0 - exp(-m.body.x * gate * inside * stride / m.body.y);
+        // Brighter toward its top, which the light reaches, than deep in it.
+        lit += left * a * mix(0.62, 1.1, saturate(z / crest));
         left *= 1.0 - a;
     }
+    // Its top has a relief: a slope that rises toward the light is brighter, one that falls away
+    // from it darker. The painting tells no direction, so the light stands to the upper right.
+    float2 s1 = s0 + bend;
+    float slope = MIST_CREST(s1 + float2(dot(MIST_SUN, along), dot(MIST_SUN, across))) - MIST_CREST(s1);
+    lit *= 1.0 - 1.6 * clamp(slope, -0.3, 0.3);
     float a = 1.0 - left;
     if (m.body.w == 2.0) return float4(float3(a), 1.0);
     if (a <= 0.0) return float4(0.0);
