@@ -337,6 +337,10 @@ own pose blending already is. Player view and switches: `Features.md`.
   something else moves the camera meanwhile, the way leads to where that puts it. A DOLLY that only pans keeps its even
   speed; one with time 0 is a cut. The game's zoom and camera go as ever, so its decisions are unchanged; its clamp is
   off during the drawing, the position being kept in the range of the zoom shown without the game's truncations.
+- **The clamp's flag also shows a developers' aid:** while it is set, a level draws white lines between three reference
+  points on its floor (`reference_triangle_draw`, `f_00421af0`), which would show as a triangle on the scenery while
+  zoomed. The hook never lets it draw, with no switch. Check: `ReproSave.sh` with a save in a 640-wide room,
+  `--widescreen-width 764 --trace`: the log's last lines count no `DrawPrimitive type 2` (line lists).
 - **Checking:** `Source/Verify/Repro/ReproCutsceneZoom.sh` (the first cutscene's zoom in and out over the water, whose
   goal lies past the map's right edge at 854); with `--save-screens` of every frame, the water away from the characters
   changes on each. `--log-camera`'s `exact` goes straight to its end, its source `zoom`. A battle replay with a critical

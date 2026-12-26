@@ -101,6 +101,10 @@ pub fn debug_keys_update();
 #[game_function(0x0042_05b0, untyped, sure)]
 pub fn location_frame();
 
+/// Thiscall, a level's drawing (vtable +0x54): with the camera's no-clamp flag (CAMERA_UNCLAMPED) set, white lines between the level's three reference points on the floor (pointers at +0x2d0 to +0x2f0 to their x, y, z), a developers' aid; hooked never to draw.
+#[game_function(0x0042_1af0, thiscall, sure, hook = replace)]
+pub fn reference_triangle_draw(this: u32);
+
 /// Jumps to location_frame (draw_screen's screen 1; the fades call it too); hooked (widescreen.rs).
 #[game_function(0x0042_da80, cdecl, sure, hook = replace)]
 pub fn location_frame_thunk();

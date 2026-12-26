@@ -440,6 +440,9 @@ pub fn install() {
             if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }
         }),
         bridge::effects::walk_target_draw::replace(|_| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
+        // The developers' triangle on the floor: the flag that shows it also frees the camera from
+        // the map's edges, which the smooth camera (zoomed) and the screen shake need.
+        location::reference_triangle_draw::replace(|_| Flow::Done(())),
         location::active_area_draw::replace(|_| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
         battle::walk_mode_draw::replace(|_| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
         battle::selection_marks_draw::replace(|| if bare_screen::hidden() { Flow::Done(()) } else { square_marks::draw() }),

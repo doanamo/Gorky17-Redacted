@@ -212,7 +212,7 @@ pub const ZOOM_TARGET: Var<f32> = Var::at(0x0051_dff0);
 pub const ZOOM_STEP: Var<f32> = Var::at(0x0059_2848);
 /// The screen shake's counter (`shake_start`): `location_frame` shakes while it is not 0 and takes one off per drawn frame.
 pub const SHAKE_COUNTER: Var<u32> = Var::at(0x0059_286c);
-/// Non-zero while the camera may go past the map's edges (`location_frame` sets it while it shakes).
+/// Non-zero while the camera may go past the map's edges (`location_frame` sets it while it shakes); it also shows `reference_triangle_draw`'s lines, hooked away.
 pub const CAMERA_UNCLAMPED: Var<u8> = Var::at(0x0059_283d);
 
 /// Per tick: moves the zoom (0x51eccc) toward its target (0x51dff0) by the step (0x592848) and sets the camera's scale to it; also moves a DOLLY's camera (CAMERA_DOLLY, whole pixels) while 0x651cac is set.
