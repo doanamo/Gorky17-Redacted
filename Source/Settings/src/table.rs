@@ -484,6 +484,20 @@ pub const SETTINGS: &[Setting] = &[
         description: "How strong the light on characters' edges is, 0-2.",
     },
     Setting {
+        section: "Lighting",
+        name: "cloud-shadows",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Faint shadows of clouds drift over the outdoor locations, less where lamps light the ground. Off: as the original, no such shadows.",
+    },
+    Setting {
+        section: "Lighting",
+        name: "cloud-shadow-strength",
+        default: "1",
+        kind: Kind::Number { min: 0.0, max: 2.0 },
+        description: "How dark the clouds' shadows are, 0-2.",
+    },
+    Setting {
         section: "Motion",
         name: "smooth-camera",
         default: "true",

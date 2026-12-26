@@ -318,6 +318,7 @@ static KEY: Mutex<Option<(Shape, u64)>> = Mutex::new(None);
 pub fn load(this: Camera, name: Option<GameStr>, a: u32) -> Flow<u32> {
     let result = bridge::camera::camera_load_background::original(this, name, a);
     *KEY.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    crate::render::clouds::background_loaded(&name.map(|n| n.to_bytes()).unwrap_or_default());
     Flow::Done(result)
 }
 

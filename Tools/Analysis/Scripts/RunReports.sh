@@ -129,6 +129,11 @@ expect "sprite packs: their pixel formats" "$($P/SpritePackFormats.py "$(dirname
 expect "sprites: the items' sets" "$($P/ItemPictures.py | tail -1)" "93 sets of two frames, 83 of them items"
 # The JPEG pictures in the sprite packs: how they were compressed (Runtime/Direct3D.md, "Full colour").
 expect "sprite packs: their JPEGs" "$($P/JpegBackgrounds.py "$(dirname "$EXE")" | tail -1 | sed -E 's/, sizes \{[^}]*\}//')" "jpegs 71, sampling {1x1 1x1 1x1: 12, 2x2 1x1 1x1: 59}, frames {baseline: 71}, luma DC steps {1: 12, 12: 12, 3: 47}"
+# The outdoor backgrounds' cameras and height scales (Runtime/Light.md, "Cloud shadows"): those in the
+# clouds' table (render/clouds.rs) that the script does not give.
+$P/BackgroundDepths.py "$(dirname "$EXE")" > "$logs/BackgroundDepths.txt"
+expect "backgrounds: views and height maps" "$(tail -1 "$logs/BackgroundDepths.txt")" "views 44, maps 9"
+expect "clouds: numbers not the backgrounds'" "$(sed -nE 's/^    \("([^"]+)", Kind::Battle\(([0-9.]+)\)\),$/\1 view pitch \2/p; s/^    \("([^"]+)", Kind::Walk\(([0-9]+\.[0-9])\)\),$/\1 map rise \20/p; s/^    \("([^"]+)", Kind::Walk\(([0-9]+\.[0-9]{2})\)\),$/\1 map rise \2/p' Source/Runtime/src/render/clouds.rs | grep -vcxFf "$logs/BackgroundDepths.txt")" 0
 expect "call sites"                    "$(num $L 'exported [0-9]+ call sites' '[0-9]+')" 21434
 expect "call sites to imports"         "$(num $L 'call sites' '\([0-9]+ to' | grep -oE '[0-9]+')" 383
 expect "video: .avi -> .asf swap in FUN_0045d620" "$(grep -c 's__asf_\|DAT_005252e8' "$out/Decompiled/VideoPlay.c" | tr -d ' ')" 1

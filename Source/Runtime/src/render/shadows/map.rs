@@ -21,6 +21,7 @@
 //! measured (`note_feet`).
 
 use bridge::location::DRAWING_OBJECT;
+use crate::render::clouds;
 use bridge::models::{MESH_EYE, MESH_EYE_IS_POINT, MESH_TRANSFORM, MeshFaces, PERSPECTIVE, PERSPECTIVE_SCALE, Transform, VIEW_TRANSFORM};
 use bridge::program::CURRENT_SCREEN;
 use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH, view_setup_c};
@@ -983,6 +984,7 @@ const BIAS: f32 = 0.003;
 const TIP_SPREAD: f32 = 0.07 / 0.075;
 
 /// The shader's `ShadowParams` (render/renderer.rs), 144 bytes.
+#[derive(Default)]
 #[repr(C)]
 struct ShadowParams {
     light: [[f32; 4]; 4],
@@ -1006,7 +1008,9 @@ struct ShadowParams {
     /// Not 0 while the background's depths are upscaled (background_plane.rs): a pixel is a
     /// character in front of the upscaled scenery's depth there, as the depth twin got it.
     fine_scenery: u32,
-    unused: [u32; 3],
+    /// Not 0 where no shadows are drawn, only the clouds' (`cloud_pass`).
+    only_clouds: u32,
+    unused: [u32; 2],
 }
 
 /// Replace hook on `shadow_fill_casters` (`f_0041a8c0`, thiscall, `ret 8`): after each object's
@@ -1044,6 +1048,11 @@ pub fn shadow_pass_instead() -> Flow {
             Some((view, light, commands))
         })
     });
+    if view.is_none() {
+        // No caster in view: the clouds go on.
+        cloud_pass();
+        return Flow::Done(());
+    }
     let s = crate::state();
     if let (Some((view, light, map_commands)), Some((target, Some(z)))) = (view, s.ddraw.target_and_depth()) {
         let cols = crate::game::widescreen::width() as usize;
@@ -1096,7 +1105,8 @@ pub fn shadow_pass_instead() -> Flow {
                 Light::Direction(d) => [d[0], d[1], d[2], 0.0],
             },
             fine_scenery: m.fine_scenery() as u32,
-            unused: [0; 3],
+            only_clouds: 0,
+            unused: [0; 2],
         };
         // SAFETY: a plain #[repr(C)] struct of 4-byte fields, read as its bytes.
         let bytes = unsafe { std::slice::from_raw_parts((&params as *const ShadowParams).cast::<u8>(), std::mem::size_of::<ShadowParams>()) };
@@ -1118,12 +1128,32 @@ pub fn shadow_pass_instead() -> Flow {
                 });
                 if let (Some(facing), Some(smooth)) = (g.facing.as_ref(), smooth) {
                     let _t = Timer::new("shadow pass encoded (CPU)");
-                    m.shadow_pass(target, &g.closed, &g.owner, facing, &scenery, &smooth, &g.min_map, bytes, &feet_and_grounds);
+                    clouds::with_clouds(|clouds| m.shadow_pass(target, &g.closed, &g.owner, facing, &scenery, &smooth, &g.min_map, bytes, &feet_and_grounds, clouds));
                 }
             }
         });
     }
     Flow::Done(())
+}
+
+/// The clouds' shadows alone (render/clouds.rs), by the same pass: where no caster is in view, and
+/// without the shadow maps, whose game's own shadows are drawn after.
+pub fn cloud_pass() {
+    let s = crate::state();
+    if !clouds::here() || s.shadow_debug != 0 {
+        return;
+    }
+    let Some((target, Some(z))) = s.ddraw.target_and_depth() else { return };
+    let Some(m) = s.ddraw.metal.as_mut() else { return };
+    let (scenery, _) = m.scenery_values(z);
+    let params = ShadowParams { slope: 1.0, fine_scenery: 0, only_clouds: 1, ..ShadowParams::default() };
+    // SAFETY: a plain #[repr(C)] struct of 4-byte fields, read as its bytes.
+    let bytes = unsafe { std::slice::from_raw_parts((&params as *const ShadowParams).cast::<u8>(), std::mem::size_of::<ShadowParams>()) };
+    GPU.with_borrow_mut(|gpu| {
+        // The shadows' textures and buffers are stand-ins the shader doesn't read.
+        let Some(g) = gpu_or_new(gpu) else { return };
+        clouds::with_clouds(|clouds| m.shadow_pass(target, &g.closed, &g.owner, &g.min_map, &scenery, &scenery, &g.min_map, bytes, &[], clouds));
+    });
 }
 
 /// This frame's light: the battle's point, or the mean of the walk's offsets (a direction).

@@ -395,6 +395,8 @@ pub fn upload() -> Flow {
     if crate::state().shadow_maps && crate::state().direct3d {
         return crate::render::shadows::map::shadow_pass_instead();
     }
+    // The clouds alone, under the game's own shadows.
+    crate::render::shadows::map::cloud_pass();
     let factor = crate::state().shadow_penumbra;
     let mut s = STATE.lock().unwrap();
     if let Some(l) = s.levels.take() {

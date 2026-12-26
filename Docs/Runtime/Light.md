@@ -224,3 +224,30 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.
   with `--repair-items "1250;equip cw_riffle.s Sullivan"`, by the headlights. Chests: `--level 01_port_castle` and
   `04_city_shop` (bright), `01_port_store` with `StoreChest.txt` (dim; pulsing from frame 2600, open at 2900). A
   location's effect: pictures with and without `--no-scenery-light` and the mean brightness of the pixels that differ.
+
+## Cloud shadows
+Direct3D (Metal) only, not in F1's original look. Module: `render/clouds.rs`, the shader's `cloud_light`; effect:
+`Features.md`; cost: `Performance.md`, "Cost of the options".
+
+- **Which locations are outdoors** nothing in the data says: a table lists them by their background's name. The
+  observatory's map and its four battles are a roof under the open sky, with the dome's room shown cut open in the map's
+  corner: an ellipse keeps the clouds out of it.
+- **A battle's depths are linear in the distance** from its camera. The flat ground, 29 to 89% of a picture's points,
+  gives the line and the focal length, but not the pitch: with a shorter lens a steeper camera fits as well (a truck yard
+  seen at 35° fitted at 61°), and walls then lean. The pitch comes from the background's `.cfg`, where the artists'
+  camera stands with its place and target; three outdoor battles have none and take the others' mean.
+- **A walking map's depths are heights**, not distances: all level ground has one value, whatever its place on screen,
+  and a wall rises evenly. How many pixels a wall rises for a step of the depth picture differs by map. Its `.cfg` is of
+  another kind (`rotxy` −30°, the pitch of them all). `01__port_heavy` is a battle with such a picture.
+  `BackgroundDepths.py` prints every pitch and rise, checked against the table in `RunReports.sh`.
+- **The place of a pixel** needs no difference between scenery and characters outdoors: the game compares the two depths
+  as they are. Only the sky's share of a character is looked up at the ground below it, not at what it stands before.
+- **The sky's share of the light:** the painting has all light mixed in. A cloud takes a part of the moon's light only,
+  about the same everywhere, so the share is a dim level of the map (at 35% of its brightnesses, black left out) over the
+  brightness of the place, less in warm colours. **Known gap:** a pool of bright white moonlight passes for a lamp's, and
+  gets little shadow.
+- **With the shadow pass:** the clouds multiply the light it works out, at its half resolution. Without a caster in view,
+  or with `--no-real-shadows`, the same pass runs for the clouds alone, or they would vanish with the last character.
+- **Check:** `--cloud-shadow-debug 1` dims the picture by the sky's share (black in the dome's room), `2` by the clouds as
+  if the sky were the only light, which shows whether they lie on the ground; `--log-shadow` prints the ground found
+  and the share of points on it. An indoor location gives the same pictures with and without `--no-cloud-shadows`.

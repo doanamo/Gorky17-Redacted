@@ -715,6 +715,8 @@ pub struct Renderer {
     shadow_light_low: Pipeline,
     light_upscale: Pipeline,
     light_low: Option<Texture>,
+    /// The clouds' textures (`cloud_maps`): the map they are of, the sky's share and the pattern.
+    cloud_maps: Option<(u64, Texture, Texture)>,
     /// The twin whose next pass is to be multiplied by `light` first (`apply_light`).
     pending_light: Option<Mem>,
     stretch_upscaled: Pipeline,
@@ -1249,6 +1251,7 @@ impl Renderer {
             shadow_light_low,
             light_upscale,
             light_low: None,
+            cloud_maps: None,
             pending_light: None,
             pass: None,
             locked: HashMap::new(),
@@ -2361,12 +2364,14 @@ impl Renderer {
     /// pixel (`fragment_shadow`), from the depth twin, the shadow `map`, the scenery's depths
     /// (`scenery`: the Z-buffer in guest memory, 0..1, `cols()` × 480, from `scenery_values`), the parameters (the
     /// shader's `ShadowParams`), the casters' feet (x, y, length, offset from the scenery's line)
-    /// and the map's minimum-depth pyramid (`min_map`).
-    pub fn shadow_pass(&mut self, target: Mem, map: &ProtocolObject<dyn MTLTexture>, owner: &ProtocolObject<dyn MTLTexture>, facing: &ProtocolObject<dyn MTLTexture>, scenery: &Buffer, smooth: &ProtocolObject<dyn MTLBuffer>, min_map: &ProtocolObject<dyn MTLTexture>, params: &[u8], feet: &[[f32; 4]]) {
+    /// and the map's minimum-depth pyramid (`min_map`); `clouds`: the clouds' shadows with it
+    /// (render/clouds.rs), none indoors.
+    pub fn shadow_pass(&mut self, target: Mem, map: &ProtocolObject<dyn MTLTexture>, owner: &ProtocolObject<dyn MTLTexture>, facing: &ProtocolObject<dyn MTLTexture>, scenery: &Buffer, smooth: &ProtocolObject<dyn MTLBuffer>, min_map: &ProtocolObject<dyn MTLTexture>, params: &[u8], feet: &[[f32; 4]], clouds: Option<(&crate::render::clouds::Params, &crate::render::clouds::Share)>) {
         let Some(index) = self.target_index(target.surface) else { return };
         if !self.depth_ready {
             return;
         }
+        let cloud_maps = clouds.map(|(_, share)| self.cloud_maps(share));
         // The last pass's light first, and the pass ends: the shader reads the depth twin.
         self.settle_light();
         self.end_pass();
@@ -2441,6 +2446,12 @@ impl Renderer {
             }
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 3);
             encoder.setFragmentBuffer_offset_atIndex(Some(smooth), 0, 4);
+            // Without clouds (their `kind` 0) stand-ins the shader doesn't read.
+            let (sky, pattern) = cloud_maps.unwrap_or_else(|| (self.shrunk_color.clone(), self.shrunk_color.clone()));
+            let cloud_params = clouds.map_or([0.0; 24], |(p, _)| *p);
+            encoder.setFragmentTexture_atIndex(Some(&sky), 7);
+            encoder.setFragmentTexture_atIndex(Some(&pattern), 8);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&cloud_params).cast(), std::mem::size_of_val(&cloud_params), 7);
             let scale = scale as f32;
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&scale).cast(), 4, 5);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
@@ -2471,6 +2482,29 @@ impl Renderer {
         }
         self.mark_newer(target.surface);
         self.drawn_over(target.surface, [0.0, 0.0, cols() as f32, H as f32]);
+    }
+
+    /// The clouds' textures: the location's sky share (made anew for another map) and the pattern.
+    fn cloud_maps(&mut self, share: &crate::render::clouds::Share) -> (Texture, Texture) {
+        use crate::render::clouds::{PATTERN, pattern};
+        if let Some((_, sky, pattern)) = self.cloud_maps.as_ref().filter(|m| m.0 == share.key) {
+            return (sky.clone(), pattern.clone());
+        }
+        let make = |format, w: usize, h: usize, bytes: &[u8]| {
+            let t = texture(&self.device, format, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).expect("Direct3D on Metal: no clouds' texture");
+            assert_eq!(bytes.len() % (w * h), 0);
+            let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
+            // SAFETY: `bytes` holds h rows of w texels; the texture is new, so nothing reads it yet.
+            unsafe { t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, NonNull::new(bytes.as_ptr() as *mut std::ffi::c_void).unwrap(), bytes.len() / h) };
+            t
+        };
+        let sky = make(MTLPixelFormat::R8Unorm, share.width, share.height, &share.values);
+        let pattern = match self.cloud_maps.take() {
+            Some((_, _, pattern)) => pattern,
+            None => make(MTLPixelFormat::R16Unorm, PATTERN, PATTERN, &pattern().iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()),
+        };
+        self.cloud_maps = Some((share.key, sky.clone(), pattern.clone()));
+        (sky, pattern)
     }
 
     /// The open pass's twin times `light` (its pass's first draw, `pending_light`): what the
