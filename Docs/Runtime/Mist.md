@@ -204,6 +204,13 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   resolution each way (half where the twin is under 1200 rows), then scaled up by depth as the shadows' light is, with
   a grain of under one of the picture's 256 levels against bands, then blended over the twin as the first draw of its
   next pass, after the light. The game's effects, flames and status texts are drawn after it, over it.
+- **The low mist's pixels lie fixed on the map, not on the screen:** the twin's first pixel's place on the map (the
+  camera, less the world's shift, in twin pixels) gives how far the low pixels are moved back and which of the 16
+  offsets each starts at, so a place keeps both as the camera goes. On the screen's own grid the mist at every edge of
+  the scenery, where a low pixel is taken or left by its depth, changed with each pixel the camera went and flickered
+  while walking. Where a game pixel is not a whole number of twin pixels, up to half a twin pixel of that is left.
+- **The fluid's picture follows the view at once:** when the grid moves on by a cell in a frame too short for a step,
+  the picture is painted anew; else that frame had none, and the paths were gone for it.
 - **Check:** `--ground-mist-debug 1` shows heights (under the ground blue, in the mist's reach green to yellow, above
   red), `2` the mist's amount as grey, `3` the light it is in, `4` the fluid, `5` the casters' shadows in it, `6` the drift
   around the scenery, `9` logs the glows. A location not in the list gives the same pictures with

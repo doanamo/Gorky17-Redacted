@@ -219,7 +219,8 @@ impl Renderer {
         self.end_pass();
         let (w, h) = (self.targets[index].color.width(), self.targets[index].color.height());
         let scale = if h < SMALL { 2 } else { SCALE };
-        let (lw, lh) = (w.div_ceil(scale), h.div_ceil(scale));
+        // One more each way: the low pixels lie fixed on the map (below), up to a pixel off the screen's.
+        let (lw, lh) = (w.div_ceil(scale) + 1, h.div_ceil(scale) + 1);
         let target_of = |format, w, h| texture(&device, format, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok();
         if self.mist.low.as_ref().is_none_or(|l| (l.0.width(), l.0.height()) != (lw, lh)) {
             self.mist.low = (|| Some((target_of(MTLPixelFormat::RGBA16Float, lw, lh)?, target_of(MTLPixelFormat::R32Float, lw, lh)?, target_of(MTLPixelFormat::RGBA16Float, lw, lh)?)))();
@@ -230,7 +231,12 @@ impl Renderer {
         let (Some((low, low_depth, even)), Some(full)) = (self.mist.low.clone(), self.mist.full.clone()) else { return };
         let Some(commands) = command_buffer(&self.queue) else { return };
         let fit = self.shifted_fit(self.world_shift.unwrap_or([0.0; 2]));
-        let scale = scale as f32;
+        // The shader's `MistGrid`: where the twin's first pixel lies on the map, in twin pixels (the
+        // camera, less the world's shift), as whole low pixels and the rest.
+        let shift = self.world_shift.unwrap_or([0.0; 2]);
+        let first = [((frame.params[0] - shift[0]) * w as f32 / cols() as f32).round() as i64, ((frame.params[1] - shift[1]) * h as f32 / H as f32).round() as i64];
+        let (off, cell) = (first.map(|v| v.rem_euclid(scale as i64) as f32), first.map(|v| v.div_euclid(scale as i64).rem_euclid(4) as f32));
+        let grid = [scale as f32, 0.0, off[0], off[1], cell[0], cell[1], 0.0, 0.0];
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
         // SAFETY: attachments 0 and 1 exist; textures and buffers as the shaders declare them, and
         // every pixel of the targets is written (one triangle over all).
@@ -249,7 +255,7 @@ impl Renderer {
             encoder.setFragmentTexture_atIndex(Some(&flow), 3);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&frame.params).cast(), std::mem::size_of_val(&frame.params), 0);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 1);
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&scale).cast(), 4, 2);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&grid).cast(), std::mem::size_of_val(&grid), 2);
             encoder.setFragmentBuffer_offset_atIndex(Some(&scenery), 0, 3);
             encoder.setFragmentTexture_atIndex(Some(&detail), 4);
             encoder.setFragmentTexture_atIndex(Some(&shadow_map), 5);
@@ -278,7 +284,7 @@ impl Renderer {
             encoder.setFragmentTexture_atIndex(Some(&self.depth), 0);
             encoder.setFragmentTexture_atIndex(Some(&even), 1);
             encoder.setFragmentTexture_atIndex(Some(&low_depth), 2);
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&scale).cast(), 4, 0);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&grid).cast(), std::mem::size_of_val(&grid), 0);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             encoder.endEncoding();
         }

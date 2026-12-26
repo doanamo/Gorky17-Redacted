@@ -334,6 +334,10 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
                 return false;
             }
             self.paint(flat);
+        } else if self.picture.bytes.is_empty() {
+            // The grid moved on with the view in a frame without a step: its picture is of where
+            // it lay before.
+            self.paint(flat);
         }
         !self.picture.bytes.is_empty()
     }
@@ -853,6 +857,21 @@ mod tests {
         };
         let (slow, fast) = (run(30.0), run(120.0));
         assert!((slow - fast).abs() < 0.15, "{slow:?} {fast:?}");
+    }
+
+    #[test]
+    fn the_picture_follows_the_view_between_steps() {
+        // A path is trodden, then the view moves on by a cell in a frame too short for a step:
+        // the picture is still there, and of the grid where it lies now.
+        let mut wake = open();
+        for i in 0..=60 {
+            let time = i as f64 / 60.0;
+            wake.frame([512.0, 320.0], time, &[(1, [400.0 + time as f32 * 60.0, 320.0])], &[], 0.5);
+        }
+        let trodden = |wake: &Wake<u32>| wake.picture.bytes.chunks_exact(8).position(|t| u16::from_le_bytes([t[4], t[5]]) < 8000).map(|i| i % ACROSS);
+        let before = trodden(&wake).expect("a path");
+        assert!(wake.frame([512.0 + CELL, 320.0], 1.0 + 0.001, &[(1, [460.0, 320.0])], &[], 0.5));
+        assert_eq!(trodden(&wake), Some(before - 1));
     }
 
     #[test]

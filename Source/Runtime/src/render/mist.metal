@@ -295,14 +295,20 @@ static bool mist_above(float2 pixel, float d, constant Mist &m, constant Fit &f)
 // `fragment_mist_upscale`. The depth is evened out over the surface around it: the scenery's
 // depths come in steps, which would show as steps in the mist's height.
 struct MistLow { float4 mist [[color(0)]]; float depth [[color(1)]]; };
+// The low mist's pixels lie fixed on the map, not on the screen: `scale` twin pixels a side, moved
+// back by `off` of them, and `cell` of them away from the map's first (`Renderer::mist_pass`). As
+// the camera goes, a place keeps its pixel and its step's offset: on the screen's own grid the
+// mist at every edge of the scenery changed with each pixel the camera went, and flickered.
+struct MistGrid { float scale; float unused; float2 off; float2 cell; };
 fragment MistLow fragment_mist_low(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]],
                                    texture2d<float> pattern [[texture(1)]], texture2d<float> glow [[texture(2)]],
                                    texture2d<float> flow [[texture(3)]], constant Mist &m [[buffer(0)]],
-                                   constant Fit &f [[buffer(1)]], constant float &scale [[buffer(2)]],
+                                   constant Fit &f [[buffer(1)]], constant MistGrid &grid [[buffer(2)]],
                                    const device float *scenery [[buffer(3)]], texture3d<float> detail [[texture(4)]],
                                    depth2d<float> shadows [[texture(5)]], constant ShadowParams &sp [[buffer(4)]],
                                    texture2d<float> held [[texture(6)]]) {
-    float2 pixel = floor(in.position.xy) * scale + floor(scale * 0.5);
+    float scale = grid.scale;
+    float2 pixel = clamp(floor(in.position.xy) * scale + floor(scale * 0.5) - grid.off, float2(0.0), f.size - 1.0);
     float d = DEPTH_READ(uint2(pixel), 0);
     MistLow o;
     o.depth = d;
@@ -337,7 +343,7 @@ fragment MistLow fragment_mist_low(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
     }
     // An ordered pattern of 16 offsets over 4 x 4 of these pixels.
     const float order[16] = { 0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0 };
-    uint2 cell = uint2(in.position.xy) & 3;
+    uint2 cell = uint2(int2(in.position.xy) + int2(grid.cell)) & 3;
     float start = (order[cell.y * 4 + cell.x] + 0.5) / 16.0;
     o.mist = mist_at(pixel + 0.5, sum / count + stand, start, m, f, pattern, glow, flow, detail, shadows, sp, held);
     return o;
@@ -369,11 +375,12 @@ fragment float4 fragment_mist_even(Plain in [[stage_in]], texture2d<float> low [
 // behind it.
 fragment float4 fragment_mist_upscale(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]],
                                       texture2d<float> low [[texture(1)]], texture2d<float> low_depth [[texture(2)]],
-                                      constant float &scale [[buffer(0)]]) {
+                                      constant MistGrid &grid [[buffer(0)]]) {
     constexpr sampler linear(coord::normalized, filter::linear, address::clamp_to_edge);
     float d = DEPTH_READ(uint2(in.position.xy), 0);
     float2 size = float2(low.get_width(), low.get_height());
-    float2 t = (in.position.xy - floor(scale * 0.5) - 0.5) / scale;
+    float scale = grid.scale;
+    float2 t = (in.position.xy - floor(scale * 0.5) - 0.5 + grid.off) / scale;
     float2 i0 = floor(t), w = t - i0;
     // The four around, as `gather` gives them: below left, below right, above right, above left.
     float4 gaps = abs(low_depth.gather(linear, (i0 + 1.0) / size) - d);

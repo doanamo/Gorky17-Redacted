@@ -78,7 +78,7 @@ const GOES_AROUND: f32 = 0.6;
 const BATTLE: f32 = 1.8;
 /// How fast it drifts, in widths of a 640-pixel picture a second, and how the pace swells and
 /// ebbs: shares of it, each with its turns a second.
-const SPEED: f64 = 0.016;
+const SPEED: f64 = 0.013;
 const GUSTS: [(f64, f64); 2] = [(0.35, 0.037), (0.2, 0.097)];
 /// The wisps change as they go: the second layer goes this much faster, what bends them slower,
 /// and each slides across the drift by this many of its periods a second.
