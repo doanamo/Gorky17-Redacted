@@ -595,6 +595,14 @@ thread_local! {
     /// The last frame's light (camera space): `mesh_faces` lights the vertices with it, as the
     /// light of a frame is only known once its casters have drawn (it barely moves).
     static LAST_LIGHT: std::cell::Cell<Option<Light>> = const { std::cell::Cell::new(None) };
+    /// The frame's shadow pass, for the ground mist (`for_mist`): the closed map and the shader's parameters.
+    static FOR_MIST: std::cell::RefCell<Option<(Texture, Vec<u8>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The frame's shadow map and the shader's `ShadowParams` (their bytes), if the shadow pass ran:
+/// the casters shade the ground mist too (render/mist.rs). Given out once.
+pub fn for_mist() -> Option<(Texture, Vec<u8>)> {
+    FOR_MIST.take()
 }
 
 /// A caster's light this frame (render/shadows/penumbra.rs, in camera space) and its feet.
@@ -1035,6 +1043,7 @@ pub fn skip_game_fill(_this: ShadowCasters, _first: u32, _second: u32) -> Flow {
 /// then the shadow pass over the frame instead of the game's squares (render/renderer.rs,
 /// `shadow_pass`). Returns true: the game's own shadows are not drawn.
 pub fn shadow_pass_instead() -> Flow {
+    FOR_MIST.set(None);
     PROFILE.with_borrow_mut(|p| p.frames += 1);
     let view = FRAME.with_borrow(|frame| {
         let light = frame_light(frame)?;
@@ -1129,6 +1138,7 @@ pub fn shadow_pass_instead() -> Flow {
                 if let (Some(facing), Some(smooth)) = (g.facing.as_ref(), smooth) {
                     let _t = Timer::new("shadow pass encoded (CPU)");
                     clouds::with_clouds(|clouds| m.shadow_pass(target, &g.closed, &g.owner, facing, &scenery, &smooth, &g.min_map, bytes, &feet_and_grounds, clouds));
+                    FOR_MIST.set(Some((g.closed.clone(), bytes.to_vec())));
                 }
             }
         });
@@ -1270,7 +1280,7 @@ fn draw_unused_map(frame: &Frame) {
     });
 }
 
-type Texture = objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLTexture>>;
+pub type Texture = objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLTexture>>;
 type Buffer = objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLBuffer>>;
 
 const SHADER: &str = include_str!("map.metal");

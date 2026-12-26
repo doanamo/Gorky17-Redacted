@@ -33,15 +33,15 @@ use crate::render::zoom::View;
 const MIST: &[(&str, f32, Option<f32>)] = &[
     ("01_port", 0.8, None),
     ("01__port_barge", 0.9, None),
-    ("01__port_bulldozer", 0.7, None),
-    ("01__port_bulldozer2", 0.7, None),
-    ("01__port_castlegate", 0.7, None),
-    ("01__port_citadel", 0.6, None),
-    ("01__port_courtyard", 0.6, None),
-    ("01__port_heavy", 0.7, None),
+    ("01__port_bulldozer", 0.8, None),
+    ("01__port_bulldozer2", 0.8, None),
+    ("01__port_castlegate", 0.8, None),
+    ("01__port_citadel", 0.8, None),
+    ("01__port_courtyard", 0.8, None),
+    ("01__port_heavy", 0.8, None),
     ("01__port_park", 1.0, None),
     ("01__port_trabant", 0.8, None),
-    ("01__port_truck", 0.7, None),
+    ("01__port_truck", 0.8, None),
     ("02_serwers", 1.0, None),
     ("02__sewers_shogoth", 1.0, None),
     ("04_city", 0.6, None),
@@ -75,12 +75,16 @@ const GUSTS: [(f64, f64); 2] = [(0.35, 0.037), (0.2, 0.097)];
 /// and each slides across the drift by this many of its periods a second.
 const PACES: [f64; 3] = [1.0, 1.45, 0.6];
 const CHANGES: [f64; 3] = [0.0035, -0.0060, 0.0045];
+/// The mist's lumps: how many of their pattern's periods lie in a 640-pixel picture's width, and
+/// how fast they rise through it, in periods a second, which makes it billow.
+const FINE: f64 = 3.4;
+const RISES: f64 = 0.035;
 /// The way it drifts on screen where a location names none: to the left, a little toward the camera.
 const WAY: f32 = 188.0;
 /// The night's own light on the mist (linear), which keeps it faintly seen in the dark, and how
 /// much of the painted light around it it takes.
 const NIGHT: [f32; 3] = [0.0042, 0.0050, 0.0064];
-const PAINTED: f32 = 3.2;
+const PAINTED: f32 = 6.5;
 /// How much of an attack's or a fire's light (lights.rs) the mist takes.
 const LIT: f32 = 1.6;
 /// Game pixels a side of a cell of the painted light, and how far it is blurred (cells, three
@@ -89,7 +93,7 @@ const CELL: usize = 8;
 const BLUR: usize = 2;
 
 /// The shader's `Mist`, in its order.
-pub type Params = [f32; 172];
+pub type Params = [f32; 176];
 /// The most characters whose feet are told to the shader.
 const FEET: usize = 16;
 
@@ -114,6 +118,8 @@ pub struct Flow {
 /// What the renderer needs for a frame's mist.
 pub struct Frame<'a> {
     pub params: Params,
+    /// The frame's shadow map and the shadow pass's parameters, where it ran.
+    pub shadows: Option<(crate::render::shadows::map::Texture, Vec<u8>)>,
     /// The Z-buffer, for the scenery's depths.
     pub depths: Mem,
     pub glow: &'a Glow,
@@ -182,7 +188,7 @@ pub fn pass() {
         for (i, (&(_, at, depth), &seen)) in standing.iter().zip(&under).take(FEET).enumerate() {
             let fitted = ground.depth(view, found.size, at);
             let stands = if (seen - fitted).abs() < 1.5 * found.step { fitted } else { seen };
-            params[108 + 4 * i..112 + 4 * i].copy_from_slice(&[at[0], at[1], stands - SCREEN_DEPTH * depth, 0.0]);
+            params[108 + 4 * i..112 + 4 * i].copy_from_slice(&[at[0], at[1], stands - SCREEN_DEPTH * depth, stands]);
             params[104] = (i + 1) as f32;
         }
         let blasts: Vec<([f32; 2], f32)> = lights::bursts().iter().map(|&(place, strength)| (ground.below(found.size, [place[0], place[1]]), strength)).collect();
@@ -199,7 +205,9 @@ pub fn pass() {
             }
             false => None,
         };
-        m.mist_pass(target, &Frame { params, depths, glow, flow });
+        let shadows = crate::render::shadows::map::for_mist();
+        params[105] = shadows.is_some() as u8 as f32;
+        m.mist_pass(target, &Frame { params, shadows, depths, glow, flow });
     });
 }
 
@@ -211,7 +219,9 @@ fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug
     let (way_sin, way_cos) = way.to_radians().sin_cos();
     let along = [way_cos, way_sin / sin.max(0.1)];
     let length = along[0].hypot(along[1]);
-    let mut p = [0.0; 172];
+    let mut p = [0.0; 176];
+    // The lumps go with the wide wisps and rise slowly through the mist.
+    p[172..176].copy_from_slice(&[(d[0][0] as f64 / 1.3 * FINE).rem_euclid(1.0) as f32, (d[0][1] as f64 * 2.0).rem_euclid(1.0) as f32, (seconds * RISES).rem_euclid(1.0) as f32, FINE as f32]);
     p[..40].copy_from_slice(&[
         view.camera[0] as f32, view.camera[1] as f32, view.centre[0], view.centre[1],
         found.size[0], found.size[1], view.pull(), if g.walk() { 2.0 } else { 1.0 },
@@ -238,6 +248,40 @@ fn drift(seconds: f64) -> [[f32; 2]; 3] {
     // The pace's swell and ebb, summed up: the way gone is uneven, and never turns back.
     let gone = SPEED * (seconds + GUSTS.iter().map(|(share, turns)| -share * (std::f64::consts::TAU * turns * seconds).cos() / (std::f64::consts::TAU * turns)).sum::<f64>());
     std::array::from_fn(|i| [(-gone * PACES[i] * [1.3, 3.0, 0.45][i]).rem_euclid(1.0) as f32, (seconds * CHANGES[i]).rem_euclid(1.0) as f32])
+}
+
+/// The sides of the lumps' pattern, which repeats: across, along and up.
+pub const DETAIL: [usize; 3] = [64, 64, 32];
+
+/// The lumps' pattern (a byte a point, `DETAIL` a side, level by level): noise of three sizes in
+/// space, each half as large and half as strong as the one before.
+pub fn detail() -> Vec<u8> {
+    let lattice = |x: usize, y: usize, z: usize, seed: u32| {
+        let mut h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77) ^ (z as u32).wrapping_mul(0x27d4_eb2f) ^ seed.wrapping_mul(0xc2b2_ae3d);
+        h = (h ^ h >> 15).wrapping_mul(0x2c1b_3c6d);
+        h = (h ^ h >> 12).wrapping_mul(0x297a_2d39);
+        (h ^ h >> 15) as f32 / u32::MAX as f32
+    };
+    let ease = |t: f32| t * t * (3.0 - 2.0 * t);
+    let [w, h, d] = DETAIL;
+    let mut sums = vec![0.0f32; w * h * d];
+    for size in 0..3u32 {
+        let cells = 4usize << size;
+        let (wide, deep) = (w / cells, d / cells);
+        for (i, sum) in sums.iter_mut().enumerate() {
+            let (x, y, z) = (i % w, i / w % h, i / (w * h));
+            let (cx, cy, cz) = (x / wide, y / wide, z / deep);
+            let (tx, ty, tz) = (ease((x % wide) as f32 / wide as f32), ease((y % wide) as f32 / wide as f32), ease((z % deep) as f32 / deep as f32));
+            let at = |dx: usize, dy: usize, dz: usize| lattice((cx + dx) % cells, (cy + dy) % cells, (cz + dz) % cells, size);
+            let level = |dz: usize| {
+                let (top, bottom) = (at(0, 0, dz) + (at(1, 0, dz) - at(0, 0, dz)) * tx, at(0, 1, dz) + (at(1, 1, dz) - at(0, 1, dz)) * tx);
+                top + (bottom - top) * ty
+            };
+            *sum += (level(0) + (level(1) - level(0)) * tz) * 0.5f32.powi(size as i32 + 1);
+        }
+    }
+    let (low, high) = sums.iter().fold((f32::MAX, f32::MIN), |(l, h), &v| (l.min(v), h.max(v)));
+    sums.iter().map(|v| ((v - low) / (high - low) * 255.0) as u8).collect()
 }
 
 /// The painted light over a map: its cells' mean linear colours, blurred.
@@ -322,6 +366,17 @@ mod tests {
             assert!(step < 0.01, "{i}: {before} to {now}");
             before = now;
         }
+    }
+
+    #[test]
+    fn the_lumps_repeat_without_a_seam() {
+        let p = detail();
+        let [w, h, d] = DETAIL;
+        let gap = |a: usize, b: usize| (p[a] as i32 - p[b] as i32).abs();
+        let inside = (0..w * h * d).filter(|i| i % w != 0).map(|i| gap(i, i - 1)).max().unwrap();
+        let across = (0..h * d).map(|r| gap(r * w, r * w + w - 1)).max().unwrap();
+        let up = (0..w * h).map(|i| gap(i, i + (d - 1) * w * h)).max().unwrap();
+        assert!(across <= inside + 2 && up <= 3 * inside, "{inside} {across} {up}");
     }
 
     #[test]

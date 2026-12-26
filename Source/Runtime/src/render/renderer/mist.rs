@@ -21,6 +21,9 @@ pub(super) struct Mist {
     /// The painted light of the map it is of, and the pattern (the clouds').
     glow: Option<(u64, Texture)>,
     pattern: Option<Texture>,
+    /// The lumps' pattern, in space, and a stand-in for the shadow map where there is none.
+    detail: Option<Texture>,
+    no_shadows: Option<Texture>,
     /// The wake's pictures, each rewritten once the GPU is done with it, and the one that holds
     /// the latest (by its number).
     flows: Reuse<Texture>,
@@ -31,7 +34,7 @@ pub(super) struct Mist {
 
 impl Mist {
     pub(super) fn new() -> Mist {
-        Mist { pipelines: None, low: None, full: None, glow: None, pattern: None, flows: Reuse::new(), flow: None, pending: None }
+        Mist { pipelines: None, low: None, full: None, glow: None, pattern: None, detail: None, no_shadows: None, flows: Reuse::new(), flow: None, pending: None }
     }
 
     /// The twins have another size: the mist's pictures are made anew.
@@ -123,7 +126,35 @@ impl Renderer {
             };
             self.mist.flow = made.map(|t| (f.version, t));
         }
-        let (Some((_, glow)), Some(pattern)) = (self.mist.glow.clone(), self.mist.pattern.clone()) else { return };
+        if self.mist.detail.is_none() {
+            let [dw, dh, dd] = crate::render::mist::DETAIL;
+            let bytes = crate::render::mist::detail();
+            // SAFETY: plain descriptor setters; `bytes` holds dd levels of dh rows of dw texels, and the
+            // texture is new, so nothing reads it yet.
+            self.mist.detail = unsafe {
+                let d = MTLTextureDescriptor::new();
+                d.setTextureType(MTLTextureType::MTLTextureType3D);
+                d.setPixelFormat(MTLPixelFormat::R8Unorm);
+                d.setWidth(dw);
+                d.setHeight(dh);
+                d.setDepth(dd);
+                d.setUsage(MTLTextureUsage::ShaderRead);
+                d.setStorageMode(MTLStorageMode::Shared);
+                device.newTextureWithDescriptor(&d).inspect(|t| {
+                    let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: dw, height: dh, depth: dd } };
+                    t.replaceRegion_mipmapLevel_slice_withBytes_bytesPerRow_bytesPerImage(region, 0, 0, NonNull::new(bytes.as_ptr() as *mut std::ffi::c_void).unwrap(), dw, dw * dh);
+                })
+            };
+        }
+        if self.mist.no_shadows.is_none() {
+            self.mist.no_shadows = texture(&device, MTLPixelFormat::Depth32Float, 1, 1, MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok();
+        }
+        let (Some((_, glow)), Some(pattern), Some(detail), Some(no_shadows)) = (self.mist.glow.clone(), self.mist.pattern.clone(), self.mist.detail.clone(), self.mist.no_shadows.clone()) else { return };
+        // The shadow pass's map and parameters; without it stand-ins the shader doesn't read.
+        let (shadow_map, shadow_params) = match &frame.shadows {
+            Some((map, params)) => (map.clone(), params.clone()),
+            None => (no_shadows, vec![0u8; 256]),
+        };
         // Without a wake a stand-in the shader doesn't read.
         let flow = self.mist.flow.as_ref().filter(|_| frame.flow.is_some()).map_or_else(|| pattern.clone(), |f| f.1.clone());
         let (scenery, _) = self.scenery_values(frame.depths);
@@ -164,6 +195,9 @@ impl Renderer {
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 1);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&scale).cast(), 4, 2);
             encoder.setFragmentBuffer_offset_atIndex(Some(&scenery), 0, 3);
+            encoder.setFragmentTexture_atIndex(Some(&detail), 4);
+            encoder.setFragmentTexture_atIndex(Some(&shadow_map), 5);
+            encoder.setFragmentBytes_length_atIndex(NonNull::new(shadow_params.as_ptr() as *mut std::ffi::c_void).unwrap(), shadow_params.len(), 4);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             encoder.endEncoding();
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();
