@@ -39,6 +39,9 @@
 // map's pixels over the ground), how wide at their feet and how much wider for each pixel behind,
 // how much of the swell is left there, how much lower the mist lies there, and how much higher
 // before them, where it piles up.
+// How far from a character's feet its pixels in the mist lie at most (a walking map's game pixels):
+// moved onto its ground in full within the first, not at all beyond the second.
+#define MIST_LEGS float2(40.0, 70.0)
 #define MIST_LEE 70.0
 #define MIST_LEE_WIDE float2(9.0, 0.16)
 #define MIST_LEE_SWELL 0.25
@@ -321,14 +324,17 @@ fragment MistLow fragment_mist_low(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
     uint2 gp = game_pixel(g);
     float stand = 0.0;
     if (m.standing.x > 0.0 && d < scenery[gp.y * GAME_COLS + gp.x] - 0.0005) {
-        float all = 0.0;
+        float all = 0.0, nearest = 1e9;
         for (int i = 0; i < int(m.standing.x); i++) {
             float2 to = m.feet[i].xy - (g - 0.5);
             float w = 1.0 / (dot(to, to) * dot(to, to) + 1.0);
             stand += w * m.feet[i].z;
             all += w;
+            nearest = min(nearest, dot(to, to));
         }
-        stand /= all;
+        // Only near the feet: what else stands before the scenery (a chest) is no character, and
+        // moved by the characters' depths its mist changed as they walked about.
+        stand *= (1.0 - smoothstep(MIST_LEGS.x, MIST_LEGS.y, sqrt(nearest) / m.swell.z)) / all;
     }
     if (mist_above(pixel + 0.5, d + stand, m, f)) return o;
     // Mostly up and down the picture, as the steps run across it: up to 5 game pixels, the nearer

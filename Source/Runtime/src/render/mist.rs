@@ -100,6 +100,9 @@ const NIGHT: [f32; 3] = [0.0042, 0.0050, 0.0064];
 const PAINTED: f32 = 5.2;
 /// How much of an attack's or a fire's light (lights.rs) the mist takes.
 const LIT: f32 = 1.6;
+/// How many of the depth picture's steps nearer than a character's feet the scenery there must be
+/// to count as hiding them.
+const HIDDEN: f32 = 8.0;
 /// How fast a character's ground under its feet is followed, in seconds.
 const STANDS: f32 = 0.15;
 /// Game pixels a side of a cell of the painted light, and how far it is blurred (cells, three
@@ -254,7 +257,10 @@ pub fn pass() {
         for (i, (&(who, at, depth), &seen)) in standing.iter().zip(&under).take(FEET).enumerate() {
             let fitted = ground.depth(view, found.size, at);
             let off = ((seen - fitted).abs() / found.step - 1.5) / 1.5;
-            let now = fitted + (seen - fitted) * off.clamp(0.0, 1.0);
+            // Scenery well before the feet hides them (a wall the character stands behind): that is
+            // not what it stands on.
+            let hidden = seen < SCREEN_DEPTH * depth - HIDDEN * found.step;
+            let now = if hidden { fitted } else { fitted + (seen - fitted) * off.clamp(0.0, 1.0) };
             // Its ground against the fitted ground there, which changes as it walks; a jump is a new place.
             let kept = state.stands.entry(who).or_insert(now - fitted);
             *kept = if (now - fitted - *kept).abs() > 6.0 * found.step { now - fitted } else { *kept + (now - fitted - *kept) * follow };

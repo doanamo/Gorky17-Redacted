@@ -43,6 +43,10 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   depths come in steps, and idle feet sway across them), going over to the scenery's own (a platform) from there to
   three steps, and is eased over 0.15 s: a switch between the two, or a step crossed while walking, moved the mist on
   the legs at once, which flickered. Without soft shadows there are no feet, and characters keep their own depths.
+  Scenery more than eight depth steps before the feet hides them (a wall the character stands behind) and is not
+  what it stands on: its ground is then the fitted one. Only pixels within 40 game pixels of some feet are moved
+  in full, none beyond 70 (1.8 times that in a battle): a chest is nearer than the scenery too but no caster, and
+  moved by the feet nearest on screen, one of them behind a wall, its mist jumped as the characters walked about.
 - **The scenery's depths come in steps** (8 bits): in a battle a step is about a fourteenth of a character's height,
   a third of the mist's, and ground that is not quite level (a raised slab) showed bands 3 to 4 game pixels wide. The
   pass evens each depth out over the surface around it, up to 5 game pixels up and down the picture (the steps run
