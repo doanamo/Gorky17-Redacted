@@ -1,0 +1,7 @@
+# The developer console's `level` with a name that is no location (console.rs, `level_command`), at the
+# main menu: logged and ignored, the menu stays. Run with --skip-intro-videos, no saves needed.
+# Format: input.rs, parse_script.
+40 key f11          # opens the console
+50 type level no_such_place
+90 key enter
+100 key backquote   # closes it

@@ -164,7 +164,7 @@ group_smoke() {
         "${unit_tests[@]}" --no-run && exec bash -c 'taskpolicy -B -p $$; exec "$@"' _ "${unit_tests[@]}"
     ) > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "356 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "357 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -312,6 +312,11 @@ group_start() {
     set -e
     report="$(ls "$d"/FaultSaves/Crashes/*.txt 2>/dev/null | head -1)"
     expect "a guest fault leaves a crash report" "$code $(grep -c -e '^guest memory fault' -e '_f_004012a0$' "$report" 2>/dev/null | tr -d ' ')" "2 2"
+    # A wrong location name: --level ends the program at the start, the console's level does nothing.
+    run "$d/wrong_level.txt" --level no_such_place --quit-after-frames 200 --saves "$d/LevelSaves"
+    expect "a wrong --level ends the program"  "$code $(grep -c '^gorky17: fatal: --level: no location or battle is named "no_such_place"' "$d/wrong_level.txt" | tr -d ' ') $(grep -c '^gorky17: entered win_main' "$d/wrong_level.txt" | tr -d ' ')" "1 1 0"
+    run "$d/wrong_console_level.txt" --deterministic --skip-intro-videos --input Source/Verify/Inputs/ConsoleWrongLevel.txt --quit-after-frames 200 --saves "$d/LevelSaves"
+    expect "a wrong console level does nothing" "$code $(grep -c '^gorky17: error: console command level ignored: no location or battle is named "no_such_place"' "$d/wrong_console_level.txt" | tr -d ' ') $(grep -c '^gorky17: entered new_game_start' "$d/wrong_console_level.txt" | tr -d ' ')" "4 1 0"
     # A crash of our own native code: the report, then the system's own end (SIGSEGV, 139).
     set +e
     "$P" --background --no-metal --deterministic --skip-intro-videos --crash-test native --quit-after-frames 200 --saves "$d/NativeSaves" --game-folder "$game" > "$d/native.txt" 2>&1

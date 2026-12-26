@@ -14,8 +14,8 @@ pub struct Console {
 /// The console's object (console_lines_draw's `this`).
 pub const CONSOLE: Var<Option<Console>> = Var::at(0x0056_e260);
 
-/// The developer console's "level NAME": new_game_start, then change_location to NAME (a folder of dat/; default 01__port_bulldozer); copies the name with sscanf into a buffer of 200 bytes.
-#[game_function(0x0040_5c30, cdecl, sure)]
+/// The developer console's "level NAME": new_game_start, then change_location to NAME (a folder of dat/; default 01__port_bulldozer); copies the name with sscanf into a buffer of 200 bytes. A name with no folder ends in a crash (a throw the port cannot pass on); hooked to refuse it (the runtime's console.rs).
+#[game_function(0x0040_5c30, cdecl, sure, hook = replace)]
 pub fn console_level(name: GameStr);
 
 /// The game's own frame counter, drawn by location_frame while the console variable fps (0x592794) is set: "%dfps, tm: %.1f MB (%d) %d, %d,  snd:%d" at 0, 0 and a count of the non-zero bytes at 0x63c0fc (512) at 400, 0 (seen in the port).

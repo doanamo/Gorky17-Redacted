@@ -557,6 +557,7 @@ pub fn install() {
         models::mesh_faces_b::replace(|faces, count, callback| mesh_faces(faces, count, callback, "mesh_faces_b")),
         shadows::shadow_fill_casters::replace(render::shadows::map::skip_game_fill),
         software::patch_span_lit_ztest_stipple::replace(span_patch::patch),
+        bridge::console::console_level::replace(console::level_command),
         bridge::console::console_keys_update::replace(console::keys_update),
         panel::panel_hero_changed::replace(panel_hero::hero_changed),
         // The cinematic's caption fades by the time since its video started (render/caption.rs).

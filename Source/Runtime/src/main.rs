@@ -90,7 +90,8 @@
 //!                      to a deterministic run
 //!   --level <name>     start in a location or battle (a folder of dat/, e.g. 03_museum or
 //!                      04__city_hotelentrance) instead of the main menu: a new game, then
-//!                      that place, as the developer console's `level` (console.rs)
+//!                      that place, as the developer console's `level` (console.rs); a wrong
+//!                      name ends the program at the start (exit code 1, the cause logged)
 //!   --skip-videos      no video at all: the start-up videos are hidden as with
 //!                      --skip-intro-videos and every other one ends at once, as with
 //!                      --skip-videos-after 0 (a setting, skip-videos)
@@ -1253,6 +1254,8 @@ fn game() {
     if state().bag_rows {
         game::items::bag_rows::arrange();
     }
+
+    game::menus::console::check_level(flag("--level"));
 
     // The first thread: data block and stack; then the entry point, as if called.
     let result = bridge::windows::run_program(entry, bridge::windows::memory::MAIN_THREAD);

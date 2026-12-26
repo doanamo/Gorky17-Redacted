@@ -18,6 +18,10 @@
 //! then `menu_to_game` (`f_00416100`) leaves the menu for the game's screen, as the menu's "new
 //! game" does.
 //! For repros and checks that need a place straight away (with `--skip-intro-videos`).
+//! **A wrong name** crashes the original's `console_level`: it loads files that are not there. So the
+//! name is checked first: `--level` with a wrong or missing one ends the program at the start with
+//! exit code 1 (`check_level`), the console's `level` does nothing (`level_command`, the hook on
+//! `console_level`); both log the cause.
 //! **`--load NAME`** (the same hook, when there is no `--level`): on the main menu's first tick
 //! the save `SaveGame\NAME.sav` is loaded as a click on its slot in the load menu does
 //! (`continue_game::load_save`), and the menu is left; the launcher's Saves tab starts the game
@@ -48,6 +52,40 @@ pub fn keys_update(this: Console) -> Flow {
     console_keys_update::original(this);
     DEBUG_FLAG.set(saved);
     Flow::Done(())
+}
+
+/// Why `text`, what follows `--level` or the console's `level`, names no place to go to; None if it
+/// does. As the game reads it: the first word, and no word is the game's default battle.
+fn wrong_level(text: &str) -> Option<String> {
+    let name = text.split_ascii_whitespace().next()?;
+    let files = &crate::state().files;
+    (!files.location_exists(name)).then(|| {
+        format!("no location or battle is named {name:?}: the game folder has no dat/{name}/sprite.dat (the names are the folders of dat/, such as 01_port or 01__port_park; a scriptlet's name is not one)")
+    })
+}
+
+/// At the start, before the game runs: a `--level` that cannot work ends the program (exit code 1).
+/// `given`: the switch is on the command line.
+pub fn check_level(given: bool) {
+    let problem = match crate::state().level.as_deref() {
+        Some(name) => wrong_level(name),
+        None => given.then(|| "a location's or battle's name must follow it".to_string()),
+    };
+    if let Some(problem) = problem {
+        eprintln!("gorky17: fatal: --level: {problem}");
+        std::process::exit(1);
+    }
+}
+
+/// Hook on `console_level`: the console's `level NAME` with a wrong name does nothing.
+pub fn level_command(name: GameStr) -> Flow {
+    match wrong_level(&name.to_string_lossy()) {
+        Some(problem) => {
+            eprintln!("gorky17: error: console command level ignored: {problem}");
+            Flow::Done(())
+        }
+        None => Flow::RunOriginal,
+    }
 }
 
 /// `--level` or `--load` is used once, on the main menu's first tick.

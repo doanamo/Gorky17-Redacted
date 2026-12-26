@@ -322,6 +322,12 @@ impl Files {
         self.locate(windows_path).filter(|p| p.is_file())
     }
 
+    /// Whether `name` is a location or a battle: a folder of `dat\` (its name alone, in any case)
+    /// with the sprites every one of them has.
+    pub fn location_exists(&self, name: &str) -> bool {
+        !name.contains(['\\', '/', ':']) && self.host_path(&format!("dat\\{name}\\sprite.dat")).is_some()
+    }
+
     /// The save `name` (as the game names it: "3", "battle"), and where it lies.
     pub fn save(&self, name: &str) -> Option<Stored> {
         save_file::find(self.saves_folder(), name)
@@ -907,6 +913,18 @@ mod tests {
         assert_eq!(f.open("SaveGame\\game.log", true, CREATE_NEW), Err(ERROR_FILE_EXISTS));
         assert_eq!(f.open("D:\\elsewhere.txt", true, CREATE_ALWAYS), Err(ERROR_PATH_NOT_FOUND));
         assert_eq!(f.create_folder("SaveGame"), Err(ERROR_ALREADY_EXISTS)); // it is Saves/
+    }
+
+    #[test]
+    fn locations_are_the_folders_of_dat_with_sprites() {
+        let (f, game, _) = folders("locations");
+        std::fs::create_dir_all(game.join("dat/01_port")).unwrap();
+        std::fs::write(game.join("dat/01_port/sprite.dat"), "sprites").unwrap();
+        std::fs::create_dir_all(game.join("dat/Empty")).unwrap();
+        assert!(f.location_exists("01_port") && f.location_exists("01_PORT"));
+        for name in ["01_port_wybuch", "Empty", "Original.txt", "", "..", "01_port/", "..\\dat\\01_port"] {
+            assert!(!f.location_exists(name), "{name}");
+        }
     }
 
     /// The game's save `plain` as it encodes it (each byte XORed with its offset × 0x65).

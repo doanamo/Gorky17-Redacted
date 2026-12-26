@@ -162,6 +162,9 @@
   the port sets it only while the console runs (`console.rs`). See `Datamine.md`. Developer keys read from the
   decompiled code, not each tried.
 - `--level` starts a level with the new game's party and writes no save.
+- **A wrong location name** crashes the original's `level`, so the port checks that `dat/NAME/sprite.dat` exists:
+  `--level` ends the program at the start (exit code 1, `gorky17: fatal: --level: …`), the console's `level` does nothing
+  (`gorky17: error: console command level ignored: …`). Without a name, the console's goes to the default battle.
 - **Our own commands** go at the head of the game's command list (`console.rs`, `add_command`): `fps` (the timing
   overlay), `hurt N` (`hurt.rs`: every party hero loses N health, at least 1 left; the game's `heal` refills only the
   active hero) and `weaken` (`weaken.rs`: every enemy fighter left at 1 health point, so the next hit kills it by the
