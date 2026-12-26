@@ -1291,3 +1291,33 @@ pub fn weapon_hit(this: Item, attacker: u32, x: i32, y: i32, to_x: i32, to_y: i3
 /// The Garcia class's copy of enemy_plan_score (vtable 0xe0 of class 0x50de58, classType 1): weighs a secondary attack (`Item::secondary`, its Long Attack) only below SECONDARY_ATTACK_HEALTH of its maximum health, and the others (its Short Attack) only from there up; never reads heading_to_points or GOAL_POINT_COUNT, so it ignores a Decoy (enemy_ai.rs scores a lured Garcia by enemy_plan_score instead).
 #[game_function(0x004d_fe40, untyped, sure)]
 pub fn garcia_plan_score();
+
+/// Grandma (class 0x50dc88, a fighter): focuses her attacks on whoever killed one of her
+/// children (`grandma_child_died`, `grandma_plan_score`).
+#[game_struct]
+pub struct Grandma {
+    /// The unit she targets after one of her children dies (`grandma_plan_score` weighs attacks
+    /// only on this unit; `grandma_child_died` sets it from the child's last direct attacker at
+    /// +0x24aec).
+    #[at(0x2_4af8)]
+    target: Option<Unit>,
+}
+
+impl Grandma {
+    /// Grandma as a battle unit.
+    pub fn as_unit(self) -> Unit {
+        Unit(self.0)
+    }
+}
+
+/// Grandma Child's death (vtable +0xc4 of class 0x50dba0): calls character_die, looks up "grandma" (f_0042b140) and, if found, calls grandma_child_died with this unit's last direct attacker (+0x24aec).
+#[game_function(0x004e_08d0, untyped, sure)]
+pub fn grandma_child_die();
+
+/// Grandma's copy of enemy_plan_score (vtable 0xe0 of class 0x50dc88): weighs attacks only on her vengeance target (`Grandma::target`, +0x24af8).
+#[game_function(0x004e_3110, untyped, sure)]
+pub fn grandma_plan_score();
+
+/// Thiscall on Grandma, (killer): sets her vengeance target (`Grandma::target`, +0x24af8) and calls end_turn_button; called only by grandma_child_die. Hooked (grandma_turn.rs: keeps the turn when the enemies' turn already runs or Grandma is already dead).
+#[game_function(0x004e_35b0, thiscall, sure, hook = replace)]
+pub fn grandma_child_died(grandma: Grandma, killer: Option<Unit>);

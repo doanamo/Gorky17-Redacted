@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, fonts, text_edges};
-use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_resistance, stun_turns, turn_speed, unit_cards, weapon_levels};
+use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, grandma_turn, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_resistance, stun_turns, turn_speed, unit_cards, weapon_levels};
 use crate::game::items::{bag_rows, chest_take, dynamic_loot, empty_chests, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
 use crate::game::motion::{area_markers, blood, camera, camera_return, claw_lift, effects, facing_arrows, popup_slide, screen_rects, shock_fade, square_marks, ui_mouse};
@@ -110,6 +110,7 @@ pub fn install() {
             Flow::Done(())
         }),
         battle::enemy_turn_update::replace(enemy_moves::turn_update),
+        battle::grandma_child_died::replace(grandma_turn::child_died),
         // The Decoy lures for one enemies' turn (enemy_ai.rs).
         battle::enemy_turn_end::entry(enemy_ai::decoy_expires),
         bridge::effects::disturb_update::replace(enemy_ai::rings_update),

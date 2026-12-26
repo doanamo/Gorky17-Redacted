@@ -91,6 +91,20 @@
 - **Poison without a poisoner:** a fighter's +0x248d8 (who started its last state, `Character::state_attacker`) is not
   set before a state starts, and a state's fatal damage calls a method on it, so setting a state's turns by hand without
   it crashes; `weaken poison` clears it.
+- **Grandma's children (`01__port_citadel`):** a Grandma Child's death (`grandma_child_die` `f_004e08d0`, vtable +0xc4
+  of class 0x50dba0) looks up `"grandma"` (`f_0042b140`) and calls `grandma_child_died` (`f_004e35b0`) with the child's
+  last direct attacker (+0x24aec, set in `fighter_hit` when attacker is non-null, so fire and poison leave the hero who
+  last hit it). `grandma_child_died` sets Grandma's vengeance target (`Grandma::target`, +0x24af8, which
+  `grandma_plan_score` `f_004e3110` targets exclusively) and unconditionally calls `end_turn_button` (`f_0045b490`).
+  During the heroes' turn that ends the turn at once so Grandma retaliates; during the enemies' turn (e.g. a child dying
+  from fire or poison at the turn's start) it switches `CURRENT_MODE` back to `END_TURN_MODE`, so the next tick runs the
+  heroes' end-of-turn (`f_0048f790`), shows "Enemy Turn" (`enemy_turn_text`) again and calls `enemy_turn_start` anew
+  (restarting the 80-tick pause, resetting `effects_done` and `acted`, and ticking down hero statuses and bomb timers
+  again); it also ends the heroes' turn if Grandma is already dead (`away` set) while her body still fades. **Fix**
+  (`grandma_turn.rs`, `--no-fix-grandma-turn`): when `ENEMY_TURN_RUNNING` or Grandma's `away` is set, sets
+  `Grandma::target` without calling `end_turn_button`. Checked: the `01__port_citadel` replay (`--from "1 enemies"` and
+  full from `start`): `pause turn start` runs once per enemies' turn instead of repeating after each burning child dies,
+  Grandma still targets the child's killer, and `--no-fix-grandma-turn` restores the original.
 
 ## Simultaneous enemy moves
 - **The original's main phase** (`enemy_turn_update`): when no enemy acts it lists the enemies in play whose turn's

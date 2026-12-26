@@ -744,6 +744,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Fixes",
+        name: "fix-grandma-turn",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Grandma's children dying during the enemies' turn or after Grandma is dead no longer restarts the enemies' turn. Off: as the original, each death re-enters the enemies' turn, repeating \"Enemy Turn\" and re-running start-of-turn effects.",
+    },
+    Setting {
+        section: "Fixes",
         name: "items-to-leader",
         default: "true",
         kind: Kind::Switch,
