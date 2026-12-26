@@ -1,27 +1,23 @@
 #!/usr/bin/env python3
-"""ShiftBmp.py: how far a region of one 24-bit BMP has moved in another (whole pixels).
+"""ShiftBmp.py: how far a region of one PNG or BMP image has moved in another (whole pixels).
 
-Usage: python3 -I ShiftBmp.py A.bmp B.bmp X0 Y0 X1 Y1 [RANGE (default 4)]
+Usage: python3 -I ShiftBmp.py A.png B.png X0 Y0 X1 Y1 [RANGE (default 4)]
 For every offset (dx, dy) up to RANGE pixels, compares A's region [X0, X1) x [Y0, Y1) (top-down
 rows) with B's region moved by (dx, dy), and prints the mean absolute difference per channel of
 the best offset and of (0, 0): "RESULT best dx,dy MEAN zero MEAN". A region that moved shows a
 best offset other than 0,0 with a much smaller mean; one that only changed (an animation) shows
 no offset that matches well. Every 2nd pixel is sampled.
 """
-import struct
 import sys
+
+sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from ImageIo import read_image  # noqa: E402
 
 
 def load(path):
-    d = open(path, "rb").read()
-    off, w, h = struct.unpack_from("<I", d, 10)[0], *struct.unpack_from("<ii", d, 18)
-    row = (w * 3 + 3) & ~3
+    w, h, lines = read_image(path)
     # Top-down grey levels (sum of the channels), as a flat list.
-    grey = [0] * (w * h)
-    for y in range(h):
-        base = off + (h - 1 - y) * row
-        line = d[base: base + 3 * w]
-        grey[y * w: (y + 1) * w] = [line[3 * x] + line[3 * x + 1] + line[3 * x + 2] for x in range(w)]
+    grey = [line[3 * x] + line[3 * x + 1] + line[3 * x + 2] for line in lines for x in range(w)]
     return w, h, grey
 
 

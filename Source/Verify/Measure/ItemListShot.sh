@@ -8,4 +8,3 @@ rm -rf Build/Repro/Saves Build/Repro/Items; mkdir -p Build/Repro/Saves Build/Rep
 Tools/CopySave.sh Build/Repro/NewGameSave 1 Build/Repro/Saves
 Build/Game --background --no-metal --deterministic --skip-intro-videos --trace --input ${SCRIPT:-Source/Verify/Inputs/BattleItemList.txt} --quit-after-frames ${FRAMES:-1150} \
     --save-screens Build/Repro/Items --screens-every 50 --saves Build/Repro/Saves "$@" --game-folder "$game" > Build/Logs/ItemList.txt 2>&1 || true
-for f in Build/Repro/Items/frame_*.bmp; do sips -s format png "$f" --out "${f%.bmp}.png" > /dev/null; done

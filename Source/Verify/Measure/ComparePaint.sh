@@ -13,6 +13,6 @@ for way in skip all; do
     Source/Verify/Repro/ReproBattle.sh --background --deterministic --metal-scale 2 --quit-after-frames 1200 \
         --save-screens "$D/$way" --screens-every 1200 ${extra[@]+"${extra[@]}"} "$@" > "$D/$way.txt" 2>&1 || true
 done
-for f in $(cd "$D/all" && ls *.bmp); do
+for f in $(cd "$D/all" && ls *.png); do
     printf '%-28s ' "$f"; python3 -I Tools/Analysis/Scripts/CompareBmp.py "$D/skip/$f" "$D/all/$f"
 done

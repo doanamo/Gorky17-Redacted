@@ -43,10 +43,10 @@ expect "grain: topware"                    "$(r topware grain)"  "grain (checker
 
 # The opening cutscene as the game draws it: nothing above the video, the caption below it in
 # 5 of 95 screens, the lines between the video's rows always black.
-# Unfiltered (the video layer's denoise and grain off), so its pictures (video_N.bmp, MetalFX's
+# Unfiltered (the video layer's denoise and grain off), so its pictures (video_N.png, MetalFX's
 # input) show the grain as decoded for VideoNoiseByLevel.py below.
 Source/Verify/Repro/ReproVideo.sh --no-video-remove-dither --video-deblock 0 --video-lookahead 0 --video-nlmeans 0 --video-grain 0 > "$logs/ReproVideo.txt"
-$P/VideoBands.py Build/Repro/VideoScreens/screen_*.bmp > "$logs/VideoBands.txt"
+$P/VideoBands.py Build/Repro/VideoScreens/screen_*.png > "$logs/VideoBands.txt"
 expect "opening: bands"                    "$(grep '^RESULT' "$logs/VideoBands.txt")" "RESULT 95 screens: with something above 0, in the video rows 92, below 5, with lit odd rows 0"
 expect "opening: video layer on and off"   "$(grep 'video layer' Build/Repro/Video.txt | sed 's/^  video layer //' | paste -sd, -)" "on at screen 1,off at screen 36822"
 expect "opening: window pictures"          "$(ls Build/Repro/VideoScreens | grep -c '^window_' | tr -d ' ')" 92
@@ -67,8 +67,8 @@ expect "pattern: introkon stretches"       "$(pt introkon stretches)" "stretches
 Build/Game --dump-video "$game/avi/introkon.asf" Build/Video/introkon.chroma --chroma 2>> "$logs/Dump.txt"
 $P/VideoChroma.py Build/Video/introkon.luma Build/Video/introkon.chroma > "$logs/Chroma.txt"
 expect "colour: grain and flicker by plane" "$(grep -oE 'luma grain.*' "$logs/Chroma.txt")" "luma grain 1.37, flicker 0.89; U grain 0.24, flicker 0.17; V grain 0.26, flicker 0.18"
-$P/VideoNoiseByLevel.py Build/Repro/VideoScreens/video_008000.bmp Build/Repro/VideoScreens/video_016000.bmp > "$logs/NoiseByLevel.txt"
-nl() { grep "video_$1.bmp" "$logs/NoiseByLevel.txt" | grep -oE "$2: [0-9]+ px, high-pass [0-9.]+" | sed 's/.*high-pass //'; }
+$P/VideoNoiseByLevel.py Build/Repro/VideoScreens/video_008000.png Build/Repro/VideoScreens/video_016000.png > "$logs/NoiseByLevel.txt"
+nl() { grep "video_$1.png" "$logs/NoiseByLevel.txt" | grep -oE "$2: [0-9]+ px, high-pass [0-9.]+" | sed 's/.*high-pass //'; }
 expect "noise: dark scene, levels 0-23"    "$(nl 008000 0-23)" "2.70"
 expect "noise: bright scene, levels 0-23"  "$(nl 016000 0-23)" "0.50"
 expect "noise: bright scene, levels 96-255" "$(nl 016000 96-255)" "0.97"

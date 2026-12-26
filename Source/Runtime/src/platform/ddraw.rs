@@ -920,14 +920,14 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                         dd.video_layer = video.is_some();
                         if let (Some(folder), Some(v)) = (s.save_screens.as_deref(), video.as_ref()) {
                             if crate::save_now(s.screens_every, s.screens_from, dd.screen_updates) {
-                                crate::platform::mac::display::save_video_window(&folder.join(format!("window_{:06}.bmp", dd.screen_updates)), &frame, width, v);
+                                crate::platform::mac::display::save_video_window(&folder.join(format!("window_{:06}.png", dd.screen_updates)), &frame, width, v);
                             }
                         }
                         // The loading spinner, which the window draws again (loading.rs).
                         let spinner = crate::game::menus::loading::shown();
                         if let (Some(folder), Some(spinner)) = (s.save_screens.as_deref(), spinner.as_deref()) {
                             if crate::save_now(s.screens_every, s.screens_from, dd.screen_updates) {
-                                crate::platform::mac::display::save_picture_window(&folder.join(format!("window_{:06}.bmp", dd.screen_updates)), &frame, width, spinner);
+                                crate::platform::mac::display::save_picture_window(&folder.join(format!("window_{:06}.png", dd.screen_updates)), &frame, width, spinner);
                             }
                         }
                         crate::platform::mac::display::submit_screen(frame, width, video, spinner);
@@ -1216,7 +1216,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 r.show_original(b, d);
                 r.sync(b);
                 if let Some(folder) = s.save_screens.as_deref().filter(|_| crate::save_now(s.screens_every, s.screens_from, dd.frames)) {
-                    let path = folder.join(format!("frame_{:06}_hardware.bmp", dd.frames));
+                    let path = folder.join(format!("frame_{:06}_hardware.png", dd.frames));
                     if let Err(e) = r.save_original(back, crate::game::widescreen::NARROW as usize, &path) {
                         eprintln!("gorky17: warning: {}: {e}", path.display());
                     }
@@ -1232,7 +1232,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                     if let Some(folder) = s.save_screens.as_deref().filter(|_| crate::save_now(s.screens_every, s.screens_from, dd.frames)) {
                         r.sync(f);
                         // The GPU's picture at full resolution too, next to the 640×480 one.
-                        let path = folder.join(format!("frame_{:06}_full.bmp", dd.frames));
+                        let path = folder.join(format!("frame_{:06}_full.png", dd.frames));
                         if let Err(e) = r.save_twin(this, &path, None) {
                             eprintln!("gorky17: warning: {}: {e}", path.display());
                         }
@@ -1304,8 +1304,8 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 let (addr, pixels, pitch) = (front.addr, front.pixels, front.pitch);
                 save_picture(s.save_screens.as_deref().filter(|_| saving), "frame", dd.frames, pixels, pitch);
                 if let (Some(folder), Some(layer), true) = (s.save_screens.as_deref(), layer.as_ref(), saving) {
-                    // As the window shows it: the panel's layer over the frame (`shown_NNNNNN.bmp`).
-                    save_shown(&folder.join(format!("shown_{:06}.bmp", dd.frames)), addr, pixels, pitch, Some(layer), crate::game::widescreen::active(), false);
+                    // As the window shows it: the panel's layer over the frame (`shown_NNNNNN.png`).
+                    save_shown(&folder.join(format!("shown_{:06}.png", dd.frames)), addr, pixels, pitch, Some(layer), crate::game::widescreen::active(), false);
                 }
             }
             if s.trace_game {
@@ -1666,9 +1666,10 @@ pub fn save_shown_frame(path: &std::path::Path) -> bool {
 /// Saves a frame `width` wide as the window shows it, at the game's size: with the interface on
 /// the GPU the twin of `surface` drawn as the window draws it (`shown_picture`); else the game's
 /// picture and, when given, the panel's layer over it. `cursor`: the Mac's cursor over it too
-/// (F2's and F3's pictures). Written whole (a temporary file renamed).
+/// (F2's and F3's pictures). Writes BMP when `path` ends in `.bmp` (replay `picture.bmp`), else
+/// PNG. Written whole (a temporary file renamed).
 fn save_shown(path: &std::path::Path, surface: u32, pixels: u32, pitch: u32, layer: Option<&crate::platform::mac::display::Layer>, width: u32, cursor: bool) {
-    use crate::platform::mac::display::{read_picture_sized, save_bmp_sized, with_layer};
+    use crate::platform::mac::display::{read_picture_sized, save_bmp_sized, save_png_sized, with_layer};
     let w = (width as usize).min(pitch as usize / 2);
     let drawn = shown_on_gpu().then(|| crate::state().ddraw.metal.as_mut()?.shown_picture(surface, w)).flatten();
     let (mut shown, w) = drawn.unwrap_or_else(|| {
@@ -1682,19 +1683,24 @@ fn save_shown(path: &std::path::Path, surface: u32, pixels: u32, pitch: u32, lay
         crate::platform::mac::cursor::draw_over_565(&mut shown, w);
     }
     let temporary = path.with_extension("tmp");
-    if let Err(e) = save_bmp_sized(&temporary, &shown, w).and_then(|_| std::fs::rename(&temporary, path)) {
+    let saved = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bmp")) {
+        save_bmp_sized(&temporary, &shown, w)
+    } else {
+        save_png_sized(&temporary, &shown, w)
+    };
+    if let Err(e) = saved.and_then(|_| std::fs::rename(&temporary, path)) {
         eprintln!("gorky17: warning: can't save {}: {e}", path.display());
     }
 }
 
 /// With --save-screens: saves every 500th picture of a kind ("screen": drawn straight onto the
-/// screen; "frame": flipped) as <folder>/<kind>_NNNNNN.bmp, to look at runs without a screen.
+/// screen; "frame": flipped) as <folder>/<kind>_NNNNNN.png, to look at runs without a screen.
 /// Saves a picture to `folder` (None: the caller decided not to, `crate::save_now`).
 fn save_picture(folder: Option<&std::path::Path>, kind: &str, n: u32, pixels: u32, pitch: u32) {
     let Some(folder) = folder else { return };
-    let file = folder.join(format!("{kind}_{n:06}.bmp"));
+    let file = folder.join(format!("{kind}_{n:06}.png"));
     let w = (crate::game::widescreen::active() as usize).min(pitch as usize / 2);
-    if let Err(e) = crate::platform::mac::display::save_bmp_sized(&file, &crate::platform::mac::display::read_picture_sized(pixels, pitch, w), w) {
+    if let Err(e) = crate::platform::mac::display::save_png_sized(&file, &crate::platform::mac::display::read_picture_sized(pixels, pitch, w), w) {
         eprintln!("gorky17: warning: can't save {}: {e}", file.display());
     }
 }

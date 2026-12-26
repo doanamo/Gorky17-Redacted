@@ -3896,7 +3896,7 @@ impl Renderer {
         }
     }
 
-    /// Saves `surface`'s twin, at full resolution, as a 24-bit BMP (`--save-screens`).
+    /// Saves `surface`'s twin, at full resolution, as an 8-bit RGB PNG (`--save-screens`).
     /// `shown`: the frame last flipped, `shown` game pixels wide, as the window shows it instead
     /// (the Mac's cursor included), fitted into `comparison_shots::SIZE` as a full screen of that
     /// size shows it (F2's and F3's pictures, which come after `draw_screen`, when the active
@@ -3911,7 +3911,7 @@ impl Renderer {
             let mut bgra = crate::platform::mac::display::render_shown(&copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), w, h).map_err(std::io::Error::other)?;
             let (x, y, _, fit_h) = crate::platform::mac::display::fit_picture(columns.width as u32, w as u32, h as u32);
             crate::platform::mac::cursor::draw_over_bgra(&mut bgra, w, h, (x as f64, y as f64), fit_h as f64 / H as f64);
-            return crate::platform::mac::display::save_bmp_bgra(path, &bgra, w, h);
+            return crate::platform::mac::display::save_png_bgra(path, &bgra, w, h);
         }
         let columns = crate::platform::mac::display::Columns { width: (crate::game::widescreen::active() as usize).min(cols()), of: cols() };
         let mut bgra = vec![0u8; w * h * 4];
@@ -3920,7 +3920,7 @@ impl Renderer {
         unsafe { copy.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(bgra.as_mut_ptr().cast()).unwrap(), w * 4, region, 0) };
         // With a fixed `--metal-scale`, when the twin is smaller than the output (a render
         // scale), the window draws letters or pictures over it (fonts.rs, pictures.rs) or a
-        // wide frame's panel layer: the frame as the window shows it too (`frame_N_shown.bmp`,
+        // wide frame's panel layer: the frame as the window shows it too (`frame_N_shown.png`,
         // render/scale.rs).
         if let Some(s) = self.fixed_scale {
             let s = s.clamp(1.0, 8.0);
@@ -3930,25 +3930,7 @@ impl Renderer {
                 crate::platform::mac::display::save_shown(&path.with_file_name(name), &copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), width, height);
             }
         }
-        let row = (w * 3 + 3) & !3;
-        let mut out = Vec::with_capacity(54 + row * h);
-        out.extend_from_slice(b"BM");
-        for v in [54 + row * h, 0, 54, 40, w, h] {
-            out.extend_from_slice(&(v as u32).to_le_bytes());
-        }
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&24u16.to_le_bytes());
-        for v in [0u32, (row * h) as u32, 2835, 2835, 0, 0] {
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-        for y in (0..h).rev() {
-            let start = out.len();
-            for x in 0..w {
-                out.extend_from_slice(&bgra[(y * w + x) * 4..(y * w + x) * 4 + 3]);
-            }
-            out.resize(start + row, 0);
-        }
-        std::fs::write(path, out)
+        crate::platform::mac::display::save_png_bgra(path, &bgra, w, h)
     }
 
     /// A copy of `surface`'s twin in shared storage, once the GPU has drawn all it was given.
@@ -4319,7 +4301,7 @@ impl Renderer {
         unsafe { copy.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(bgra.as_mut_ptr().cast()).unwrap(), w * 4, region, 0) };
         let shown = ((width * w) as f32 / cols() as f32).round() as usize;
         let rows: Vec<u8> = bgra.chunks_exact(w * 4).flat_map(|row| &row[..shown.min(w) * 4]).copied().collect();
-        crate::platform::mac::display::save_bmp_bgra(path, &rows, shown.min(w), h)
+        crate::platform::mac::display::save_png_bgra(path, &rows, shown.min(w), h)
     }
 
     /// The power changed (vsync.rs): the renderer is made again for it. In Low Power Mode

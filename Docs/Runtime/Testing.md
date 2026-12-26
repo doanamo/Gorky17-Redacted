@@ -28,8 +28,8 @@
   which playback packs as it copies them in as `replay.sav`) and `picture.bmp` (the battle at a glance: the first frame
   flipped onto the screen after the first heroes' turn starts and the location's fade-in has ended (a battle entered
   from a save starts during it: the frame would be a third as bright), as the window shows it, at the game's size:
-  640×480, wider in widescreen with the panel's layer over it; `ddraw.rs` saves it as `--save-screens` does, after
-  syncing the frame back from Metal; the game's battle autosave has no picture, and the screen as it saves shows the
+  640×480, wider in widescreen with the panel's layer over it; `ddraw.rs` saves it as BMP, keeping the replay thumbnail
+  format, after syncing the frame back from Metal; the game's battle autosave has no picture, and the screen as it saves shows the
   location left, not the battle). Lines are flushed one by one and snapshot files written whole (a temporary file
   renamed): a replay is complete up to a crash. In `replay.txt`, lines indented or starting with `#` are for reading
   only: each enemy's committed plan (its last square, target, weapon, score), each hit with the health it left, and per

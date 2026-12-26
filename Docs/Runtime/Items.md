@@ -270,5 +270,5 @@
 ## Inventory screen redraws
 - **The inventory repaints only changed pixels**, at 30 fps while flipping at 60; filtered output must repaint
   neighbours as far as the filter reads, or tooltip and drag fringes stay behind (`render/renderer.rs`).
-- **Check:** `Tools/Analysis/Scripts/CheckTwin.py` compares a saved twin (`frame_N_full.bmp`) with its game picture
+- **Check:** `Tools/Analysis/Scripts/CheckTwin.py` compares a saved twin (`frame_N_full.png`) with its game picture
   scaled by the sharp filter; a drag of `InventoryDrag.txt` leaves no stale pixel, in widescreen and in real time too.

@@ -9,7 +9,7 @@
 # all the same (`interface lock` lines: drawings the window leaves out; 0 expected), and the
 # pictures the window upscaled, in all and in the run's last 200 frames (`picture upscaled`
 # lines between `bridge: timing` lines; 0 in steady frames). Pictures in
-# Build/Repro/GpuInterfaceCompare/<case>/new/, differences in diff_*.bmp beside them.
+# Build/Repro/GpuInterfaceCompare/<case>/new/, differences in diff_*.png beside them.
 # Usage: Source/Verify/Measure/CompareGpuInterface.sh [--save] [case ...]
 #   cases: attack-cards (the targets' cards and the panel's bars, ReproBattle.sh), item-list,
 #   level-up, game-blit and sharp (attack-cards with the game's own background blit,
@@ -59,18 +59,18 @@ for c in "${cases[@]}"; do
             --screens-from 600 --quit-after-frames 1300 --saves "$out/NewGameSaves" --game-folder "$(Tools/GameFolder.sh)" ;;
         *) RENDERER="--metal --metal-scale 3" INPUT="Source/Verify/Inputs/$c" SCREENS_EVERY=50 \
             Source/Verify/Repro/ReproWidescreen.sh battle 1400 854 "${extra[@]}"
-           cp Build/Repro/WidescreenScreens/frame_*_shown.bmp Build/Repro/WidescreenScreens/frame_*_full.bmp "$shots/" 2>/dev/null
+           cp Build/Repro/WidescreenScreens/frame_*_shown.png Build/Repro/WidescreenScreens/frame_*_full.png "$shots/" 2>/dev/null
            cat Build/Repro/Widescreen.txt ;;
     esac > "$out/$n.log" 2>&1
     if [ -n "$save" ]; then rm -rf "$reference/$n"; mkdir -p "$reference"; cp -R "$out/$n/new" "$reference/$n"; fi
     count=0; worst=0; at=-
-    for f in "$out/$n/new"/frame_*_full.bmp; do
+    for f in "$out/$n/new"/frame_*_full.png; do
         [ -f "$f" ] || continue
-        b=$(basename "$f" _full.bmp)
-        pick() { [ -f "$1/${b}_shown.bmp" ] && echo "$1/${b}_shown.bmp" || echo "$1/${b}_full.bmp"; }
+        b=$(basename "$f" _full.png)
+        pick() { [ -f "$1/${b}_shown.png" ] && echo "$1/${b}_shown.png" || echo "$1/${b}_full.png"; }
         new=$(pick "$out/$n/new"); old=$(pick "$reference/$n")
         [ -f "$old" ] || continue
-        r=$(python3 -I Tools/Analysis/Scripts/DiffBmp.py "$new" "$old" "$out/$n/diff_$b.bmp" 40 | tail -1)
+        r=$(python3 -I Tools/Analysis/Scripts/DiffBmp.py "$new" "$old" "$out/$n/diff_$b.png" 40 | tail -1)
         t=$(echo "$r" | sed -E 's/RESULT darker=([0-9]+) brighter=([0-9]+)/\1 \2/' | awk '{print $1+$2}')
         count=$((count+1)); [ "$t" -gt "$worst" ] && { worst=$t; at=$b; }
     done

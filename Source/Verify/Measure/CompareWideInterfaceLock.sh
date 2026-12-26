@@ -21,10 +21,10 @@ for s in "${scripts[@]}"; do
         extra=(); [ $v = old ] && extra=(--no-skip-interface-lock)
         RENDERER="--metal --metal-scale $scale" INPUT="Source/Verify/Inputs/$s" SCREENS_EVERY=50 \
             Source/Verify/Repro/ReproWidescreen.sh battle 1400 "$width" "${extra[@]}" > "$out/$n-$v.log" 2>&1
-        mkdir -p "$out/$n/$v"; cp Build/Repro/WidescreenScreens/frame_*[0-9].bmp "$out/$n/$v/" 2>/dev/null
+        mkdir -p "$out/$n/$v"; cp Build/Repro/WidescreenScreens/frame_*[0-9].png "$out/$n/$v/" 2>/dev/null
     done
     count=0; worst=0; at=-; box=""
-    for f in "$out/$n/new"/frame_*.bmp; do
+    for f in "$out/$n/new"/frame_*.png; do
         b=$(basename "$f"); [ -f "$out/$n/old/$b" ] || continue
         r=$(python3 -I Tools/Analysis/Scripts/DiffBmp.py "$f" "$out/$n/old/$b" "$out/$n/diff_$b" 40 | tail -1)
         t=$(echo "$r" | sed -E 's/RESULT darker=([0-9]+) brighter=([0-9]+)/\1 \2/' | awk '{print $1+$2}')

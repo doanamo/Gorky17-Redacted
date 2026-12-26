@@ -3,7 +3,7 @@
 
 Usage: Tools/Analysis/Scripts/FrameOutliers.py FOLDER FIRST LAST X Y WIDTH HEIGHT
 
-FOLDER holds frame_NNNNNN_full.bmp files saved by the runtime (--save-screens with
+FOLDER holds frame_NNNNNN_full.png files saved by the runtime (--save-screens with
 --screens-every 1, Direct3D path); X Y WIDTH HEIGHT is the region to compare, in that picture's
 pixels (e.g. a character drawn differently for one frame). For
 each frame n between FIRST and LAST, d(a, b) is the mean difference of the region's colours
@@ -18,27 +18,15 @@ of the picture, such as a pose held for a tick. Prints one line per frame and
 import os
 import sys
 
+sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from ImageIo import read_image  # noqa: E402
+
 STEP = 2
 
 
 def region(path, x0, y0, w, h):
-    with open(path, "rb") as f:
-        data = f.read()
-    offset = int.from_bytes(data[10:14], "little")
-    width = int.from_bytes(data[18:22], "little", signed=True)
-    height = int.from_bytes(data[22:26], "little", signed=True)
-    bits = int.from_bytes(data[28:30], "little")
-    if bits != 24:
-        sys.exit(f"{path}: {bits}-bit BMP, only 24-bit is read")
-    top_down = height < 0
-    height = abs(height)
-    row_bytes = (width * 3 + 3) & ~3
-    out = []
-    for y in range(y0, min(y0 + h, height), STEP):
-        row = y if top_down else height - 1 - y
-        start = offset + row * row_bytes
-        out.append(data[start + 3 * x0:start + 3 * min(x0 + w, width)])
-    return out
+    width, height, rows = read_image(path)
+    return [rows[y][3 * x0:3 * min(x0 + w, width)] for y in range(y0, min(y0 + h, height), STEP)]
 
 
 def distance(a, b):
@@ -58,7 +46,7 @@ def main():
     first, last, x, y, w, h = (int(v) for v in sys.argv[2:])
     frames = {}
     for n in range(first, last + 1):
-        path = os.path.join(folder, f"frame_{n:06d}_full.bmp")
+        path = os.path.join(folder, f"frame_{n:06d}_full.png")
         if os.path.exists(path):
             frames[n] = region(path, x, y, w, h)
     step = {n: distance(frames[n - 1], frames[n]) for n in frames if n - 1 in frames}

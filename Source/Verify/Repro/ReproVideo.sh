@@ -1,8 +1,8 @@
 #!/bin/bash
 # Repro for the video layer (display.rs, `VideoPicture`): a new game (NewGame.txt) plays the
 # opening cutscene (introkon.asf, line-doubled, with its caption), with --save-screens: the game's
-# screens (screen_N.bmp, as the game drew them) and, for each one with a video layer, the
-# window's picture at display.rs's VIDEO_WINDOW size (window_N.bmp: MetalFX, the caption).
+# screens (screen_N.png, as the game drew them) and, for each one with a video layer, the
+# window's picture at display.rs's VIDEO_WINDOW size (window_N.png: MetalFX, the caption).
 # Background, deterministic, fresh saves folder; log in Build/Repro/Video.txt (with --trace's
 # "video layer on/off" lines only), pictures in Build/Repro/VideoScreens (every 400th screen, or
 # every $SCREENS_EVERY).

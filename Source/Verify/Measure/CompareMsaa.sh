@@ -16,8 +16,8 @@ for n in 1 2 4 8; do
     mkdir -p "$D/$n"
     Source/Verify/Repro/ReproBattle.sh --background --deterministic --metal-scale "$scale" --msaa "$n" \
         --quit-after-frames 1200 --save-screens "$D/$n" --screens-every 1200 > "$D/$n.txt" 2>&1 || true
-    test -f "$D/$n/frame_001200_full.bmp" || { echo "CompareMsaa: no frame for --msaa $n (log $D/$n.txt)" >&2; exit 1; }
-    sips -s format png "$D/$n/frame_001200_full.bmp" --out "$D/msaa${n}_frame.png" > /dev/null
+    test -f "$D/$n/frame_001200_full.png" || { echo "CompareMsaa: no frame for --msaa $n (log $D/$n.txt)" >&2; exit 1; }
+    cp "$D/$n/frame_001200_full.png" "$D/msaa${n}_frame.png"
 done
 # Spots in game pixels (x, y, width, height), scaled to the twin: Cole, the soldier behind him,
 # the creature, a corner of the grid's tiles.
@@ -26,14 +26,13 @@ spot() {
     if [ "$1" = --zoom ]; then zoom=(--zoom "$2"); shift 2; fi
     local name=$1 x=$2 y=$3 w=$4 h=$5 parts=()
     for n in 1 2 4 8; do
-        python3 -I $S/CropBmp.py "$D/$n/frame_001200_full.bmp" "$D/$name-$n.bmp" \
+        python3 -I $S/CropBmp.py "$D/$n/frame_001200_full.png" "$D/$name-$n.png" \
             "$(python3 -I -c "print(round($x*$scale))")" "$(python3 -I -c "print(round($y*$scale))")" \
             "$(python3 -I -c "print(round($w*$scale))")" "$(python3 -I -c "print(round($h*$scale))")"
-        parts+=("$D/$name-$n.bmp")
+        parts+=("$D/$name-$n.png")
     done
-    python3 -I $S/JoinBmp.py ${zoom[@]+"${zoom[@]}"} "$D/$name.bmp" "${parts[@]}"
-    sips -s format png "$D/$name.bmp" --out "$D/$name.png" > /dev/null
-    rm "$D/$name.bmp" "${parts[@]}"
+    python3 -I $S/JoinBmp.py ${zoom[@]+"${zoom[@]}"} "$D/$name.png" "${parts[@]}"
+    rm "${parts[@]}"
 }
 spot cole 222 248 80 94
 spot soldier 318 40 64 92

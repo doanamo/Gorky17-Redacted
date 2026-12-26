@@ -68,9 +68,9 @@
 //!   --background       never take focus or show the window, no sound, the Mac's input ignored;
 //!                      the game runs as if active (repros and tests while the user works on)
 //!   --save-screens <folder>  save every 500th picture drawn onto the screen (the videos
-//!                      draw there) and every 500th flipped frame as BMP, for looking
+//!                      draw there) and every 500th flipped frame as PNG, for looking
 //!                      without a screen (a wide frame with the scaled panel also as
-//!                      shown: shown_NNNNNN.bmp, the window's panel layer over it)
+//!                      shown: shown_NNNNNN.png, the window's panel layer over it)
 //!   --screens-every <n>  with --save-screens: every n-th instead of every 500th
 //!   --screens-from <n>  with --save-screens: none before the n-th (a close look at one moment)
 //!   --quit-after <seconds>  end the program (exit code 4) if it still runs then: for

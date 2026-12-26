@@ -26,7 +26,7 @@ for setting in 2 3.5 3.95 wide854; do
     run "$setting" original "${opts[@]}" --no-skip-empty-locks --no-skip-menu-border
     run "$setting" new "${opts[@]}"
     for f in 200 400; do
-        a="$S/$setting/original/frame_000${f}_full.bmp"; b="$S/$setting/new/frame_000${f}_full.bmp"
+        a="$S/$setting/original/frame_000${f}_full.png"; b="$S/$setting/new/frame_000${f}_full.png"
         echo "== $setting frame $f"
         python3 -I $P/DiffByEdge.py "$a" "$b" | sed 's/^/  /'
         echo "  original: $(python3 -I $P/EdgeProfile.py "$a" | grep RESULT)"

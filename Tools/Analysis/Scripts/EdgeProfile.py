@@ -1,29 +1,22 @@
 #!/usr/bin/env python3
 """EdgeProfile.py: how bright a picture's outermost rows and columns are (for lines along its edges).
 
-Usage: python3 -I EdgeProfile.py PICTURE.bmp [N (default 12)]
-Reads a 24- or 32-bit BMP and prints, for each edge (top, bottom, left, right), the mean
+Usage: python3 -I EdgeProfile.py PICTURE.png [N (default 12)]
+Reads a PNG or 24/32-bit BMP and prints, for each edge (top, bottom, left, right), the mean
 brightness ((R + G + B) / 3) of its N outermost lines, outermost first, then the mean of the
 lines 40-60 in from that edge for comparison. Ends with "RESULT edges top=... bottom=... left=...
 right=..." (the outermost line's mean minus the inner mean, rounded).
 """
-import struct
 import sys
+
+sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from ImageIo import read_image  # noqa: E402
 
 
 def load(path):
-    d = open(path, "rb").read()
-    off = struct.unpack_from("<I", d, 10)[0]
-    w, h = struct.unpack_from("<ii", d, 18)
-    bpp = struct.unpack_from("<H", d, 28)[0]
-    step = bpp // 8
-    pitch = (w * step + 3) & ~3
-    rows = []
-    for y in range(abs(h)):
-        src = y if h < 0 else abs(h) - 1 - y
-        base = off + src * pitch
-        rows.append([(d[base + x * step] + d[base + x * step + 1] + d[base + x * step + 2]) / 3 for x in range(w)])
-    return w, abs(h), rows
+    w, h, lines = read_image(path)
+    rows = [[(line[3 * x] + line[3 * x + 1] + line[3 * x + 2]) / 3 for x in range(w)] for line in lines]
+    return w, h, rows
 
 
 def main():

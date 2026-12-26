@@ -35,7 +35,7 @@
   interface, letters, pictures and the Mac's cursor included unless Space hid them) and then draws the same moment again
   in each of the original's looks (`original_look.rs`): the hardware one at 2560×1920 whatever the 3D's resolution, the
   software one at 640×480, the port's drawing switches at the original's (Space's hiding of the interface included).
-  Into `Saves/Screenshots/<date>_<time>_{improved,hardware,software}.bmp`. F2 saves only the look the window shows
+  Into `Saves/Screenshots/<date>_<time>_{improved,hardware,software}.png`. F2 saves only the look the window shows
   (during a fade, the one it goes to): the port's frame as in F3's picture, or an original's, drawn again rather than
   read from the window so it has no toast and the steady squares.
 - **Why the Software Renderer can draw in a Direct3D game:** the game always sets up Direct3D, and every drawing helper

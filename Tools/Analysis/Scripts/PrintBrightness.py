@@ -1,30 +1,15 @@
-"""Prints the mean brightness of each 24-bit BMP file (the game's saved screens, --save-screens).
+"""Prints the mean brightness of each PNG or BMP file (the game's saved screens, --save-screens).
 
-Usage: python3 -I Tools/Analysis/Scripts/PrintBrightness.py [--rows Y1 Y2] A.bmp B.bmp ...
+Usage: python3 -I Tools/Analysis/Scripts/PrintBrightness.py [--rows Y1 Y2] A.png B.png ...
 One line per file: the name, the mean of all channels (0-255) and the share of pixels brighter
 than 200 in any channel, to find a picture that flashes in a run of saved frames (a fade or a
 transition). --rows: only the rows Y1 to Y2 - 1 (top-left origin), e.g. the location above the
 panel.
 """
-import struct
 import sys
 
-
-def read(path):
-    data = open(path, "rb").read()
-    offset, = struct.unpack_from("<I", data, 10)
-    w, h = struct.unpack_from("<ii", data, 18)
-    bpp, = struct.unpack_from("<H", data, 28)
-    if bpp != 24:
-        sys.exit(f"{path}: {bpp} bits per pixel, not 24")
-    stride = (w * 3 + 3) & ~3
-    bottom_up = h > 0
-    h = abs(h)
-    rows = []
-    for y in range(h):
-        src = h - 1 - y if bottom_up else y
-        rows.append(data[offset + src * stride: offset + src * stride + w * 3])
-    return w, h, rows
+sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from ImageIo import read_image as read  # noqa: E402
 
 
 def main():

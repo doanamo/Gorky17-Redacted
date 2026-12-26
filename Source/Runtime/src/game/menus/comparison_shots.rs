@@ -6,7 +6,7 @@
 //! the original: the port's frame and that moment drawn again as the original game draws it
 //! (render/original_look.rs: with Direct3D as on a graphics card, and with the game's own
 //! Software Renderer, 640×480, the port's drawing features off). Into `Screenshots/` in the saves
-//! folder, as `<date>_<time>_improved.bmp`, `_hardware.bmp` and `_software.bmp`, with a short message on screen (quick_save.rs' toast). The interface is in
+//! folder, as `<date>_<time>_improved.png`, `_hardware.png` and `_software.png`, with a short message on screen (quick_save.rs' toast). The interface is in
 //! both pictures unless Space has hidden it (bare_screen.rs).
 //!
 //! F1 switches the window from the port's look to the original software, the original hardware and
@@ -110,7 +110,7 @@ fn save(shown_only: bool) {
     let d = crate::platform::clock::mac_local_time();
     let stem = format!("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}-{:03}", d.year, d.month, d.day, d.hour, d.minute, d.second, d.milliseconds);
     let picture = |look: Look| {
-        let path = folder.join(format!("{stem}_{}.bmp", look.name()));
+        let path = folder.join(format!("{stem}_{}.png", look.name()));
         let saved = if look == Look::Improved { crate::platform::ddraw::save_shown_frame(&path) } else { crate::render::original_look::twin_picture(look, path.clone()) };
         (path, saved)
     };

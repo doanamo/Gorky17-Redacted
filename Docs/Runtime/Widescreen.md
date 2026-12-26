@@ -158,8 +158,8 @@ scenery past what 4:3 shows; the interface keeps its 4:3 layout, scaled or centr
   whole as the background is; the loading thread draws it onto the primary, whose pictures the window only magnifies. So
   the frame drawn there goes to the window with the screen's picture at the Unlock, and the window draws it again over
   the pixels, upscaled once per frame and size. The game still writes its pixels; its 20 frames are opaque boxes
-  (nothing of the frame before stays), so the upscaled frame covers them. Check: `--save-screens` writes `window_N.bmp`
-  (as the window shows it) beside `screen_N.bmp` (the game's pixels).
+  (nothing of the frame before stays), so the upscaled frame covers them. Check: `--save-screens` writes `window_N.png`
+  (as the window shows it) beside `screen_N.png` (the game's pixels).
 
 ## Cutscene letterbox
 - **The bars are 640 wide** (patched); the panel layer leaves out rows wholly under the bottom bar.

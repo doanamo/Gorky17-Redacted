@@ -1,41 +1,20 @@
 """Side-by-side crops of pictures of different sizes that show the same scene (the video
 layer's study: MetalFX's input and output, and filters tried on the input). Each picture is a
-24-bit BMP (read only); a region given as fractions of the video's rectangle is cut from each,
+PNG or BMP (read only); a region given as fractions of the video's rectangle is cut from each,
 enlarged to a common size with plain pixel blocks (nearest neighbour, so no filter of this
-script's own blurs or sharpens anything), and the crops are put next to each other in one BMP
-(`sips -s format png` turns it into PNG), with a 4-pixel white gap between them.
+script's own blurs or sharpens anything), and the crops are put next to each other in one image
+(`.png` writes PNG, else 24-bit BMP), with a 4-pixel white gap between them.
 
-Usage: python3 -I Tools/Analysis/Scripts/CompareCrops.py OUT.bmp X Y W H SIZE PICTURE[@TOP,HEIGHT] ...
+Usage: python3 -I Tools/Analysis/Scripts/CompareCrops.py OUT.png X Y W H SIZE PICTURE[@TOP,HEIGHT] ...
   X Y W H: the region, fractions (0-1) of the video's rectangle, e.g. 0.3 0.25 0.33 0.4
   SIZE: each crop's width in the output, in pixels (its height follows the region's shape)
   PICTURE@TOP,HEIGHT: where the video's rectangle is in that picture (rows); without it the
   whole picture is the video (MetalFX's input).
 """
-import struct
 import sys
 
-
-def read_bmp(path):
-    with open(path, "rb") as f:
-        data = f.read()
-    offset = struct.unpack_from("<I", data, 10)[0]
-    width, height = struct.unpack_from("<ii", data, 18)
-    if struct.unpack_from("<H", data, 28)[0] != 24:
-        raise SystemExit(f"{path}: not a 24-bit BMP")
-    row = (width * 3 + 3) & ~3
-    h = abs(height)
-    rows = [data[offset + (r if height < 0 else h - 1 - r) * row:][:width * 3] for r in range(h)]
-    return width, h, rows
-
-
-def write_bmp(path, width, height, rows):
-    row = (width * 3 + 3) & ~3
-    out = bytearray(b"BM" + struct.pack("<IHHI", 54 + row * height, 0, 0, 54))
-    out += struct.pack("<IiiHHIIiiII", 40, width, height, 1, 24, 0, row * height, 2835, 2835, 0, 0)
-    for r in range(height - 1, -1, -1):
-        out += rows[r] + bytes(row - width * 3)
-    with open(path, "wb") as f:
-        f.write(out)
+sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from ImageIo import read_image, write_image  # noqa: E402
 
 
 def main():
@@ -48,7 +27,7 @@ def main():
     crops = []
     for spec in args[6:]:
         path, _, place = spec.partition("@")
-        pw, ph, rows = read_bmp(path)
+        pw, ph, rows = read_image(path)
         top, vh = (int(v) for v in place.split(",")) if place else (0, ph)
         cw, ch = size, round(size * (h * vh) / (w * pw))
         crop = []
@@ -65,7 +44,7 @@ def main():
     ch = min(len(c) for c in crops)
     gap = b"\xff" * 12
     rows = [gap.join(c[r] for c in crops) for r in range(ch)]
-    write_bmp(out, len(rows[0]) // 3, ch, rows)
+    write_image(out, len(rows[0]) // 3, ch, rows)
     print(f"RESULT {out}: {len(crops)} crops of {size}x{ch}")
 
 

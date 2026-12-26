@@ -24,15 +24,14 @@ for run in "${runs[@]}"; do
     # shellcheck disable=SC2086
     Source/Verify/Repro/ReproBattle.sh --background --deterministic --metal-scale "$scale" $options --log-bridge \
         --quit-after-frames "$frame" --save-screens "$D/$name" --screens-every "$frame" > "$D/$name.txt" 2>&1 || true
-    full="$D/$name/frame_${f6}_full.bmp"
+    full="$D/$name/frame_${f6}_full.png"
     test -f "$full" || { echo "CompareTextures: no $full (log $D/$name.txt)" >&2; exit 1; }
     w=$(sips -g pixelWidth "$full" | awk '/pixelWidth/{print $2}')
-    sips -s format png "$full" --out "$D/${name}_frame.png" > /dev/null
+    cp "$full" "$D/${name}_frame.png"
     k=$(python3 -I -c "print($w / 640)")
     for spec in "${CROPS[@]}"; do
         set -- $spec
-        python3 -I Tools/Analysis/Scripts/CropBmp.py "$full" "$D/crop.bmp" $(python3 -I -c "k=$k; print(*[round(v*k) for v in ($2,$3,$4,$5)])")
-        sips -s format png "$D/crop.bmp" --out "$D/${1}_$name.png" > /dev/null && rm "$D/crop.bmp"
+        python3 -I Tools/Analysis/Scripts/CropBmp.py "$full" "$D/${1}_$name.png" $(python3 -I -c "k=$k; print(*[round(v*k) for v in ($2,$3,$4,$5)])")
     done
     echo "$name: $(grep -c 'upscaled' "$D/$name.txt") textures upscaled"
     grep 'upscaled' "$D/$name.txt" > "$D/${name}_upscaled.txt" || true

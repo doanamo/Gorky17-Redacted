@@ -1,6 +1,6 @@
 """How much of the game's own lines of a line-doubled cinematic is left in the enlarged picture?
-Reads pairs of pictures from ReproVideo.sh's folder (24-bit BMP, `--save-screens`):
-screen_N.bmp, where the video is on every other row (60, 62, ... 418), and window_N.bmp, the
+Reads pairs of pictures from ReproVideo.sh's folder (PNG or BMP, `--save-screens`):
+screen_N.png, where the video is on every other row (60, 62, ... 418), and window_N.png, the
 video layer at 3024x1898 (display.rs, VIDEO_WINDOW). The window is sampled at the middle of
 each pixel of those rows only, so the lines between don't count, and the detail there (each
 pixel's luma against its two neighbours, along the line and across the lines) compared with the
@@ -12,7 +12,7 @@ Usage: python3 -I Tools/Analysis/Scripts/VideoLines.py DIR N [N ...]   (N: the 6
 import sys
 
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
-import VideoBands  # noqa: E402
+from ImageIo import read_image  # noqa: E402
 
 WIDTH, HEIGHT, TOP = 640, 180, 60
 SCALE = 3024 / WIDTH
@@ -20,7 +20,7 @@ WINDOW_TOP = 117  # the video's first row in the 3024x1898 window (fit_video)
 
 
 def luma(row, x):
-    return 0.114 * row[3 * x] + 0.587 * row[3 * x + 1] + 0.299 * row[3 * x + 2]
+    return 0.299 * row[3 * x] + 0.587 * row[3 * x + 1] + 0.114 * row[3 * x + 2]
 
 
 def main():
@@ -28,10 +28,10 @@ def main():
         sys.exit(__doc__)
     folder = sys.argv[1]
     for n in sys.argv[2:]:
-        width, rows = VideoBands.read_bmp(f"{folder}/screen_{n}.bmp")
+        width, _, rows = read_image(f"{folder}/screen_{n}.png")
         left = (width - WIDTH) // 2
         game = [[luma(rows[TOP + 2 * r], left + c) for c in range(WIDTH)] for r in range(HEIGHT)]
-        _, rows = VideoBands.read_bmp(f"{folder}/window_{n}.bmp")
+        _, _, rows = read_image(f"{folder}/window_{n}.png")
         at = [int((c + 0.5) * SCALE) for c in range(WIDTH)]
         window = [[luma(rows[WINDOW_TOP + int((2 * r + 0.5) * SCALE)], x) for x in at] for r in range(HEIGHT)]
         kept = []

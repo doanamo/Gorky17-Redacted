@@ -1,32 +1,24 @@
-"""Checks a saved full-resolution twin (`frame_NNNNNN_full.bmp`, --save-screens on Metal) against
-its 640-wide game picture (`frame_NNNNNN.bmp`) scaled the way the twin paints it (render/renderer.rs,
+"""Checks a saved full-resolution twin (`frame_NNNNNN_full.png`, --save-screens on Metal) against
+its 640-wide game picture (`frame_NNNNNN.png`) scaled the way the twin paints it (render/renderer.rs,
 `filtered`: sharp bilinear). Pixels the GPU drew (3D) differ by design, so use it on screens the
 game draws alone (the inventory). A pixel off by more than THRESHOLD in a channel is a stale
 twin pixel: the painting missed it (a fringe left behind).
 
-Usage: python3 -I Tools/Analysis/Scripts/CheckTwin.py SMALL.bmp FULL.bmp [THRESHOLD (default 24)] [X Y W H [LIST]]
+Usage: python3 -I Tools/Analysis/Scripts/CheckTwin.py SMALL.png FULL.png [THRESHOLD (default 24)] [X Y W H [LIST]]
 X Y W H: only that rectangle of the game picture. LIST: a file for every stale twin pixel ("x y",
 one a line), to compare two frames with `comm` (the ones stale since an earlier frame are the
 trail). Prints "RESULT stale N box x1 y1 x2 y2" (game pixels) and up to 10 examples.
 """
 import math
-import struct
 import sys
+
+sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from ImageIo import read_image  # noqa: E402
 
 
 def read(path):
-    data = open(path, "rb").read()
-    offset, = struct.unpack_from("<I", data, 10)
-    w, h = struct.unpack_from("<ii", data, 18)
-    bits, = struct.unpack_from("<H", data, 28)
-    step = bits // 8
-    row = (w * step + 3) & ~3
-    h = abs(h)
-    rows = []
-    for y in range(h):
-        start = offset + (h - 1 - y) * row
-        line = data[start:start + w * step]
-        rows.append([(line[x * step + 2], line[x * step + 1], line[x * step]) for x in range(w)])
+    w, h, lines = read_image(path)
+    rows = [[(line[3 * x], line[3 * x + 1], line[3 * x + 2]) for x in range(w)] for line in lines]
     return w, h, rows
 
 

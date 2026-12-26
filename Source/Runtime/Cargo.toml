@@ -44,6 +44,8 @@ objc2-app-kit = { version = "0.2", features = ["NSCursor", "NSImage", "NSImageRe
 cpal = "0.18"
 # The replacement fonts' glyphs (game/fonts): outlines read and rasterized in Rust, on every system.
 ab_glyph = "0.2"
+# Deflate for PNG screenshots (display.rs); already in Cargo.lock through save_file.
+miniz_oxide = "0.8"
 
 # Line numbers in the stack of a crash report (crash_report.rs): line tables only, so the code
 # is the same as without them.

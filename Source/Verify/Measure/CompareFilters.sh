@@ -22,15 +22,15 @@ for filter in sharp metalfx interface; do
     mkdir -p "$D/$filter"
     Source/Verify/Repro/ReproBattle.sh --background --deterministic --metal-scale "$scale" "${options[@]}" \
         --quit-after-frames "$frame" --save-screens "$D/$filter" --screens-every "$frame" > "$D/$filter.txt" 2>&1 || true
-    full="$D/$filter/frame_${f6}_full.bmp"
+    full="$D/$filter/frame_${f6}_full.png"
     test -f "$full" || { echo "CompareFilters: no $full (log $D/$filter.txt)" >&2; exit 1; }
     w=$(sips -g pixelWidth "$full" | awk '/pixelWidth/{print $2}')
     h=$(sips -g pixelHeight "$full" | awk '/pixelHeight/{print $2}')
-    sips -s format png "$full" --out "$D/${filter}_frame.png" > /dev/null
+    cp "$full" "$D/${filter}_frame.png"
     # The panel: the bottom 96 of 480 game rows, the whole width; and its left third, and the
     # name tag over the hero, at full resolution (CropBmp.py: sips ignores its crop offset).
     ph=$((h * 96 / 480))
-    crop() { python3 -I Tools/Analysis/Scripts/CropBmp.py "$full" "$D/$1.bmp" "$2" "$3" "$4" "$5" && sips -s format png "$D/$1.bmp" --out "$D/$1.png" > /dev/null && rm "$D/$1.bmp"; }
+    crop() { python3 -I Tools/Analysis/Scripts/CropBmp.py "$full" "$D/$1.png" "$2" "$3" "$4" "$5"; }
     crop "${filter}_panel" 0 $((h - ph)) "$w" "$ph"
     crop "${filter}_panel_zoom" 0 $((h - ph)) $((w / 3)) "$ph"
     crop "${filter}_tag" $((w * 280 / 640)) $((h * 280 / 480)) $((w * 140 / 640)) $((h * 60 / 480))

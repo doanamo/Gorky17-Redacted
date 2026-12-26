@@ -3,7 +3,7 @@
 
 Usage: Tools/Analysis/Scripts/ScrollSteps.py FOLDER FIRST LAST
 
-FOLDER holds frame_NNNNNN.bmp files saved by the runtime (--save-screens with --screens-every 1).
+FOLDER holds frame_NNNNNN.png files saved by the runtime (--save-screens with --screens-every 1).
 For each pair of frames FIRST..LAST, the shift (dx, dy) of the scenery is estimated from the
 picture above the battle bar (rows 0-399): the column and row brightness profiles of the two
 frames are compared at every shift up to 24 pixels, and the best match wins (whole pixels; the
@@ -15,22 +15,19 @@ import collections
 import os
 import sys
 
+sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from ImageIo import read_image  # noqa: E402
+
 MAX_SHIFT = 24
 ROWS = 400  # above the battle bar
 
 
 def profiles(path):
-    with open(path, "rb") as f:
-        data = f.read()
-    offset = int.from_bytes(data[10:14], "little")
-    width = int.from_bytes(data[18:22], "little")
-    height = int.from_bytes(data[22:26], "little")
-    row_bytes = (width * 3 + 3) & ~3
+    width, _, lines = read_image(path)
     columns = [0] * width
     rows = [0] * ROWS
     for y in range(ROWS):
-        start = offset + (height - 1 - y) * row_bytes
-        line = data[start:start + width * 3]
+        line = lines[y]
         total = 0
         for x in range(width):
             v = line[3 * x] + line[3 * x + 1] + line[3 * x + 2]
@@ -56,7 +53,7 @@ def main():
     steps = collections.Counter()
     previous = None
     for n in range(first, last + 1):
-        path = os.path.join(folder, f"frame_{n:06d}.bmp")
+        path = os.path.join(folder, f"frame_{n:06d}.png")
         if not os.path.exists(path):
             continue
         current = profiles(path)

@@ -1073,8 +1073,8 @@ pub fn submit_original(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame:
 pub const VIDEO_WINDOW: (usize, usize) = (3024, 1898);
 
 /// `--save-screens`: the frame with its video layer as the window would show it in a
-/// `VIDEO_WINDOW` screen (MetalFX and all), as a 24-bit BMP at `path`, and MetalFX's input
-/// picture beside it (`video_N.bmp` for `window_N.bmp`). Drawn on the calling
+/// `VIDEO_WINDOW` screen (MetalFX and all), as a PNG at `path`, and MetalFX's input
+/// picture beside it (`video_N.png` for `window_N.png`). Drawn on the calling
 /// thread with a GPU side of its own.
 pub fn save_video_window(path: &std::path::Path, frame: &[u16], width: usize, video: &VideoPicture) {
     thread_local! {
@@ -1084,21 +1084,21 @@ pub fn save_video_window(path: &std::path::Path, frame: &[u16], width: usize, vi
         let Some(gpu) = gpu else { return };
         gpu.upload_sized(frame, width);
         let (w, h) = VIDEO_WINDOW;
-        let result = gpu.render_video_offscreen(w, h, width, video).and_then(|bgra| save_bmp_bgra(path, &bgra, w, h).map_err(|e| e.to_string()));
+        let result = gpu.render_video_offscreen(w, h, width, video).and_then(|bgra| save_png_bgra(path, &bgra, w, h).map_err(|e| e.to_string()));
         if let Err(e) = result {
             eprintln!("gorky17: warning: can't save {}: {e}", path.display());
         }
-        // MetalFX's input next to it (video_N.bmp): the full-precision picture.
-        let input = path.with_file_name(path.file_name().map_or("video.bmp".into(), |n| n.to_string_lossy().replacen("window_", "video_", 1)));
+        // MetalFX's input next to it (video_N.png): the full-precision picture.
+        let input = path.with_file_name(path.file_name().map_or("video.png".into(), |n| n.to_string_lossy().replacen("window_", "video_", 1)));
         let bytes: Vec<u8> = video.pixels.iter().flat_map(|p| p.to_le_bytes()).collect();
-        if let Err(e) = save_bmp_bgra(&input, &bytes, video.full_width, video.full_height) {
+        if let Err(e) = save_png_bgra(&input, &bytes, video.full_width, video.full_height) {
             eprintln!("gorky17: warning: can't save {}: {e}", input.display());
         }
     });
 }
 
 /// `--save-screens`: the screen's picture with `shown` drawn again over it (the loading spinner),
-/// as the window would show it in a `VIDEO_WINDOW` screen, as a 24-bit BMP at `path`.
+/// as the window would show it in a `VIDEO_WINDOW` screen, as a PNG at `path`.
 pub fn save_picture_window(path: &std::path::Path, picture: &[u16], width: usize, shown: &Shown) {
     thread_local! {
         static GPU: Option<Gpu> = Gpu::new().map_err(|e| eprintln!("gorky17: warning: no window pictures: {e}")).ok();
@@ -1107,7 +1107,7 @@ pub fn save_picture_window(path: &std::path::Path, picture: &[u16], width: usize
         let Some(gpu) = gpu else { return };
         gpu.upload_sized(picture, width);
         let (w, h) = VIDEO_WINDOW;
-        let result = gpu.render_offscreen_overlay(w, h, width, None, None, None, None, Some(shown), false, None).and_then(|bgra| save_bmp_bgra(path, &bgra, w, h).map_err(|e| e.to_string()));
+        let result = gpu.render_offscreen_overlay(w, h, width, None, None, None, None, Some(shown), false, None).and_then(|bgra| save_png_bgra(path, &bgra, w, h).map_err(|e| e.to_string()));
         if let Err(e) = result {
             eprintln!("gorky17: warning: can't save {}: {e}", path.display());
         }
@@ -1116,12 +1116,12 @@ pub fn save_picture_window(path: &std::path::Path, picture: &[u16], width: usize
 
 /// `--save-screens` of Direct3D's twins: `texture` (the twin, shared storage) drawn as the window
 /// would show it in a `width` × `height` picture (the final upscale, render/scale.rs), as a
-/// 24-bit BMP at `path`. `columns`: the frame's. `interface`: the frame's interface layer, if it
+/// PNG at `path`. `columns`: the frame's. `interface`: the frame's interface layer, if it
 /// has one. Drawn with a GPU side of its own on the calling thread.
 /// `letters`: the frame's letters drawn again (render/fonts.rs). The frame's panel layer, if it
 /// had one (`SHOWN_LAYER`), goes over it as in the window.
 pub fn save_shown(path: &std::path::Path, texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, interface: Option<&[u32]>, letters: Option<&Shown>, width: usize, height: usize) {
-    if let Err(e) = render_shown(texture, columns, interface, letters, width, height).and_then(|bgra| save_bmp_bgra(path, &bgra, width, height).map_err(|e| e.to_string())) {
+    if let Err(e) = render_shown(texture, columns, interface, letters, width, height).and_then(|bgra| save_png_bgra(path, &bgra, width, height).map_err(|e| e.to_string())) {
         eprintln!("gorky17: warning: can't save {}: {e}", path.display());
     }
 }
@@ -1151,6 +1151,102 @@ pub fn render_shown_with(texture: &ProtocolObject<dyn MTLTexture>, columns: Colu
     })
 }
 
+/// Saves a `width` × `height` BGRA 8 picture (4 bytes per pixel: B, G, R, A) as an 8-bit RGB PNG.
+pub fn save_png_bgra(path: &std::path::Path, bgra: &[u8], width: usize, height: usize) -> std::io::Result<()> {
+    std::fs::write(path, png_bgra(bgra, width, height))
+}
+
+/// Encodes a `width` × `height` BGRA 8 picture (top-down rows) as an 8-bit RGB PNG.
+pub fn png_bgra(bgra: &[u8], width: usize, height: usize) -> Vec<u8> {
+    let stride = width * 3;
+    let mut raw = Vec::with_capacity((stride + 1) * height);
+    let mut row = Vec::with_capacity(stride);
+    for line in bgra.chunks_exact(width * 4).take(height) {
+        row.clear();
+        for p in line.chunks_exact(4) {
+            row.extend_from_slice(&[p[2], p[1], p[0]]);
+        }
+        push_png_sub_row(&mut raw, &row);
+    }
+    encode_png(width, height, &raw)
+}
+
+/// Saves a `width`×480 RGB 565 picture as an 8-bit RGB PNG (`--save-screens`, F2/F3).
+pub fn save_png_sized(path: &std::path::Path, picture: &[u16], width: usize) -> std::io::Result<()> {
+    std::fs::write(path, png_sized(picture, width))
+}
+
+/// Encodes a `width`×480 RGB 565 picture (top-down rows) as an 8-bit RGB PNG.
+pub fn png_sized(picture: &[u16], width: usize) -> Vec<u8> {
+    let stride = width * 3;
+    let mut raw = Vec::with_capacity((stride + 1) * HEIGHT);
+    let mut row = Vec::with_capacity(stride);
+    for line in picture.chunks_exact(width).take(HEIGHT) {
+        row.clear();
+        for &p in line {
+            let (r, g, b) = ((p >> 11) & 31, (p >> 5) & 63, p & 31);
+            row.extend_from_slice(&[(r << 3 | r >> 2) as u8, (g << 2 | g >> 4) as u8, (b << 3 | b >> 2) as u8]);
+        }
+        push_png_sub_row(&mut raw, &row);
+    }
+    encode_png(width, HEIGHT, &raw)
+}
+
+/// Appends one RGB scanline with PNG filter 1 (Sub): each byte minus the same channel one pixel left.
+fn push_png_sub_row(out: &mut Vec<u8>, row: &[u8]) {
+    out.push(1);
+    for (i, &byte) in row.iter().enumerate() {
+        let left = if i >= 3 { row[i - 3] } else { 0 };
+        out.push(byte.wrapping_sub(left));
+    }
+}
+
+/// Wraps filtered 8-bit RGB scanlines in a PNG file (IHDR, zlib-compressed IDAT, IEND).
+fn encode_png(width: usize, height: usize, filtered: &[u8]) -> Vec<u8> {
+    let compressed = miniz_oxide::deflate::compress_to_vec_zlib(filtered, 1);
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&(width as u32).to_be_bytes());
+    ihdr.extend_from_slice(&(height as u32).to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    let mut out = Vec::with_capacity(8 + 25 + 12 + compressed.len() + 12);
+    out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    push_png_chunk(&mut out, *b"IHDR", &ihdr);
+    push_png_chunk(&mut out, *b"IDAT", &compressed);
+    push_png_chunk(&mut out, *b"IEND", &[]);
+    out
+}
+
+fn push_png_chunk(out: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    let start = out.len();
+    out.extend_from_slice(&kind);
+    out.extend_from_slice(data);
+    out.extend_from_slice(&crc32(&out[start..]).to_be_bytes());
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    const TABLE: [u32; 256] = {
+        let mut table = [0u32; 256];
+        let mut i = 0;
+        while i < 256 {
+            let mut c = i as u32;
+            let mut k = 0;
+            while k < 8 {
+                c = if c & 1 != 0 { 0xedb8_8320 ^ (c >> 1) } else { c >> 1 };
+                k += 1;
+            }
+            table[i] = c;
+            i += 1;
+        }
+        table
+    };
+    let mut crc = !0u32;
+    for &b in bytes {
+        crc = TABLE[((crc ^ b as u32) & 0xff) as usize] ^ (crc >> 8);
+    }
+    !crc
+}
+
 /// Saves a `width` × `height` BGRA 8 picture (4 bytes per pixel: B, G, R, A) as a 24-bit BMP.
 pub fn save_bmp_bgra(path: &std::path::Path, bgra: &[u8], width: usize, height: usize) -> std::io::Result<()> {
     let row = (width * 3 + 3) & !3;
@@ -1177,8 +1273,7 @@ pub fn save_bmp_bgra(path: &std::path::Path, bgra: &[u8], width: usize, height: 
     std::fs::write(path, out)
 }
 
-/// Saves a `width`×480 RGB 565 picture as a 24-bit BMP file (`--save-screens`, for looking at
-/// what the game shows without a screen; `sips -s format png` turns it into PNG).
+/// Saves a `width`×480 RGB 565 picture as a 24-bit BMP file (save-slot and replay thumbnails).
 pub fn save_bmp_sized(path: &std::path::Path, picture: &[u16], width: usize) -> std::io::Result<()> {
     std::fs::write(path, bmp_sized(picture, width))
 }
@@ -2511,6 +2606,59 @@ mod tests {
             let (r, g, b) = pixel(&p, 854, x, 240);
             assert!(r.abs_diff(if middle { 128 } else { 0 }) <= 2 && g.abs_diff(128) <= 2 && b <= 2, "at {x}: {r} {g} {b}");
         }
+    }
+
+    #[test]
+    fn png_encodes_bgra_and_rgb565_rows() {
+        let decode = |data: &[u8]| {
+            assert_eq!(&data[..8], b"\x89PNG\r\n\x1a\n");
+            let mut pos = 8;
+            let (mut w, mut h, mut idat) = (0usize, 0usize, Vec::new());
+            while pos < data.len() {
+                let len = u32::from_be_bytes(data[pos..pos + 4].try_into().unwrap()) as usize;
+                let kind = &data[pos + 4..pos + 8];
+                let body = &data[pos + 8..pos + 8 + len];
+                let stored = u32::from_be_bytes(data[pos + 8 + len..pos + 12 + len].try_into().unwrap());
+                assert_eq!(stored, crc32(&data[pos + 4..pos + 8 + len]));
+                if kind == b"IHDR" {
+                    w = u32::from_be_bytes(body[0..4].try_into().unwrap()) as usize;
+                    h = u32::from_be_bytes(body[4..8].try_into().unwrap()) as usize;
+                    assert_eq!(&body[8..13], &[8, 2, 0, 0, 0]);
+                } else if kind == b"IDAT" {
+                    idat.extend_from_slice(body);
+                }
+                pos += len + 12;
+            }
+            let raw = miniz_oxide::inflate::decompress_to_vec_zlib(&idat).unwrap();
+            let stride = w * 3;
+            let mut pixels = Vec::with_capacity(h * stride);
+            for row in raw.chunks_exact(stride + 1) {
+                assert_eq!(row[0], 1);
+                let mut out = Vec::with_capacity(stride);
+                for (i, &b) in row[1..].iter().enumerate() {
+                    let left = if i >= 3 { out[i - 3] } else { 0 };
+                    out.push(b.wrapping_add(left));
+                }
+                pixels.extend_from_slice(&out);
+            }
+            (w, h, pixels)
+        };
+        // BGRA (B, G, R, A) -> RGB top-down.
+        let bgra = [
+            10, 20, 30, 255, 40, 50, 60, 128,
+            70, 80, 90, 0, 255, 0, 1, 255,
+        ];
+        let (w, h, rgb) = decode(&png_bgra(&bgra, 2, 2));
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(rgb, [30, 20, 10, 60, 50, 40, 90, 80, 70, 1, 0, 255]);
+        // RGB565 -> 8-bit RGB using the same bit expansion as BMP thumbnails.
+        let mut pic = vec![0u16; 2 * HEIGHT];
+        pic[0] = 0xf800; // red
+        pic[1] = 0x07e0; // green
+        pic[2] = 0x001f; // blue
+        let (w, h, rgb) = decode(&png_sized(&pic, 2));
+        assert_eq!((w, h), (2, HEIGHT));
+        assert_eq!(&rgb[..12], &[255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0]);
     }
 
     /// The test picture in a wide window, twice the size: black bars on both sides, every game

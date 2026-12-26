@@ -24,7 +24,7 @@ run other "$other" "$@" &
 run this Build/Game "$@"
 wait
 failed=0; count=0
-for f in $(cd "$D/other" && ls | grep '\.bmp$'); do
+for f in $(cd "$D/other" && ls | grep '\.png$'); do
     count=$((count + 1))
     if cmp -s "$D/other/$f" "$D/this/$f"; then echo "  ok    $f"; else echo "  DIFF  $f"; failed=1; fi
 done

@@ -1,23 +1,14 @@
-"""Compares two 24-bit BMP files pixel by pixel (the game's saved screens, --save-screens).
+"""Compares two PNG or BMP files pixel by pixel (the game's saved screens, --save-screens).
 
-Usage: python3 -I Tools/Analysis/Scripts/CompareBmp.py A.bmp B.bmp
+Usage: python3 -I Tools/Analysis/Scripts/CompareBmp.py A.png B.png
 Prints the size, how many pixels differ, how many by more than 8 and more than 24 in a channel,
 the largest difference in one channel, and the rectangle that holds the differing pixels (x1,
 y1, x2, y2, top-left origin).
 """
-import struct
 import sys
 
-
-def read(path):
-    data = open(path, "rb").read()
-    offset, = struct.unpack_from("<I", data, 10)
-    w, h = struct.unpack_from("<ii", data, 18)
-    bits, = struct.unpack_from("<H", data, 28)
-    assert bits == 24, f"{path}: {bits} bits per pixel"
-    row = (w * 3 + 3) & ~3
-    rows = [data[offset + (abs(h) - 1 - y) * row: offset + (abs(h) - 1 - y) * row + w * 3] for y in range(abs(h))]
-    return w, abs(h), rows
+sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from ImageIo import read_image as read  # noqa: E402
 
 
 def main():

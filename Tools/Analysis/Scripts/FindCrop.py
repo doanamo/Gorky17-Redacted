@@ -1,25 +1,21 @@
 #!/usr/bin/env python3
 """FindCrop.py: is one saved frame a cut-out of another? (widescreen: battle backgrounds)
 
-Usage: python3 -I FindCrop.py PART.bmp WHOLE.bmp [DX_MIN DX_MAX DY_MIN DY_MAX]
-Both are 24-bit BMPs from `--save-screens`. For every offset (dx, dy) in the range (default:
+Usage: python3 -I FindCrop.py PART.png WHOLE.png [DX_MIN DX_MAX DY_MIN DY_MAX]
+Both are PNG or BMP images from `--save-screens`. For every offset (dx, dy) in the range (default:
 the whole overlap), counts the pixels of PART at (x, y) equal to WHOLE at (x - dx, y - dy) over
 the rows above the interface panel (y < 400), and prints the best offsets with the share of equal
 pixels. A share near 1 (characters and cursor aside) means PART's background is WHOLE's shifted.
 """
-import struct
 import sys
+
+sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from ImageIo import read_image  # noqa: E402
 
 
 def load(path):
-    d = open(path, "rb").read()
-    off, w, h = struct.unpack_from("<I", d, 10)[0], *struct.unpack_from("<ii", d, 18)
-    row = (w * 3 + 3) & ~3
-    px = []
-    for y in range(h):
-        r = off + (h - 1 - y) * row
-        px.append([d[r + 3 * x:r + 3 * x + 3] for x in range(w)])
-    return w, h, px
+    w, h, lines = read_image(path)
+    return w, h, [[line[3 * x:3 * x + 3] for x in range(w)] for line in lines]
 
 
 pw, ph, part = load(sys.argv[1])

@@ -5,7 +5,7 @@
 #          ProfileTrabant.sh: 3.5x, every 100th frame to 2000, DIR/trabant) and the walk and the
 #          first battle (ReproBattle.sh: 3x, every 20th frame to 1000, DIR/battle); logs DIR/*.txt.
 #        Source/Verify/Measure/CompareShadowFrames.sh compare BASE DIR
-#          every *.bmp of BASE/{trabant,battle} against the same name in DIR (cmp); prints
+#          every *.png of BASE/{trabant,battle} against the same name in DIR (cmp); prints
 #          "identical N of M" and a DiffBmp.py RESULT line for each that differs. Exit 1 if any
 #          differs or is missing.
 set -euo pipefail
@@ -29,7 +29,7 @@ compare)
     BASE=${1:?BASE}; D=${2:?DIR}
     total=0; same=0; bad=()
     for part in trabant battle; do
-        for f in $(cd "$BASE/$part" && ls *.bmp); do
+        for f in $(cd "$BASE/$part" && ls *.png); do
             total=$((total + 1))
             if [ -f "$D/$part/$f" ] && cmp -s "$BASE/$part/$f" "$D/$part/$f"; then same=$((same + 1)); else bad+=("$part/$f"); fi
         done
