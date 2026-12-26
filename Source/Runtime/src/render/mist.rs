@@ -3,9 +3,10 @@
 //!
 //! **How** (`Runtime/Mist.md`): after the 3D scene's bodies a pass of its own (renderer/mist.rs, the
 //! shader's `mist_at`) takes each pixel, scenery or character, from its depth back to its place
-//! in the location (ground.rs) and lays over it as much mist as stands above that place: all of
-//! it on the ground, little at a character's knees, none on a roof. So it lies in the world,
-//! passes around what stands in it and stays where it is when the camera moves. This module
+//! in the location (ground.rs) and goes through the mist between it and the camera in a few
+//! steps: a thin haze and billows to knee height, each step with the mist of the place it passes
+//! over. So it has depth: it stands in front of what is behind it and around the legs of who
+//! stands in it, lies in the world and stays where it is when the camera moves. This module
 //! gives the shader, once per location, the painted light the mist takes (`Glow`) and each frame
 //! how far its wisps have drifted (`drift`), the lights of attacks and fire (lights.rs) and the
 //! characters' wake (`flow`).
@@ -22,6 +23,8 @@ use bridge::world::WorldObject;
 use crate::render::background_plane::map_part;
 use crate::render::ground::{self, Found};
 use crate::render::lights::{self, Light};
+use crate::render::renderer::Mem;
+use crate::render::shadows::map::SCREEN_DEPTH;
 use crate::render::zoom::View;
 
 /// The locations with mist (their backgrounds' names, which ground.rs must have): how much of it,
@@ -56,14 +59,15 @@ const MIST: &[(&str, f32, Option<f32>)] = &[
 /// How much mist a pixel on the ground has at `ground-mist-strength` 1 where a location has the
 /// most of it (as an optical depth: a wisp's core then hides 1 − exp(−this) of the ground), and
 /// the most at any strength.
-const STRENGTH: f32 = 1.0;
+const STRENGTH: f32 = 0.62;
 const MOST: f32 = 2.5;
 /// How much of what it lies over the mist hides, as a share of how bright it is itself: mist
 /// scatters more light than it takes, and what stands in it shall stay clear.
 const HIDES: f32 = 0.4;
-/// The height at which a third of the mist is left, in game pixels of something upright in the
-/// picture's middle (a character is some 65 tall): around the ankles, gone at the knees.
-const HEIGHT: f32 = 7.0;
+/// The mist's measure of height, in game pixels of something upright in the picture's middle (a
+/// character is some 65 tall): its thin haze has a third left at one and a half of it, around the
+/// ankles, and its billows stand up to four of it high, to the knees (the shader's `MIST_TOP`).
+const HEIGHT: f32 = 6.0;
 /// How fast it drifts, in widths of a 640-pixel picture a second, and how the pace swells and
 /// ebbs: shares of it, each with its turns a second.
 const SPEED: f64 = 0.016;
@@ -86,7 +90,9 @@ const CELL: usize = 8;
 const BLUR: usize = 2;
 
 /// The shader's `Mist`, in its order.
-pub type Params = [f32; 104];
+pub type Params = [f32; 172];
+/// The most characters whose feet are told to the shader.
+const FEET: usize = 16;
 
 /// A location's painted light for the GPU: named by the map's key, four bytes a cell (the
 /// colour's square root, and how much of the cell is painted: none where the map is left black
@@ -109,6 +115,8 @@ pub struct Flow {
 /// What the renderer needs for a frame's mist.
 pub struct Frame<'a> {
     pub params: Params,
+    /// The Z-buffer, for the scenery's depths.
+    pub depths: Mem,
     pub glow: &'a Glow,
     pub flow: Option<&'a Flow>,
 }
@@ -145,11 +153,16 @@ pub fn pass() {
         return;
     }
     let s = crate::state();
-    let Some((target, _)) = s.ddraw.target_and_depth() else { return };
+    let Some((target, Some(depths))) = s.ddraw.target_and_depth() else { return };
     let Some(found) = ground::now() else { return };
     let seconds = s.clock.now().as_secs_f64();
     let (strength, debug) = (s.ground_mist_strength, s.ground_mist_debug);
-    let feet = crate::render::shadows::penumbra::standing();
+    let standing = crate::render::shadows::penumbra::standing();
+    // Where each stands on the scenery: its depth there, before the renderer is borrowed.
+    let under: Vec<f32> = standing.iter().map(|&(_, at, _)| {
+        let inside = at[0] >= 0.0 && at[1] >= 0.0 && at[0] < crate::game::widescreen::width() as f32 && at[1] < 480.0;
+        if inside { crate::render::background_plane::scenery_depth(&depths, at[0] as u32, at[1] as u32) as f32 / 65535.0 } else { 1.0 }
+    }).collect();
     let Some(m) = s.ddraw.metal.as_mut() else { return };
     STATE.with_borrow_mut(|state| {
         let Some((much, way)) = state.misty else { return };
@@ -162,7 +175,17 @@ pub fn pass() {
         let mut params = params(found, view, seconds, (strength * much * STRENGTH).min(MOST), way, debug, &lit);
         // The wake: of the shadow casters' feet (the characters) and of blasts, on the map's ground.
         let ground = found.ground;
-        let feet: Vec<(WorldObject, [f32; 2])> = feet.iter().map(|&(who, at)| (who, view.map_point(at))).collect();
+        let feet: Vec<(WorldObject, [f32; 2])> = standing.iter().map(|&(who, at, _)| (who, view.map_point(at))).collect();
+        // Each character's depths are a little off the scenery's under it (`Runtime/Light.md`, "Shadow
+        // maps"): by how much its feet are, so the shader can stand it on the ground. The ground as
+        // fitted where the scenery under the feet is the ground (its depths come in steps, and feet
+        // sway across them), else the scenery's own depth (a platform).
+        for (i, (&(_, at, depth), &seen)) in standing.iter().zip(&under).take(FEET).enumerate() {
+            let fitted = ground.depth(view, found.size, at);
+            let stands = if (seen - fitted).abs() < 1.5 * found.step { fitted } else { seen };
+            params[108 + 4 * i..112 + 4 * i].copy_from_slice(&[at[0], at[1], stands - SCREEN_DEPTH * depth, 0.0]);
+            params[104] = (i + 1) as f32;
+        }
         let blasts: Vec<([f32; 2], f32)> = lights::bursts().iter().map(|&(place, strength)| (ground.below(found.size, [place[0], place[1]]), strength)).collect();
         // The drift on the map: a way on screen, at the pace of a 640-pixel picture's widths.
         let (way_sin, way_cos) = way.to_radians().sin_cos();
@@ -177,7 +200,7 @@ pub fn pass() {
             }
             false => None,
         };
-        m.mist_pass(target, &Frame { params, glow, flow });
+        m.mist_pass(target, &Frame { params, depths, glow, flow });
     });
 }
 
@@ -189,7 +212,7 @@ fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug
     let (way_sin, way_cos) = way.to_radians().sin_cos();
     let along = [way_cos, way_sin / sin.max(0.1)];
     let length = along[0].hypot(along[1]);
-    let mut p = [0.0; 104];
+    let mut p = [0.0; 172];
     p[..40].copy_from_slice(&[
         view.camera[0] as f32, view.camera[1] as f32, view.centre[0], view.centre[1],
         found.size[0], found.size[1], view.pull(), if g.walk() { 2.0 } else { 1.0 },
@@ -211,11 +234,11 @@ fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug
 
 /// How far each of the three patterns (the wide wisps, the fine ones, what bends them) has gone
 /// along the drift and slid across it at `seconds`, in its own periods (the shader's scales along
-/// the drift: 0.8, 1.9 and 0.45).
+/// the drift: 1.3, 3.0 and 0.45).
 fn drift(seconds: f64) -> [[f32; 2]; 3] {
     // The pace's swell and ebb, summed up: the way gone is uneven, and never turns back.
     let gone = SPEED * (seconds + GUSTS.iter().map(|(share, turns)| -share * (std::f64::consts::TAU * turns * seconds).cos() / (std::f64::consts::TAU * turns)).sum::<f64>());
-    std::array::from_fn(|i| [(-gone * PACES[i] * [0.8, 1.9, 0.45][i]).rem_euclid(1.0) as f32, (seconds * CHANGES[i]).rem_euclid(1.0) as f32])
+    std::array::from_fn(|i| [(-gone * PACES[i] * [1.3, 3.0, 0.45][i]).rem_euclid(1.0) as f32, (seconds * CHANGES[i]).rem_euclid(1.0) as f32])
 }
 
 /// The painted light over a map: its cells' mean linear colours, blurred.

@@ -126,6 +126,7 @@ impl Renderer {
         let (Some((_, glow)), Some(pattern)) = (self.mist.glow.clone(), self.mist.pattern.clone()) else { return };
         // Without a wake a stand-in the shader doesn't read.
         let flow = self.mist.flow.as_ref().filter(|_| frame.flow.is_some()).map_or_else(|| pattern.clone(), |f| f.1.clone());
+        let (scenery, _) = self.scenery_values(frame.depths);
         // The pass ends: the shader reads the depth twin. A light waiting for the twin's next pass
         // goes on waiting, and the mist joins it.
         self.end_pass();
@@ -162,6 +163,7 @@ impl Renderer {
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&frame.params).cast(), std::mem::size_of_val(&frame.params), 0);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 1);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&scale).cast(), 4, 2);
+            encoder.setFragmentBuffer_offset_atIndex(Some(&scenery), 0, 3);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             encoder.endEncoding();
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();

@@ -65,6 +65,8 @@ struct Foot {
     y: f32,
     length: f32,
     object: Option<WorldObject>,
+    /// The feet's depth from the camera.
+    depth: f32,
     /// The ground it stands on, in camera space: height above it in model units = n · p + w.
     ground: [f32; 4],
 }
@@ -228,7 +230,7 @@ pub fn caster(
         f32::INFINITY // the light below the top: no tip on the ground
     };
     if s.feet.len() < 256 {
-        s.feet.push(Foot { x: foot.0, y: foot.1, length, object, ground: ground_plane([cx, ground, cz]) });
+        s.feet.push(Foot { x: foot.0, y: foot.1, length, object, depth: -feet_camera[2], ground: ground_plane([cx, ground, cz]) });
     }
     if crate::state().log_shadow {
         eprintln!("gorky17: shadow: feet {:.1},{:.1} length {length:.1} caster {after}", foot.0, foot.1);
@@ -383,10 +385,10 @@ pub fn grounds() -> Vec<[f32; 4]> {
     STATE.lock().unwrap().feet.iter().filter(|f| f.length.is_finite()).map(|f| f.ground).collect()
 }
 
-/// Who stands where on screen this frame (game pixels): every caster's feet, for the ground mist's
-/// wake (render/mist.rs).
-pub fn standing() -> Vec<(WorldObject, [f32; 2])> {
-    STATE.lock().unwrap().feet.iter().filter_map(|f| Some((f.object?, [f.x, f.y]))).collect()
+/// Who stands where on screen this frame (game pixels), and how far from the camera: every
+/// caster's feet, for the ground mist (render/mist.rs).
+pub fn standing() -> Vec<(WorldObject, [f32; 2], f32)> {
+    STATE.lock().unwrap().feet.iter().filter_map(|f| Some((f.object?, [f.x, f.y], f.depth))).collect()
 }
 
 /// The casters' objects, in the order of `feet`.

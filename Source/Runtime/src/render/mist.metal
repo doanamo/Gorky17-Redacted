@@ -11,11 +11,18 @@
 // night's own light on it (linear) and how much of the painted light it takes. `more`: the lights'
 // count, how far the wake moves the wisps for a texel of 1 (map pixels), how much the mist hides
 // of what lies in it, and how near two depths are one surface. The lights (render/lights.rs):
-// place and height, 1 / their reach squared; colour (linear).
+// place and height, 1 / their reach squared; colour (linear). `standing`: how many characters'
+// `feet` follow: where on screen (game pixels), and how much deeper the scenery under them is than
+// the character there.
 #define MIST_LIGHTS 8
+#define MIST_FEET 16
+// The billows' tops, in heights of the haze (`body.y`), and the steps through the mist.
+#define MIST_TOP 4.0
+#define MIST_STEPS 6
 struct Mist {
     float4 view; float4 map; float4 ground; float4 pitch; float4 drift; float4 warp; float4 body; float4 flow; float4 tone; float4 more;
     float4 light_at[MIST_LIGHTS]; float4 light_colour[MIST_LIGHTS];
+    float4 standing; float4 feet[MIST_FEET];
 };
 
 // The mist over what a twin pixel shows, at depth `d`: its colour times how much of it there is,
@@ -34,8 +41,8 @@ static float4 mist_at(float2 pixel, float d, constant Mist &m, constant Fit &f,
                    m.pitch.x, m.pitch.y, m.ground.w, at, below, place, up);
     // None beyond the map: the camera goes below its last rows, where the panel lies.
     if (any(at < 0.0) || any(at > m.map.xy)) return float4(0.0);
-    // Nothing so far above the ground (most of a wall, a character from the waist up).
-    if (up - m.body.z > 8.0 * m.body.y && m.body.w != 1.0) return float4(0.0);
+    // Nothing above the mist (most of a wall, a character from the knees up).
+    if (up - m.body.z >= MIST_TOP * m.body.y && m.body.w != 1.0) return float4(0.0);
     // The wake: how far the mist here was carried (map pixels), and how much of it is left.
     float3 wake = float3(0.0, 0.0, 1.0);
     if (m.flow.z > 0.0) {
@@ -44,37 +51,60 @@ static float4 mist_at(float2 pixel, float d, constant Mist &m, constant Fit &f,
     }
     // The wake alone: carried to the right redder, down the picture greener, thinned darker.
     if (m.body.w == 4.0) return float4(0.5 + 0.5 * wake.xy / m.more.y, 0.5 * wake.z, 1.0);
-    float2 q = place * m.pitch.z - float2(wake.x, -wake.y / m.pitch.x) / 640.0;
-    float2 s = float2(dot(q, m.warp.zw), dot(q, float2(-m.warp.w, m.warp.z)));
-    float2 bend = float2(pattern.sample(repeated, s * float2(0.45, 0.8) + m.warp.xy).r,
-                         pattern.sample(repeated, s.yx * float2(0.7, 0.4) + 0.37 - 0.6 * m.warp.yx).r) - 0.5;
-    s += 0.30 * bend;
-    float wide = pattern.sample(repeated, s * float2(0.8, 2.3) + m.drift.xy).r;
-    float fine = pattern.sample(repeated, s * float2(1.9, 5.2) + m.drift.zw).r;
-    float wisp = smoothstep(0.30, 0.74, 0.68 * wide + 0.32 * fine);
-    // Higher where a wisp is, so the top is feathered; a little is everywhere.
-    float tall = m.body.y * (0.45 + 1.1 * wisp);
-    float h = max(up - m.body.z, 0.0);
     // The painted light around, and how much is painted there at all.
     float4 painted = glow.sample(near_edge, below / (m.pitch.w * float2(glow.get_width(), glow.get_height())));
     // None far under the ground (an opening in a wall, a pit), nor on the black around the scenery.
-    float amount = (0.22 + 0.78 * wisp) * exp(-h / tall) * wake.z * smoothstep(-6.0, -3.0, up / m.body.y) * smoothstep(0.25, 0.75, painted.a);
-    float a = 1.0 - exp(-m.body.x * amount);
+    float gate = wake.z * smoothstep(-6.0, -3.0, up / m.body.y) * smoothstep(0.25, 0.75, painted.a);
     if (m.body.w == 1.0) {
         // Heights: under the ground blue, in the mist's reach green to yellow, above it red.
         float k = up / m.body.y;
-        return float4(k < -0.5 ? float3(0.1, 0.2, 0.9) : (k < 3.0 ? float3(saturate(k / 3.0), 0.8, 0.1) : float3(0.8, 0.15, 0.1)), 0.7);
+        return float4(k < -0.5 ? float3(0.1, 0.2, 0.9) : (k < MIST_TOP ? float3(saturate(k / MIST_TOP), 0.8, 0.1) : float3(0.8, 0.15, 0.1)), 0.7);
     }
-    if (m.body.w == 2.0) return float4(float3(a), 1.0);
+    // The light it is in: the night's, the painted light's and the lights of attacks and fire.
     float3 c = m.tone.rgb + m.tone.w * painted.rgb * painted.rgb;
-    float3 here = float3(place, min(up, tall));
+    float3 here = float3(place, clamp(up, 0.0, m.body.y));
     for (int i = 0; i < int(m.more.x); i++) {
         float3 to = m.light_at[i].xyz - here;
         float far = 1.0 + dot(to, to) * m.light_at[i].w;
         c += m.light_colour[i].rgb / (far * far);
     }
     if (m.body.w == 3.0) return float4(pow(1.0 - exp(-c), float3(1.0 / 2.2)), 1.0);
-    return float4(pow(1.0 - exp(-c), float3(1.0 / 2.2)) * a, a * m.more.z);
+    // The way to the camera from here, over the ground for each unit of height: a walking map is seen
+    // from one side everywhere, a battle's picture from its camera's place.
+    float2 lean = m.map.w == 2.0 ? float2(0.0, -m.pitch.y / m.pitch.x) : -place / max(m.ground.y - up, 1e-4);
+    float2 carried = float2(wake.x, -wake.y / m.pitch.x) / 640.0;
+    float2 along = m.warp.zw, across = float2(-m.warp.w, m.warp.z);
+    // What bends the wisps, once: it changes little over the few steps.
+    float2 q = place * m.pitch.z - carried;
+    float2 s0 = float2(dot(q, along), dot(q, across));
+    float2 bend = 0.30 * (float2(pattern.sample(repeated, s0 * float2(0.45, 0.8) + m.warp.xy).r,
+                                 pattern.sample(repeated, s0.yx * float2(0.7, 0.4) + 0.37 - 0.6 * m.warp.yx).r) - 0.5);
+    // Through the mist from its top down to what is seen, a few steps: at each the mist of the
+    // place the way passes over at that height. A thin haze lies everywhere, thinning out upward;
+    // the wisps are billows that stand up to `MIST_TOP` times as high, brighter at their tops,
+    // which the light reaches, than at their feet. Front to back: what is nearer hides what is behind.
+    float top = MIST_TOP * m.body.y, from = max(up - m.body.z, 0.0);
+    float stride = (top - from) / float(MIST_STEPS);
+    float3 lit = float3(0.0);
+    float left = 1.0;
+    for (int i = 0; i < MIST_STEPS; i++) {
+        float z = top - (float(i) + 0.5) * stride;
+        float2 p = (place + lean * (z - up)) * m.pitch.z - carried;
+        float2 s = float2(dot(p, along), dot(p, across)) + bend;
+        float wide = pattern.sample(repeated, s * float2(1.3, 3.2) + m.drift.xy).r;
+        float fine = pattern.sample(repeated, s * float2(3.0, 7.0) + m.drift.zw).r;
+        float wisp = smoothstep(0.36, 0.72, 0.64 * wide + 0.36 * fine);
+        float crest = top * (0.2 + 0.8 * wisp);
+        float haze = 0.45 * exp(-z / (1.5 * m.body.y));
+        float billow = 0.75 * wisp * (1.0 - smoothstep(0.35 * crest, crest, z));
+        float a = 1.0 - exp(-m.body.x * gate * (haze + billow) * stride / m.body.y);
+        lit += left * a * mix(0.5, 1.15, saturate(z / max(crest, 1e-6)));
+        left *= 1.0 - a;
+    }
+    float a = 1.0 - left;
+    if (m.body.w == 2.0) return float4(float3(a), 1.0);
+    if (a <= 0.0) return float4(0.0);
+    return float4(pow(1.0 - exp(-c * lit / a), float3(1.0 / 2.2)) * a, a * m.more.z);
 }
 
 // Whether a pixel lies well above the mist (`mist_at` gives none there): asked before its depth is
@@ -83,7 +113,7 @@ static bool mist_above(float2 pixel, float d, constant Mist &m, constant Fit &f)
     float2 at, below, place; float up;
     location_place(game_position(pixel, f), d, m.view.xy, m.view.zw, m.map.xy, m.map.z, m.map.w, m.ground.x, m.ground.y, m.ground.z,
                    m.pitch.x, m.pitch.y, m.ground.w, at, below, place, up);
-    return up - m.body.z > 10.0 * m.body.y && m.body.w != 1.0;
+    return up - m.body.z > 1.3 * MIST_TOP * m.body.y && m.body.w != 1.0;
 }
 
 // The mist at every Nth twin pixel (texel i: twin pixel N i + N / 2), with that pixel's depth for
@@ -93,13 +123,31 @@ struct MistLow { float4 mist [[color(0)]]; float depth [[color(1)]]; };
 fragment MistLow fragment_mist_low(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]],
                                    texture2d<float> pattern [[texture(1)]], texture2d<float> glow [[texture(2)]],
                                    texture2d<float> flow [[texture(3)]], constant Mist &m [[buffer(0)]],
-                                   constant Fit &f [[buffer(1)]], constant float &scale [[buffer(2)]]) {
+                                   constant Fit &f [[buffer(1)]], constant float &scale [[buffer(2)]],
+                                   const device float *scenery [[buffer(3)]]) {
     float2 pixel = floor(in.position.xy) * scale + floor(scale * 0.5);
     float d = DEPTH_READ(uint2(pixel), 0);
     MistLow o;
     o.depth = d;
     o.mist = float4(0.0);
-    if (d >= 1.0 || mist_above(pixel + 0.5, d, m, f)) return o;
+    if (d >= 1.0) return o;
+    // A character (nearer than the scenery here) stands at a depth a little off the ground's under
+    // it, each at its own: moved by that of the feet nearest on screen, the nearer the more, it
+    // stands on the ground, and the mist is around its legs and not under them.
+    float2 g = game_position(pixel + 0.5, f);
+    uint2 gp = game_pixel(g);
+    float stand = 0.0;
+    if (m.standing.x > 0.0 && d < scenery[gp.y * GAME_COLS + gp.x] - 0.0005) {
+        float all = 0.0;
+        for (int i = 0; i < int(m.standing.x); i++) {
+            float2 to = m.feet[i].xy - (g - 0.5);
+            float w = 1.0 / (dot(to, to) * dot(to, to) + 1.0);
+            stand += w * m.feet[i].z;
+            all += w;
+        }
+        stand /= all;
+    }
+    if (mist_above(pixel + 0.5, d + stand, m, f)) return o;
     // Mostly up and down the picture, as the steps run across it: up to 5 game pixels, the nearer
     // the more, each only if it is within a step or two of this depth.
     float2 per = f.size / float2(GAME_W, 480.0);
@@ -110,7 +158,7 @@ fragment MistLow fragment_mist_low(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
         float t = DEPTH_READ(uint2(clamp(pixel + around[i].xy * per, float2(0.0), f.size - 1.0)), 0);
         if (abs(t - d) < m.more.w * (1.0 + 0.35 * abs(around[i].y))) { sum += around[i].z * t; count += around[i].z; }
     }
-    o.mist = mist_at(pixel + 0.5, sum / count, m, f, pattern, glow, flow);
+    o.mist = mist_at(pixel + 0.5, sum / count + stand, m, f, pattern, glow, flow);
     return o;
 }
 

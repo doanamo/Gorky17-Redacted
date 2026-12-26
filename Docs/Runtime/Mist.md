@@ -7,12 +7,22 @@ drift), `render/mist/flow.rs` (the wake), `render/lights.rs` (attacks and fire),
 ## Where it lies
 - **Which locations have mist** nothing in the data says: `mist.rs` lists them with how much each has (the port, the
   sewers, the city's streets; no interiors, no roofs).
-- **It is a layer on the ground, seen through from above:** a pixel has as much mist as stands above its place in the
-  location, falling off with its height over the ground (a third left at 7 game pixels of an upright thing in the
-  picture's middle, where a character is some 65 tall). So one formula gives the ground all of it, a boot most, a knee
-  little, and a crate or a car rises out of it, with no line where anything meets it. The place and height come from
-  the pixel's depth as for the clouds' shadows (`Light.md`, "Cloud shadows"): characters need no other handling, as
-  the game compares their depths with the scenery's.
+- **It is a volume, marched through:** from the mist's top down to what a pixel shows, six steps along the way to the
+  camera, each with the mist of the place that way passes over at that height (a walking map is seen from one side
+  everywhere, a battle's picture from its camera's place). A thin haze lies everywhere, a third left at 9 game pixels
+  of an upright thing in the picture's middle (a character is some 65 tall); the wisps are billows up to 24 high.
+  Front to back, so a billow stands in front of what is behind it, and over the shins of who stands in it; the ground
+  has all of the mist, a knee little, and a crate or a car rises out of it, with no line where anything meets it.
+  The place and height come from the pixel's depth as for the clouds' shadows (`Light.md`, "Cloud shadows").
+- **As one layer on the ground it looked painted there**, a pattern slid over the floor with the characters drawn on
+  top, and was easily taken for the clouds' shadows: only height seen from the side, and what it hides, tell mist.
+- **A character's depths are a little off the scenery's under it**, each by its own amount (`Light.md`, "Shadow maps":
+  up to 0.014 in Z, where the mist's whole height is about 0.012 in a battle), so some stood, to the mist, above it or
+  under the ground. Each caster's feet give how much deeper the ground under them is than the character there, and a
+  character's pixels (nearer than the scenery) are moved by that of the feet nearest on screen. The ground's depth
+  there is the fitted ground's where the scenery under the feet is within a step and a half of it (the picture's
+  depths come in steps, and idle feet sway across them), else the scenery's own (a platform). Without soft shadows
+  there are no feet, and characters keep their own depths.
 - **The scenery's depths come in steps** (8 bits): in a battle a step is about a fourteenth of a character's height,
   a third of the mist's, and ground that is not quite level (a raised slab) showed bands 3 to 4 game pixels wide. The
   pass evens each depth out over the surface around it, up to 5 game pixels up and down the picture (the steps run
@@ -26,8 +36,8 @@ drift), `render/mist/flow.rs` (the wake), `render/lights.rs` (attacks and fire),
 
 ## Wisps and drift
 - **Two layers of the clouds' pattern**, stretched along the drift into streaks, each going at its own pace and sliding
-  slowly across it, both bent by a third that goes slower still: the wisps change shape as they go. A wisp also stands
-  higher than the thin mist between, which feathers the top.
+  slowly across it, both bent by a third that goes slower still: the wisps change shape as they go. Finer than the
+  clouds' shadows, which are wide dark patches.
 - **The drift** goes from right to left on screen, a little toward the camera, unless the location's entry gives
   another way; its pace swells and ebbs (two slow sines summed into the way gone, so it never turns back). All from the
   game's clock, so a deterministic run draws the same mist.
@@ -37,6 +47,8 @@ drift), `render/mist/flow.rs` (the wake), `render/lights.rs` (attacks and fire),
   times a gain: mist is far paler than the ground it lies on, and with the ground's own colour it could not be seen on
   lit ground at all. A faint cool light of its own keeps it from vanishing in the dark; where the painting is dark the
   mist is dark, so it does not lift the blacks.
+- **Lit from above:** a billow is brighter at its top than at its foot, by its height in it alone (0.5 to 1.15 of the
+  light): the painting tells no direction of light.
 - **It scatters more than it hides:** what lies under it loses 0.4 of the mist's own opacity, so tiles, items and boots
   stay clear.
 

@@ -199,6 +199,15 @@ impl Ground {
         [p[0] * away, away * (cos - p[1] * sin), self.height - away * (sin + p[1] * cos)]
     }
 
+    /// The depth the ground has where it is seen at screen point `at` (game pixels).
+    pub fn depth(&self, view: View, size: [f32; 2], at: [f32; 2]) -> f32 {
+        if self.walk() {
+            return self.z0;
+        }
+        let y = (view.map_point(at)[1] - 0.5 * size[1]) / self.focal;
+        self.z0 + self.height / (self.pitch.sin() + y * self.pitch.cos()).max(1e-3)
+    }
+
     /// The map point of the ground under `place` (its first two numbers).
     pub fn below(&self, size: [f32; 2], place: [f32; 2]) -> [f32; 2] {
         if self.walk() {
