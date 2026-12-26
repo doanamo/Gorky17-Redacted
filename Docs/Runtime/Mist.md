@@ -109,10 +109,14 @@ drift), `render/mist/flow.rs` (the wake), `render/lights.rs` (attacks and fire),
 - **Who moves it:** each shadow caster's feet (so only with soft shadows on), by where they stood a frame before: the
   mist within some 15 map pixels takes their speed and is pushed out from under them, the more the nearer walking
   pace. A character put elsewhere (over 500 map pixels a second) moves nothing.
-- **The mist is displaced, not only bent:** each cell also holds how much mist there is, and each step that goes
-  where the flow takes it: less where the flow parts, more where it meets. So a walker leaves a trench with banks
-  beside it, lower and thinner in the trench (the shader lowers the mist's top with its amount, and raises it where it
-  piled up). Bending the wisps and thinning them under the feet alone read as a distortion of a picture.
+- **The mist is displaced, not bent:** each cell also holds how much mist there is. A walker shoves what lies under
+  its feet into a ring around them, beside its way and ahead (hardly behind, where it would fill the trench at once),
+  so none is lost; and each step the amount goes where the flow takes it, less where the flow parts, more where it
+  meets. The walker leaves a trench, emptied to a third and less, with banks a fifth higher beside it and a wave
+  before it, which flows back in over some two seconds. The shader takes the amount both as the mist's density and as
+  the height of its top. Bending the wisps by how far the fluid moved them, as the wake first did, read as a picture
+  being distorted: only a fifth of that is left (at most some 10 map pixels behind a walker), and the parting of the
+  flow alone took a seventh of the mist out of a walker's way, which nobody saw.
 - **Kept from piling up, mostly:** each step 0.6 of the flow's parting and meeting is taken out of it (six rounds of
   Jacobi, starting from the last step's pressure), so mist pushed aside also flows around the walker and curls in
   behind. All of it would let nothing be pushed aside; none would pile it up without end. Then everything is carried

@@ -31,6 +31,12 @@ const STEPS: u32 = 4;
 const FEET: f32 = 15.0;
 const DRAG: f32 = 18.0;
 const PUSH: f32 = 70.0;
+/// How fast a walker shoves the mist out from under its feet into a ring around them (a second,
+/// at walking pace and above).
+const SHOVE: f32 = 11.0;
+/// How much of how far the fluid moves is taken as the wisps' being carried: all of it bent the
+/// mist's pattern so far that the wake read as a picture being distorted.
+const CARRIED: f32 = 0.22;
 const WALKING: f32 = 45.0;
 /// A character moving faster than this was put elsewhere, not walking (map pixels a second).
 const JUMP: f32 = 500.0;
@@ -47,8 +53,8 @@ const LEAST: f32 = 0.05;
 const MOST: f32 = 2.4;
 /// How long the fluid's own motion, what it carried and its thinning last (seconds, to a third).
 const CALMS: f32 = 1.1;
-const RETURNS: f32 = 3.2;
-const FILLS: f32 = 3.6;
+const RETURNS: f32 = 2.2;
+const FILLS: f32 = 4.5;
 /// The rounds that keep the fluid from piling up, each step.
 const ROUNDS: usize = 6;
 /// The farthest the mist counts as carried (map pixels): the picture's range.
@@ -257,11 +263,29 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             let drag = 1.0 - (-STEP * DRAG * pace).exp();
             let mut cells = Vec::new();
             self.around(at, FEET, flat, |i, share, way| cells.push((i, share, way)));
-            for (i, share, way) in cells {
+            // The mist under the feet is shoved aside: what is taken from there is laid in a ring
+            // around, so none is lost, and the walker leaves a trench with banks.
+            let shove = 1.0 - (-STEP * SHOVE * pace).exp();
+            let (mut taken, mut ring) = (0.0, 0.0);
+            // Beside the walker's way and ahead, hardly behind: there the trench would fill at once.
+            let pace_on_ground = speed[0].hypot(speed[1] / flat).max(1e-3);
+            let heading = [speed[0] / pace_on_ground, speed[1] / flat / pace_on_ground];
+            let bank = |share: f32, way: [f32; 2]| {
+                let behind = (-(way[0] * heading[0] + way[1] * heading[1])).max(0.0);
+                bank(share) * (1.0 - 0.92 * behind * behind)
+            };
+            for &(i, share, way) in &cells {
                 // Along with the walker, and out from under its feet: fastest a little out from them.
                 let out = PUSH * pace * share * (1.0 - share) * 4.0;
                 self.fields[U][i] += (speed[0] + way[0] * out - self.fields[U][i]) * drag * share;
                 self.fields[V][i] += (speed[1] + way[1] * out * flat - self.fields[V][i]) * drag * share;
+                let take = (1.0 + self.fields[EXTRA][i] - LEAST).max(0.0) * shove * share;
+                self.fields[EXTRA][i] -= take;
+                taken += take;
+                ring += bank(share, way);
+            }
+            for &(i, share, way) in &cells {
+                self.fields[EXTRA][i] = (self.fields[EXTRA][i] + taken * bank(share, way) / ring.max(1e-6)).min(MOST - 1.0);
             }
         }
         self.part();
@@ -285,8 +309,8 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             let (x, y) = (i % ACROSS, i / ACROSS);
             // At rest along the grid's edge, so the mist beyond it is as without a wake.
             let edge = (x.min(ACROSS - 1 - x).min(y).min(DOWN - 1 - y) as f32 / 6.0).min(1.0);
-            self.fields[X][i] = ((self.fields[X][i] + self.fields[U][i] * STEP) * back * edge).clamp(-REACH, REACH);
-            self.fields[Y][i] = ((self.fields[Y][i] + self.fields[V][i] * STEP) * back * edge).clamp(-REACH, REACH);
+            self.fields[X][i] = ((self.fields[X][i] + CARRIED * self.fields[U][i] * STEP) * back * edge).clamp(-REACH, REACH);
+            self.fields[Y][i] = ((self.fields[Y][i] + CARRIED * self.fields[V][i] * STEP) * back * edge).clamp(-REACH, REACH);
             self.fields[U][i] *= calm * edge;
             self.fields[V][i] *= calm * edge;
             self.fields[EXTRA][i] = (self.fields[EXTRA][i] * fill * edge).clamp(LEAST - 1.0, MOST - 1.0);
@@ -303,7 +327,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
                 let i = y * ACROSS + x;
                 let parting = (u[i + 1] - u[i - 1] + v[i + ACROSS] - v[i - ACROSS]) / (2.0 * CELL);
                 let around = 0.25 * (extra[i - 1] + extra[i + 1] + extra[i - ACROSS] + extra[i + ACROSS]);
-                self.spare[i] = (extra[i] + 0.06 * (around - extra[i]) - (1.0 + extra[i]) * (parting * STEP).clamp(-0.5, 0.5)).clamp(LEAST - 1.0, MOST - 1.0);
+                self.spare[i] = (extra[i] + 0.04 * (around - extra[i]) - (1.0 + extra[i]) * (parting * STEP).clamp(-0.5, 0.5)).clamp(LEAST - 1.0, MOST - 1.0);
             }
         }
         for y in 1..DOWN - 1 {
@@ -364,6 +388,14 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
     }
 }
 
+/// How much of the mist shoved from under a walker's feet a cell takes, by its share of the feet's
+/// reach: most a little outside them.
+fn bank(share: f32) -> f32 {
+    // `share` is exp(−far²) of the cell's distance in reaches: the ring lies at 1.3 of them.
+    let far = (-share.max(1e-6).ln()).sqrt();
+    (-(far - 1.3) * (far - 1.3) / 0.12).exp()
+}
+
 /// A field's value at a place between cells.
 fn sample(field: &[f32], at: [f32; 2]) -> f32 {
     let x = at[0].clamp(0.0, (ACROSS - 1) as f32 - 1e-3);
@@ -392,12 +424,12 @@ mod tests {
             wake.frame(middle, time, &[(who, [400.0 + time as f32 * 60.0, 320.0])], &[], [0.0; 2], 0.5);
         }
         let cell = |at: [f32; 2]| ((at[1] / CELL) as usize - wake.corner[1] as usize) * ACROSS + (at[0] / CELL) as usize - wake.corner[0] as usize;
+        let behind = cell([500.0, 320.0]);
         // Behind the walker the mist was carried along its way and there is less of it, beside its
         // way more: a trench with banks. Far off nothing.
-        let behind = cell([500.0, 320.0]);
-        assert!(wake.fields[X][behind] > 1.0 && wake.fields[EXTRA][behind] < -0.05, "{} {}", wake.fields[X][behind], wake.fields[EXTRA][behind]);
+        assert!(wake.fields[X][behind] > 1.0 && wake.fields[EXTRA][behind] < -0.3, "{} {}", wake.fields[X][behind], wake.fields[EXTRA][behind]);
         let beside = (-6..=6).map(|k| wake.fields[EXTRA][(behind as i32 + k * ACROSS as i32) as usize]).fold(f32::MIN, f32::max);
-        assert!(beside > 0.02, "{beside}");
+        assert!(beside > 0.1, "{beside}");
         let far = cell([500.0, 120.0]);
         assert!(wake.fields[X][far].abs() < 1.5 && wake.fields[EXTRA][far].abs() < 0.01, "{}", wake.fields[X][far]);
         // Standing still, it all comes to rest and the picture goes.
