@@ -8,6 +8,7 @@ Search the large ones (*) for a heading (`grep -n '^#' FILE`), then read that se
 | Before you… | Read (in `Docs/` unless a path is given) |
 |---|---|
 | look for work, or commit | `Todo.md`: the bugs and tasks |
+| investigate a bug the user saw in a battle | `Replays/` first, and `Testing.md` |
 | run tests or the game, or merge game code | `Testing.md` |
 | change rendering or performance | `Performance.md`*: costs and how to measure them, and `Testing.md`, "Rendering changes" |
 | add, change or remove a feature | `Features.md`*: what the port adds or fixes, with each switch back to the original |
