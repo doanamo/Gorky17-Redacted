@@ -20,6 +20,7 @@
 #   stun     a second stun resisted, a boss's stun cut short
 #   items    the item list panel in columns, a click on an item of the second column, ammo
 #            and armour left out of the plain list, scrolling lists with the trackpad
+#   direct3d Direct3D on Metal, F3 comparison shots in the original's looks, and widescreen shots and shadows
 #   rocket   a rocket launcher put into a hero's hands fires in the first battle; the rocket, its trail and the explosion are drawn between ticks
 #   replay   battle replays: the first battle recorded, played back from its start
 #            and from each turn's snapshot, an item handed over mid-turn, barrels gone by a turn
