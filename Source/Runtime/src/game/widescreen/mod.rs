@@ -246,10 +246,14 @@ pub fn look_started() {
 pub fn look_switched(original: bool) {
     if original && width() > NARROW {
         set_projection(NARROW);
+        set_below_map(NARROW);
     }
     camera_centre_sync();
     if width() > NARROW && CURRENT_SCREEN.get() == SCREEN_LOCATION {
         sync_zoom();
+        if !original {
+            set_below_map(location_width());
+        }
         bridge::camera::camera_set_scale(CAMERA, ZOOM.get(), 0);
     }
     look_shift(original);
@@ -279,7 +283,7 @@ fn look_shift(original: bool) {
             -(shifted as i32)
         }
     };
-    if shift != 0 && CURRENT_SCREEN.get() == SCREEN_LOCATION {
+    if (shift != 0 || original) && CURRENT_SCREEN.get() == SCREEN_LOCATION {
         // The view first gets the new look's width: `camera_move_to` clamps the position to the
         // map by the view the camera last worked out, the other look's until the next tick. With
         // the wide one, a camera at the map's right edge (the new game's arrival cutscene) could
@@ -288,7 +292,7 @@ fn look_shift(original: bool) {
         camera_move_to(CAMERA, CAMERA.x().get() + shift, CAMERA.y().get());
         // A DOLLY under way puts the camera on its line again at the next tick: its line moves
         // with the camera (a glide under way: `glide_tick`).
-        if CAMERA_DOLLY_ON.get() != 0 {
+        if shift != 0 && CAMERA_DOLLY_ON.get() != 0 {
             CAMERA_DOLLY.start_x().set(CAMERA_DOLLY.start_x().get() + shift);
             CAMERA_DOLLY.goal_x().set(CAMERA_DOLLY.goal_x().get() + shift);
         }
@@ -341,20 +345,22 @@ pub fn as_original(draw: impl FnOnce()) {
         set_projection(projection as u32);
         return;
     }
-    if !enabled() || CURRENT_SCREEN.get() != SCREEN_LOCATION || (shift == 0 && base() == 1.0) {
+    if !enabled() || CURRENT_SCREEN.get() != SCREEN_LOCATION || (shift == 0 && base() == 1.0 && CAMERA_BELOW_MAP.get() == BELOW_MAP_ROWS as i32) {
         draw();
         return;
     }
-    let (x, y, zoom, projection) = (CAMERA.x().get(), CAMERA.y().get(), ZOOM.get(), PROJECTION_WIDTH.get());
+    let (x, y, zoom, projection, below) = (CAMERA.x().get(), CAMERA.y().get(), ZOOM.get(), PROJECTION_WIDTH.get(), CAMERA_BELOW_MAP.get());
     let unzoomed = zoom / base();
     DRAWN_AS_ORIGINAL.store(true, Ordering::Relaxed);
     set_projection(NARROW);
+    CAMERA_BELOW_MAP.set(BELOW_MAP_ROWS as i32);
     ZOOM.set(unzoomed);
     camera_set_scale(CAMERA, unzoomed, 0);
     camera_move_to(CAMERA, x + shift as i32, y);
     draw();
     DRAWN_AS_ORIGINAL.store(false, Ordering::Relaxed);
     set_projection(projection as u32);
+    CAMERA_BELOW_MAP.set(below);
     ZOOM.set(zoom);
     camera_set_scale(CAMERA, zoom, 0);
     CAMERA.x().set(x);
@@ -516,15 +522,53 @@ fn set_projection(w: u32) {
 }
 
 /// How far the location's camera may scroll below the map's bottom while the panel is shown
-/// (`CAMERA_BELOW_MAP`, an int the camera code reads each time: `f_00430080`, `camera_move_to`
-/// (`f_00430200`), `f_0045c060`; 50 rows, so the map ends at y 430, under the top of the
-/// panel's lowest part, the small-button box at y 428). With the panel scaled by `w` / 640 the
-/// box's top is 52 × scale rows from the bottom, so the limit scales too.
+/// (`CAMERA_BELOW_MAP`, an int the camera code reads each time: `camera_update_view`,
+/// `camera_move_to`, `camera_follow`). The original keeps 50 rows, 2 rows short of the 52-row
+/// small-button bar (`y` 428..479, covering its 2-px bevel notches between sections). With the
+/// panel scaled by `w` / `panel`, the limit matches the scaled 52-row bar and compensates for
+/// `_ftol` truncation while zoomed so the map's bottom row stays visible above the low bar
+/// without opening a gap.
 const BELOW_MAP_ROWS: u32 = 50;
+const LOW_BAR_ROWS: u32 = HEIGHT - (412 + BOX_TOP as u32);
+
+/// Height of the scaled panel's low small-button bar in game rows.
+fn low_bar_height(w: u32, panel: u32) -> f64 {
+    LOW_BAR_ROWS as f64 * w as f64 / panel as f64
+}
+
+/// The integer `CAMERA_BELOW_MAP` value for a frame `w` wide with panel picture `panel` and camera
+/// zoom `scale`. When unscaled (4:3, windowed, `--no-wide-battle-panel` or F1's original look),
+/// keeps the original 50 rows.
+fn below_map_rows(w: u32, panel: u32, scale: f64, scaled: bool) -> u32 {
+    if !scaled || w <= NARROW {
+        return BELOW_MAP_ROWS;
+    }
+    let low_bar = low_bar_height(w, panel);
+    let s = if scale.is_finite() && scale > 1.0 { scale } else { 1.0 };
+    let half = (HEIGHT / 2) as i32;
+    let y0 = near(half, s);
+    let extra_y = ((half - y0) as f64 - (half as f64 - low_bar) / s).floor().max(0.0) as i32;
+    let mut r = (extra_y as f64 * s).ceil().max(0.0) as u32;
+    while ftol(r as f64 / s) < extra_y {
+        r += 1;
+    }
+    r
+}
+
+/// The exact rows below the map for the smooth camera clamp (motion/camera.rs): the scaled
+/// panel's low bar height when scaled, else the integer `CAMERA_BELOW_MAP`.
+pub fn below_map_exact() -> f64 {
+    if scaled_hud() {
+        low_bar_height(NARROW + frame_extra(), panel_width())
+    } else {
+        CAMERA_BELOW_MAP.get() as f64
+    }
+}
+
 fn set_below_map(w: u32) {
-    let p = panel_width();
-    let rows = if scaled_hud() { (BELOW_MAP_ROWS * w + p / 2) / p } else { BELOW_MAP_ROWS };
-    CAMERA_BELOW_MAP.set(rows as i32);
+    let scaled = enabled() && w > NARROW && !ORIGINAL_MOUSE_BOUNDS.load(Ordering::Relaxed) && !CENTRED_HUD.load(Ordering::Relaxed);
+    let scale = if CURRENT_SCREEN.get() == SCREEN_LOCATION { ZOOM.get() as f64 } else { 1.0 };
+    CAMERA_BELOW_MAP.set(below_map_rows(w, panel_width(), scale, scaled) as i32);
 }
 
 /// The shadow tiles (Direct3D path): 64 cells, row by row, 8 to a row, each with its screen
@@ -1964,7 +2008,54 @@ fn floor_kept(scale: f64, map_h: i32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{follow_down, bar_rows, battle_summary_x, camera_centre, centred_box, game_over_place, layer_cover, script_camera_x, screen_message_x, sound_widths, cover, fit_scale, level_up_shift, near, to_panel, unzoom};
+    use super::{below_map_rows, follow_down, bar_rows, battle_summary_x, camera_centre, centred_box, game_over_place, layer_cover, low_bar_height, script_camera_x, screen_message_x, sound_widths, cover, fit_scale, level_up_shift, near, to_panel, unzoom};
+
+    #[test]
+    fn below_map_matches_the_scaled_low_bar() {
+        // 4:3, windowed, or centred HUD keeps the original 50 rows.
+        assert_eq!(below_map_rows(640, 718, 1.0, false), 50);
+        assert_eq!(below_map_rows(640, 718, 1.0, true), 50);
+        assert_eq!(below_map_rows(854, 718, 1.0, false), 50);
+        assert_eq!(below_map_rows(854, 718, 1.334375, false), 50);
+
+        // Unzoomed scaled panel: exact floor(52 * w / panel), no gap and bottom row visible.
+        for (w, expected) in [(764, 55), (768, 55), (800, 57), (854, 61), (960, 69)] {
+            let r = below_map_rows(w, 718, 1.0, true);
+            let low_bar = low_bar_height(w, 718);
+            assert_eq!(r, expected, "width {w}");
+            assert!(480.0 - r as f64 >= 480.0 - low_bar, "no gap at width {w}");
+            assert!(480.0 - r as f64 - 1.0 < 480.0 - low_bar, "bottom row visible at width {w}");
+        }
+        // Fallback panel width 640 (no side buttons).
+        let r = below_map_rows(680, 640, 1.0, true);
+        let low_bar = low_bar_height(680, 640);
+        assert!(480.0 - r as f64 >= 480.0 - low_bar);
+        assert!(480.0 - r as f64 - 1.0 < 480.0 - low_bar);
+
+        // Zoomed narrow maps: compensates for _ftol truncation, no gap, bottom row visible,
+        // and smooth camera clamp does not clip the integer tick position.
+        for w in [764u32, 768, 800, 854, 960] {
+            for map_w in [640, 700, 800] {
+                if map_w as u32 >= w {
+                    continue;
+                }
+                let s = fit_scale(w, map_w) as f64;
+                let r = below_map_rows(w, 718, s, true);
+                let low_bar = low_bar_height(w, 718);
+                let y0 = near(240, s);
+                let extra_y = (r as f64 / s) as i32;
+                let map_bottom_y = 240.0 + (240 - extra_y - y0) as f64 * s;
+                let last_row_y = 240.0 + (239 - extra_y - y0) as f64 * s;
+                assert!(map_bottom_y >= 480.0 - low_bar, "gap at {w}x{map_w}: {map_bottom_y} < {}", 480.0 - low_bar);
+                assert!(last_row_y < 480.0 - low_bar, "hidden bottom row at {w}x{map_w}: {last_row_y} >= {}", 480.0 - low_bar);
+                assert!((y0 + extra_y) as f64 <= (240.0 - 240.0 / s) + low_bar / s + 1e-9, "smooth clamp clips at {w}x{map_w}");
+            }
+        }
+        assert_eq!(below_map_rows(764, 718, fit_scale(764, 640) as f64, true), 57);
+        assert_eq!(below_map_rows(768, 718, fit_scale(768, 640) as f64, true), 56);
+        assert_eq!(below_map_rows(854, 718, fit_scale(854, 640) as f64, true), 62);
+        assert_eq!(below_map_rows(960, 718, fit_scale(960, 640) as f64, true), 69);
+    }
 
     #[test]
     fn the_follow_reaches_the_lowest_row() {

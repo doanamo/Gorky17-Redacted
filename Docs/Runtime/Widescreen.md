@@ -105,8 +105,11 @@ scenery past what 4:3 shows; the interface keeps its 4:3 layout, scaled or centr
   plus a closed small button each side (718 wide), scaled to the frame width and aligned to the bottom. The window
   scales it once as a sharp layer; saved frames and fade copies keep a baked-in copy, so fade frames get no layer. Side
   buttons do nothing.
-- **Rows below the map:** the game lets the camera go 50 rows below the map and nothing draws there, so the scaled panel
-  needs proportionally more (59 at 854).
+- **Rows below the map:** the original lets the camera go 50 rows below the map (2 rows short of its 52-row small-button
+  bar, covering the 2-px bevel notches between sections) and nothing draws there. The scaled panel matches its scaled
+  52-row bar (`floor(52 × w / panel)`: 55 at 764/768, 61 at 854, 69 at 960) and compensates for zoom truncation on
+  narrow maps so the map's bottom row stays visible above the low bar without opening a gap; 4:3, `--no-wide-battle-panel`
+  and F1's original look keep 50.
 - **Centred mode:** the panel stays unscaled, with strips of closed small buttons (frame 9 of `game_box.spr`) that slide
   away with it.
 - **Not moved:** other modes' own windows, the location caption, the developer console; none looked wrong in a full

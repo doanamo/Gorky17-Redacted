@@ -571,8 +571,15 @@ fn whole((x, y): (f64, f64)) -> (i32, i32) {
 /// before its truncations, so that the picture's edge stays on the map's while the zoom changes;
 /// `whole`: with them, for a drawing on whole pixels, which the game's clamp must not move.
 pub fn within((x, y): (f64, f64), zoom: f64, whole: bool) -> (f64, f64) {
-    let below = if CAMERA_BELOW_MAP_ON.get() { CAMERA_BELOW_MAP.get() as f64 / zoom } else { 0.0 };
-    let below = if whole { below.trunc() } else { below };
+    let below = if CAMERA_BELOW_MAP_ON.get() {
+        if whole {
+            (CAMERA_BELOW_MAP.get() as f64 / zoom).trunc()
+        } else {
+            crate::game::widescreen::below_map_exact() / zoom
+        }
+    } else {
+        0.0
+    };
     let (w, h) = (CAMERA.view_width().get(), CAMERA.view_height().get());
     (axis_within(x, w, CAMERA.map_width().get() as f64, zoom, whole), axis_within(y, h, CAMERA.map_height().get() as f64 + below, zoom, whole))
 }
@@ -619,7 +626,7 @@ fn pinned(n: (i32, i32)) -> (bool, bool) {
         return (n.0 <= 0, n.1 <= 0);
     }
     let (left, top) = (CAMERA.clip_left().get(), CAMERA.clip_top().get());
-    let below = if CAMERA_BELOW_MAP_ON.get() { (CAMERA_BELOW_MAP.get() as f32 / CAMERA.scale().get()) as i32 } else { 0 };
+    let below = if CAMERA_BELOW_MAP_ON.get() { (CAMERA_BELOW_MAP.get() as f64 / CAMERA.scale().get() as f64) as i32 } else { 0 };
     let right = CAMERA.map_width().get() - CAMERA.view_width().get() + left;
     let bottom = below + CAMERA.map_height().get() - CAMERA.view_height().get() + top;
     (n.0 <= 0 || n.0 >= right, n.1 <= 0 || n.1 >= bottom)
