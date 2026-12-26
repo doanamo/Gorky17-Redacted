@@ -64,8 +64,8 @@ const MOST: f32 = 0.95;
 /// Toward the moon, per unit of height: right and away from the camera.
 const MOON: [f32; 2] = [0.6, 0.45];
 /// How fast the clouds' two layers drift, in periods of their pattern a second: apart, so the
-/// clouds change shape on their way.
-const DRIFT: [[f64; 2]; 2] = [[0.0240, 0.0085], [0.0450, 0.0250]];
+/// clouds change shape on their way. Well under the ground mist's pace, so the two can be told apart.
+const DRIFT: [[f64; 2]; 2] = [[0.0096, 0.0034], [0.0180, 0.0100]];
 /// Game pixels a side of a cell of the sky's share.
 const CELL: usize = 8;
 /// A place counts as warm by how far its red is over its blue, against its brightness; a fully
