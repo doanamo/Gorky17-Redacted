@@ -118,6 +118,12 @@ const fn rocket(muzzle: Option<Puff>, strike: Option<Puff>, flight: f32, wave: O
     Effect { muzzle, way: None, strike, shots: (1, 0.0), flight, trail: ROCKET_TRAIL, wave }
 }
 
+/// What falls from the sky: nothing at the attacker and no trail over the ground, a strike after
+/// `flight` seconds and a `wave` around it.
+const fn fallen(strike: Option<Puff>, flight: f32, wave: Option<Puff>) -> Effect {
+    Effect { muzzle: None, way: None, strike, shots: (1, 0.0), flight, trail: None, wave }
+}
+
 /// The same for what comes `count` times, `every` seconds: each time all of it.
 const fn repeated(muzzle: Option<Puff>, way: Option<Puff>, strike: Option<Puff>, count: u32, every: f32) -> Effect {
     Effect { muzzle, way, strike, shots: (count, every), flight: 0.0, trail: None, wave: None }
@@ -135,7 +141,7 @@ const EFFECTS: &[(i32, Effect)] = &[
     (6, effect(ENERGY_SHOT, BEAM, BOLT)),               // cw_ion_rifle.s
     (7, effect(ENERGY_SHOT, BEAM, BOLT)),               // cw_blaster.s, wp_c_nato_cpt.ss
     (8, flown(None, STRIKE_FROM_ABOVE, 0.3)),            // cw_energy_beam.s, cw_lighting_strike.s, cw_missile.s
-    (MISSILE, rocket(None, MISSILE_BLAST, 1.2, MISSILE_WAVE)), // cw_missile.s: 1.17 s on its way in the first battle
+    (MISSILE, fallen(MISSILE_BLAST, 1.2, MISSILE_WAVE)), // cw_missile.s: 1.17 s on its way in the first battle
     (9, effect(None, None, BIG_BLAST)),                 // cw_time_bomb.s, wp_timebomb_explode.s
     (10, effect(None, None, BLOW)),                     // cw_axe.s, cw_baseball.s, cw_bayonet.s, cw_crowbar.s
     (11, flown(None, BLAST, 0.9)),                       // cw_grenade.s
@@ -325,6 +331,8 @@ mod tests {
         let passed = at(1001, Part::Trail(0.5));
         assert!(passed.len() == 1 && (passed[0].at[0] - 200.0).abs() < 0.01 && passed[0].jet > 0.0);
         assert!(plan(11).iter().all(|p| !matches!(p.0, Part::Trail(_))));
+        // The guided missile falls from the sky: no trail over the ground, nothing at the attacker.
+        assert!(plan(MISSILE).iter().all(|p| p.0 == Part::Strike || (p.0 == Part::Shot && at(MISSILE, Part::Shot).is_empty())) && plan(MISSILE).iter().any(|p| p.0 == Part::Strike && p.2));
         // The missile's blast has a wave around it that takes no mist and reaches twice as far.
         assert!(missile.len() == 2 && missile[1].clears == 0.0 && missile[1].reach >= 2.0 * missile[0].reach && missile[1].whirls > 0.0);
         // An attack with no row of its own is a blow where it lands.

@@ -224,7 +224,7 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   smallest, the shotgun's the widest) and take a quarter of it or so away there, back within seconds, with a smaller
   patch where the bullet lands: a shot is a plain disturbance, not a hole. The Uzi's comes twelve times through its
   burst, from its muzzle's flash on (the game queues that flash and the effect's start together), the flame thrower's stream ten times while it blazes. A launcher leaves a small puff at its barrel, the
-  rocket's blown back. A rocket (the launcher's, the SmokeRider's, Jet Elmer's, the guided missile) leaves a trail
+  rocket's blown back. A rocket (the launcher's, the SmokeRider's, Jet Elmer's; not the guided missile, which falls from the sky) leaves a trail
   along its way, a narrow lane stirred and blown after it, each part as it passes and the rest when it lands. Blasts (grenades, rockets, the time bomb, a barrel, the Incubus's) empty some 50 to 66 pixels
   around them for long, the guided missile's 165 (it stirs no more than a grenade's: over that width more wound the whole battle's mist up for
   half a minute), with a wave around it twice as far that stirs the mist and takes none. Fire (the flame thrower's stream and where it ends, the Molotov,
