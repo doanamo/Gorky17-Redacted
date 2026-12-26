@@ -242,6 +242,13 @@ fn grid_to_screen(g: (f64, f64), guess: (f64, f64)) -> Option<((f64, f64), [f64;
     Some(((x, y), slope))
 }
 
+/// The map point of a place on the battle's grid (in tiles: a tile's middle is half a tile in),
+/// for what happens there on the ground (the ground mist's gusts). None when it can't be found.
+pub fn grid_on_map(x: f64, y: f64) -> Option<[f32; 2]> {
+    let ((sx, sy), _) = grid_to_screen((x, y), (320.0, 240.0))?;
+    Some([sx as f32 + CAMERA.x().get() as f32, sy as f32 + CAMERA.y().get() as f32])
+}
+
 /// The first and last column and row of the tiles a unit stands on.
 pub type Tiles = ((i32, i32), (i32, i32));
 

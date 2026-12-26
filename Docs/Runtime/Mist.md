@@ -173,10 +173,12 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   from its depth picture: every point of a wall lies over its foot, every point of a crate's top over the ground it
   stands on, and a cell is solid with a sixth of its points). Nothing flows into them, and nothing is shoved or thrown
   across them: a cell takes part only if the straight way to it from the feet or the blast is open.
-- **Blasts:** a light that comes up strong where none was empties its middle into a ring around it, throws the wisps
-  outward at once, up to 26 pixels, churns the mist up, and leaves whirls around it that turn one way and the other by
-  turns (three and five around, placed by where the blast is): each pair throws a curl outward. A push straight outward
-  leaves nothing behind, as a flow that keeps its volume has none.
+- **Gusts** (`Gust`): what moves the mist at once empties its middle into a ring around it, throws the wisps outward,
+  churns the mist up, leaves whirls around it that turn one way and the other by turns (three and five around, placed
+  by where it is: each pair throws a curl outward) and may blow along a way, which the flow rolls up into a pair of
+  whirls going that way; or it adds mist. A push straight outward leaves nothing behind, as a flow that keeps its
+  volume has none. What a gust takes away is held in two fields: what stays away as long as a trodden path, and what
+  is back in some three seconds; a gust says how much of each.
 - **Only what moves is stepped:** the cells where the mist flows faster than 1.5 pixels a second or is churned up take
   the fluid's step; the others that are not at rest (paths, banks, wisps on their way back) only creep and ease back,
   every fourth step. The picture for the GPU is rewritten the same way. A grid at rest is not stepped, uploaded or
@@ -187,6 +189,26 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   mist darker, churned up paler). The unit test `preview` writes pictures of a walk past a crate and of a blast, seen
   from above, and prints what the fluid costs a frame:
   `MIST_PREVIEW=<folder> cargo test --release --offline --manifest-path Source/Runtime/Cargo.toml mist::flow -- --ignored --nocapture`.
+
+## Attacks
+- **Every impact goes through `weapon_hit`**, the heroes' weapons and the enemies' attacks alike, with the weapon and
+  the attacker's and the target's tiles: a gun's at the shot, what is thrown or launched when it lands (so those have
+  nothing at the attacker: the impact comes long after it left the hand), a barrel's, a time bomb's and the Incubus's
+  blast when they go off, a miss too. The weapon's class (`Item::attack_kind`, the template's `classType`;
+  `Tools/Analysis/Scripts/AttackKinds.py` lists the 70 with their templates) picks its row of `EFFECTS` in
+  `mist/attacks.rs`: what happens at the attacker (a muzzle's blast, blown toward the target), along the way (a beam,
+  a flame's stream) and at the target, each with its reach, how much it clears, how long that lasts and how much it
+  stirs. A tile's place on the map comes from the battle's own picking run backwards (`unit_cards::grid_on_map`).
+- **The rows:** guns clear a patch at the muzzle that is back within seconds, the shotgun's the largest, and a small
+  one where the bullet lands. Blasts (grenades, rockets, the time bomb, a barrel, the Incubus's) empty some 50 to 66
+  pixels around them for long. Fire (the flame thrower's stream and where it ends, the Molotov, napalm, matches)
+  keeps the mist away longest. The Ion Rifle and the Energy Thrower cut a lane. Liquid nitrogen and gas make mist
+  instead of taking it. A blow of a blade, a claw or a bat stirs a small patch where it lands; an attack with no row
+  of its own counts as such a blow.
+- **A light that comes up strong where none was** (`lights::bursts`) is a blast too: what the game draws going off
+  without an attack. An attack's own flash can add to its row's gust.
+- **Check:** `--ground-mist-debug 9` prints each impact (the class, and the two places on the map);
+  `ReproBlood.sh` fires a shotgun in the first battle, `--ground-mist-debug 2` shows the patches.
 
 ## The drift around the scenery
 - **The drift goes around what stands in the mist** (`Scenery::drift`): once per map, a drift that keeps its volume and

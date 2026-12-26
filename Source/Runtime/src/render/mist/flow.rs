@@ -54,6 +54,8 @@ const BLAST: f32 = 26.0;
 const BLAST_WHIRL: f32 = 150.0;
 const BLAST_REACH: f32 = 44.0;
 const BLAST_LOBES: f32 = 3.0;
+/// How long what a gust blew away for a moment stays away (seconds, to a third).
+const BLOWN: f32 = 3.0;
 /// How strongly the whirls are kept turning against the grid's own smearing.
 const WHIRLS: f32 = 1.6;
 /// How fast the mist creeps from where there is more of it to where there is less (map pixels
@@ -82,6 +84,40 @@ const STILL: [f32; 4] = [1.5, 0.25, 0.006, 0.02];
 /// Cells around what moves that are stepped with it, and every how many steps they are found anew.
 const AROUND: usize = 7;
 const SLOW: u64 = 4;
+
+/// Something that moves the mist at once: a shot's blast at the muzzle, a blow, an explosion.
+/// Lengths in map pixels over the ground.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Gust {
+    /// Where, on the map.
+    pub at: [f32; 2],
+    /// Its way over the ground (a length of 1: across, and down the picture), for `jet`.
+    pub toward: [f32; 2],
+    /// How far around it reaches (it fades out to twice that).
+    pub reach: f32,
+    /// How much of the mist at its middle it takes away, 0 to 1, into a ring around it.
+    pub clears: f32,
+    /// How much of that stays away as long as a trodden path (1) or is back within seconds (0).
+    pub lasts: f32,
+    /// How far it throws the wisps outward at once.
+    pub throws: f32,
+    /// How fast the whirls it leaves turn (map pixels a second).
+    pub whirls: f32,
+    /// How much it churns the mist up.
+    pub churns: f32,
+    /// How fast it blows the mist along `toward` (map pixels a second).
+    pub jet: f32,
+    /// How much mist it adds (cold, gas).
+    pub adds: f32,
+}
+
+impl Gust {
+    /// A blast of a strength from 0 to 1 (a light that comes up strong: lights.rs).
+    pub fn blast(at: [f32; 2], strength: f32) -> Gust {
+        let strength = strength.min(1.0);
+        Gust { at, reach: BLAST_REACH, clears: 0.85 * strength, lasts: 1.0, throws: BLAST * strength, whirls: BLAST_WHIRL * strength, churns: 1.3 * strength, ..Gust::default() }
+    }
+}
 
 /// Where the scenery stands in the mist, over a whole map: a cell of `CELL` map pixels is solid
 /// where something rises out of the mist there.
@@ -188,6 +224,8 @@ pub struct Wake<Who> {
     /// Per cell how much of the mist is trodden or blown away there (1 all): fixed to the ground,
     /// so a path stays where it was trodden while the flow goes over it.
     cleared: Vec<f32>,
+    /// The same of what a gust has blown away for a moment: it is back within seconds.
+    blown: Vec<f32>,
     solid: Vec<bool>,
     /// Per cell, whether the way to the cell left, right, above and below is open (1) or into the
     /// scenery (0).
@@ -229,6 +267,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             scenery,
             fields: std::array::from_fn(|_| vec![0.0; cells]),
             cleared: vec![0.0; cells],
+            blown: vec![0.0; cells],
             solid: vec![false; cells],
             ways: std::array::from_fn(|_| vec![0.0; cells]),
             came: Vec::new(),
@@ -260,10 +299,10 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
     }
 
     /// A frame: the grid follows the view's `middle` (a map point), the fluid takes what moves
-    /// (`feet`: who stands where on the map; `blasts`: where, and how strong, 0 to 1) and goes on
+    /// (`feet`: who stands where on the map; `gusts`: shots, blows and blasts) and goes on
     /// by the time since the last frame. `flat`: how much shorter a length away from the camera is
     /// on the picture. True while anything moves in it: its `picture` is then to be drawn with.
-    pub fn frame(&mut self, middle: [f32; 2], seconds: f64, feet: &[(Who, [f32; 2])], blasts: &[([f32; 2], f32)], flat: f32) -> bool {
+    pub fn frame(&mut self, middle: [f32; 2], seconds: f64, feet: &[(Who, [f32; 2])], gusts: &[Gust], flat: f32) -> bool {
         let passed = self.last.map_or(0.0, |last| (seconds - last).clamp(0.0, 0.25)) as f32;
         self.last = Some(seconds);
         self.frames += 1;
@@ -304,8 +343,8 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             let frames = self.frames;
             self.bodies.retain(|_, b| b.seen + 2 > frames);
         }
-        for &(at, strength) in blasts {
-            self.blast(at, strength, flat);
+        for gust in gusts {
+            self.gust(gust, flat);
         }
         for (at, heading, side, pace) in footfalls {
             self.footfall(at, heading, side, pace, flat);
@@ -329,6 +368,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             if walkers.is_empty() && self.moving.is_none() {
                 self.fields.iter_mut().for_each(|f| f.fill(0.0));
                 self.cleared.fill(0.0);
+                self.blown.fill(0.0);
                 self.pressure.fill(0.0);
                 self.picture.bytes.clear();
                 return false;
@@ -376,7 +416,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         self.stand();
         self.picture.bytes.clear();
         let Some(moving) = self.moving else { return };
-        for field in self.fields.iter_mut().chain([&mut self.pressure, &mut self.cleared]) {
+        for field in self.fields.iter_mut().chain([&mut self.pressure, &mut self.cleared, &mut self.blown]) {
             self.spare.fill(0.0);
             for y in 0..DOWN as i32 {
                 let from_y = y + by[1];
@@ -445,17 +485,19 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
 
     /// The mist of `cells` shoved out of their middle, `rate` of it where the share is 1, into a
     /// ring around it (`bank` of a cell's share and way), so none is lost.
-    fn shove(&mut self, cells: &[(usize, f32, [f32; 2])], rate: f32, bank: impl Fn(f32, [f32; 2]) -> f32) {
+    /// `lasts` of it stays away as a trodden path does, the rest is back within seconds.
+    fn shove(&mut self, cells: &[(usize, f32, [f32; 2])], rate: f32, lasts: f32, bank: impl Fn(f32, [f32; 2]) -> f32) {
         let (mut taken, mut ring) = (0.0, 0.0);
         let extra = &mut self.fields[EXTRA];
         for &(i, share, way) in cells {
             // All of it within half the reach, less toward its rim: first what the flow has brought
             // there (a bank shoved up ahead a moment ago, which is then in the walker's way), then
             // the mist that lay there.
-            let take = (1.0 - self.cleared[i] + extra[i] - LEAST).max(0.0) * rate * (share * 1.6).min(1.0);
+            let take = (1.0 - self.cleared[i] - self.blown[i] + extra[i] - LEAST).max(0.0) * rate * (share * 1.6).min(1.0);
             let brought = take.min(extra[i]);
             extra[i] -= brought;
-            self.cleared[i] += take - brought;
+            self.cleared[i] += (take - brought) * lasts;
+            self.blown[i] += (take - brought) * (1.0 - lasts);
             taken += take;
             ring += bank(share, way);
         }
@@ -464,27 +506,31 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         }
     }
 
-    /// A blast: its middle emptied into a ring around it, the wisps thrown outward at once, the
-    /// mist churned up, and whirls left turning around it.
-    fn blast(&mut self, at: [f32; 2], strength: f32, flat: f32) {
-        let strength = strength.min(1.0);
-        self.wake_up(at, BLAST_REACH * 2.0, flat);
-        let cells = self.around(at, BLAST_REACH, flat);
-        self.shove(&cells, 0.85 * strength, |share, _| bank(share));
-        // Which way its whirls turn: by where it is, so the same blast leaves the same whirls.
-        let turn = (at[0] * 0.37 + at[1] * 0.61).fract() * std::f32::consts::TAU;
+    /// A gust (a shot, a blow, a blast): its middle emptied into a ring around it, the wisps
+    /// thrown outward at once, the mist churned up, whirls left turning around it, and a jet along
+    /// its way; or mist added, where it makes some.
+    fn gust(&mut self, g: &Gust, flat: f32) {
+        self.wake_up(g.at, g.reach * 2.0, flat);
+        let cells = self.around(g.at, g.reach, flat);
+        if g.clears > 0.0 {
+            self.shove(&cells, g.clears.min(1.0), g.lasts.clamp(0.0, 1.0), |share, _| bank(share));
+        }
+        // Which way its whirls turn: by where it is, so the same gust leaves the same whirls.
+        let turn = (g.at[0] * 0.37 + g.at[1] * 0.61).fract() * std::f32::consts::TAU;
         for (i, share, way) in cells {
             // Farthest a little out from the middle, where it has a way to go.
             let ring = share * (1.0 - share) * 4.0;
-            let thrown = BLAST * strength * ring;
+            let thrown = g.throws * ring;
             self.fields[X][i] = (self.fields[X][i] + way[0] * thrown).clamp(-REACH, REACH);
             self.fields[Y][i] = (self.fields[Y][i] + way[1] * thrown).clamp(-REACH, REACH);
-            self.fields[LIFT][i] = (self.fields[LIFT][i] + 1.3 * strength * share.sqrt()).min(CHURNED);
+            self.fields[LIFT][i] = (self.fields[LIFT][i] + g.churns * share.sqrt()).min(CHURNED);
+            self.fields[EXTRA][i] = (self.fields[EXTRA][i] + g.adds * share).min(MOST - 1.0);
             // Around the middle, one way and the other by turns: each pair throws a curl outward.
             let angle = way[1].atan2(way[0]);
-            let whirl = BLAST_WHIRL * strength * ring * (0.7 * (BLAST_LOBES * angle + turn).sin() + 0.5 * ((BLAST_LOBES + 2.0) * angle + 2.3 * turn).sin());
-            self.fields[U][i] += -way[1] * whirl + way[0] * 0.4 * whirl.abs();
-            self.fields[V][i] += way[0] * whirl + way[1] * 0.4 * whirl.abs();
+            let whirl = g.whirls * ring * (0.7 * (BLAST_LOBES * angle + turn).sin() + 0.5 * ((BLAST_LOBES + 2.0) * angle + 2.3 * turn).sin());
+            // And along its way, which the flow rolls up into a pair of whirls that goes on that way.
+            self.fields[U][i] += -way[1] * whirl + way[0] * 0.4 * whirl.abs() + g.toward[0] * g.jet * share;
+            self.fields[V][i] += way[0] * whirl + way[1] * 0.4 * whirl.abs() + g.toward[1] * g.jet * share;
         }
     }
 
@@ -518,7 +564,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             // Beside the walker's way, less ahead (what lies there is shoved again at the next step,
             // and a heap would grow before the walker), hardly behind: there the path would fill at once.
             let cells = self.around(at, TRODDEN, flat);
-            self.shove(&cells, 1.0 - (-STEP * SHOVE * pace).exp(), |share, way| {
+            self.shove(&cells, 1.0 - (-STEP * SHOVE * pace).exp(), 1.0, |share, way| {
                 let along = way[0] * heading[0] + way[1] * heading[1];
                 bank(share) * (1.0 - if along < 0.0 { 0.92 } else { 0.6 } * along * along)
             });
@@ -592,6 +638,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         let passed = STEP * SLOW as f32;
         self.creep([x0, y0, x1, y1], hx, hy, passed);
         let (back, fill, thin, settle) = ((-passed / RETURNS).exp(), (-passed / FILLS).exp(), (-passed / THINS).exp(), (-passed / SETTLES).exp());
+        let back_in = (-passed / BLOWN).exp();
         let flowing = self.flowing.unwrap_or([1, 1, 0, 0]);
         let [u, v, carried_x, carried_y, extra, lift] = &mut self.fields;
         let (mut all, mut flows): (Option<[usize; 4]>, Option<[usize; 4]>) = (None, None);
@@ -600,7 +647,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             for x in x0..=x1 {
                 let i = y * ACROSS + x;
                 if self.solid[i] {
-                    (u[i], v[i], carried_x[i], carried_y[i], extra[i], lift[i], self.cleared[i]) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                    (u[i], v[i], carried_x[i], carried_y[i], extra[i], lift[i], self.cleared[i], self.blown[i]) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
                     continue;
                 }
                 // At rest along the grid's edge, so the mist beyond it is as without a wake.
@@ -609,6 +656,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
                 carried_y[i] *= back * edge;
                 extra[i] = (extra[i] * thin * edge).clamp(0.0, MOST - 1.0);
                 self.cleared[i] = (self.cleared[i] * fill * edge).clamp(0.0, 1.0 - LEAST);
+                self.blown[i] = (self.blown[i] * back_in * edge).clamp(0.0, 1.0 - LEAST);
                 if x < flowing[0] || x > flowing[2] || y < flowing[1] || y > flowing[3] {
                     // No longer among the cells that flow.
                     (u[i], v[i]) = (0.0, 0.0);
@@ -619,7 +667,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
                 if u[i].abs().max(v[i].abs()) > STILL[0] || lift[i] > STILL[3] {
                     flows = with(flows, x, y);
                     all = with(all, x, y);
-                } else if carried_x[i].abs().max(carried_y[i].abs()) > STILL[1] || extra[i].max(self.cleared[i]) > STILL[2] {
+                } else if carried_x[i].abs().max(carried_y[i].abs()) > STILL[1] || extra[i].max(self.cleared[i]).max(self.blown[i]) > STILL[2] {
                     all = with(all, x, y);
                 }
             }
@@ -713,7 +761,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
     fn creep(&mut self, [x0, y0, x1, y1]: [usize; 4], hx: f32, hy: f32, passed: f32) {
         let [left, right, above, below] = &self.ways;
         let (kx, ky) = (CREEPS * passed / (hx * hx), CREEPS * passed / (hy * hy));
-        for (field, banks) in [(&mut self.cleared, false), (&mut self.fields[EXTRA], true)] {
+        for (field, banks) in [(&mut self.cleared, false), (&mut self.blown, false), (&mut self.fields[EXTRA], true)] {
             // How readily the mist goes between two cells: by how much of it the two have.
             let (rest, by) = if banks { (0.35, 0.5) } else { (1.0, -0.5) };
             for y in y0..=y1 {
@@ -754,13 +802,13 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             self.painted = self.moving;
         }
         let [_, _, x, y, extra, lift] = &self.fields;
-        let (cleared, solid) = (&self.cleared, &self.solid);
+        let (cleared, blown, solid) = (&self.cleared, &self.blown, &self.solid);
         for row in y0..=y1 {
             for i in row * ACROSS + x0..=row * ACROSS + x1 {
                 let texel = &mut bytes[i * 8..i * 8 + 8];
                 texel[0..2].copy_from_slice(&short(0.5 + 0.5 * x[i] / REACH));
                 texel[2..4].copy_from_slice(&short(0.5 + 0.5 * y[i] / REACH));
-                texel[4..6].copy_from_slice(&short(0.4 * amount(cleared, solid, extra, x, y, i, flat)));
+                texel[4..6].copy_from_slice(&short(0.4 * amount(cleared, blown, solid, extra, x, y, i, flat)));
                 texel[6..8].copy_from_slice(&short(lift[i] / CHURNED));
             }
         }
@@ -771,10 +819,10 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
 /// How much mist cell `i` has, against 1 at rest: less by what is trodden away, more by the banks
 /// the flow carries. The path's edge goes a little with the flow that passes over it (`WOBBLES`
 /// of how far that has carried the mist), and comes back as the flow calms.
-fn amount(cleared: &[f32], solid: &[bool], extra: &[f32], carried_x: &[f32], carried_y: &[f32], i: usize, flat: f32) -> f32 {
+fn amount(cleared: &[f32], blown: &[f32], solid: &[bool], extra: &[f32], carried_x: &[f32], carried_y: &[f32], i: usize, flat: f32) -> f32 {
     let (x, y) = ((i % ACROSS) as f32, (i / ACROSS) as f32);
     let from = [x - WOBBLES * carried_x[i] / CELL, y - WOBBLES * carried_y[i] * flat / CELL];
-    (1.0 - sample(cleared, solid, cleared[i], from) + extra[i]).clamp(LEAST, MOST)
+    (1.0 - sample(cleared, solid, cleared[i], from) - sample(blown, solid, blown[i], from) + extra[i]).clamp(LEAST, MOST)
 }
 
 /// How much of the mist shoved from a middle a cell takes, by its share of the reach: most a
@@ -903,12 +951,39 @@ mod tests {
         let mut wake = open();
         wake.frame([512.0, 320.0], 0.0, &[], &[], 1.0);
         for i in 1..=12 {
-            let blasts = if i == 1 { vec![([512.0, 320.0], 1.0)] } else { Vec::new() };
+            let blasts = if i == 1 { vec![Gust::blast([512.0, 320.0], 1.0)] } else { Vec::new() };
             wake.frame([512.0, 320.0], i as f64 / 60.0, &[], &blasts, 1.0);
         }
         let i = cell_of(&wake, [512.0, 320.0]);
         assert!(wake.fields[X][i + 4] > 0.5 && wake.fields[X][i - 4] < -0.5 && wake.fields[Y][i + 4 * ACROSS] > 0.5, "{} {}", wake.fields[X][i + 4], wake.fields[X][i - 4]);
         assert!(wake.cleared[i] > 0.04 && wake.fields[LIFT][i] > 0.3, "{}", wake.cleared[i]);
+    }
+
+    #[test]
+    fn a_gust_blows_the_mist_away_for_as_long_as_it_lasts() {
+        // Two gusts of the same strength, one brief and one lasting: both empty their middle, the
+        // brief one's is back within seconds, the lasting one's is not.
+        let left = |lasts: f32, seconds: usize| {
+            let mut wake = open();
+            let gust = Gust { at: [512.0, 320.0], reach: 20.0, clears: 0.8, lasts, churns: 0.5, ..Gust::default() };
+            wake.frame([512.0, 320.0], 0.0, &[], &[], 0.5);
+            for i in 1..=seconds * 60 {
+                wake.frame([512.0, 320.0], i as f64 / 60.0, &[], if i == 1 { std::slice::from_ref(&gust) } else { &[] }, 0.5);
+            }
+            let i = cell_of(&wake, [512.0, 320.0]);
+            wake.cleared[i] + wake.blown[i]
+        };
+        assert!(left(0.0, 1) > 0.4 && left(1.0, 1) > 0.4, "{} {}", left(0.0, 1), left(1.0, 1));
+        assert!(left(0.0, 8) < 0.08 && left(1.0, 8) > 0.3, "{} {}", left(0.0, 8), left(1.0, 8));
+        // A jet blows the mist along its way.
+        let mut wake = open();
+        wake.frame([512.0, 320.0], 0.0, &[], &[], 0.5);
+        wake.frame([512.0, 320.0], 1.0 / 60.0, &[], &[Gust { at: [512.0, 320.0], toward: [1.0, 0.0], reach: 14.0, jet: 100.0, ..Gust::default() }], 0.5);
+        for i in 2..=20 {
+            wake.frame([512.0, 320.0], i as f64 / 60.0, &[], &[], 0.5);
+        }
+        let i = cell_of(&wake, [524.0, 320.0]);
+        assert!(wake.fields[X][i] > 2.0, "{}", wake.fields[X][i]);
     }
 
     #[test]
@@ -972,7 +1047,7 @@ mod tests {
             // To the right for three seconds, then down and to the right past the crate, then standing.
             let t = time as f32;
             let at = if t < 3.0 { [330.0 + 60.0 * t, 300.0] } else if t < 5.5 { [510.0 + 42.0 * (t - 3.0), 300.0 + 21.0 * (t - 3.0)] } else { [615.0, 352.5] };
-            let blasts = if i == 400 { vec![([450.0, 270.0], 1.0)] } else { Vec::new() };
+            let blasts = if i == 400 { vec![Gust::blast([450.0, 270.0], 1.0)] } else { Vec::new() };
             let started = std::time::Instant::now();
             wake.frame([512.0, 320.0], time, &[(who, at)], &blasts, flat);
             longest = longest.max(started.elapsed().as_secs_f32() * 1000.0);
@@ -986,7 +1061,7 @@ mod tests {
                 for (k, pixel) in bgra.chunks_exact_mut(4).enumerate() {
                     let at = [x0 as f32 + (k % (w * by)) as f32 / by as f32, y0 as f32 + (k / (w * by)) as f32 / by as f32];
                     let i = at[1] as usize * ACROSS + at[0] as usize;
-                    let much = 0.4 * amount(&wake.cleared, &wake.solid, extra, x, y, i, flat);
+                    let much = 0.4 * amount(&wake.cleared, &wake.blown, &wake.solid, extra, x, y, i, flat);
                     let carried = [sample(x, &wake.solid, 0.0, at), sample(y, &wake.solid, 0.0, at)];
                     let from = [at[0] * CELL - carried[0], at[1] * CELL / flat - carried[1]];
                     let stripes = 0.5 + 0.25 * ((from[0] * 0.35).sin() + (from[1] * 0.35).sin());

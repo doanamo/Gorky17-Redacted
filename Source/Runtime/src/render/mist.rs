@@ -13,6 +13,7 @@
 //!
 //! **Which locations:** nothing in the game's data says where mist fits, so `MIST` lists them.
 
+mod attacks;
 mod flow;
 
 use std::cell::{Cell, RefCell};
@@ -178,6 +179,9 @@ struct State {
     /// Each character's ground under its feet (the scenery's depth there), eased, and when.
     stands: HashMap<WorldObject, f32>,
     eased: Option<f64>,
+    /// The attacks' impacts since the last frame: the weapon's class, and the attacker's and
+    /// the target's places on the map.
+    impacts: Vec<(i32, [f32; 2], [f32; 2])>,
 }
 
 thread_local! {
@@ -221,6 +225,26 @@ pub fn background_loaded(name: &[u8]) {
 pub fn here() -> bool {
     let s = crate::state();
     s.ground_mist && s.direct3d && CURRENT_SCREEN.get() == SCREEN_LOCATION && STATE.with_borrow(|s| s.misty.is_some())
+}
+
+/// An attack's impact (the game's `weapon_hit`: a gun's shot, a thrown thing's landing, a blast
+/// going off): of the weapon's class `kind`, from the attacker's tile to the target's on the
+/// battle's grid. It moves the mist there (attacks.rs) at the next frame.
+pub fn impact(kind: i32, from: (i32, i32), to: (i32, i32)) {
+    if !here() {
+        return;
+    }
+    let place = |(x, y): (i32, i32)| crate::game::battle::unit_cards::grid_on_map(x as f64 + 0.5, y as f64 + 0.5);
+    if let (Some(from), Some(to)) = (place(from), place(to)) {
+        if crate::state().ground_mist_debug == 9 {
+            eprintln!("gorky17: mist: impact of attack kind {kind} from map {:.0}, {:.0} to {:.0}, {:.0}", from[0], from[1], to[0], to[1]);
+        }
+        STATE.with_borrow_mut(|s| {
+            if s.impacts.len() < 64 {
+                s.impacts.push((kind, from, to));
+            }
+        });
+    }
 }
 
 /// The frame's mist, after the 3D scene's bodies and their shadows (render/shadows/penumbra.rs,
@@ -282,7 +306,9 @@ pub fn pass() {
             params[108 + 4 * i..112 + 4 * i].copy_from_slice(&[at[0], at[1], stands - SCREEN_DEPTH * depth, stands]);
             params[104] = (i + 1) as f32;
         }
-        let blasts: Vec<([f32; 2], f32)> = lights::bursts().iter().map(|&(place, strength)| (small(ground.below(found.size, [place[0], place[1]])), strength)).collect();
+        // What moves the mist at once: the lights that come up strong (a blast the game draws without
+        // an attack), and the attacks' impacts.
+        let mut gusts: Vec<flow::Gust> = lights::bursts().iter().map(|&(place, strength)| flow::Gust::blast(small(ground.below(found.size, [place[0], place[1]])), strength)).collect();
         let flat = if ground.walk() { ground.pitch.sin() } else { ground.pitch.sin().max(0.3) };
         if state.wake.as_ref().is_none_or(|w| w.key() != found.key) {
             // The scenery that stands in the mist: in the fluid's way, and in the drift's.
@@ -300,7 +326,8 @@ pub fn pass() {
         }
         let (Some(wake), Some(around)) = (state.wake.as_mut(), state.around.as_ref()) else { return };
         params[176..178].copy_from_slice(&[around.cell, GOES_AROUND * flow::HELD * around.cell]);
-        let flow = match wake.frame(small(view.map_point(view.centre)), seconds, &feet, &blasts, flat) {
+        gusts.extend(std::mem::take(&mut state.impacts).into_iter().flat_map(|(kind, from, to)| attacks::gusts(kind, from, to, larger, flat)));
+        let flow = match wake.frame(small(view.map_point(view.centre)), seconds, &feet, &gusts, flat) {
             true => {
                 let [x, y, across, down] = wake.place();
                 params[28..32].copy_from_slice(&[x * larger, y * larger, across / larger, down / larger]);

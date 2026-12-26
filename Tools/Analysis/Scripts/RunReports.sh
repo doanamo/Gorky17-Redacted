@@ -552,6 +552,10 @@ expect "battles: background pictures"     "$(num $L 'RESULT' 'battles=[0-9]+' | 
 expect "battles: wider than 640"          "$(num $L 'RESULT' 'wider-than-640=[0-9]+' | grep -oE '=[0-9]+' | tr -d =)" 34
 expect "battles: exactly 640 wide"        "$(num $L 'RESULT' 'exactly-640=[0-9]+' | grep -oE '=[0-9]+' | tr -d =)" 10
 expect "battles: size not read"           "$(num $L 'RESULT' 'unknown=[0-9]+' | grep -oE '[0-9]+')" 0
+# The weapons' and attacks' classes (render/mist/attacks.rs: how each moves the ground mist).
+$P/AttackKinds.py > "$logs/AttackKinds.txt"
+expect "attack kinds: templates and classes"  "$(grep '^RESULT' "$logs/AttackKinds.txt")" "RESULT templates=91 classes=71"
+expect "attack kinds: the shotgun, the grenade, the barrel" "$(grep -cE '^14 cw_shotgun.s$|^11 cw_explosives.s cw_grenade.s$|^17 wp_barrel_explode.ss$' "$logs/AttackKinds.txt" | tr -d ' ')" 3
 # The game's content and what is cut (Datamine.md).
 $P/GameContent.py > "$logs/GameContent.txt"
 L=$logs/GameContent.txt

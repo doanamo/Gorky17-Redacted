@@ -209,7 +209,11 @@ pub fn install() {
             double_hit::level_made();
             stun_resistance::level_made();
         }),
-        battle::weapon_hit::replace(double_hit::hit),
+        battle::weapon_hit::replace(|weapon, attacker, x, y, to_x, to_y, apply| {
+            // Every impact moves the ground mist (render/mist/attacks.rs).
+            crate::render::mist::impact(weapon.attack_kind().get_checked().map_or(0, |kind| kind.get()), (x, y), (to_x, to_y));
+            double_hit::hit(weapon, attacker, x, y, to_x, to_y, apply)
+        }),
         // The heroes' flame and Ion Rifle beam from the gun (gun_height.rs).
         bridge::effects::ion_beam_create::replace(gun_height::ion),
         bridge::effects::hand_stream_update::replace(gun_height::stream_tick),
