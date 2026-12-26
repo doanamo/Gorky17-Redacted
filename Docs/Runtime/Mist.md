@@ -191,25 +191,39 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   `MIST_PREVIEW=<folder> cargo test --release --offline --manifest-path Source/Runtime/Cargo.toml mist::flow -- --ignored --nocapture`.
 
 ## Attacks
-- **Every impact goes through `weapon_hit`**, the heroes' weapons and the enemies' attacks alike, with the weapon and
-  the attacker's and the target's tiles: a gun's at the shot, what is thrown or launched when it lands (so those have
-  nothing at the attacker: the impact comes long after it left the hand), a barrel's, a time bomb's and the Incubus's
-  blast when they go off, a miss too. The weapon's class (`Item::attack_kind`, the template's `classType`;
-  `Tools/Analysis/Scripts/AttackKinds.py` lists the 70 with their templates) picks its row of `EFFECTS` in
-  `mist/attacks.rs`: what happens at the attacker (a muzzle's blast, blown toward the target), along the way (a beam,
-  a flame's stream) and at the target, each with its reach, how much it clears, how long that lasts and how much it
-  stirs. A tile's place on the map comes from the battle's own picking run backwards (`unit_cards::grid_on_map`).
-- **The rows:** guns stir the mist widely at the muzzle (26 to 46 pixels around, the shotgun's the widest) and take
-  a quarter of it or so away there, back within seconds, with a smaller patch where the bullet lands: a shot is a
-  plain disturbance, not a hole. Blasts (grenades, rockets, the time bomb, a barrel, the Incubus's) empty some 50 to 66
-  pixels around them for long. Fire (the flame thrower's stream and where it ends, the Molotov, napalm, matches)
-  keeps the mist away longest. The Ion Rifle and the Energy Thrower cut a lane. Liquid nitrogen and gas make mist
-  instead of taking it. A blow of a blade, a claw or a bat stirs a small patch where it lands; an attack with no row
-  of its own counts as such a blow.
+- **Every attack's effect starts in `attack_effect_start`**, the heroes' weapons and the enemies' attacks alike: the
+  attacker's object and a block with the effect's kind, the attacker's and the target's tiles and the weapon. It is
+  the moment of the shot, the launch, the blow or the blast going off. `weapon_hit` is not enough: it tells when
+  something thrown or launched lands, but several classes have a hit method of their own that never goes through it
+  (the flame thrower, Jet Elmer's rockets), and a gun's comes at the shot anyway. So the mist is moved from the
+  effect's start, and `weapon_hit` only brings a strike that waits for a flight forward to the moment it lands.
+- **The weapon's class** (`Item::attack_kind`, the template's `classType`; `Tools/Analysis/Scripts/AttackKinds.py`
+  lists the 70 with their templates) picks its row of `EFFECTS` in `mist/attacks.rs`: what happens at the attacker (a
+  muzzle's blast, blown toward the target), along the way (a beam, a flame's stream) and at the target, each with its
+  reach, how much it clears, how long that lasts and how much it stirs; how many times the shot comes and how far
+  apart; and how long what is thrown or launched is on its way (the rocket 0.65 s and the napalm 0.87 s, measured in
+  the first battle; the others by guess). The guided missile shares class 8 with the Energy Generator and the
+  Thunderbolt and is told from them by its kind number (13, theirs 11). A tile's place on the map comes from the
+  battle's own picking run backwards (`unit_cards::grid_on_map`).
+- **One attack, once:** an effect of several parts calls `attack_effect_start` again for each part, and the impact
+  comes after: an attack of the same class on the same tile within two seconds is the same attack. An impact with no
+  effect before it (a blast set off by something else) moves the mist as a whole attack.
+- **The rows:** guns stir the mist widely at the muzzle (16 to 46 pixels around, the dart gun's and the pistol's the
+  smallest, the shotgun's the widest) and take a quarter of it or so away there, back within seconds, with a smaller
+  patch where the bullet lands: a shot is a plain disturbance, not a hole. The Uzi's comes eight times through its
+  burst, the flame thrower's stream ten times while it blazes. A launcher leaves a small puff at its barrel, the
+  rocket's blown back. Blasts (grenades, rockets, the time bomb, a barrel, the Incubus's) empty some 50 to 66 pixels
+  around them for long, the guided missile's 165. Fire (the flame thrower's stream and where it ends, the Molotov,
+  napalm, matches) keeps the mist away longest. The Ion Rifle and the Energy Thrower cut a lane. Liquid nitrogen and
+  gas make mist instead of taking it. A blow of a blade, a claw or a bat stirs a small patch where it lands; an attack
+  with no row of its own counts as such a blow.
 - **A light that comes up strong where none was** (`lights::bursts`) is a blast too: what the game draws going off
   without an attack. An attack's own flash can add to its row's gust.
-- **Check:** `--ground-mist-debug 9` prints each impact (the class, and the two places on the map);
-  `ReproBlood.sh` fires a shotgun in the first battle, `--ground-mist-debug 2` shows the patches.
+- **Check:** `--ground-mist-debug 9` prints each attack (the class, the two places on the map, the time);
+  `ReproBattle.sh` with `INPUT=Source/Verify/Inputs/BattleRocket.txt` and `--repair-items "turn;equip cw_missile.s
+  Sullivan"` (or another weapon, with its ammo) fires it in the first battle, `--ground-mist-debug 2` shows the
+  patches. Not fired there: the flame thrower and the grenade (the target is out of their reach), a barrel, and the
+  enemies' attacks.
 
 ## The drift around the scenery
 - **The drift goes around what stands in the mist** (`Scenery::drift`): once per map, a drift that keeps its volume and

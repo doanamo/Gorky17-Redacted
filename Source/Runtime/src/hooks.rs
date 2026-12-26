@@ -209,9 +209,20 @@ pub fn install() {
             double_hit::level_made();
             stun_resistance::level_made();
         }),
+        // Every attack moves the ground mist when its effect starts (render/mist/attacks.rs).
+        bridge::effects::attack_effect_start::replace(|_attacker, effect| {
+            if let Some(e) = effect
+                && let Some(kind) = e.weapon().get().and_then(crate::render::mist::attack_class)
+            {
+                crate::render::mist::effect_started(kind, (e.from_x().get(), e.from_y().get()), (e.to_x().get(), e.to_y().get()));
+            }
+            Flow::RunOriginal
+        }),
         battle::weapon_hit::replace(|weapon, attacker, x, y, to_x, to_y, apply| {
-            // Every impact moves the ground mist (render/mist/attacks.rs).
-            crate::render::mist::impact(weapon.attack_kind().get_checked().map_or(0, |kind| kind.get()), (x, y), (to_x, to_y));
+            // What was thrown or launched has landed: its strike in the ground mist comes now.
+            if let Some(kind) = crate::render::mist::attack_class(weapon) {
+                crate::render::mist::impact(kind, (x, y), (to_x, to_y));
+            }
             double_hit::hit(weapon, attacker, x, y, to_x, to_y, apply)
         }),
         // The heroes' flame and Ion Rifle beam from the gun (gun_height.rs).

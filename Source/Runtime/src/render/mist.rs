@@ -179,9 +179,9 @@ struct State {
     /// Each character's ground under its feet (the scenery's depth there), eased, and when.
     stands: HashMap<WorldObject, f32>,
     eased: Option<f64>,
-    /// The attacks' impacts since the last frame: the weapon's class, and the attacker's and
-    /// the target's places on the map.
-    impacts: Vec<(i32, [f32; 2], [f32; 2])>,
+    /// The parts of attacks still to come (`effect_started`), and the attacks of the last seconds.
+    coming: Vec<Coming>,
+    attacks: Vec<Attack>,
 }
 
 thread_local! {
@@ -227,24 +227,80 @@ pub fn here() -> bool {
     s.ground_mist && s.direct3d && CURRENT_SCREEN.get() == SCREEN_LOCATION && STATE.with_borrow(|s| s.misty.is_some())
 }
 
-/// An attack's impact (the game's `weapon_hit`: a gun's shot, a thrown thing's landing, a blast
+/// An attack whose effect has started: the weapon's class, the attacker's and the target's
+/// tiles, and when.
+#[derive(Clone, Copy, PartialEq)]
+struct Attack {
+    kind: i32,
+    from: (i32, i32),
+    to: (i32, i32),
+    at: f64,
+}
+
+/// A part of an attack that moves the mist at `due`: between the two places on the map. A strike
+/// that `waits` for what is on its way comes sooner if the game says it has landed (`impact`).
+struct Coming {
+    attack: Attack,
+    part: attacks::Part,
+    due: f64,
+    places: [[f32; 2]; 2],
+    waits: bool,
+}
+
+/// How long an attack is remembered (seconds): its effect's later parts and its impact are not
+/// taken for another attack.
+const REMEMBERED: f64 = 2.0;
+
+/// The class a weapon's attacks have in the mist's table (attacks.rs), if its class can be read.
+pub fn attack_class(weapon: bridge::items::Item) -> Option<i32> {
+    Some(attacks::class_of(weapon.attack_kind().get_checked()?.get(), weapon.kind_number()))
+}
+
+/// An attack's effect starts (the game's `attack_effect_start`: a shot, a launch, a blow, a blast
 /// going off): of the weapon's class `kind`, from the attacker's tile to the target's on the
-/// battle's grid. It moves the mist there (attacks.rs) at the next frame.
+/// battle's grid. It moves the mist there (attacks.rs), now and as its row says.
+pub fn effect_started(kind: i32, from: (i32, i32), to: (i32, i32)) {
+    attack(kind, from, to, false);
+}
+
+/// An attack's impact (the game's `weapon_hit`, which most classes' hits go through): what was on
+/// its way has landed, so its strike comes now. An impact of an attack whose effect never
+/// started (a blast set off by something else) moves the mist as a whole attack would.
 pub fn impact(kind: i32, from: (i32, i32), to: (i32, i32)) {
+    attack(kind, from, to, true);
+}
+
+fn attack(kind: i32, from: (i32, i32), to: (i32, i32), landed: bool) {
     if !here() {
         return;
     }
-    let place = |(x, y): (i32, i32)| crate::game::battle::unit_cards::grid_on_map(x as f64 + 0.5, y as f64 + 0.5);
-    if let (Some(from), Some(to)) = (place(from), place(to)) {
-        if crate::state().ground_mist_debug == 9 {
-            eprintln!("gorky17: mist: impact of attack kind {kind} from map {:.0}, {:.0} to {:.0}, {:.0}", from[0], from[1], to[0], to[1]);
+    let now = crate::state().clock.now().as_secs_f64();
+    let log = crate::state().ground_mist_debug == 9;
+    STATE.with_borrow_mut(|s| {
+        s.attacks.retain(|a| now - a.at < REMEMBERED);
+        let known = s.attacks.iter().rev().find(|a| a.kind == kind && a.to == to).copied();
+        if landed {
+            // What was on its way has landed: its strike comes now.
+            s.coming.iter_mut().filter(|c| c.waits && c.attack.kind == kind && c.attack.to == to).for_each(|c| (c.due, c.waits) = (c.due.min(now), false));
         }
-        STATE.with_borrow_mut(|s| {
-            if s.impacts.len() < 64 {
-                s.impacts.push((kind, from, to));
-            }
-        });
-    }
+        if known.is_some() {
+            return;
+        }
+        let place = |(x, y): (i32, i32)| crate::game::battle::unit_cards::grid_on_map(x as f64 + 0.5, y as f64 + 0.5);
+        let (Some(a), Some(b)) = (place(from), place(to)) else { return };
+        if log {
+            eprintln!("gorky17: mist: attack of kind {kind} from map {:.0}, {:.0} to {:.0}, {:.0} at {now:.2} s{}", a[0], a[1], b[0], b[1], if landed { " (its impact, no effect before)" } else { "" });
+        }
+        let attack = Attack { kind, from, to, at: now };
+        s.attacks.push(attack);
+        let (shots, strikes, waits) = attacks::times(kind);
+        // An impact with no effect before it: all of it now.
+        let waits = waits && !landed;
+        let after = |t: f32| if landed { now } else { now + t as f64 };
+        s.coming.extend(shots.iter().map(|&t| Coming { attack, part: attacks::Part::Shot, due: after(t), places: [a, b], waits: false }));
+        s.coming.extend(strikes.iter().map(|&t| Coming { attack, part: attacks::Part::Strike, due: after(t), places: [a, b], waits }));
+        s.coming.truncate(256);
+    });
 }
 
 /// The frame's mist, after the 3D scene's bodies and their shadows (render/shadows/penumbra.rs,
@@ -326,7 +382,10 @@ pub fn pass() {
         }
         let (Some(wake), Some(around)) = (state.wake.as_mut(), state.around.as_ref()) else { return };
         params[176..178].copy_from_slice(&[around.cell, GOES_AROUND * flow::HELD * around.cell]);
-        gusts.extend(std::mem::take(&mut state.impacts).into_iter().flat_map(|(kind, from, to)| attacks::gusts(kind, from, to, larger, flat)));
+        // The parts of attacks whose time has come.
+        let (due, later): (Vec<Coming>, Vec<Coming>) = std::mem::take(&mut state.coming).into_iter().partition(|c| c.due <= seconds);
+        state.coming = later;
+        gusts.extend(due.iter().flat_map(|c| attacks::gusts(c.attack.kind, c.part, c.places[0], c.places[1], larger, flat)));
         let flow = match wake.frame(small(view.map_point(view.centre)), seconds, &feet, &gusts, flat) {
             true => {
                 let [x, y, across, down] = wake.place();

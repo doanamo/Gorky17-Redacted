@@ -326,9 +326,27 @@ pub fn sparks_update();
 #[game_function(0x0042_60a0, untyped, guess)]
 pub fn sparks_draw();
 
-/// Starts a battle attack's effect by its kind (switch on the first word; the heroes' weapons and the enemies' attacks alike: 0x19 the flamethrower, 0x1a the Ion Rifle, 0x1c the energy thrower, 0x23 the Guard's eye lasers; 0x1d, 0x1e, 0x2b, 0x31 enemy effects named below); passed as a callback by the attack code (0x4876f6-0x48d5f8). Most kinds start their effect at the attacker's x, y and z plus a fixed height, the tuning variable attack_*_start_level times the world scale 0x51e24c.
-#[game_function(0x0048_63c0, untyped, guess)]
-pub fn attack_effect_start();
+/// Starts a battle attack's effect by its kind (switch on the first word; the heroes' weapons and the enemies' attacks alike: 0x19 the flamethrower, 0x1a the Ion Rifle, 0x1c the energy thrower, 0x23 the Guard's eye lasers; 0x1d, 0x1e, 0x2b, 0x31 enemy effects named below); passed as a callback by the attack code (0x4876f6-0x48d5f8). Most kinds start their effect at the attacker's x, y and z plus a fixed height, the tuning variable attack_*_start_level times the world scale 0x51e24c. Cdecl, (the attacker's object, the effect's block); an effect of several parts queues itself again with the next part's kind; hooked (render/mist.rs: every attack moves the ground mist when its effect starts).
+#[game_function(0x0048_63c0, cdecl, guess, hook = replace)]
+pub fn attack_effect_start(attacker: u32, effect: Option<AttackEffect>);
+
+/// What `attack_effect_start` is given (the block `attack_queue_steps` makes for the attacker's `ACTION_CALL`): the effect's kind, the attacker's and the target's tiles, and the weapon.
+#[game_struct]
+pub struct AttackEffect {
+    /// Which effect (`attack_effect_start`'s switch), not the weapon's class.
+    #[at(0x0)]
+    kind: u32,
+    #[at(0x4)]
+    from_x: i32,
+    #[at(0x8)]
+    from_y: i32,
+    #[at(0xc)]
+    to_x: i32,
+    #[at(0x10)]
+    to_y: i32,
+    #[at(0x14)]
+    weapon: Option<crate::items::Item>,
+}
 
 /// Sprays a hit character's blood: a ParticleHit (particle_hit_init) at the wound, along the line from the attacker, with the character's blood_particle_count, _size, blood_vspeed, blood_speed (and deltas).
 #[game_function(0x0049_1510, untyped, guess)]
