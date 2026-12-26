@@ -3898,15 +3898,15 @@ impl Renderer {
 
     /// Saves `surface`'s twin, at full resolution, as an 8-bit RGB PNG (`--save-screens`).
     /// `shown`: the frame last flipped, `shown` game pixels wide, as the window shows it instead
-    /// (the Mac's cursor included), fitted into `comparison_shots::SIZE` as a full screen of that
-    /// size shows it (F2's and F3's pictures, which come after `draw_screen`, when the active
-    /// width is back at 640).
+    /// (the Mac's cursor included), sized to the frame's own aspect ratio at 2160p
+    /// (`comparison_shots::size_for`, no black bars; F2's and F3's pictures come after
+    /// `draw_screen`, when the active width is back at 640).
     pub fn save_twin(&mut self, surface: u32, path: &std::path::Path, shown: Option<u32>) -> std::io::Result<()> {
         let Some(copy) = self.twin_copy(surface)? else { return Ok(()) };
         let (w, h) = (copy.width(), copy.height());
         if let Some(width) = shown {
             let columns = crate::platform::mac::display::Columns { width: (width as usize).min(cols()), of: cols() };
-            let (w, h) = crate::game::menus::comparison_shots::SIZE;
+            let (w, h) = crate::game::menus::comparison_shots::size_for(columns.width);
             // The Mac's cursor too, which the window shows over the frame, placed by the same fit.
             let mut bgra = crate::platform::mac::display::render_shown(&copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), w, h).map_err(std::io::Error::other)?;
             let (x, y, _, fit_h) = crate::platform::mac::display::fit_picture(columns.width as u32, w as u32, h as u32);

@@ -1,7 +1,7 @@
 //! comparison_shots.rs: F2 saves a screenshot of the look the window shows: the port's frame as
 //! the player sees it (the launch settings: Direct3D on Metal, widescreen, the interface, the
-//! Mac's cursor and every improvement), drawn as a 4K 16:9 full screen shows it (`SIZE`: a
-//! narrower frame in the middle with black bars), or (during a fade to it too) the original's
+//! Mac's cursor and every improvement), drawn at 2160 lines high in the frame's own aspect ratio
+//! (`size_for`: no black bars beside narrower frames), or (during a fade to it too) the original's
 //! drawing of the moment. F3 saves three pictures of the same moment, for comparing the port with
 //! the original: the port's frame and that moment drawn again as the original game draws it
 //! (render/original_look.rs: with Direct3D as on a graphics card, and with the game's own
@@ -23,9 +23,17 @@ use crate::render::original_look::Look;
 use std::sync::atomic::{AtomicBool, Ordering};
 use winit::keyboard::KeyCode;
 
-/// The port's picture with Direct3D on Metal: a 4K 16:9 screen, 4.5 picture pixels per game
-/// pixel (the Software Renderer's is the game's own size, as the original's).
-pub const SIZE: (usize, usize) = (3840, 2160);
+/// The port's picture with Direct3D on Metal: 2160 lines high (4.5 picture pixels per game
+/// pixel), as wide as the frame shown, with no black bars (the Software Renderer's is the game's
+/// own size, as the original's).
+pub const HEIGHT: usize = 2160;
+
+/// The port's picture size for a frame `columns` game pixels wide: `HEIGHT` lines high in the
+/// frame's aspect ratio (2880×2160 for 640×480, 3438×2160 for 764×480, 3843×2160 for 854×480).
+pub fn size_for(columns: usize) -> (usize, usize) {
+    let h = crate::platform::mac::display::HEIGHT;
+    ((columns * HEIGHT + h / 2) / h, HEIGHT)
+}
 
 /// F2 was pressed: the next frame drawn is saved in the look shown.
 static SINGLE_PRESSED: AtomicBool = AtomicBool::new(false);

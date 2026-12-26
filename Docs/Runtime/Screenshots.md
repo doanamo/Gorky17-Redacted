@@ -31,8 +31,9 @@
   tiles' places on the screen follow the projection's width (left at a wide frame's, the shadows lay ever further right
   of the characters). Check: after F3 a later improved frame is the one without it, but for the toast (`direct3d`
   group).
-- **What:** F3 (`comparison_shots.rs`) saves the frame just shown (with Metal as a 4K 16:9 full screen draws it, the
-  interface, letters, pictures and the Mac's cursor included unless Space hid them) and then draws the same moment again
+- **What:** F3 (`comparison_shots.rs`) saves the frame just shown (with Metal at 2160 lines high in the frame's own
+  aspect ratio, no black bars, the interface, letters, pictures and the Mac's cursor included unless Space hid them) and
+  then draws the same moment again
   in each of the original's looks (`original_look.rs`): the hardware one at 2560×1920 whatever the 3D's resolution, the
   software one at 640×480, the port's drawing switches at the original's (Space's hiding of the interface included).
   Into `Saves/Screenshots/<date>_<time>_{improved,hardware,software}.png`. F2 saves only the look the window shows

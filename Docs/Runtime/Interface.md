@@ -479,8 +479,8 @@
   included, and under the cursor and tooltips drawn after, with no holes. With `--no-gpu-interface` its picture is read
   as "Drawing over the panel layer" in `Runtime/Widescreen.md` says.
 - **Saved pictures:** memory lacks the interface, so every picture kept of a frame is the window's drawing of it, made
-  offscreen once (display.rs, `render_shown`): F2 and F3 as a 4K 16:9 full screen shows the frame (3840×2160, a narrower
-  frame between bars; the twin is upscaled as the window upscales it, so the detail is the twin's, the window's
+  offscreen once (display.rs, `render_shown`): F2 and F3 at 2160 lines high in the frame's own aspect ratio (no black
+  bars; the twin is upscaled as the window upscales it, so the detail is the twin's, the window's
   resolution), as wide as the frame was flipped (the active width is back at 640 when they are taken, after
   `draw_screen`), with the Mac's cursor drawn over it at the mouse point the frame was drawn with (the window shows it
   over the frame, so the frame lacks it), and with the interface and panel layers that frame's Flip kept for them (the
