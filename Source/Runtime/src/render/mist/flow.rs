@@ -1,13 +1,15 @@
-//! flow.rs: the wake of those who walk through the mist, and of blasts: a small fluid on the
-//! ground around the view.
+//! flow.rs: the ground mist's fluid: how those who walk through it, blasts and the scenery move it.
 //!
-//! **How** (`Runtime/Mist.md`, "The wake"): a grid of cells over the map's ground around the view,
-//! fixed to the ground. It holds how much mist there is at each place: a walking character shoves
-//! the mist from under its feet into banks beside its way, a blast empties its middle into a ring,
-//! and the trail stays where it was trodden while the mist's own drifting pattern goes through it,
-//! closing from its sides over some seconds. Beside that a small fluid: the mist near a walker
-//! takes its speed, flows around it and curls in behind, which bends the wisps a little. The
-//! steps are of one length whatever the frame rate, and a grid at rest costs nothing.
+//! **How** (`Runtime/Mist.md`, "The fluid"): a grid of cells over the map's ground around the view,
+//! fixed to the ground. Each cell holds the mist's flow over the ground, how much mist lies there,
+//! how far the mist there has been carried (the shader looks its pattern up that far back, so the
+//! wisps go with the flow) and how much of it is churned up. The flow keeps its volume (what
+//! flows into a cell flows out of it), goes around the scenery that stands in it, and its whirls
+//! are kept turning; all of it is carried along by the flow itself. A walker shoves the mist from
+//! under its feet into banks beside its way, each footfall throws a puff aside that rolls up into
+//! a pair of whirls, and the mist creeps back into a trodden path from its banks as a heavy gas
+//! does. The steps are of one length whatever the frame rate, only the cells where anything moves
+//! are stepped, and a grid at rest costs nothing.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -16,61 +18,161 @@ use super::Flow;
 
 /// Map pixels a side of a cell, and the grid's cells across and down: the widest view and a
 /// margin, as a wake reaches no further.
-const CELL: f32 = 8.0;
-const ACROSS: usize = 128;
-const DOWN: usize = 80;
+pub const CELL: f32 = 6.0;
+const ACROSS: usize = 176;
+const DOWN: usize = 112;
 /// The fluid's step, seconds, and the most steps in a frame (a slower frame's wake falls behind).
 const STEP: f32 = 1.0 / 60.0;
 const STEPS: u32 = 4;
-/// How far around a character's feet it moves the mist (map pixels across; a ground's circle is
-/// flatter on the picture, by `flat`), how fast the mist there takes its speed (a second, at
-/// walking pace and above), how fast it is pushed out from under the feet (map pixels a second),
-/// and the pace that counts as walking (map pixels a second).
-const FEET: f32 = 15.0;
-/// How far around them it shoves the mist away: a stride's reach and a little more, wider than
-/// the flow's own.
-const TRODDEN: f32 = 21.0;
-const DRAG: f32 = 18.0;
-const PUSH: f32 = 70.0;
-/// How fast a walker shoves the mist out from under its feet into a ring around them (a second,
-/// at walking pace and above).
-const SHOVE: f32 = 20.0;
-/// How much of how far the fluid moves is taken as the wisps' being carried: all of it bent the
-/// mist's pattern so far that the wake read as a picture being distorted.
-const CARRIED: f32 = 0.22;
+/// How far around a character's feet the mist takes its speed (map pixels across; a ground's
+/// circle is flatter on the picture, by `flat`), how much of its speed (legs are no wall), how
+/// fast (a second, at walking pace and above), and the pace that counts as walking (map pixels a
+/// second).
+const FEET: f32 = 8.0;
+const TAKEN: f32 = 0.55;
+const DRAG: f32 = 22.0;
 const WALKING: f32 = 45.0;
+/// How far around its feet a walker shoves the mist away (all of it within some half of this),
+/// and how fast (a second, at walking pace and above).
+const TRODDEN: f32 = 25.0;
+const SHOVE: f32 = 16.0;
+/// A stride (map pixels over the ground, two footfalls), how far beside the walker's way a foot
+/// comes down, how far a footfall's puff reaches and how fast it throws the mist aside (map
+/// pixels a second).
+const STRIDE: f32 = 26.0;
+const ASIDE: f32 = 6.0;
+const PUFF_REACH: f32 = 11.0;
+const PUFF: f32 = 130.0;
+/// How much a walker churns the mist up under its feet (a second) and a footfall at once.
+const CHURN: f32 = 2.2;
+const PUFF_CHURN: f32 = 0.55;
 /// A character moving faster than this was put elsewhere, not walking (map pixels a second).
 const JUMP: f32 = 500.0;
-/// How far a full blast throws the mist around it at once (map pixels), how fast it pushes it
-/// outward after (map pixels a second), and how far it reaches.
-const BLAST: f32 = 24.0;
-const BLAST_PUSH: f32 = 320.0;
-const BLAST_REACH: f32 = 46.0;
-/// How much of the flow's parting and meeting is taken out of it each step: all would let no mist
-/// be pushed aside, none would let it pile up without flowing around.
-const LEVELS: f32 = 0.6;
-/// How much of a cell's difference in mist from those around it seeps away each step: a trail
-/// closes from its sides.
-const SEEPS: f32 = 0.006;
+/// How far a full blast throws the mist around it at once (map pixels), how fast its whirls turn
+/// (map pixels a second), how far it reaches, and how many whirls it leaves around it.
+const BLAST: f32 = 26.0;
+const BLAST_WHIRL: f32 = 150.0;
+const BLAST_REACH: f32 = 44.0;
+const BLAST_LOBES: f32 = 3.0;
+/// How strongly the whirls are kept turning against the grid's own smearing.
+const WHIRLS: f32 = 1.6;
+/// How fast the mist creeps from where there is more of it to where there is less (map pixels
+/// squared a second for each unit of it): a trodden path closes from its banks.
+const CREEPS: f32 = 16.0;
 /// The least and the most mist a place can hold, against 1 at rest.
-const LEAST: f32 = 0.05;
+const LEAST: f32 = 0.04;
 const MOST: f32 = 2.4;
-/// How long the fluid's own motion, what it carried and a trail's emptiness last (seconds, to a third).
-const CALMS: f32 = 1.1;
-const RETURNS: f32 = 2.2;
-const FILLS: f32 = 9.0;
-/// The rounds that keep the fluid from piling up, each step.
-const ROUNDS: usize = 6;
+/// How long the flow, what it carried, the churning and a path's emptiness last (seconds, to a third).
+const CALMS: f32 = 2.4;
+const RETURNS: f32 = 5.0;
+const SETTLES: f32 = 1.6;
+const FILLS: f32 = 20.0;
+/// How long the banks and puffs the flow carries last (seconds, to a third).
+const THINS: f32 = 7.0;
+/// How much of how far the flow has carried the mist a path's edge goes with it.
+const WOBBLES: f32 = 0.6;
+/// The rounds that keep the flow's volume, each step.
+const ROUNDS: usize = 10;
 /// The farthest the mist counts as carried (map pixels): the picture's range.
 pub const REACH: f32 = 48.0;
-/// Below these everywhere (map pixels a second, map pixels, a share), the fluid is at rest.
-const STILL: [f32; 3] = [0.4, 0.15, 0.004];
+/// The most churning the picture holds.
+pub const CHURNED: f32 = 2.0;
+/// Below these everywhere (map pixels a second, map pixels, a share, a share), the fluid is at rest.
+const STILL: [f32; 4] = [1.5, 0.25, 0.006, 0.02];
+/// Cells around what moves that are stepped with it, and every how many steps they are found anew.
+const AROUND: usize = 7;
+const SLOW: u64 = 4;
+
+/// Where the scenery stands in the mist, over a whole map: a cell of `CELL` map pixels is solid
+/// where something rises out of the mist there.
+#[derive(Clone, Default)]
+pub struct Scenery {
+    pub cols: usize,
+    pub rows: usize,
+    pub solid: Vec<bool>,
+}
+
+/// The most the drift is counted as held up or sped on by the scenery (`Scenery::drift`), in cells.
+pub const HELD: f32 = 40.0;
+/// The rounds that settle the drift around the scenery, and how much each oversteps (they settle faster).
+const DRIFT_ROUNDS: usize = 90;
+const OVERSTEP: f32 = 1.7;
+
+impl Scenery {
+    fn solid(&self, x: i32, y: i32) -> bool {
+        x >= 0 && y >= 0 && (x as usize) < self.cols && (y as usize) < self.rows && self.solid[y as usize * self.cols + x as usize]
+    }
+
+    /// How the mist's drift goes around the scenery: per cell, how much further along (or less far,
+    /// negative) the drifting mist is there than it would be over open ground, in cells across.
+    /// The drift (`way`: its way over the ground, a length of 1: across, and down the picture)
+    /// keeps its volume and goes into nothing solid, so it slows before a wall, runs along it and
+    /// is faster past its corners; wisps looked up this much further along follow it. `flat`: how
+    /// much shorter a length away from the camera is on the picture.
+    pub fn drift(&self, way: [f32; 2], flat: f32) -> Vec<f32> {
+        let (cols, rows) = (self.cols, self.rows);
+        let mut ahead = vec![0.0f32; cols * rows];
+        if cols < 3 || rows < 3 || !self.solid.contains(&true) {
+            return ahead;
+        }
+        // Cells are 1 across and 1 / flat down the picture, over the ground.
+        let (hx, hy) = (1.0, 1.0 / flat);
+        let (ax, ay) = (1.0 / (hx * hx), 1.0 / (hy * hy));
+        // The four ways out of a cell: the step to the neighbour, how much it counts, and what a
+        // wall there asks of the cell (the drift's share into it, which it must not have).
+        let ways = [(-1isize, ax, way[0] / hx), (1, ax, -way[0] / hx), (-(cols as isize), ay, way[1] / hy), (cols as isize, ay, -way[1] / hy)];
+        for _ in 0..DRIFT_ROUNDS {
+            for y in 1..rows - 1 {
+                for x in 1..cols - 1 {
+                    let i = y * cols + x;
+                    if self.solid[i] {
+                        continue;
+                    }
+                    let (mut sum, mut all) = (0.0, 0.0);
+                    for (step, counts, wall) in ways {
+                        let j = (i as isize + step) as usize;
+                        if self.solid[j] {
+                            sum += wall;
+                        } else {
+                            sum += counts * ahead[j];
+                            all += counts;
+                        }
+                    }
+                    if all > 0.0 {
+                        ahead[i] += OVERSTEP * (sum / all - ahead[i]);
+                    }
+                }
+            }
+        }
+        // Into the scenery from its sides, so that a look-up between cells finds no edge there.
+        for _ in 0..3 {
+            let from = ahead.clone();
+            for y in 1..rows - 1 {
+                for x in 1..cols - 1 {
+                    let i = y * cols + x;
+                    if self.solid[i] {
+                        let around = [i - 1, i + 1, i - cols, i + cols];
+                        let open = around.iter().filter(|&&j| !self.solid[j] || from[j] != 0.0).count();
+                        if open > 0 {
+                            ahead[i] = around.iter().map(|&j| from[j]).sum::<f32>() / open as f32;
+                        }
+                    }
+                }
+            }
+        }
+        ahead.iter_mut().for_each(|v| *v = v.clamp(-HELD, HELD));
+        ahead
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Body {
     at: [f32; 2],
     speed: [f32; 2],
     seen: u64,
+    /// How far it walked since its last footfall (map pixels over the ground), and which foot is next.
+    walked: f32,
+    side: f32,
 }
 
 /// The fluid; `Who` names those who walk through it.
@@ -78,17 +180,36 @@ pub struct Wake<Who> {
     /// The map's key the fluid is of, and the grid's corner on it, in cells.
     key: u64,
     corner: [i32; 2],
-    /// Per cell: the velocity (map pixels a second), how far the mist was carried (map pixels),
-    /// and how much more of it there is than at rest (−1 none, 0 as at rest).
-    fields: [Vec<f32>; 5],
+    scenery: Scenery,
+    /// Per cell: the flow (map pixels a second over the ground: across, and down the picture),
+    /// how far the mist was carried (the same way), how much more of it there is than at rest
+    /// (the banks and puffs, which the flow carries), and how much it is churned up.
+    fields: [Vec<f32>; 6],
+    /// Per cell how much of the mist is trodden or blown away there (1 all): fixed to the ground,
+    /// so a path stays where it was trodden while the flow goes over it.
+    cleared: Vec<f32>,
+    solid: Vec<bool>,
+    /// Per cell, whether the way to the cell left, right, above and below is open (1) or into the
+    /// scenery (0).
+    ways: [Vec<f32>; 4],
+    /// Per cell stepped: where its mist was a step ago (the cell at the upper left of that place)
+    /// and the shares of the four cells around it and of the cell itself (for those in the scenery).
+    came: Vec<(u32, [f32; 5])>,
+    whole: Vec<f32>,
     spare: Vec<f32>,
     pressure: Vec<f32>,
     piling: Vec<f32>,
     bodies: HashMap<Who, Body>,
     frames: u64,
+    steps: u64,
     last: Option<f64>,
     owed: f32,
-    moving: bool,
+    /// The cells not at rest: left, top, right, bottom, all inside the grid's rim. None at rest.
+    moving: Option<[usize; 4]>,
+    /// Those among them where the mist still flows: only these take the fluid's whole step.
+    flowing: Option<[usize; 4]>,
+    /// The cells whose picture is not as at rest.
+    painted: Option<[usize; 4]>,
     picture: Flow,
 }
 
@@ -97,24 +218,36 @@ const V: usize = 1;
 const X: usize = 2;
 const Y: usize = 3;
 const EXTRA: usize = 4;
+const LIFT: usize = 5;
 
 impl<Who: Copy + Eq + Hash> Wake<Who> {
-    pub fn new(key: u64) -> Wake<Who> {
+    pub fn new(key: u64, scenery: Scenery) -> Wake<Who> {
         let cells = ACROSS * DOWN;
-        Wake {
+        let mut wake = Wake {
             key,
             corner: [0; 2],
+            scenery,
             fields: std::array::from_fn(|_| vec![0.0; cells]),
+            cleared: vec![0.0; cells],
+            solid: vec![false; cells],
+            ways: std::array::from_fn(|_| vec![0.0; cells]),
+            came: Vec::new(),
+            whole: vec![0.0; cells],
             spare: vec![0.0; cells],
             pressure: vec![0.0; cells],
             piling: vec![0.0; cells],
             bodies: HashMap::new(),
             frames: 0,
+            steps: 0,
             last: None,
             owed: 0.0,
-            moving: false,
+            moving: None,
+            flowing: None,
+            painted: None,
             picture: Flow { version: 0, width: ACROSS, height: DOWN, bytes: Vec::new() },
-        }
+        };
+        wake.stand();
+        wake
     }
 
     pub fn key(&self) -> u64 {
@@ -137,25 +270,35 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         self.follow(middle);
         // Who walks, and how fast: by where each stood a frame before.
         let mut walkers = Vec::new();
+        let mut footfalls = Vec::new();
         for &(object, at) in feet {
             let before = self.bodies.get(&object).filter(|b| b.seen + 1 == self.frames).copied();
-            let mut speed = [0.0; 2];
+            let mut body = Body { at, speed: [0.0; 2], seen: self.frames, walked: 0.0, side: 1.0 };
             if let (Some(b), true) = (before, passed > 0.0) {
                 let now = [(at[0] - b.at[0]) / passed, (at[1] - b.at[1]) / passed];
                 if now[0].hypot(now[1]) < JUMP {
                     // Eased over a tenth of a second: a step's own jerks are not the walk.
                     let k = 1.0 - (-passed / 0.1).exp();
-                    speed = [b.speed[0] + (now[0] - b.speed[0]) * k, b.speed[1] + (now[1] - b.speed[1]) * k];
+                    body.speed = [b.speed[0] + (now[0] - b.speed[0]) * k, b.speed[1] + (now[1] - b.speed[1]) * k];
+                    (body.walked, body.side) = (b.walked, b.side);
+                }
+            } else if let Some(b) = before {
+                // No time has passed (the game is paused): as it was.
+                body = Body { seen: self.frames, ..b };
+            }
+            // Over the ground: a way down the picture is longer there.
+            let ground = [body.speed[0], body.speed[1] / flat];
+            let pace = ground[0].hypot(ground[1]);
+            if pace > 2.0 {
+                walkers.push((at, ground));
+                body.walked += pace * passed;
+                if body.walked >= 0.5 * STRIDE {
+                    body.walked = (body.walked - 0.5 * STRIDE).min(0.5 * STRIDE);
+                    body.side = -body.side;
+                    footfalls.push((at, [ground[0] / pace, ground[1] / pace], body.side, (pace / WALKING).min(1.0)));
                 }
             }
-            if before.is_none() || passed > 0.0 {
-                self.bodies.insert(object, Body { at, speed, seen: self.frames });
-            } else if let Some(b) = self.bodies.get_mut(&object) {
-                b.seen = self.frames;
-            }
-            if speed[0].hypot(speed[1]) > 2.0 {
-                walkers.push((at, speed));
-            }
+            self.bodies.insert(object, body);
         }
         if self.frames % 256 == 0 {
             let frames = self.frames;
@@ -163,13 +306,17 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         }
         for &(at, strength) in blasts {
             self.blast(at, strength, flat);
-            self.moving = true;
         }
-        if !self.moving && walkers.is_empty() {
+        for (at, heading, side, pace) in footfalls {
+            self.footfall(at, heading, side, pace, flat);
+        }
+        for &(at, _) in &walkers {
+            self.wake_up(at, TRODDEN * 2.0, flat);
+        }
+        if self.moving.is_none() {
             self.owed = 0.0;
             return false;
         }
-        self.moving = true;
         self.owed += passed;
         let mut steps = 0;
         while self.owed >= STEP && steps < STEPS {
@@ -179,13 +326,14 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         }
         self.owed = self.owed.min(STEP);
         if steps > 0 {
-            if walkers.is_empty() && self.still() {
+            if walkers.is_empty() && self.moving.is_none() {
                 self.fields.iter_mut().for_each(|f| f.fill(0.0));
+                self.cleared.fill(0.0);
                 self.pressure.fill(0.0);
-                self.moving = false;
+                self.picture.bytes.clear();
                 return false;
             }
-            self.paint();
+            self.paint(flat);
         }
         !self.picture.bytes.is_empty()
     }
@@ -193,6 +341,23 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
     /// The fluid's picture as last painted.
     pub fn picture(&self) -> &Flow {
         &self.picture
+    }
+
+    /// The scenery's solid cells under the grid where it lies now, and the open ways between cells.
+    fn stand(&mut self) {
+        for y in 0..DOWN {
+            for x in 0..ACROSS {
+                self.solid[y * ACROSS + x] = self.scenery.solid(self.corner[0] + x as i32, self.corner[1] + y as i32);
+            }
+        }
+        for y in 1..DOWN - 1 {
+            for x in 1..ACROSS - 1 {
+                let i = y * ACROSS + x;
+                for (way, j) in [i - 1, i + 1, i - ACROSS, i + ACROSS].into_iter().enumerate() {
+                    self.ways[way][i] = (!self.solid[i] && !self.solid[j]) as u8 as f32;
+                }
+            }
+        }
     }
 
     /// The grid's middle kept near the view's: moved by whole cells, what leaves it forgotten and
@@ -204,10 +369,10 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             return;
         }
         self.corner = wanted;
-        if !self.moving {
-            return;
-        }
-        for field in self.fields.iter_mut().chain([&mut self.pressure]) {
+        self.stand();
+        self.picture.bytes.clear();
+        let Some(moving) = self.moving else { return };
+        for field in self.fields.iter_mut().chain([&mut self.pressure, &mut self.cleared]) {
             self.spare.fill(0.0);
             for y in 0..DOWN as i32 {
                 let from_y = y + by[1];
@@ -223,203 +388,404 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             }
             std::mem::swap(field, &mut self.spare);
         }
+        let moved = |v: usize, by: i32, most: usize| (v as i32 - by).clamp(1, most as i32 - 2) as usize;
+        let shifted = |m: [usize; 4]| [moved(m[0], by[0], ACROSS), moved(m[1], by[1], DOWN), moved(m[2], by[0], ACROSS), moved(m[3], by[1], DOWN)];
+        self.moving = Some(shifted(moving));
+        self.flowing = self.flowing.map(shifted);
     }
 
-    /// The cells within `reach` map pixels of the map point `at` (across; `flat` times that down
-    /// the picture), each with its share (1 at the middle, falling to 0) and the way to it from
-    /// the middle, as a length of 1 on the ground.
-    fn around(&self, at: [f32; 2], reach: f32, flat: f32, mut each: impl FnMut(usize, f32, [f32; 2])) {
+    /// The cells within `reach` map pixels of the map point `at` are stepped from now on, with
+    /// those around them.
+    fn wake_up(&mut self, at: [f32; 2], reach: f32, flat: f32) {
+        let middle = [at[0] / CELL - self.corner[0] as f32, at[1] / CELL - self.corner[1] as f32];
+        let (rx, ry) = (reach / CELL + AROUND as f32, reach * flat / CELL + AROUND as f32);
+        let inside = |v: f32, most: usize| (v as i32).clamp(1, most as i32 - 2) as usize;
+        let new = [inside(middle[0] - rx, ACROSS), inside(middle[1] - ry, DOWN), inside(middle[0] + rx, ACROSS), inside(middle[1] + ry, DOWN)];
+        for region in [&mut self.moving, &mut self.flowing] {
+            *region = Some(region.map_or(new, |m| [m[0].min(new[0]), m[1].min(new[1]), m[2].max(new[2]), m[3].max(new[3])]));
+        }
+    }
+
+    /// The open cells within `reach` map pixels of the map point `at` (across; `flat` times that
+    /// down the picture), each with its share (1 at the middle, falling to 0) and the way to it
+    /// from the middle, as a length of 1 on the ground.
+    fn around(&self, at: [f32; 2], reach: f32, flat: f32) -> Vec<(usize, f32, [f32; 2])> {
         let middle = [at[0] / CELL - self.corner[0] as f32 - 0.5, at[1] / CELL - self.corner[1] as f32 - 0.5];
         let (rx, ry) = (reach / CELL, reach * flat / CELL);
         let (x0, x1) = (((middle[0] - 2.0 * rx).floor() as i32).max(1), ((middle[0] + 2.0 * rx).ceil() as i32).min(ACROSS as i32 - 2));
         let (y0, y1) = (((middle[1] - 2.0 * ry).floor() as i32).max(1), ((middle[1] + 2.0 * ry).ceil() as i32).min(DOWN as i32 - 2));
+        let mut cells = Vec::new();
         for y in y0..=y1 {
             for x in x0..=x1 {
                 let away = [(x as f32 - middle[0]) / rx, (y as f32 - middle[1]) / ry];
                 let far = away[0] * away[0] + away[1] * away[1];
-                if far < 4.0 {
+                let i = y as usize * ACROSS + x as usize;
+                if far < 4.0 && !self.solid[i] && self.open_way(middle, [x as f32, y as f32]) {
                     let length = far.sqrt().max(1e-3);
-                    each(y as usize * ACROSS + x as usize, (-far).exp(), [away[0] / length, away[1] / length]);
+                    cells.push((i, (-far).exp(), [away[0] / length, away[1] / length]));
                 }
             }
         }
+        cells
     }
 
-    fn blast(&mut self, at: [f32; 2], strength: f32, flat: f32) {
-        let mut pushes = Vec::new();
-        self.around(at, BLAST_REACH, flat, |i, share, way| pushes.push((i, share, way)));
-        // Its middle is emptied into a ring around it.
+    /// Whether nothing of the scenery stands between two places of the grid (in cells).
+    fn open_way(&self, from: [f32; 2], to: [f32; 2]) -> bool {
+        let steps = ((to[0] - from[0]).abs().max((to[1] - from[1]).abs()) * 1.5).ceil().max(1.0);
+        (1..steps as i32).all(|k| {
+            let t = k as f32 / steps;
+            let (x, y) = ((from[0] + (to[0] - from[0]) * t).round() as i32, (from[1] + (to[1] - from[1]) * t).round() as i32);
+            x < 0 || y < 0 || x >= ACROSS as i32 || y >= DOWN as i32 || !self.solid[y as usize * ACROSS + x as usize]
+        })
+    }
+
+    /// The mist of `cells` shoved out of their middle, `rate` of it where the share is 1, into a
+    /// ring around it (`bank` of a cell's share and way), so none is lost.
+    fn shove(&mut self, cells: &[(usize, f32, [f32; 2])], rate: f32, bank: impl Fn(f32, [f32; 2]) -> f32) {
         let (mut taken, mut ring) = (0.0, 0.0);
-        for &(i, share, _) in &pushes {
-            let take = (1.0 + self.fields[EXTRA][i] - LEAST).max(0.0) * 0.85 * strength.min(1.0) * share;
-            self.fields[EXTRA][i] -= take;
+        for &(i, share, way) in cells {
+            // All of it within half the reach, less toward its rim.
+            let take = (1.0 - self.cleared[i] - LEAST).max(0.0) * rate * (share * 1.6).min(1.0);
+            self.cleared[i] += take;
             taken += take;
-            ring += bank(share);
+            ring += bank(share, way);
         }
-        for &(i, share, _) in &pushes {
-            self.fields[EXTRA][i] = (self.fields[EXTRA][i] + taken * bank(share) / ring.max(1e-6)).min(MOST - 1.0);
+        let extra = &mut self.fields[EXTRA];
+        for &(i, share, way) in cells {
+            extra[i] = (extra[i] + taken * bank(share, way) / ring.max(1e-6)).min(MOST - 1.0);
         }
-        for (i, share, way) in pushes {
+    }
+
+    /// A blast: its middle emptied into a ring around it, the wisps thrown outward at once, the
+    /// mist churned up, and whirls left turning around it.
+    fn blast(&mut self, at: [f32; 2], strength: f32, flat: f32) {
+        let strength = strength.min(1.0);
+        self.wake_up(at, BLAST_REACH * 2.0, flat);
+        let cells = self.around(at, BLAST_REACH, flat);
+        self.shove(&cells, 0.85 * strength, |share, _| bank(share));
+        // Which way its whirls turn: by where it is, so the same blast leaves the same whirls.
+        let turn = (at[0] * 0.37 + at[1] * 0.61).fract() * std::f32::consts::TAU;
+        for (i, share, way) in cells {
             // Farthest a little out from the middle, where it has a way to go.
-            let thrown = BLAST * strength * share * (1.0 - share) * 4.0;
+            let ring = share * (1.0 - share) * 4.0;
+            let thrown = BLAST * strength * ring;
             self.fields[X][i] = (self.fields[X][i] + way[0] * thrown).clamp(-REACH, REACH);
-            self.fields[Y][i] = (self.fields[Y][i] + way[1] * thrown * flat).clamp(-REACH, REACH);
-            let push = BLAST_PUSH * strength * share * (1.0 - share) * 4.0;
-            self.fields[U][i] += way[0] * push;
-            self.fields[V][i] += way[1] * push * flat;
+            self.fields[Y][i] = (self.fields[Y][i] + way[1] * thrown).clamp(-REACH, REACH);
+            self.fields[LIFT][i] = (self.fields[LIFT][i] + 1.3 * strength * share.sqrt()).min(CHURNED);
+            // Around the middle, one way and the other by turns: each pair throws a curl outward.
+            let angle = way[1].atan2(way[0]);
+            let whirl = BLAST_WHIRL * strength * ring * (0.7 * (BLAST_LOBES * angle + turn).sin() + 0.5 * ((BLAST_LOBES + 2.0) * angle + 2.3 * turn).sin());
+            self.fields[U][i] += -way[1] * whirl + way[0] * 0.4 * whirl.abs();
+            self.fields[V][i] += way[0] * whirl + way[1] * 0.4 * whirl.abs();
+        }
+    }
+
+    /// A foot comes down beside the walker's way (`heading`, a length of 1 on the ground; `side`
+    /// 1 right of it, −1 left): a puff thrown aside and a little back, which the flow rolls up
+    /// into a pair of whirls that goes on outward.
+    fn footfall(&mut self, at: [f32; 2], heading: [f32; 2], side: f32, pace: f32, flat: f32) {
+        let aside = [-heading[1] * side, heading[0] * side];
+        let foot = [at[0] + aside[0] * ASIDE, at[1] + aside[1] * ASIDE * flat];
+        let throw = [aside[0] * 0.9 - heading[0] * 0.35, aside[1] * 0.9 - heading[1] * 0.35];
+        for (i, share, _) in self.around(foot, PUFF_REACH, flat) {
+            self.fields[U][i] += throw[0] * PUFF * pace * share;
+            self.fields[V][i] += throw[1] * PUFF * pace * share;
+            self.fields[LIFT][i] = (self.fields[LIFT][i] + PUFF_CHURN * pace * share).min(CHURNED);
         }
     }
 
     fn step(&mut self, walkers: &[([f32; 2], [f32; 2])], flat: f32) {
-        // Those who walk take the mist at their feet along and push it out from under them.
+        self.steps += 1;
+        // Those who walk take the mist at their feet along, churn it up and shove it aside.
         for &(at, speed) in walkers {
-            let pace = (speed[0].hypot(speed[1] / flat) / WALKING).min(1.0);
+            let walking = speed[0].hypot(speed[1]).max(1e-3);
+            let pace = (walking / WALKING).min(1.0);
+            let heading = [speed[0] / walking, speed[1] / walking];
             let drag = 1.0 - (-STEP * DRAG * pace).exp();
-            let mut cells = Vec::new();
-            self.around(at, FEET, flat, |i, share, way| cells.push((i, share, way)));
-            // The mist under the feet is shoved aside: what is taken from there is laid in a ring
-            // around, so none is lost, and the walker leaves a trench with banks.
-            let shove = 1.0 - (-STEP * SHOVE * pace).exp();
-            let (mut taken, mut ring) = (0.0, 0.0);
-            // Beside the walker's way and ahead, hardly behind: there the trench would fill at once.
-            let pace_on_ground = speed[0].hypot(speed[1] / flat).max(1e-3);
-            let heading = [speed[0] / pace_on_ground, speed[1] / flat / pace_on_ground];
-            let bank = |share: f32, way: [f32; 2]| {
+            for (i, share, _) in self.around(at, FEET, flat) {
+                self.fields[U][i] += (TAKEN * speed[0] - self.fields[U][i]) * drag * share;
+                self.fields[V][i] += (TAKEN * speed[1] - self.fields[V][i]) * drag * share;
+                self.fields[LIFT][i] = (self.fields[LIFT][i] + CHURN * pace * share * STEP).min(CHURNED);
+            }
+            // Beside the walker's way and ahead, hardly behind: there the path would fill at once.
+            let cells = self.around(at, TRODDEN, flat);
+            self.shove(&cells, 1.0 - (-STEP * SHOVE * pace).exp(), |share, way| {
                 let behind = (-(way[0] * heading[0] + way[1] * heading[1])).max(0.0);
                 bank(share) * (1.0 - 0.92 * behind * behind)
-            };
-            for &(i, share, way) in &cells {
-                // Along with the walker, and out from under its feet: fastest a little out from them.
-                let out = PUSH * pace * share * (1.0 - share) * 4.0;
-                self.fields[U][i] += (speed[0] + way[0] * out - self.fields[U][i]) * drag * share;
-                self.fields[V][i] += (speed[1] + way[1] * out * flat - self.fields[V][i]) * drag * share;
-            }
-            let mut cells = Vec::new();
-            self.around(at, TRODDEN, flat, |i, share, way| cells.push((i, share, way)));
-            for &(i, share, way) in &cells {
-                // All of it within half the reach, less toward its rim.
-                let share = (share * 1.6).min(1.0);
-                let take = (1.0 + self.fields[EXTRA][i] - LEAST).max(0.0) * shove * share;
-                self.fields[EXTRA][i] -= take;
-                taken += take;
-                ring += bank(share, way);
-            }
-            for &(i, share, way) in &cells {
-                self.fields[EXTRA][i] = (self.fields[EXTRA][i] + taken * bank(share, way) / ring.max(1e-6)).min(MOST - 1.0);
+            });
+        }
+        let (hx, hy) = (CELL, CELL / flat);
+        if self.steps % SLOW == 0 {
+            self.settle(hx, hy);
+        }
+        let Some([x0, y0, x1, y1]) = self.flowing else { return };
+        self.whirl([x0, y0, x1, y1], hx, hy);
+        self.level([x0, y0, x1, y1], hx, hy);
+        // All goes where the flow takes it: each cell's values come from where its mist was a step
+        // ago, between four cells; those in the scenery count as the cell itself.
+        self.came.clear();
+        let (u, v) = (&self.fields[U], &self.fields[V]);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let i = y * ACROSS + x;
+                let from_x = (x as f32 - u[i] * STEP / hx).clamp(0.0, (ACROSS - 1) as f32 - 1e-3);
+                let from_y = (y as f32 - v[i] * STEP / hy).clamp(0.0, (DOWN - 1) as f32 - 1e-3);
+                let (fx, fy) = (from_x.fract(), from_y.fract());
+                let j = from_y as usize * ACROSS + from_x as usize;
+                let mut shares = [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy, 0.0];
+                if self.solid[i] {
+                    shares = [0.0, 0.0, 0.0, 0.0, 1.0];
+                }
+                for (k, n) in [j, j + 1, j + ACROSS, j + ACROSS + 1].into_iter().enumerate() {
+                    if self.solid[n] {
+                        shares[4] += shares[k];
+                        shares[k] = 0.0;
+                    }
+                }
+                self.came.push((j as u32, shares));
             }
         }
-        self.part();
-        self.level();
-        // The flow and what it carried go where the fluid takes them: each cell's values come from
-        // where its mist was a step ago. Not the mist's amount: a trail stays where it was trodden.
-        let (u, v) = (self.fields[U].clone(), self.fields[V].clone());
-        for field in 0..4 {
-            for y in 1..DOWN - 1 {
-                for x in 1..ACROSS - 1 {
+        for field in self.fields.iter_mut() {
+            let mut came = self.came.iter();
+            for y in y0..=y1 {
+                for x in x0..=x1 {
                     let i = y * ACROSS + x;
-                    self.spare[i] = sample(&self.fields[field], [x as f32 - u[i] * STEP / CELL, y as f32 - v[i] * STEP / CELL]);
+                    let &(j, w) = came.next().expect("one for each cell stepped");
+                    let j = j as usize;
+                    self.spare[i] = w[0] * field[j] + w[1] * field[j + 1] + w[2] * field[j + ACROSS] + w[3] * field[j + ACROSS + 1] + w[4] * field[i];
                 }
             }
-            std::mem::swap(&mut self.fields[field], &mut self.spare);
-        }
-        // What moves carries the mist with it, and all eases back.
-        let (calm, back, fill) = ((-STEP / CALMS).exp(), (-STEP / RETURNS).exp(), (-STEP / FILLS).exp());
-        for i in 0..ACROSS * DOWN {
-            let (x, y) = (i % ACROSS, i / ACROSS);
-            // At rest along the grid's edge, so the mist beyond it is as without a wake.
-            let edge = (x.min(ACROSS - 1 - x).min(y).min(DOWN - 1 - y) as f32 / 6.0).min(1.0);
-            self.fields[X][i] = ((self.fields[X][i] + CARRIED * self.fields[U][i] * STEP) * back * edge).clamp(-REACH, REACH);
-            self.fields[Y][i] = ((self.fields[Y][i] + CARRIED * self.fields[V][i] * STEP) * back * edge).clamp(-REACH, REACH);
-            self.fields[U][i] *= calm * edge;
-            self.fields[V][i] *= calm * edge;
-            self.fields[EXTRA][i] = (self.fields[EXTRA][i] * fill * edge).clamp(LEAST - 1.0, MOST - 1.0);
-        }
-    }
-
-    /// The mist seeps back into a trail from its sides: each cell goes a little toward those around it.
-    fn part(&mut self) {
-        let extra = &mut self.fields[EXTRA];
-        for y in 1..DOWN - 1 {
-            for x in 1..ACROSS - 1 {
-                let i = y * ACROSS + x;
-                let around = 0.25 * (extra[i - 1] + extra[i + 1] + extra[i - ACROSS] + extra[i + ACROSS]);
-                self.spare[i] = extra[i] + SEEPS * (around - extra[i]);
+            for y in y0..=y1 {
+                let row = y * ACROSS + x0..=y * ACROSS + x1;
+                field[row.clone()].copy_from_slice(&self.spare[row]);
             }
         }
-        for y in 1..DOWN - 1 {
-            let row = y * ACROSS + 1..(y + 1) * ACROSS - 1;
-            extra[row.clone()].copy_from_slice(&self.spare[row]);
+        // The flow carries the mist along, calms and lets what it churned up settle.
+        let (calm, settle) = ((-STEP / CALMS).exp(), (-STEP / SETTLES).exp());
+        let [u, v, carried_x, carried_y, _, lift] = &mut self.fields;
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let i = y * ACROSS + x;
+                carried_x[i] = (carried_x[i] + u[i] * STEP).clamp(-REACH, REACH);
+                carried_y[i] = (carried_y[i] + v[i] * STEP).clamp(-REACH, REACH);
+                u[i] *= calm;
+                v[i] *= calm;
+                lift[i] = (lift[i] * settle).clamp(0.0, CHURNED);
+            }
         }
     }
 
-    /// Most of the flow's parting and meeting taken out of it (`LEVELS`): what flows into a cell
-    /// flows out of it, so mist pushed aside goes around and closes in behind. The pressure of the
-    /// step before is where the rounds start.
-    fn level(&mut self) {
-        let [u, v, ..] = &mut self.fields;
-        for y in 1..DOWN - 1 {
-            for x in 1..ACROSS - 1 {
+    /// What needs no flow, every few steps, over all that is not at rest: the mist creeps back
+    /// into the paths, the banks spread and thin, the wisps return to where they were. Then the
+    /// cells that still flow and those not at rest are found anew.
+    fn settle(&mut self, hx: f32, hy: f32) {
+        let Some([x0, y0, x1, y1]) = self.moving else { return };
+        let passed = STEP * SLOW as f32;
+        self.creep([x0, y0, x1, y1], hx, hy, passed);
+        let (back, fill, thin, settle) = ((-passed / RETURNS).exp(), (-passed / FILLS).exp(), (-passed / THINS).exp(), (-passed / SETTLES).exp());
+        let flowing = self.flowing.unwrap_or([1, 1, 0, 0]);
+        let [u, v, carried_x, carried_y, extra, lift] = &mut self.fields;
+        let (mut all, mut flows): (Option<[usize; 4]>, Option<[usize; 4]>) = (None, None);
+        let with = |found: Option<[usize; 4]>, x: usize, y: usize| Some(found.map_or([x, y, x, y], |f| [f[0].min(x), f[1].min(y), f[2].max(x), f[3].max(y)]));
+        for y in y0..=y1 {
+            for x in x0..=x1 {
                 let i = y * ACROSS + x;
-                self.piling[i] = 0.5 * (u[i + 1] - u[i - 1] + v[i + ACROSS] - v[i - ACROSS]);
+                if self.solid[i] {
+                    (u[i], v[i], carried_x[i], carried_y[i], extra[i], lift[i], self.cleared[i]) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                    continue;
+                }
+                // At rest along the grid's edge, so the mist beyond it is as without a wake.
+                let edge = (x.min(ACROSS - 1 - x).min(y).min(DOWN - 1 - y) as f32 / 6.0).min(1.0);
+                carried_x[i] *= back * edge;
+                carried_y[i] *= back * edge;
+                extra[i] = (extra[i] * thin * edge).clamp(0.0, MOST - 1.0);
+                self.cleared[i] = (self.cleared[i] * fill * edge).clamp(0.0, 1.0 - LEAST);
+                if x < flowing[0] || x > flowing[2] || y < flowing[1] || y > flowing[3] {
+                    // No longer among the cells that flow.
+                    (u[i], v[i]) = (0.0, 0.0);
+                    lift[i] *= settle;
+                } else if edge < 1.0 {
+                    (u[i], v[i], lift[i]) = (u[i] * edge, v[i] * edge, lift[i] * edge);
+                }
+                if u[i].abs().max(v[i].abs()) > STILL[0] || lift[i] > STILL[3] {
+                    flows = with(flows, x, y);
+                    all = with(all, x, y);
+                } else if carried_x[i].abs().max(carried_y[i].abs()) > STILL[1] || extra[i].max(self.cleared[i]) > STILL[2] {
+                    all = with(all, x, y);
+                }
+            }
+        }
+        let grown = |f: [usize; 4], by: usize| [f[0].saturating_sub(by).max(1), f[1].saturating_sub(by).max(1), (f[2] + by).min(ACROSS - 2), (f[3] + by).min(DOWN - 2)];
+        self.flowing = flows.map(|f| grown(f, AROUND));
+        self.moving = all.map(|f| grown(f, AROUND));
+    }
+
+    /// The whirls kept turning: the grid smears them out as it carries them, so each is pushed
+    /// around its own middle a little, the more the faster it turns.
+    fn whirl(&mut self, [x0, y0, x1, y1]: [usize; 4], hx: f32, hy: f32) {
+        let [u, v, ..] = &mut self.fields;
+        let turning = &mut self.piling;
+        let (xa, ya, xb, yb) = (x0.saturating_sub(1).max(1), y0.saturating_sub(1).max(1), (x1 + 1).min(ACROSS - 2), (y1 + 1).min(DOWN - 2));
+        for y in ya..=yb {
+            for x in xa..=xb {
+                let i = y * ACROSS + x;
+                turning[i] = (v[i + 1] - v[i - 1]) / (2.0 * hx) - (u[i + ACROSS] - u[i - ACROSS]) / (2.0 * hy);
+            }
+        }
+        for y in (ya + 1)..yb {
+            for x in (xa + 1)..xb {
+                let i = y * ACROSS + x;
+                if self.solid[i] {
+                    continue;
+                }
+                let toward = [(turning[i + 1].abs() - turning[i - 1].abs()) / (2.0 * hx), (turning[i + ACROSS].abs() - turning[i - ACROSS].abs()) / (2.0 * hy)];
+                let length = toward[0].hypot(toward[1]);
+                // Only what turns for good: the faintest whirls are left to die down.
+                let turns = ((turning[i].abs() - 0.6) / 2.4).clamp(0.0, 1.0);
+                if length > 1e-5 && turns > 0.0 {
+                    let push = WHIRLS * turns * hx * turning[i] * STEP / length;
+                    u[i] += toward[1] * push;
+                    v[i] -= toward[0] * push;
+                }
+            }
+        }
+    }
+
+    /// The flow keeps its volume: what flows into a cell flows out of it, so mist pushed aside
+    /// goes around and curls in behind, and nothing flows into the scenery. The pressure of the
+    /// step before is where the rounds start.
+    fn level(&mut self, [x0, y0, x1, y1]: [usize; 4], hx: f32, hy: f32) {
+        let [u, v, ..] = &mut self.fields;
+        let [left, right, above, below] = &self.ways;
+        let (ax, ay) = (1.0 / (hx * hx), 1.0 / (hy * hy));
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let i = y * ACROSS + x;
+                if self.solid[i] {
+                    (u[i], v[i]) = (0.0, 0.0);
+                }
+                // A way into the scenery counts as a way to the cell itself: nothing is pushed into it.
+                let ways = ax * (left[i] + right[i]) + ay * (above[i] + below[i]);
+                self.whole[i] = if ways > 0.0 { 1.0 / ways } else { 0.0 };
+            }
+        }
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let i = y * ACROSS + x;
+                self.piling[i] = (u[i + 1] - u[i - 1]) / (2.0 * hx) + (v[i + ACROSS] - v[i - ACROSS]) / (2.0 * hy);
             }
         }
         for _ in 0..ROUNDS {
-            for y in 1..DOWN - 1 {
-                for x in 1..ACROSS - 1 {
+            let p = &self.pressure;
+            for y in y0..=y1 {
+                for x in x0..=x1 {
                     let i = y * ACROSS + x;
-                    let p = &self.pressure;
-                    self.spare[i] = 0.25 * (p[i - 1] + p[i + 1] + p[i - ACROSS] + p[i + ACROSS] - self.piling[i]);
+                    self.spare[i] = (ax * (left[i] * p[i - 1] + right[i] * p[i + 1]) + ay * (above[i] * p[i - ACROSS] + below[i] * p[i + ACROSS]) - self.piling[i]) * self.whole[i];
                 }
             }
-            std::mem::swap(&mut self.pressure, &mut self.spare);
+            for y in y0..=y1 {
+                let row = y * ACROSS + x0..=y * ACROSS + x1;
+                self.pressure[row.clone()].copy_from_slice(&self.spare[row]);
+            }
         }
         let p = &self.pressure;
-        for y in 1..DOWN - 1 {
-            for x in 1..ACROSS - 1 {
+        for y in y0..=y1 {
+            for x in x0..=x1 {
                 let i = y * ACROSS + x;
-                u[i] -= LEVELS * 0.5 * (p[i + 1] - p[i - 1]);
-                v[i] -= LEVELS * 0.5 * (p[i + ACROSS] - p[i - ACROSS]);
+                u[i] -= (right[i] * (p[i + 1] - p[i]) + left[i] * (p[i] - p[i - 1])) / (2.0 * hx);
+                v[i] -= (below[i] * (p[i + ACROSS] - p[i]) + above[i] * (p[i] - p[i - ACROSS])) / (2.0 * hy);
             }
         }
     }
 
-    fn still(&self) -> bool {
-        let most = |f: &[f32]| f.iter().fold(0.0f32, |m, v| m.max(v.abs()));
-        most(&self.fields[U]).max(most(&self.fields[V])) < STILL[0] && most(&self.fields[X]).max(most(&self.fields[Y])) < STILL[1] && most(&self.fields[EXTRA]) < STILL[2]
+    /// The mist creeps back into a trodden path from its sides, the faster the more of it there is
+    /// beside, as a heavy gas spreads over the ground: the path closes from its banks, with an
+    /// edge, where it was trodden. The banks spread out the same way.
+    fn creep(&mut self, [x0, y0, x1, y1]: [usize; 4], hx: f32, hy: f32, passed: f32) {
+        let [left, right, above, below] = &self.ways;
+        let (kx, ky) = (CREEPS * passed / (hx * hx), CREEPS * passed / (hy * hy));
+        for (field, banks) in [(&mut self.cleared, false), (&mut self.fields[EXTRA], true)] {
+            // How readily the mist goes between two cells: by how much of it the two have.
+            let (rest, by) = if banks { (0.35, 0.5) } else { (1.0, -0.5) };
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let i = y * ACROSS + x;
+                    let f = field[i];
+                    let from = |j: usize, k: f32| k * (rest + by * (f + field[j])) * (field[j] - f);
+                    self.spare[i] = f + left[i] * from(i - 1, kx) + right[i] * from(i + 1, kx) + above[i] * from(i - ACROSS, ky) + below[i] * from(i + ACROSS, ky);
+                }
+            }
+            for y in y0..=y1 {
+                let row = y * ACROSS + x0..=y * ACROSS + x1;
+                field[row.clone()].copy_from_slice(&self.spare[row]);
+            }
+        }
     }
 
     /// The picture for the GPU: per cell how far the mist was carried (each way 0.5 for none, 0 and
-    /// 1 for `REACH` either way), two fifths of how much of it there is (0.4 at rest), and 0, 16 bits each.
-    fn paint(&mut self) {
-        let bytes = &mut self.picture.bytes;
-        bytes.resize(ACROSS * DOWN * 8, 0);
+    /// 1 for `REACH` either way), two fifths of how much of it there is (0.4 at rest), and how
+    /// much it is churned up (1 for `CHURNED`), 16 bits each.
+    fn paint(&mut self, flat: f32) {
         let short = |v: f32| ((v.clamp(0.0, 1.0) * 65535.0) as u16).to_le_bytes();
-        let [_, _, x, y, extra] = &self.fields;
-        for (i, texel) in bytes.chunks_exact_mut(8).enumerate() {
-            texel[0..2].copy_from_slice(&short(0.5 + 0.5 * x[i] / REACH));
-            texel[2..4].copy_from_slice(&short(0.5 + 0.5 * y[i] / REACH));
-            texel[4..6].copy_from_slice(&short(0.4 * (1.0 + extra[i])));
+        let bytes = &mut self.picture.bytes;
+        if bytes.is_empty() {
+            // At rest everywhere.
+            *bytes = [short(0.5), short(0.5), short(0.4), short(0.0)].concat().repeat(ACROSS * DOWN);
+            self.painted = None;
+        }
+        // The cells that flow; when the others were stepped, those too, and the ones painted last
+        // that are at rest again.
+        let whole = self.steps % SLOW == 0 || self.painted.is_none();
+        let [x0, y0, x1, y1] = match (if whole { self.moving } else { self.flowing }, self.painted.filter(|_| whole)) {
+            (Some(a), Some(b)) => [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])],
+            (Some(a), None) | (None, Some(a)) => a,
+            (None, None) => return,
+        };
+        if whole {
+            self.painted = self.moving;
+        }
+        let [_, _, x, y, extra, lift] = &self.fields;
+        let (cleared, solid) = (&self.cleared, &self.solid);
+        for row in y0..=y1 {
+            for i in row * ACROSS + x0..=row * ACROSS + x1 {
+                let texel = &mut bytes[i * 8..i * 8 + 8];
+                texel[0..2].copy_from_slice(&short(0.5 + 0.5 * x[i] / REACH));
+                texel[2..4].copy_from_slice(&short(0.5 + 0.5 * y[i] / REACH));
+                texel[4..6].copy_from_slice(&short(0.4 * amount(cleared, solid, extra, x, y, i, flat)));
+                texel[6..8].copy_from_slice(&short(lift[i] / CHURNED));
+            }
         }
         self.picture.version += 1;
     }
 }
 
-/// How much of the mist shoved from under a walker's feet a cell takes, by its share of the feet's
-/// reach: most a little outside them.
+/// How much mist cell `i` has, against 1 at rest: less by what is trodden away, more by the banks
+/// the flow carries. The path's edge goes a little with the flow that passes over it (`WOBBLES`
+/// of how far that has carried the mist), and comes back as the flow calms.
+fn amount(cleared: &[f32], solid: &[bool], extra: &[f32], carried_x: &[f32], carried_y: &[f32], i: usize, flat: f32) -> f32 {
+    let (x, y) = ((i % ACROSS) as f32, (i / ACROSS) as f32);
+    let from = [x - WOBBLES * carried_x[i] / CELL, y - WOBBLES * carried_y[i] * flat / CELL];
+    (1.0 - sample(cleared, solid, cleared[i], from) + extra[i]).clamp(LEAST, MOST)
+}
+
+/// How much of the mist shoved from a middle a cell takes, by its share of the reach: most a
+/// little outside it.
 fn bank(share: f32) -> f32 {
     // `share` is exp(−far²) of the cell's distance in reaches: the ring lies at 1.3 of them.
     let far = (-share.max(1e-6).ln()).sqrt();
     (-(far - 1.3) * (far - 1.3) / 0.12).exp()
 }
 
-/// A field's value at a place between cells.
-fn sample(field: &[f32], at: [f32; 2]) -> f32 {
+/// A field's value at a place between cells; the scenery's cells count as `own`, the asking
+/// cell's value, so nothing comes out of them.
+fn sample(field: &[f32], solid: &[bool], own: f32, at: [f32; 2]) -> f32 {
     let x = at[0].clamp(0.0, (ACROSS - 1) as f32 - 1e-3);
     let y = at[1].clamp(0.0, (DOWN - 1) as f32 - 1e-3);
     let (x0, y0) = (x as usize, y as usize);
     let (fx, fy) = (x - x0 as f32, y - y0 as f32);
     let i = y0 * ACROSS + x0;
-    let (top, bottom) = (field[i] + (field[i + 1] - field[i]) * fx, field[i + ACROSS] + (field[i + ACROSS + 1] - field[i + ACROSS]) * fx);
+    let of = |j: usize| if solid[j] { own } else { field[j] };
+    let (top, bottom) = (of(i) + (of(i + 1) - of(i)) * fx, of(i + ACROSS) + (of(i + ACROSS + 1) - of(i + ACROSS)) * fx);
     top + (bottom - top) * fy
 }
 
@@ -427,9 +793,17 @@ fn sample(field: &[f32], at: [f32; 2]) -> f32 {
 mod tests {
     use super::*;
 
+    fn open() -> Wake<u32> {
+        Wake::new(1, Scenery::default())
+    }
+
+    fn cell_of(wake: &Wake<u32>, at: [f32; 2]) -> usize {
+        ((at[1] / CELL) as i32 - wake.corner[1]) as usize * ACROSS + ((at[0] / CELL) as i32 - wake.corner[0]) as usize
+    }
+
     #[test]
-    fn a_walk_leaves_a_wake_that_closes() {
-        let mut wake = Wake::new(1);
+    fn a_walk_treads_a_path_that_closes() {
+        let mut wake = open();
         let middle = [512.0, 320.0];
         let who = 1u32;
         assert!(!wake.frame(middle, 0.0, &[(who, [400.0, 320.0])], &[], 0.5));
@@ -439,18 +813,24 @@ mod tests {
             time = i as f64 / 60.0;
             wake.frame(middle, time, &[(who, [400.0 + time as f32 * 60.0, 320.0])], &[], 0.5);
         }
-        let cell = |at: [f32; 2]| ((at[1] / CELL) as usize - wake.corner[1] as usize) * ACROSS + (at[0] / CELL) as usize - wake.corner[0] as usize;
-        let behind = cell([500.0, 320.0]);
-        // Behind the walker the mist was carried along its way and there is less of it, beside its
-        // way more: a trench with banks. Far off nothing.
-        assert!(wake.fields[X][behind] > 1.0 && wake.fields[EXTRA][behind] < -0.3, "{} {}", wake.fields[X][behind], wake.fields[EXTRA][behind]);
-        let beside = (-6..=6).map(|k| wake.fields[EXTRA][(behind as i32 + k * ACROSS as i32) as usize]).fold(f32::MIN, f32::max);
+        // Behind the walker there is less mist, beside its way more: a path with banks, and as
+        // much mist in all as before. Far off nothing.
+        let behind = cell_of(&wake, [480.0, 320.0]);
+        assert!(wake.cleared[behind] > 0.5, "{}", wake.cleared[behind]);
+        let beside = (-8..=8).map(|k| wake.fields[EXTRA][(behind as i32 + k * ACROSS as i32) as usize]).fold(f32::MIN, f32::max);
         assert!(beside > 0.1, "{beside}");
-        let far = cell([500.0, 120.0]);
+        let all: f32 = wake.fields[EXTRA].iter().sum::<f32>() - wake.cleared.iter().sum::<f32>();
+        assert!(all.abs() < 60.0, "{all}");
+        let far = cell_of(&wake, [500.0, 120.0]);
         assert!(wake.fields[X][far].abs() < 1.5 && wake.fields[EXTRA][far].abs() < 0.01, "{}", wake.fields[X][far]);
+        // Five seconds on the path is still there, where it was trodden.
+        for i in 1..=300 {
+            wake.frame(middle, time + i as f64 / 60.0, &[(who, [520.0, 320.0])], &[], 0.5);
+        }
+        assert!(wake.cleared[behind] > 0.3, "{}", wake.cleared[behind]);
         // Standing still, it all comes to rest and the picture goes.
         let mut rests = false;
-        for i in 1..=3600 {
+        for i in 301..=12000 {
             rests = !wake.frame(middle, time + i as f64 / 60.0, &[(who, [520.0, 320.0])], &[], 0.5);
             if rests {
                 break;
@@ -462,30 +842,119 @@ mod tests {
     #[test]
     fn the_same_wake_at_any_frame_rate() {
         let run = |rate: f64| {
-            let mut wake = Wake::new(1);
+            let mut wake = open();
             let who = 1u32;
             let frames = (2.0 * rate) as usize;
             for i in 0..=frames {
                 let time = i as f64 / rate;
                 wake.frame([512.0, 320.0], time, &[(who, [400.0 + time as f32 * 60.0, 320.0])], &[], 0.5);
             }
-            let i = (40 * ACROSS) + 64;
-            (wake.fields[X][i - 3], wake.fields[EXTRA][i - 3])
+            wake.cleared[cell_of(&wake, [470.0, 320.0])]
         };
         let (slow, fast) = (run(30.0), run(120.0));
-        assert!((slow.0 - fast.0).abs() < 0.25 * fast.0.abs().max(1.0) && (slow.1 - fast.1).abs() < 0.1, "{slow:?} {fast:?}");
+        assert!((slow - fast).abs() < 0.15, "{slow:?} {fast:?}");
     }
 
     #[test]
     fn a_blast_throws_the_mist_outward() {
-        let mut wake = Wake::<u32>::new(1);
+        let mut wake = open();
         wake.frame([512.0, 320.0], 0.0, &[], &[], 1.0);
         for i in 1..=12 {
             let blasts = if i == 1 { vec![([512.0, 320.0], 1.0)] } else { Vec::new() };
             wake.frame([512.0, 320.0], i as f64 / 60.0, &[], &blasts, 1.0);
         }
-        let i = 40 * ACROSS + 64;
+        let i = cell_of(&wake, [512.0, 320.0]);
         assert!(wake.fields[X][i + 4] > 0.5 && wake.fields[X][i - 4] < -0.5 && wake.fields[Y][i + 4 * ACROSS] > 0.5, "{} {}", wake.fields[X][i + 4], wake.fields[X][i - 4]);
-        assert!(wake.fields[EXTRA][i] < -0.04, "{}", wake.fields[EXTRA][i]);
+        assert!(wake.cleared[i] > 0.04 && wake.fields[LIFT][i] > 0.3, "{}", wake.cleared[i]);
+    }
+
+    #[test]
+    fn nothing_flows_into_the_scenery() {
+        // A wall across the walker's way: the mist beyond it stays as it was.
+        let mut scenery = Scenery { cols: 400, rows: 200, solid: vec![false; 400 * 200] };
+        for y in 0..200 {
+            for x in (500.0 / CELL) as usize..(500.0 / CELL) as usize + 3 {
+                scenery.solid[y * 400 + x] = true;
+            }
+        }
+        let mut wake = Wake::new(1, scenery);
+        let who = 1u32;
+        for i in 0..=90 {
+            let time = i as f64 / 60.0;
+            wake.frame([512.0, 320.0], time, &[(who, [430.0 + time as f32 * 40.0, 320.0])], &[], 0.5);
+        }
+        let near = cell_of(&wake, [480.0, 320.0]);
+        let beyond = cell_of(&wake, [520.0, 320.0]);
+        assert!(wake.cleared[near] > 0.2, "{}", wake.cleared[near]);
+        assert!(wake.fields[EXTRA][beyond].abs() < 0.02 && wake.cleared[beyond] < 0.02 && wake.fields[U][beyond].abs() < 0.5, "{} {}", wake.fields[EXTRA][beyond], wake.fields[U][beyond]);
+    }
+
+    #[test]
+    fn the_drift_goes_around_the_scenery() {
+        // A crate in a drift to the right: the mist is held up before it and sped on behind it,
+        // by about the crate's size, and is as over open ground far from it.
+        let (cols, rows) = (80, 60);
+        let mut scenery = Scenery { cols, rows, solid: vec![false; cols * rows] };
+        for y in 26..34 {
+            for x in 36..44 {
+                scenery.solid[y * cols + x] = true;
+            }
+        }
+        let ahead = scenery.drift([1.0, 0.0], 0.5);
+        let (before, behind, beside, far) = (ahead[30 * cols + 34], ahead[30 * cols + 45], ahead[18 * cols + 40], ahead[5 * cols + 5]);
+        assert!(before < -1.5 && behind > 1.5 && beside.abs() < 0.5 && far.abs() < 0.3, "{before} {behind} {beside} {far}");
+        // The drift itself there (its way less what it is held up by): none into the crate's face.
+        let into = 1.0 + (ahead[30 * cols + 35] - ahead[30 * cols + 34]);
+        assert!(into.abs() < 0.45, "{into}");
+        assert!(Scenery { cols, rows, solid: vec![false; cols * rows] }.drift([1.0, 0.0], 0.5).iter().all(|v| *v == 0.0));
+    }
+
+    /// Not a check: pictures of a walk and a blast seen from above, for looking at the fluid's
+    /// motion (`Runtime/Mist.md`, "The fluid"). Run with `MIST_PREVIEW=<folder>` and `--ignored`.
+    #[test]
+    #[ignore]
+    fn preview() {
+        let Some(folder) = std::env::var_os("MIST_PREVIEW").map(std::path::PathBuf::from) else { return };
+        let mut scenery = Scenery { cols: 400, rows: 200, solid: vec![false; 400 * 200] };
+        for y in (345.0 / CELL) as usize..(375.0 / CELL) as usize {
+            for x in (600.0 / CELL) as usize..(650.0 / CELL) as usize {
+                scenery.solid[y * 400 + x] = true;
+            }
+        }
+        let mut wake = Wake::new(1, scenery);
+        let (who, flat) = (1u32, 0.5);
+        let (mut longest, mut all) = (0.0f32, 0.0f32);
+        for i in 0..=600 {
+            let time = i as f64 / 60.0;
+            // To the right for three seconds, then down and to the right past the crate, then standing.
+            let t = time as f32;
+            let at = if t < 3.0 { [330.0 + 60.0 * t, 300.0] } else if t < 5.5 { [510.0 + 42.0 * (t - 3.0), 300.0 + 21.0 * (t - 3.0)] } else { [615.0, 352.5] };
+            let blasts = if i == 400 { vec![([450.0, 270.0], 1.0)] } else { Vec::new() };
+            let started = std::time::Instant::now();
+            wake.frame([512.0, 320.0], time, &[(who, at)], &blasts, flat);
+            longest = longest.max(started.elapsed().as_secs_f32() * 1000.0);
+            all += started.elapsed().as_secs_f32() * 1000.0;
+            if i % 30 == 0 {
+                // Around the walk, six times as large: how much mist (brightness) with stripes that go
+                // with the flow, what is churned up redder, the scenery blue.
+                let (x0, y0, w, h, by) = ((256.0 / CELL) as usize, (176.0 / CELL) as usize, (512.0 / CELL) as usize, (256.0 / CELL) as usize, 9);
+                let mut bgra = vec![0u8; w * by * h * by * 4];
+                let [_, _, x, y, extra, lift] = &wake.fields;
+                for (k, pixel) in bgra.chunks_exact_mut(4).enumerate() {
+                    let at = [x0 as f32 + (k % (w * by)) as f32 / by as f32, y0 as f32 + (k / (w * by)) as f32 / by as f32];
+                    let i = at[1] as usize * ACROSS + at[0] as usize;
+                    let much = 0.4 * amount(&wake.cleared, &wake.solid, extra, x, y, i, flat);
+                    let carried = [sample(x, &wake.solid, 0.0, at), sample(y, &wake.solid, 0.0, at)];
+                    let from = [at[0] * CELL - carried[0], at[1] * CELL / flat - carried[1]];
+                    let stripes = 0.5 + 0.25 * ((from[0] * 0.35).sin() + (from[1] * 0.35).sin());
+                    let grey = 255.0 * (much * (0.55 + 0.9 * stripes)).min(1.0);
+                    let churned = sample(lift, &wake.solid, 0.0, at) / CHURNED;
+                    let colour = if wake.solid[i] { [200.0, 60.0, 30.0] } else { [grey * (1.0 - churned), grey * (1.0 - 0.6 * churned), grey] };
+                    pixel.copy_from_slice(&[colour[0] as u8, colour[1] as u8, colour[2] as u8, 255]);
+                }
+                crate::platform::mac::display::save_bmp_bgra(&folder.join(format!("{:03}.bmp", i / 30)), &bgra, w * by, h * by).expect("the folder exists");
+            }
+        }
+        eprintln!("preview: a frame's fluid took {:.3} ms, the longest {longest:.2} ms", all / 601.0);
     }
 }

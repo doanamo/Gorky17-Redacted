@@ -620,8 +620,10 @@ pub struct State {
     /// `--ground-mist-strength F`: how dense it is, 0-2 (default 1).
     pub ground_mist_strength: f32,
     /// `--ground-mist-debug N`: 1: heights over the ground (under it blue, in the mist's reach green
-    /// to yellow, above red), 2: how much mist each pixel has, as grey, 3: the light it is in, 4: the wake, 5: the casters' shadows in it
-    /// (carried to the right redder, down the picture greener, thinned darker), 9: a line per glowing draw gathered into a light.
+    /// to yellow, above red), 2: how much mist each pixel has, as grey, 3: the light it is in, 4: the fluid
+    /// (carried to the right redder, down the picture greener, less mist darker, churned up paler), 5: the casters'
+    /// shadows in it, 6: the drift around the scenery (held up bluer, sped on redder), 9: a line per glowing draw
+    /// gathered into a light.
     pub ground_mist_debug: u32,
     /// --shadow-light-scale N: the shadow pass's light at 1/N of the twin's size, scaled up by depth
     /// (render/renderer.rs, `shadow_pass`): 2 by default, 1 the full size (for comparing).

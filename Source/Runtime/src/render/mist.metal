@@ -7,25 +7,32 @@
 // changed (y), in periods of the pattern; `warp`: the same for what bends them, and the way they
 // go over the ground. `body`: the strength, how high the mist stands (the height where a third is
 // left), how far over the ground it counts as on it, and `--ground-mist-debug`. `flow`: the
-// characters' wake (`flow`'s corner in map pixels and 1 / its size there; z 0: none). `tone`: the
+// fluid (render/mist/flow.rs; `flow`'s corner in map pixels and 1 / its size there; z 0: at rest). `tone`: the
 // night's own light on it (linear) and how much of the painted light it takes. `more`: the lights'
-// count, how far the wake moves the wisps for a texel of 1 (map pixels), how much the mist hides
+// count, how far the fluid has carried the wisps for a texel of 1 (map pixels), how much the mist hides
 // of what lies in it, and how near two depths are one surface. The lights (render/lights.rs):
 // place and height, 1 / their reach squared; colour (linear). `standing`: how many characters'
 // `feet` follow: where on screen (game pixels), how much deeper the scenery under them is than
-// the character there, and the scenery's depth there; its y: 1 where the shadow pass ran (`shadows`, `sp`). `lift`: how far the
+// the character there, and the scenery's depth there; its y: 1 where the shadow pass ran (`shadows`, `sp`);
+// its z: how much churning a texel of 1 of `flow` stands for. `lift`: how far the
 // lumps have gone along and across the drift and up, in their pattern's periods, and how many of
-// those lie in the pattern's unit.
+// those lie in the pattern's unit. `lee`: the side of a cell of `held` (how the drift goes around the scenery) in map pixels, and how many
+// map pixels further along its drift the mist is where a texel of it is 1.
 #define MIST_LIGHTS 8
 #define MIST_FEET 16
 // The mist's highest crests, in its measures of height (`body.y`), and the steps through it.
 #define MIST_TOP 4.0
-#define MIST_STEPS 8
+#define MIST_STEPS 10
+// How far over its crests the steps start: mist the fluid has piled up or churned up rises there.
+#define MIST_RISE 1.5
+// How much higher churned mist stands, and how much more lumpy it is, for each unit of churning.
+#define MIST_CHURN_UP 0.4
+#define MIST_CHURN_LUMPS 0.7
 // The mist's height where it is thinnest, as a share of the crests'; how much the lumps add to it
 // and take from it; how much of the light from above a full depth of mist over a place lets
 // through (as an optical depth's factor), how much light is left in the deepest of it, and in a
 // character's or an object's shadow.
-#define MIST_LOW 0.36
+#define MIST_LOW 0.14
 #define MIST_EAT 1.3
 #define MIST_SELF 1.7
 #define MIST_DEEP 0.22
@@ -33,11 +40,19 @@
 // The way to the light over the ground, as far as the top's slope is taken over (the pattern's
 // units), and how much the slope shades it.
 #define MIST_SUN float2(0.008, 0.011)
-#define MIST_RELIEF 1.1
+#define MIST_RELIEF 0.7
+// The light from the side: how far toward it a step looks (in the slope's lengths) and how much
+// higher (a share of the crests' height), how much light is left behind a thick lump, and how fast
+// a lump takes it.
+#define MIST_RAY float3(3.2, 3.2, 0.11)
+#define MIST_SIDE 0.3
+#define MIST_SIDE_DEPTH 3.0
+// The same way on the map, as far as the fluid's slopes are taken over (map pixels).
+#define MIST_SUN_MAP float2(5.0, -4.0)
 struct Mist {
     float4 view; float4 map; float4 ground; float4 pitch; float4 drift; float4 warp; float4 body; float4 flow; float4 tone; float4 more;
     float4 light_at[MIST_LIGHTS]; float4 light_colour[MIST_LIGHTS];
-    float4 standing; float4 feet[MIST_FEET]; float4 lift;
+    float4 standing; float4 feet[MIST_FEET]; float4 lift; float4 lee;
 };
 
 // How much mist there is at a place: `s` over the ground (the pattern's units, along and across
@@ -51,14 +66,32 @@ static float mist_crest(float2 s, constant Mist &m, texture2d<float> pattern) {
                                         + 0.36 * pattern.sample(repeated, s * float2(3.0, 7.0) + m.drift.zw).r);
     return MIST_LOW + (1.0 - MIST_LOW) * wisp;
 }
-static float mist_density(float2 s, float h, float pile, constant Mist &m, texture2d<float> pattern, texture3d<float> detail) {
+// `pile`: how much mist the fluid has left here (1 at rest), `churn`: how much it is churned up.
+static float mist_density(float2 s, float h, float pile, float churn, constant Mist &m, texture2d<float> pattern, texture3d<float> detail) {
     constexpr sampler repeated(coord::normalized, filter::linear, address::repeat);
-    // Where the wake has taken mist away it stands lower, where it has piled it up higher.
-    float crest = min(mist_crest(s, m, pattern) * clamp(pile * pile, 0.08, 1.7), 1.0);
+    // Where the fluid has taken mist away it stands lower, where it has piled or churned it up higher.
+    float crest = min(mist_crest(s, m, pattern) * clamp(pile * pile, 0.05, 1.6) * (1.0 + MIST_CHURN_UP * churn), MIST_RISE);
     float body = (crest - h) / (0.8 * crest);
-    if (body <= -0.5 * MIST_EAT) return 0.0;
+    float eat = MIST_EAT * (1.0 + MIST_CHURN_LUMPS * churn);
+    if (body <= -0.5 * eat) return 0.0;
     float lump = detail.sample(repeated, float3(s * m.lift.w + m.lift.xy, 1.7 * h - m.lift.z)).r;
-    return saturate(body + MIST_EAT * mix(0.4, 1.0, saturate(h / crest)) * (lump - 0.5));
+    return saturate(body + eat * mix(0.4, 1.0, saturate(h / crest)) * (lump - 0.5));
+}
+
+// The map point of the ground under `place` (`Ground::below`).
+static float2 mist_below(float2 place, constant Mist &m) {
+    if (m.map.w == 2.0) return float2(place.x, -place.y * m.pitch.x);
+    float r = place.y / m.ground.y;
+    float y = (m.pitch.y - r * m.pitch.x) / max(r * m.pitch.y + m.pitch.x, 1e-3);
+    return float2(place.x * (m.pitch.x + y * m.pitch.y) / m.ground.y, y) * m.ground.z + 0.5 * m.map.xy;
+}
+
+// The fluid at a map point of the ground: how far the mist there was carried (map pixels over the
+// ground: across, and toward the camera), how much of it is left (1 at rest), how much it is churned up.
+static float4 mist_fluid(float2 below, constant Mist &m, texture2d<float> flow) {
+    constexpr sampler near_edge(coord::normalized, filter::linear, address::clamp_to_edge);
+    float4 t = flow.sample(near_edge, (below - m.flow.xy) * m.flow.zw);
+    return float4((t.xy - 0.5) * 2.0 * m.more.y, t.z * 2.5, t.w * m.standing.z);
 }
 
 // The mist over what a twin pixel shows, at depth `d`: its colour times how much of it there is,
@@ -68,7 +101,7 @@ static float mist_density(float2 s, float h, float pile, constant Mist &m, textu
 // the drift, each going at its own pace and bent by a third, so they change shape on their way.
 static float4 mist_at(float2 pixel, float d, float start, constant Mist &m, constant Fit &f,
                       texture2d<float> pattern, texture2d<float> glow, texture2d<float> flow,
-                      texture3d<float> detail, depth2d<float> shadows, constant ShadowParams &sp) {
+                      texture3d<float> detail, depth2d<float> shadows, constant ShadowParams &sp, texture2d<float> held) {
     if (m.map.w == 0.0 || d >= 1.0) return float4(0.0);
     constexpr sampler near_edge(coord::normalized, filter::linear, address::clamp_to_edge);
     constexpr sampler repeated(coord::normalized, filter::linear, address::repeat);
@@ -79,19 +112,17 @@ static float4 mist_at(float2 pixel, float d, float start, constant Mist &m, cons
     // None beyond the map: the camera goes below its last rows, where the panel lies.
     if (any(at < 0.0) || any(at > m.map.xy)) return float4(0.0);
     // Nothing above the mist (most of a wall, a character from the knees up).
-    if (up - m.body.z >= MIST_TOP * m.body.y && m.body.w != 1.0) return float4(0.0);
-    // The wake: how far the mist here was carried (map pixels), and how much of it is left.
-    float3 wake = float3(0.0, 0.0, 1.0);
-    if (m.flow.z > 0.0) {
-        float4 t = flow.sample(near_edge, (below - m.flow.xy) * m.flow.zw);
-        wake = float3((t.xy - 0.5) * 2.0 * m.more.y, t.z * 2.5);
-    }
-    // The wake alone: carried to the right redder, down the picture greener, thinned darker.
-    if (m.body.w == 4.0) return float4(0.5 + 0.5 * wake.xy / m.more.y, 0.4 * wake.z, 1.0);
+    if (up - m.body.z >= MIST_TOP * MIST_RISE * m.body.y && m.body.w != 1.0) return float4(0.0);
+    // The fluid under this pixel; each step below takes its own, of the place it passes over.
+    bool flows = m.flow.z > 0.0;
+    float4 wake = flows ? mist_fluid(below, m, flow) : float4(0.0, 0.0, 1.0, 0.0);
+    // The fluid alone: carried to the right redder, down the picture greener, less mist darker,
+    // churned up paler.
+    if (m.body.w == 4.0) return float4(mix(float3(0.5 + 0.5 * wake.xy / m.more.y, 0.0) * (0.25 + 0.5 * wake.z), float3(1.0), 0.5 * saturate(wake.w)), 1.0);
     // The painted light around, and how much is painted there at all.
     float4 painted = glow.sample(near_edge, below / (m.pitch.w * float2(glow.get_width(), glow.get_height())));
     // None far under the ground (an opening in a wall, a pit), nor on the black around the scenery.
-    float gate = min(wake.z, 1.6) * smoothstep(-6.0, -3.0, up / m.body.y) * smoothstep(0.25, 0.75, painted.a);
+    float gate = smoothstep(-6.0, -3.0, up / m.body.y) * smoothstep(0.25, 0.75, painted.a);
     // Thinner where the painting is dark: there the pale mist shows at once, and as dense as on
     // lit ground, where it must be dense to be seen at all, it would take the place over.
     gate *= mix(0.55, 1.0, smoothstep(0.02, 0.16, dot(painted.rgb * painted.rgb, float3(0.2126, 0.7152, 0.0722))));
@@ -112,12 +143,17 @@ static float4 mist_at(float2 pixel, float d, float start, constant Mist &m, cons
     // The way to the camera from here, over the ground for each unit of height: a walking map is seen
     // from one side everywhere, a battle's picture from its camera's place.
     float2 lean = m.map.w == 2.0 ? float2(0.0, -m.pitch.y / m.pitch.x) : -place / max(m.ground.y - up, 1e-4);
-    float2 carried = float2(wake.x, -wake.y / m.pitch.x) / 640.0;
+    float2 carried = float2(wake.x, -wake.y) / 640.0;
     float2 along = m.warp.zw, across = float2(-m.warp.w, m.warp.z);
     // What bends the wisps, once: it changes little over the few steps.
     float2 q = place * m.pitch.z - carried;
     float2 s0 = float2(dot(q, along), dot(q, across));
-    float2 bend = 0.30 * (float2(pattern.sample(repeated, s0 * float2(0.45, 0.8) + m.warp.xy).r,
+    // The drift goes around the scenery: the mist here is this much further along than over open
+    // ground (held up before a wall, sped on past its corners), so the wisps are looked up there.
+    float ahead = held.sample(near_edge, below / (m.lee.x * float2(held.get_width(), held.get_height()))).r * m.lee.y / 640.0;
+    // The drift around the scenery alone: held up bluer, sped on redder.
+    if (m.body.w == 6.0) return float4(saturate(0.5 + 8.0 * ahead * 640.0 / m.lee.y), 0.3, saturate(0.5 - 8.0 * ahead * 640.0 / m.lee.y), 1.0);
+    float2 bend = float2(ahead, 0.0) + 0.30 * (float2(pattern.sample(repeated, s0 * float2(0.45, 0.8) + m.warp.xy).r,
                                  pattern.sample(repeated, s0.yx * float2(0.7, 0.4) + 0.37 - 0.6 * m.warp.yx).r) - 0.5);
     // Through the mist from its highest crest down to what is seen, a few steps along the way to
     // the camera, each with the mist of the place the way passes over at that height. Each pixel
@@ -128,7 +164,7 @@ static float4 mist_at(float2 pixel, float d, float start, constant Mist &m, cons
     // its hollows; and where the shadow pass ran, by whether the shadows' light reaches it: who
     // stands in the mist throws a shadow into it.
     constexpr sampler reached(coord::normalized, filter::linear, address::clamp_to_edge, compare_func::less_equal);
-    float top = MIST_TOP * m.body.y, from = max(up - m.body.z, 0.0);
+    float crests = MIST_TOP * m.body.y, top = MIST_RISE * crests, from = max(up - m.body.z, 0.0);
     float stride = (top - from) / float(MIST_STEPS);
     // The scenery's depth a point of the way has, by its height: for the shadows' camera space.
     float across_y = m.pitch.x + (at.y - 0.5 * m.map.y) / m.ground.z * m.pitch.y;
@@ -146,15 +182,26 @@ static float4 mist_at(float2 pixel, float d, float start, constant Mist &m, cons
         }
         bent /= all;
     }
+    float2 sun = float2(dot(MIST_SUN, along), dot(MIST_SUN, across));
     float lit = 0.0, left = 1.0, over = 0.0, darkest = 1.0;
     for (int i = 0; i < MIST_STEPS; i++) {
         float z = top - (float(i) + start) * stride;
-        float2 p = (place + lean * (z - up)) * m.pitch.z - carried;
+        float2 over_place = place + lean * (z - up);
+        // The fluid of the place this step is over: a trodden path is a cut through the mist, seen
+        // from the side, with its near bank before it.
+        float4 fluid = flows ? mist_fluid(mist_below(over_place, m), m, flow) : wake;
+        float2 p = over_place * m.pitch.z - float2(fluid.x, -fluid.y) / 640.0;
         float2 s = float2(dot(p, along), dot(p, across)) + bend;
-        float thick = m.body.x * gate * mist_density(s, z / top, wake.z, m, pattern, detail) * stride / m.body.y;
+        float thick = m.body.x * gate * min(fluid.z, 1.6) * mist_density(s, z / crests, fluid.z, fluid.w, m, pattern, detail) * stride / m.body.y;
         if (thick <= 0.0) continue;
         float a = 1.0 - exp(-thick);
         float light = mix(MIST_DEEP, 1.0, exp(-MIST_SELF * over));
+        // And from the side: the mist a little way toward the light and higher up stands in it, so
+        // every lump has a lit side and throws a shadow on what lies behind it.
+        if (left > 0.04) {
+            float before = mist_density(s + MIST_RAY.xy * sun, z / crests + MIST_RAY.z, fluid.z, fluid.w, m, pattern, detail);
+            light *= mix(MIST_SIDE, 1.0, exp(-MIST_SIDE_DEPTH * before));
+        }
         if (m.standing.y != 0.0) {
             float seen = m.map.w == 2.0 ? m.ground.x - z * m.pitch.y / m.ground.w : m.ground.x + (m.ground.y - z) / max(across_y, 1e-3);
             float4 clip = light_clip(sp, camera_point(g, (seen - sp.offset - bent) / sp.slope, sp));
@@ -173,8 +220,14 @@ static float4 mist_at(float2 pixel, float d, float start, constant Mist &m, cons
     }
     // Its top has a relief: a slope that rises toward the light is brighter, one that falls away
     // from it darker. The painting tells no direction, so the light stands to the upper right.
-    float2 s1 = s0 + bend, sun = float2(dot(MIST_SUN, along), dot(MIST_SUN, across));
-    lit *= 1.0 - MIST_RELIEF * clamp(mist_crest(s1 + sun, m, pattern) - mist_crest(s1 - sun, m, pattern), -0.5, 0.5);
+    float2 s1 = s0 + bend;
+    float slope = mist_crest(s1 + sun, m, pattern) - mist_crest(s1 - sun, m, pattern);
+    if (flows) {
+        // The banks and paths the fluid has left have slopes too: toward the light on the map.
+        float toward = mist_fluid(below + MIST_SUN_MAP, m, flow).z, away = mist_fluid(below - MIST_SUN_MAP, m, flow).z;
+        slope = slope * min(wake.z, 1.3) + 0.6 * (min(toward, 1.6) - min(away, 1.6));
+    }
+    lit *= 1.0 - MIST_RELIEF * clamp(slope, -0.5, 0.5);
     float a = 1.0 - left;
     if (m.body.w == 2.0) return float4(float3(a), 1.0);
     // The casters' shadows in the mist: black where one falls on any step.
@@ -189,7 +242,7 @@ static bool mist_above(float2 pixel, float d, constant Mist &m, constant Fit &f)
     float2 at, below, place; float up;
     location_place(game_position(pixel, f), d, m.view.xy, m.view.zw, m.map.xy, m.map.z, m.map.w, m.ground.x, m.ground.y, m.ground.z,
                    m.pitch.x, m.pitch.y, m.ground.w, at, below, place, up);
-    return up - m.body.z > 1.3 * MIST_TOP * m.body.y && m.body.w != 1.0;
+    return up - m.body.z > 1.3 * MIST_TOP * MIST_RISE * m.body.y && m.body.w != 1.0;
 }
 
 // The mist at every Nth twin pixel (texel i: twin pixel N i + N / 2), with that pixel's depth for
@@ -201,7 +254,8 @@ fragment MistLow fragment_mist_low(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
                                    texture2d<float> flow [[texture(3)]], constant Mist &m [[buffer(0)]],
                                    constant Fit &f [[buffer(1)]], constant float &scale [[buffer(2)]],
                                    const device float *scenery [[buffer(3)]], texture3d<float> detail [[texture(4)]],
-                                   depth2d<float> shadows [[texture(5)]], constant ShadowParams &sp [[buffer(4)]]) {
+                                   depth2d<float> shadows [[texture(5)]], constant ShadowParams &sp [[buffer(4)]],
+                                   texture2d<float> held [[texture(6)]]) {
     float2 pixel = floor(in.position.xy) * scale + floor(scale * 0.5);
     float d = DEPTH_READ(uint2(pixel), 0);
     MistLow o;
@@ -239,7 +293,7 @@ fragment MistLow fragment_mist_low(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
     const float order[16] = { 0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0 };
     uint2 cell = uint2(in.position.xy) & 3;
     float start = (order[cell.y * 4 + cell.x] + 0.5) / 16.0;
-    o.mist = mist_at(pixel + 0.5, sum / count + stand, start, m, f, pattern, glow, flow, detail, shadows, sp);
+    o.mist = mist_at(pixel + 0.5, sum / count + stand, start, m, f, pattern, glow, flow, detail, shadows, sp, held);
     return o;
 }
 

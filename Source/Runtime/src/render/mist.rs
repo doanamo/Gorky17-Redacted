@@ -4,12 +4,12 @@
 //! **How** (`Runtime/Mist.md`): after the 3D scene's bodies a pass of its own (renderer/mist.rs, the
 //! shader's `mist_at`) takes each pixel, scenery or character, from its depth back to its place
 //! in the location (ground.rs) and goes through the mist between it and the camera in a few
-//! steps: a thin haze and billows to knee height, each step with the mist of the place it passes
-//! over. So it has depth: it stands in front of what is behind it and around the legs of who
+//! steps: banks and billows to knee height with gaps between, each step with the mist of the
+//! place it passes over. So it has depth: it stands in front of what is behind it and around the legs of who
 //! stands in it, lies in the world and stays where it is when the camera moves. This module
 //! gives the shader, once per location, the painted light the mist takes (`Glow`) and each frame
 //! how far its wisps have drifted (`drift`), the lights of attacks and fire (lights.rs) and the
-//! characters' wake (`flow`).
+//! fluid that those who walk through it, blasts and the scenery move (flow.rs: `Flow`, `Around`).
 //!
 //! **Which locations:** nothing in the game's data says where mist fits, so `MIST` lists them.
 
@@ -58,16 +58,24 @@ const MIST: &[(&str, f32, Option<f32>)] = &[
 ];
 
 /// How dense the mist is at `ground-mist-strength` 1 where a location has the most of it (as an
-/// optical depth for each of its measures of height at its foot: its thinnest then hides about
-/// 1 − exp(−this) of lit ground, a crest 1 − exp(−2.6 × this)), and the most at any strength.
-const STRENGTH: f32 = 0.8;
+/// optical depth for each of its measures of height at its foot: a crest then hides most of lit
+/// ground, a gap between two wisps little), and the most at any strength.
+const STRENGTH: f32 = 1.3;
 const MOST: f32 = 2.5;
 /// How much of what it covers the mist hides, as a share of its own opacity.
 const HIDES: f32 = 0.85;
-/// The mist's measure of height, in game pixels of something upright in the picture's middle (a
-/// character is some 65 tall): it stands one and a half of it high where it is thinnest and four on
-/// a wisp's crest, above the knees (the shader's `MIST_LOW`, `MIST_TOP`).
+/// The mist's measure of height, in game pixels of something upright in a walking map's middle (a
+/// character is some 80 tall): it stands half of it high where it is thinnest and four on a wisp's
+/// crest, above the knees (the shader's `MIST_LOW`, `MIST_TOP`).
 const HEIGHT: f32 = 7.5;
+/// How high something must rise to stand out of the mist and in its way, in the mist's measures of
+/// height: over its crests.
+const STANDS_OUT: f32 = 4.5;
+/// How much of the drift's way around the scenery the wisps take: with all of it they would stand
+/// still in the lee of a wall, stretched out of shape.
+const GOES_AROUND: f32 = 0.6;
+/// How much larger a battle's picture shows its characters than a walking map does.
+const BATTLE: f32 = 1.8;
 /// How fast it drifts, in widths of a 640-pixel picture a second, and how the pace swells and
 /// ebbs: shares of it, each with its turns a second.
 const SPEED: f64 = 0.016;
@@ -96,7 +104,7 @@ const CELL: usize = 8;
 const BLUR: usize = 2;
 
 /// The shader's `Mist`, in its order.
-pub type Params = [f32; 176];
+pub type Params = [f32; 180];
 /// The most characters whose feet are told to the shader.
 const FEET: usize = 16;
 
@@ -110,7 +118,18 @@ pub struct Glow {
     pub values: Vec<u8>,
 }
 
-/// The characters' wake for the GPU: its cells' picture (RGBA, 16 bits each) and which it is.
+/// How the mist's drift goes around a location's scenery, for the GPU: named by the map's key, per
+/// cell of `cell` map pixels how much further along the drifting mist is there (`flow::Scenery::drift`),
+/// 16 bits with a sign, the most for `flow::HELD` cells.
+pub struct Around {
+    pub key: u64,
+    pub width: usize,
+    pub height: usize,
+    pub cell: f32,
+    pub values: Vec<u8>,
+}
+
+/// The fluid for the GPU: its cells' picture (RGBA, 16 bits each) and which it is.
 pub struct Flow {
     pub version: u64,
     pub width: usize,
@@ -126,6 +145,7 @@ pub struct Frame<'a> {
     /// The Z-buffer, for the scenery's depths.
     pub depths: Mem,
     pub glow: &'a Glow,
+    pub around: &'a Around,
     pub flow: Option<&'a Flow>,
 }
 
@@ -134,6 +154,7 @@ struct State {
     /// The background loaded now, if it has mist: how much, and where it drifts.
     misty: Option<(f32, f32)>,
     glow: Option<Glow>,
+    around: Option<Around>,
     wake: Option<flow::Wake<WorldObject>>,
     /// Each character's ground under its feet (the scenery's depth there), eased, and when.
     stands: HashMap<WorldObject, f32>,
@@ -186,7 +207,10 @@ pub fn pass() {
         let mut params = params(found, view, seconds, (strength * much * STRENGTH).min(MOST), way, debug, &lit);
         // The wake: of the shadow casters' feet (the characters) and of blasts, on the map's ground.
         let ground = found.ground;
-        let feet: Vec<(WorldObject, [f32; 2])> = standing.iter().map(|&(who, at, _)| (who, view.map_point(at))).collect();
+        // The fluid counts in a walking map's pixels: a battle's picture shows all larger.
+        let larger = if ground.walk() { 1.0 } else { BATTLE };
+        let small = |p: [f32; 2]| [p[0] / larger, p[1] / larger];
+        let feet: Vec<(WorldObject, [f32; 2])> = standing.iter().map(|&(who, at, _)| (who, small(view.map_point(at)))).collect();
         // Each character's depths are a little off the scenery's under it (`Runtime/Light.md`, "Shadow
         // maps"): by how much its feet are, so the shader can stand it on the ground. The ground as
         // fitted where the scenery under the feet is the ground (its depths come in steps, and feet
@@ -209,20 +233,37 @@ pub fn pass() {
             params[108 + 4 * i..112 + 4 * i].copy_from_slice(&[at[0], at[1], stands - SCREEN_DEPTH * depth, stands]);
             params[104] = (i + 1) as f32;
         }
-        let blasts: Vec<([f32; 2], f32)> = lights::bursts().iter().map(|&(place, strength)| (ground.below(found.size, [place[0], place[1]]), strength)).collect();
-        let wake = state.wake.take_if(|w| w.key() == found.key).unwrap_or_else(|| flow::Wake::new(found.key));
-        let wake = state.wake.insert(wake);
+        let blasts: Vec<([f32; 2], f32)> = lights::bursts().iter().map(|&(place, strength)| (small(ground.below(found.size, [place[0], place[1]])), strength)).collect();
         let flat = if ground.walk() { ground.pitch.sin() } else { ground.pitch.sin().max(0.3) };
-        let flow = match wake.frame(view.map_point(view.centre), seconds, &feet, &blasts, flat) {
+        if state.wake.as_ref().is_none_or(|w| w.key() != found.key) {
+            // The scenery that stands in the mist: in the fluid's way, and in the drift's.
+            let started = std::time::Instant::now();
+            let cell = flow::CELL * larger;
+            let scenery = scenery(found, cell);
+            // The drift's way over the ground, down the picture (the shader's `warp.zw` goes away from the camera).
+            let ahead = scenery.drift([params[22], -params[23]], flat);
+            let values = ahead.iter().flat_map(|v| ((v / flow::HELD * 32767.0) as i16).to_le_bytes()).collect();
+            state.around = Some(Around { key: found.key, width: scenery.cols, height: scenery.rows, cell, values });
+            if crate::state().log_shadow {
+                eprintln!("gorky17: mist: scenery stands in {} of {} cells, found with the drift around it in {:.1} ms", scenery.solid.iter().filter(|s| **s).count(), scenery.solid.len(), started.elapsed().as_secs_f32() * 1000.0);
+            }
+            state.wake = Some(flow::Wake::new(found.key, scenery));
+        }
+        let (Some(wake), Some(around)) = (state.wake.as_mut(), state.around.as_ref()) else { return };
+        params[176..178].copy_from_slice(&[around.cell, GOES_AROUND * flow::HELD * around.cell]);
+        let flow = match wake.frame(small(view.map_point(view.centre)), seconds, &feet, &blasts, flat) {
             true => {
-                params[28..32].copy_from_slice(&wake.place());
+                let [x, y, across, down] = wake.place();
+                params[28..32].copy_from_slice(&[x * larger, y * larger, across / larger, down / larger]);
+                params[37] = flow::REACH * larger;
                 Some(wake.picture())
             }
             false => None,
         };
         let shadows = crate::render::shadows::map::for_mist();
         params[105] = shadows.is_some() as u8 as f32;
-        m.mist_pass(target, &Frame { params, shadows, depths, glow, flow });
+        params[106] = flow::CHURNED;
+        m.mist_pass(target, &Frame { params, shadows, depths, glow, around, flow });
     });
 }
 
@@ -234,7 +275,7 @@ fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug
     let (way_sin, way_cos) = way.to_radians().sin_cos();
     let along = [way_cos, way_sin / sin.max(0.1)];
     let length = along[0].hypot(along[1]);
-    let mut p = [0.0; 176];
+    let mut p = [0.0; 180];
     // The lumps go with the wide wisps and rise slowly through the mist.
     p[172..176].copy_from_slice(&[(d[0][0] as f64 / 1.3 * FINE).rem_euclid(1.0) as f32, (d[0][1] as f64 * 2.0).rem_euclid(1.0) as f32, (seconds * RISES).rem_euclid(1.0) as f32, FINE as f32]);
     p[..40].copy_from_slice(&[
@@ -329,6 +370,41 @@ fn glow(found: Found) -> Glow {
     blur(&mut painted, cols, 1);
     let values = cells.iter().zip(&painted).flat_map(|(c, p)| [c[0].sqrt(), c[1].sqrt(), c[2].sqrt(), p[0]].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)).collect();
     Glow { key: found.key, width: cols, height: rows, values }
+}
+
+/// Where the scenery stands in the mist over a map (flow.rs), in cells of `cell` map pixels: the cells under what rises out of
+/// the mist. Every point of a wall lies over its foot and every point of a crate's top over the
+/// ground it stands on, so a few points over a cell make it solid.
+fn scenery(found: Found, cell: f32) -> flow::Scenery {
+    let (width, height) = (found.size[0] as usize, found.size[1] as usize);
+    let (cols, rows) = ((width as f32 / cell).ceil() as usize, (height as f32 / cell).ceil() as usize);
+    let out = STANDS_OUT * found.ground.tall(HEIGHT);
+    let mut over = vec![0u8; cols * rows];
+    // A strip at a time (a large map's copy is tens of megabytes), every other pixel each way.
+    for top in (0..height).step_by(16) {
+        let bottom = (top + 16).min(height);
+        let (colours, depths) = map_part([0, top, width, bottom]);
+        for y in (top..bottom).step_by(2) {
+            for x in (0..width).step_by(2) {
+                let (colour, depth) = (colours[(y - top) * width + x], depths[(y - top) * width + x]);
+                if colour == 0 || depth == u16::MAX {
+                    continue;
+                }
+                let place = found.ground.place_on_map(found.size, [x as f32, y as f32], depth as f32 / 65535.0);
+                if place[2] > out {
+                    let below = found.ground.below(found.size, [place[0], place[1]]);
+                    if below[0] >= 0.0 && below[1] >= 0.0 && below[0] < width as f32 && below[1] < height as f32 {
+                        let over = &mut over[(below[1] / cell) as usize * cols + (below[0] / cell) as usize];
+                        *over = over.saturating_add(1);
+                    }
+                }
+            }
+        }
+    }
+    // A few points over a cell, as many as a sixth of those looked at in it.
+    let few = ((cell * cell / 24.0) as u8).max(2);
+    let solid: Vec<bool> = over.iter().map(|&n| n >= few).collect();
+    flow::Scenery { cols, rows, solid }
 }
 
 fn linear(p: u16) -> [f32; 3] {

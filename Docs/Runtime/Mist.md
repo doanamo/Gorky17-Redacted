@@ -1,29 +1,33 @@
 # The ground mist
 
 Direct3D (Metal) only, not in F1's original look. Modules: `render/mist.rs` (the locations, the painted light, the
-drift), `render/mist/flow.rs` (the wake), `render/lights.rs` (attacks and fire), `render/mist.metal` (`mist_at`),
+drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift around the scenery), `render/lights.rs`
+(attacks and fire), `render/mist.metal` (`mist_at`),
 `render/renderer/mist.rs` (the passes), `render/ground.rs` (a pixel's place in the location); effect: `Features.md`; cost: `Performance.md`, "Cost of the options".
 
 ## Where it lies
 - **Which locations have mist** nothing in the data says: `mist.rs` lists them with how much each has (the port, the
   sewers, the city's streets; no interiors, no roofs).
-- **It is a volume, marched through:** from the highest crest down to what a pixel shows, eight steps go along the way
-  to the camera, each with the mist of the place that way passes over at that height (a walking map is seen from one
+- **It is a volume, marched through:** from half again over the highest crest (where piled-up and churned mist
+  rises) down to what a pixel shows, ten steps go along the way to the camera, each with the mist of the place that way passes over at that height (a walking map is seen from one
   side everywhere, a battle's picture from its camera's place). Front to back, so a bank stands in front of what is
   behind it and over the shins of who stands in it; a crate or a car rises out of it, with no line where anything
   meets it. The place and height come from the pixel's depth as for the clouds' shadows (`Light.md`, "Cloud
   shadows").
-- **Its shape:** a body 11 game pixels high where it is thinnest and 30 on a wisp's crest (of an upright thing in the
-  picture's middle, where a character is some 65 tall), dense at its foot and thinning evenly to its top; a pattern of
+- **Its shape:** a body 4 game pixels high where it is thinnest and 30 on a wisp's crest (of an upright thing in a
+  walking map's middle, where a character is some 80 tall), dense at its foot and thinning evenly to its top; a pattern of
   lumps in space (noise of three sizes, 64 × 64 × 32, repeating) adds to it and takes from it, the more the higher up,
   so the top is ragged and there are lumps and hollows inside. The lumps go with the drift and rise slowly, which
   makes it billow. Taking hollows only (never adding) left mist in the lowest third alone, flat again.
+- **Banks and gaps, not a sheet:** between the wisps the ground shows, on their crests it is nearly hidden. A sheet a
+  third as high as its crests everywhere read as a haze over the picture, and a path trodden into it hardly showed on
+  pale ground: mist is told from the ground by where it ends.
 - **What was tried before, and why it was not enough:** one layer on the ground looked painted there, with the
   characters drawn on top, and was taken for the clouds' shadows; a sheet whose height came from the flat pattern
   alone had relief but no inside, and nothing in it told where a character stood. Height seen from the side, lumps,
   and above all shadows tell mist.
-- **Dense enough to cover the ground:** on lit ground it must hide a third to two thirds of what is under it to be seen
-  at all (the Trabant battle), while dark ground shows it at once (the port's map): so it is thinner by up to 0.45
+- **Dense enough to cover the ground:** on lit ground a crest must hide most of what is under it to be seen as mist
+  (the Trabant battle), while dark ground shows it at once (the port's map): so it is thinner by up to 0.45
   where the painting is dark. And pale ground shows mist of the ground's own brightness only as a blur (the citadel):
   the mist takes 5.2 times the painted light, well above the ground's.
 - **The steps must not show as layers:** started at the same height in every pixel they did, most of all in the
@@ -67,6 +71,10 @@ drift), `render/mist/flow.rs` (the wake), `render/lights.rs` (attacks and fire),
   (seen from above, about what lies over it), to no less than 0.22 of it: bright on top, dim in the hollows and deep
   inside. Its top is also shaded by its slope (toward the light brighter): the painting tells no direction of light, so
   it stands to the upper right in every location.
+- **And from the side:** each step looks once toward that light, 3.2 of the slope's lengths further and a ninth of
+  the crests' height up, and keeps as little as 0.3 of its light by the mist that stands there: every lump has a lit
+  side and throws a shadow on what lies behind it, the fluid's banks and puffs too. Lit from above alone, mist seen from
+  above is evenly bright, and on pale ground a bank of the ground's own brightness showed no shape.
 - **The casters' shadows fall into it:** where the shadow pass ran, each step is looked up in its shadow map and keeps
   0.2 of its light in shadow, so who stands in the mist throws a soft shadow through it. Without this the mist hid the
   shadows on the ground and the characters floated: the game's own flat shadows, drawn after the mist with
@@ -102,35 +110,70 @@ drift), `render/mist/flow.rs` (the wake), `render/lights.rs` (attacks and fire),
   shots and fire: `ReplayBattle.sh` of a `01__port_citadel` battle with napalm, `--ground-mist --ground-mist-debug 3`
   for the light alone.
 
-## The wake
-- **A grid fixed to the ground** (`flow.rs`): 128 × 80 cells of 8 map pixels around the view's middle, moved with it by
-  whole cells. Per cell how much mist there is, and a small fluid: a velocity and how far the mist there has been
-  carried (which bends the wisps: the shader looks its pattern up that far back).
-- **Two things apart:** the mist's drifting, billowing pattern is the shader's, from the clock alone; the grid only
-  says how much of it each place has. So a trail stays where it was trodden while the pattern flows through it. When
-  the amount went with the drift and with the fluid's own flow, a trail slid away, was blurred by being carried
-  through the cells a fraction of a cell a step, and was filled within two seconds by the mist the walker dragged
-  along behind it.
+## The fluid
+- **A grid fixed to the ground** (`flow.rs`): 176 × 112 cells of 6 map pixels around the view's middle, moved with it
+  by whole cells. A battle's picture shows its characters 1.8 times as large as a walking map does, so there a cell,
+  and every length below, is that much larger. Per cell: the flow over the ground, how far the mist there has been
+  carried, how much mist the flow has brought there (banks, puffs), how much it is churned up, and how much of it is
+  trodden away.
+- **Over the ground, not the picture:** a cell is 1 / sin(pitch) longer away from the camera than across, so a whirl
+  is round on the ground and flat on the picture.
+- **A flow that keeps its volume:** each step what flows into a cell is made to flow out of it (ten rounds of Jacobi,
+  starting from the last step's pressure), so mist pushed aside goes around and curls in behind; the flow then carries
+  itself and all the rest along (each cell takes the values from where its mist was a step ago). The grid smears whirls
+  out as it carries them, so each is pushed around its own middle a little, but only those turning faster than 0.6 a
+  second: with all of them the faintest kept each other going and the fluid never came to rest.
+- **The wisps go with the flow:** the shader looks the mist's pattern up as far back as the mist was carried (to 48
+  pixels; it returns in 5 s), so the wisps curl with the whirls.
+- **What is trodden away is apart from what flows.** A flow that keeps its volume closes in behind whatever moves
+  through it: with the mist's amount carried by the flow alone, the return flow brought the banks back and the grid's
+  smearing did the rest, and a path was gone within a second. So what a walker or a blast takes away is held in a field
+  the flow does not move, and what it shoved aside in the one the flow carries: a path stays where it was trodden while
+  its banks roll off in curls. The path's edge goes with 0.6 of how far the flow passing over it has carried the mist,
+  and comes back as that calms.
+- **Each step through the volume takes the fluid of the place it is over**, not the pixel's: a path is a cut through
+  the mist, seen from the side, with its near bank standing before it. The amount is the mist's density and, squared,
+  the height of its top; churning raises the top by 0.4 for each unit and makes it lumpier.
 - **Who moves it:** each shadow caster's feet (so only with soft shadows on), by where they stood a frame before, the
-  more the nearer walking pace. A character put elsewhere (over 500 map pixels a second) moves nothing.
-- **A trodden path:** a walker shoves the mist from under its feet, all of it within some 10 map pixels and less out
-  to 40, into a ring around them, beside its way and ahead (hardly behind, where it would fill the path at once), so
-  none is lost: a path with banks beside it. It closes from its sides (each cell goes a little toward those around
-  it) and fills evenly, to a third of its emptiness in nine seconds. The shader takes the amount as the mist's density
-  and, squared, as the height of its top.
-- **The fluid, for the wisps only:** the mist within 15 map pixels of a walker takes its speed and is pushed outward;
-  each step 0.6 of the flow's parting and meeting is taken out of it (six rounds of Jacobi, starting from the last
-  step's pressure), so it flows around the walker and curls in behind, and a fifth of how far it moves is taken as
-  the wisps' being carried (at most some 10 map pixels). In full, that bending read as a picture being distorted.
-  It calms within a second, the wisps return in two.
+  more the nearer walking pace. A character put elsewhere (over 500 map pixels a second) moves nothing. The mist
+  within 8 pixels of the feet takes 0.55 of their speed (legs are no wall) and is churned up.
+- **A trodden path:** a walker shoves the mist from under its feet, all of it within some 12 pixels and less out to
+  50, into a ring around them, beside its way and ahead (hardly behind, where it would fill the path at once), so none
+  is lost.
+- **Footfalls:** every half stride (13 pixels) a foot comes down 6 pixels beside the walker's way, left and right by
+  turns, and throws a puff aside and a little back. Keeping its volume, the flow turns each puff into a pair of whirls
+  that goes on outward: a row of curls rolls off either side of a path.
+- **It creeps back:** mist goes between two cells by their difference times how much of it the two have, as a heavy gas
+  spreads over the ground: an edge that moves in from the banks, not a blur. With that a path is half filled after some
+  five seconds; it also fills evenly, to a third in 20 s. The banks spread the same way and thin in 7 s.
+- **The scenery stands in it:** the cells under what rises well over the mist's crests are solid (found once per map
+  from its depth picture: every point of a wall lies over its foot, every point of a crate's top over the ground it
+  stands on, and a cell is solid with a sixth of its points). Nothing flows into them, and nothing is shoved or thrown
+  across them: a cell takes part only if the straight way to it from the feet or the blast is open.
 - **Blasts:** a light that comes up strong where none was empties its middle into a ring around it, throws the wisps
-  outward at once, up to 24 map pixels, and pushes the fluid on outward.
-- **On the picture, not the ground:** the cells lie on the map as painted, so in a battle a circle on the ground is
-  flatter by the camera's pitch; the feet's and a blast's reach are flattened to match.
+  outward at once, up to 26 pixels, churns the mist up, and leaves whirls around it that turn one way and the other by
+  turns (three and five around, placed by where the blast is): each pair throws a curl outward. A push straight outward
+  leaves nothing behind, as a flow that keeps its volume has none.
+- **Only what moves is stepped:** the cells where the mist flows faster than 1.5 pixels a second or is churned up take
+  the fluid's step; the others that are not at rest (paths, banks, wisps on their way back) only creep and ease back,
+  every fourth step. The picture for the GPU is rewritten the same way. A grid at rest is not stepped, uploaded or
+  sampled.
 - **Steady and the same in every run:** steps of 1/60 s from the game's clock, at most four a frame, whatever the frame
-  rate; the mist never feeds back into the game. A grid at rest is not stepped, uploaded or sampled.
-- **Check:** `--ground-mist-debug 4` shows the wake alone (carried to the right redder, down the picture greener, less
-  mist darker).
+  rate; the mist never feeds back into the game.
+- **Check:** `--ground-mist-debug 4` shows the fluid alone (carried to the right redder, down the picture greener, less
+  mist darker, churned up paler). The unit test `preview` writes pictures of a walk past a crate and of a blast, seen
+  from above, and prints what the fluid costs a frame:
+  `MIST_PREVIEW=<folder> cargo test --release --offline --manifest-path Source/Runtime/Cargo.toml mist::flow -- --ignored --nocapture`.
+
+## The drift around the scenery
+- **The drift goes around what stands in the mist** (`Scenery::drift`): once per map, a drift that keeps its volume and
+  goes into no solid cell is worked out over the whole map (the cells of the fluid; 90 rounds, each overstepping by
+  0.7), as how much further along the mist is in each cell than it would be over open ground. The shader looks the
+  wisps up that much further along: they slow before a wall, run along it and hurry past its corners, with nothing to
+  step each frame.
+- **0.6 of it:** with all of it the wisps stand still in the lee of a wall and are stretched out of shape there.
+- **Check:** `--ground-mist-debug 6` (held up bluer, sped on redder); `--log-shadow` prints how many cells are solid
+  and how long both took.
 
 ## The passes
 - After the 3D scene's bodies and the shadow pass (`shadow_texture_upload`'s hook): the mist at a third of the twin's
@@ -138,5 +181,6 @@ drift), `render/mist/flow.rs` (the wake), `render/lights.rs` (attacks and fire),
   a grain of under one of the picture's 256 levels against bands, then blended over the twin as the first draw of its
   next pass, after the light. The game's effects, flames and status texts are drawn after it, over it.
 - **Check:** `--ground-mist-debug 1` shows heights (under the ground blue, in the mist's reach green to yellow, above
-  red), `2` the mist's amount as grey, `3` the light it is in, `4` the wake, `5` the casters' shadows in it, `9` logs the glows. A location not in the list gives the same pictures with
+  red), `2` the mist's amount as grey, `3` the light it is in, `4` the fluid, `5` the casters' shadows in it, `6` the drift
+  around the scenery, `9` logs the glows. A location not in the list gives the same pictures with
   and without `--no-ground-mist`.

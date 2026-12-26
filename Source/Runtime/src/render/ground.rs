@@ -188,7 +188,11 @@ impl Ground {
     /// on a map `size` large: across and away over the ground, and its height over it (the
     /// shaders' `location_place`).
     pub fn place(&self, view: View, size: [f32; 2], at: [f32; 2], z: f32) -> [f32; 3] {
-        let [x, y] = view.map_point(at);
+        self.place_on_map(size, view.map_point(at), z)
+    }
+
+    /// The same of what the map shows at its point `[x, y]`.
+    pub fn place_on_map(&self, size: [f32; 2], [x, y]: [f32; 2], z: f32) -> [f32; 3] {
         if self.walk() {
             let risen = (self.z0 - z) * self.rise;
             return [x, -(y + risen) / self.pitch.sin(), risen / self.pitch.cos()];

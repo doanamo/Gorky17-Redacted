@@ -11,7 +11,7 @@ One file per topic, in `Docs/Runtime/`. Find a section with `grep -n '^#' Docs/R
 | `Direct3D.md` | What the game draws, resolution, the background, filters, full colour and Locks. |
 | `Screenshots.md` | The original's look drawn again, for F1 to F3. |
 | `Light.md` | Shadow maps, the game's own shadows, the scenery's light on characters, and the clouds' shadows. |
-| `Mist.md` | The ground mist: where it lies, its wisps and drift, its light and cost. |
+| `Mist.md` | The ground mist: where it lies, its wisps and drift, its light, the fluid that walkers, blasts and the scenery move. |
 | `Models.md` | Smooth models, effect passes over them, and see-through models. |
 | `Motion.md` | Motion between the game's 30 ticks a second: camera, characters, projectiles, popups and zoom. |
 | `FramePacing.md` | The display link, Low Power Mode, background runs and the fps overlay. |
