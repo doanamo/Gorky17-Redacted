@@ -287,6 +287,9 @@ fn attack(kind: i32, from: (i32, i32), to: (i32, i32), landed: bool, sets_off: b
             s.coming.iter_mut().filter(|c| c.waits && c.attack.kind == kind && c.attack.to == to).for_each(|c| (c.due, c.waits) = (c.due.min(now), false));
         }
         if known.is_some() {
+            if log && landed {
+                eprintln!("gorky17: mist: the attack of kind {kind} lands at {now:.2} s");
+            }
             return;
         }
         let place = |(x, y): (i32, i32)| crate::game::battle::unit_cards::grid_on_map(x as f64 + 0.5, y as f64 + 0.5);

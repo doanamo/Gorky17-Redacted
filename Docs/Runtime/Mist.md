@@ -201,8 +201,8 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   lists the 70 with their templates) picks its row of `EFFECTS` in `mist/attacks.rs`: what happens at the attacker (a
   muzzle's blast, blown toward the target), along the way (a beam, a flame's stream) and at the target, each with its
   reach, how much it clears, how long that lasts and how much it stirs; how many times the shot comes and how far
-  apart; and how long what is thrown or launched is on its way (the rocket 0.65 s and the napalm 0.87 s, measured in
-  the first battle; the others by guess). The guided missile shares class 8 with the Energy Generator and the
+  apart; and how long what is thrown or launched is on its way (the rocket 0.65 s, the napalm 0.87 s and the guided
+  missile 1.17 s, measured in the first battle; the others by guess). The guided missile shares class 8 with the Energy Generator and the
   Thunderbolt and is told from them by its kind number (13, theirs 11). A tile's place on the map comes from the
   battle's own picking run backwards (`unit_cards::grid_on_map`).
 - **One attack, once:** an effect of several parts calls `attack_effect_start` again for each part, and the impact
