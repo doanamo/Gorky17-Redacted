@@ -228,8 +228,8 @@ pub struct State {
     /// --short-stuns: the player's freezing and tranquilizing weapons stun an enemy for one
     /// turn (stun_turns.rs; by default two, as the original).
     pub short_stuns: bool,
-    /// --no-short-boss-stuns: a boss's stun lasts two turns, as the original (stun_turns.rs; by
-    /// default one for the bosses, while the other enemies keep two unless --short-stuns).
+    /// --short-boss-stuns: the player's freezing and tranquilizing weapons stun a boss for one
+    /// turn (stun_turns.rs; by default two, as the original; --short-stuns covers every enemy).
     pub short_boss_stuns: bool,
     /// --no-stun-resistance: an enemy can be frozen and tranquilized again and again, as the
     /// original (stun_resistance.rs; by default once each a battle).

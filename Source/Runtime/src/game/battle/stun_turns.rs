@@ -13,9 +13,9 @@
 //! **The hook** (`replace` on `fighter_start_state`): when it starts frozen or tranquilized on
 //! an enemy in the player's turn, the count is set to 1. Heroes, and states started in the
 //! enemies' turn (the enemies' own weapons), keep the original's counts. Any stun started on a
-//! fighter that is not a hero then goes to stun_resistance.rs, which shares this hook. The
-//! bosses' stuns are cut by default (enemy_health.rs notes the bosses at the battle's start;
-//! off: `--no-short-boss-stuns`), every enemy's with the opt-in `--short-stuns`.
+//! fighter that is not a hero then goes to stun_resistance.rs, which shares this hook. Both
+//! switches are opt-in: `--short-boss-stuns` cuts only the bosses' stuns (enemy_health.rs notes
+//! the bosses at the battle's start), `--short-stuns` every enemy's.
 
 use bridge::battle::ENEMY_TURN_RUNNING;
 use bridge::characters::Character;
