@@ -13,10 +13,11 @@ const SCALE: usize = 3;
 const SMALL: usize = 1200;
 
 pub(super) struct Mist {
-    /// `fragment_mist_low`, `fragment_mist_upscale` and `fragment_apply_mist`; None once they failed.
-    pipelines: Option<Option<[Pipeline; 3]>>,
-    /// The low mist and its depths, and the mist at the twin's size.
-    low: Option<(Texture, Texture)>,
+    /// `fragment_mist_low`, `fragment_mist_even`, `fragment_mist_upscale` and `fragment_apply_mist`;
+    /// None once they failed.
+    pipelines: Option<Option<[Pipeline; 4]>>,
+    /// The low mist, its depths and the low mist evened out, and the mist at the twin's size.
+    low: Option<(Texture, Texture, Texture)>,
     full: Option<Texture>,
     /// The painted light of the map it is of, and the pattern (the clouds').
     glow: Option<(u64, Texture)>,
@@ -60,7 +61,7 @@ fn fill(t: &Texture, w: usize, h: usize, bytes: &[u8]) {
 }
 
 impl Renderer {
-    fn mist_pipelines(&mut self) -> Option<[Pipeline; 3]> {
+    fn mist_pipelines(&mut self) -> Option<[Pipeline; 4]> {
         if self.mist.pipelines.is_none() {
             let make = |fragment: &str, formats: &[MTLPixelFormat], over_twin: bool| -> Result<Pipeline, String> {
                 let d = MTLRenderPipelineDescriptor::new();
@@ -88,6 +89,7 @@ impl Renderer {
             let made = (|| {
                 Ok::<_, String>([
                     make("fragment_mist_low", &[MTLPixelFormat::RGBA16Float, MTLPixelFormat::R32Float], false)?,
+                    make("fragment_mist_even", &[MTLPixelFormat::RGBA16Float], false)?,
                     make("fragment_mist_upscale", &[MTLPixelFormat::RGBA8Unorm], false)?,
                     make("fragment_apply_mist", &[MTLPixelFormat::BGRA8Unorm], true)?,
                 ])
@@ -105,7 +107,7 @@ impl Renderer {
         if !self.depth_ready || self.plain {
             return;
         }
-        let Some([low_pipeline, upscale_pipeline, _]) = self.mist_pipelines() else { return };
+        let Some([low_pipeline, even_pipeline, upscale_pipeline, _]) = self.mist_pipelines() else { return };
         let device = self.device.clone();
         if self.mist.glow.as_ref().is_none_or(|g| g.0 != frame.glow.key) {
             let g = &frame.glow;
@@ -166,12 +168,12 @@ impl Renderer {
         let (lw, lh) = (w.div_ceil(scale), h.div_ceil(scale));
         let target_of = |format, w, h| texture(&device, format, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok();
         if self.mist.low.as_ref().is_none_or(|l| (l.0.width(), l.0.height()) != (lw, lh)) {
-            self.mist.low = target_of(MTLPixelFormat::RGBA16Float, lw, lh).zip(target_of(MTLPixelFormat::R32Float, lw, lh));
+            self.mist.low = (|| Some((target_of(MTLPixelFormat::RGBA16Float, lw, lh)?, target_of(MTLPixelFormat::R32Float, lw, lh)?, target_of(MTLPixelFormat::RGBA16Float, lw, lh)?)))();
         }
         if self.mist.full.as_ref().is_none_or(|t| (t.width(), t.height()) != (w, h)) {
             self.mist.full = target_of(MTLPixelFormat::RGBA8Unorm, w, h);
         }
-        let (Some((low, low_depth)), Some(full)) = (self.mist.low.clone(), self.mist.full.clone()) else { return };
+        let (Some((low, low_depth, even)), Some(full)) = (self.mist.low.clone(), self.mist.full.clone()) else { return };
         let Some(commands) = command_buffer(&self.queue) else { return };
         let fit = self.shifted_fit(self.world_shift.unwrap_or([0.0; 2]));
         let scale = scale as f32;
@@ -202,13 +204,24 @@ impl Renderer {
             encoder.endEncoding();
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();
             let c = pass.colorAttachments().objectAtIndexedSubscript(0);
+            c.setTexture(Some(&even));
+            c.setLoadAction(MTLLoadAction::DontCare);
+            c.setStoreAction(MTLStoreAction::Store);
+            let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return };
+            encoder.setRenderPipelineState(&even_pipeline);
+            encoder.setFragmentTexture_atIndex(Some(&low), 0);
+            encoder.setFragmentTexture_atIndex(Some(&low_depth), 1);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+            encoder.endEncoding();
+            let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+            let c = pass.colorAttachments().objectAtIndexedSubscript(0);
             c.setTexture(Some(&full));
             c.setLoadAction(MTLLoadAction::DontCare);
             c.setStoreAction(MTLStoreAction::Store);
             let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return };
             encoder.setRenderPipelineState(&upscale_pipeline);
             encoder.setFragmentTexture_atIndex(Some(&self.depth), 0);
-            encoder.setFragmentTexture_atIndex(Some(&low), 1);
+            encoder.setFragmentTexture_atIndex(Some(&even), 1);
             encoder.setFragmentTexture_atIndex(Some(&low_depth), 2);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&scale).cast(), 4, 0);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
@@ -228,7 +241,7 @@ impl Renderer {
 
     /// The mist over the open pass's twin (its pass's first draw after the light, `Mist::pending`).
     pub(super) fn apply_mist(&mut self, encoder: &Encoder) {
-        let (Some([_, _, apply]), Some(full)) = (self.mist_pipelines(), self.mist.full.clone()) else { return };
+        let (Some([_, _, _, apply]), Some(full)) = (self.mist_pipelines(), self.mist.full.clone()) else { return };
         encoder.setRenderPipelineState(&apply);
         encoder.setDepthStencilState(Some(&self.depth_state(8, false)));
         // SAFETY: texture 0 as the shader declares it, the twin's size.

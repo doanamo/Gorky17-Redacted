@@ -16,6 +16,7 @@
 mod flow;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION};
 use bridge::world::WorldObject;
@@ -84,9 +85,11 @@ const WAY: f32 = 188.0;
 /// The night's own light on the mist (linear), which keeps it faintly seen in the dark, and how
 /// much of the painted light around it it takes.
 const NIGHT: [f32; 3] = [0.0042, 0.0050, 0.0064];
-const PAINTED: f32 = 6.5;
+const PAINTED: f32 = 5.2;
 /// How much of an attack's or a fire's light (lights.rs) the mist takes.
 const LIT: f32 = 1.6;
+/// How fast a character's ground under its feet is followed, in seconds.
+const STANDS: f32 = 0.15;
 /// Game pixels a side of a cell of the painted light, and how far it is blurred (cells, three
 /// times): mist glows around a lamp's pool, not only on it.
 const CELL: usize = 8;
@@ -132,6 +135,9 @@ struct State {
     misty: Option<(f32, f32)>,
     glow: Option<Glow>,
     wake: Option<flow::Wake<WorldObject>>,
+    /// Each character's ground under its feet (the scenery's depth there), eased, and when.
+    stands: HashMap<WorldObject, f32>,
+    eased: Option<f64>,
 }
 
 thread_local! {
@@ -141,7 +147,7 @@ thread_local! {
 /// A location's background was loaded (background_plane.rs).
 pub fn background_loaded(name: &[u8]) {
     let misty = MIST.iter().find(|(n, ..)| n.as_bytes().eq_ignore_ascii_case(name)).map(|&(_, much, way)| (much, way.unwrap_or(WAY)));
-    STATE.with_borrow_mut(|s| *s = State { misty, glow: None, wake: None });
+    STATE.with_borrow_mut(|s| *s = State { misty, ..State::default() });
     lights::new_location();
 }
 
@@ -185,9 +191,21 @@ pub fn pass() {
         // maps"): by how much its feet are, so the shader can stand it on the ground. The ground as
         // fitted where the scenery under the feet is the ground (its depths come in steps, and feet
         // sway across them), else the scenery's own depth (a platform).
-        for (i, (&(_, at, depth), &seen)) in standing.iter().zip(&under).take(FEET).enumerate() {
+        // Eased over a moment, and from the fit to the scenery's own depth over a step and a half:
+        // a switch between the two, or a depth step crossed, moved the mist on the legs at once.
+        let follow = state.eased.map_or(1.0, |last| 1.0 - (-((seconds - last).clamp(0.0, 1.0) as f32) / STANDS).exp());
+        state.eased = Some(seconds);
+        if state.stands.len() > 4 * FEET {
+            state.stands.clear();
+        }
+        for (i, (&(who, at, depth), &seen)) in standing.iter().zip(&under).take(FEET).enumerate() {
             let fitted = ground.depth(view, found.size, at);
-            let stands = if (seen - fitted).abs() < 1.5 * found.step { fitted } else { seen };
+            let off = ((seen - fitted).abs() / found.step - 1.5) / 1.5;
+            let now = fitted + (seen - fitted) * off.clamp(0.0, 1.0);
+            // Its ground against the fitted ground there, which changes as it walks; a jump is a new place.
+            let kept = state.stands.entry(who).or_insert(now - fitted);
+            *kept = if (now - fitted - *kept).abs() > 6.0 * found.step { now - fitted } else { *kept + (now - fitted - *kept) * follow };
+            let stands = fitted + *kept;
             params[108 + 4 * i..112 + 4 * i].copy_from_slice(&[at[0], at[1], stands - SCREEN_DEPTH * depth, stands]);
             params[104] = (i + 1) as f32;
         }

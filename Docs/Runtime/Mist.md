@@ -25,16 +25,20 @@ drift), `render/mist/flow.rs` (the wake), `render/lights.rs` (attacks and fire),
 - **Dense enough to cover the ground:** on lit ground it must hide a third to two thirds of what is under it to be seen
   at all (the Trabant battle), while dark ground shows it at once (the port's map): so it is thinner by up to 0.45
   where the painting is dark. And pale ground shows mist of the ground's own brightness only as a blur (the citadel):
-  the mist takes 6.5 times the painted light, well above the ground's.
-- **The steps start at the same height in every pixel:** started a little off each other, to hide layers, they showed
-  as a woven grain after the scaling up, and the lumps are too large for layers to show.
+  the mist takes 5.2 times the painted light, well above the ground's.
+- **The steps must not show as layers:** started at the same height in every pixel they did, most of all in the
+  casters' shadows, which are either on a step or not. Each low pixel starts its steps at one of 16 offsets, in an
+  ordered pattern over 4 × 4 pixels, and a pass evens the low mist out over those (weights 1, 2, 2, 2, 1 each way,
+  which counts every offset alike, only among pixels at about the same depth) before it is scaled up. A different
+  offset by pixel alone, not evened out, showed as a woven grain.
 - **A character's depths are a little off the scenery's under it**, each by its own amount (`Light.md`, "Shadow maps":
   up to 0.014 in Z, where the mist's whole height is about 0.012 in a battle), so some stood, to the mist, above it or
   under the ground. Each caster's feet give how much deeper the ground under them is than the character there, and a
   character's pixels (nearer than the scenery) are moved by that of the feet nearest on screen. The ground's depth
   there is the fitted ground's where the scenery under the feet is within a step and a half of it (the picture's
-  depths come in steps, and idle feet sway across them), else the scenery's own (a platform). Without soft shadows
-  there are no feet, and characters keep their own depths.
+  depths come in steps, and idle feet sway across them), going over to the scenery's own (a platform) from there to
+  three steps, and is eased over 0.15 s: a switch between the two, or a step crossed while walking, moved the mist on
+  the legs at once, which flickered. Without soft shadows there are no feet, and characters keep their own depths.
 - **The scenery's depths come in steps** (8 bits): in a battle a step is about a fourteenth of a character's height,
   a third of the mist's, and ground that is not quite level (a raised slab) showed bands 3 to 4 game pixels wide. The
   pass evens each depth out over the surface around it, up to 5 game pixels up and down the picture (the steps run
@@ -103,15 +107,19 @@ drift), `render/mist/flow.rs` (the wake), `render/lights.rs` (attacks and fire),
   whole cells. Per cell a velocity beside the drift, how far the mist there has been carried (which bends the wisps: the
   shader looks its pattern up that far back) and how much of it is gone.
 - **Who moves it:** each shadow caster's feet (so only with soft shadows on), by where they stood a frame before: the
-  mist within some 15 map pixels takes their speed and thins out, the more the nearer walking pace. A character put
-  elsewhere (over 500 map pixels a second) moves nothing.
-- **Kept from piling up:** each step the velocity is made free of divergence (six rounds of Jacobi, starting from the
-  last step's pressure), so mist pushed aside by a walker flows around it and curls in behind; then everything is
-  carried along by the fluid and the drift, and eases back (the motion in about a second, the carried wisps in three,
-  the thinning in two and a half): the wake closes.
-- **Blasts:** a light that comes up strong where none was throws the mist around it outward at once, up to 30 map
-  pixels, and thins its middle. Not as a push for the fluid to carry out: mist all leaving one place is just what the
-  fluid is kept from, and the push was gone after a step.
+  mist within some 15 map pixels takes their speed and is pushed out from under them, the more the nearer walking
+  pace. A character put elsewhere (over 500 map pixels a second) moves nothing.
+- **The mist is displaced, not only bent:** each cell also holds how much mist there is, and each step that goes
+  where the flow takes it: less where the flow parts, more where it meets. So a walker leaves a trench with banks
+  beside it, lower and thinner in the trench (the shader lowers the mist's top with its amount, and raises it where it
+  piled up). Bending the wisps and thinning them under the feet alone read as a distortion of a picture.
+- **Kept from piling up, mostly:** each step 0.6 of the flow's parting and meeting is taken out of it (six rounds of
+  Jacobi, starting from the last step's pressure), so mist pushed aside also flows around the walker and curls in
+  behind. All of it would let nothing be pushed aside; none would pile it up without end. Then everything is carried
+  along by the fluid and the drift, and eases back (the motion in about a second, the carried wisps in three, the
+  amount in three and a half): the wake closes.
+- **Blasts:** a light that comes up strong where none was throws the mist around it outward at once, up to 24 map
+  pixels, and pushes it on outward, which empties its middle.
 - **On the picture, not the ground:** the cells lie on the map as painted, so in a battle a circle on the ground is
   flatter by the camera's pitch; the feet's and a blast's reach are flattened to match.
 - **Steady and the same in every run:** steps of 1/60 s from the game's clock, at most four a frame, whatever the frame
