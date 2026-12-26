@@ -75,6 +75,9 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **Who stands in it blocks the swell a little:** behind each shadow caster's feet, down the drift, for some 70 pixels
   and widening, a quarter of the swell is left and the mist lies a fifth lower; before them it piles up by 0.3. From
   the feet's places alone, in the shader: nothing is stepped for it.
+- **Where someone stands there is less of it,** walking or not: three quarters less at the feet, fading out over 13
+  pixels around them, and so much wider for a larger unit. From the feet's places in the shader, as the lee is: a path
+  trodden only while walking began from nothing as a unit set off, and the fluid stays at rest while all stand.
 - **Every pattern's offset is turned over on its own count:** the shader gets each as a share of that pattern's
   period, from the whole way gone. An offset made from another pattern's turned-over share (the lumps' from the wide
   wisps', the second look-up of what bends them) jumped whenever that one turned over, every 48 s for the lumps: the

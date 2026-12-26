@@ -21,6 +21,7 @@
 // wisps is looked up a second time. `swell`: how far the waves of height have run along the drift
 // and slid across it, in their periods, and how much larger this picture shows its characters than
 // a walking map does, and how far under the ground there is still mist, in its measures of height.
+// `wide`: how many times as wide as a man each of `feet` is.
 #define MIST_LIGHTS 8
 #define MIST_FEET 16
 // The mist's highest crests, in its measures of height (`body.y`), and the steps through it.
@@ -47,6 +48,9 @@
 #define MIST_LEE_SWELL 0.25
 #define MIST_LEE_LOW 0.22
 #define MIST_BOW 0.3
+// Where someone stands: how far around the feet there is less mist (a walking map's pixels over the
+// ground, for a man), and how much less at the feet.
+#define MIST_STOOD float2(13.0, 0.75)
 // The mist's height where it is thinnest, as a share of the crests'; how much the lumps add to it
 // and take from it; how much of the light from above a full depth of mist over a place lets
 // through (as an optical depth's factor), how much light is left in the deepest of it, and in a
@@ -71,7 +75,7 @@
 struct Mist {
     float4 view; float4 map; float4 ground; float4 pitch; float4 drift; float4 warp; float4 body; float4 flow; float4 tone; float4 more;
     float4 light_at[MIST_LIGHTS]; float4 light_colour[MIST_LIGHTS];
-    float4 standing; float4 feet[MIST_FEET]; float4 lift; float4 lee; float4 swell;
+    float4 standing; float4 feet[MIST_FEET]; float4 lift; float4 lee; float4 swell; float wide[MIST_FEET];
 };
 
 // How much mist there is at a place: `s` over the ground (the pattern's units, along and across
@@ -186,7 +190,7 @@ static float4 mist_at(float2 pixel, float d, float start, constant Mist &m, cons
                                  pattern.sample(repeated, s0.yx * float2(0.7, 0.4) + m.lee.zw).r) - 0.5);
     // Who stands in the mist blocks the swell a little: behind them, down the drift, the mist lies
     // calmer and lower, and before them it piles up.
-    float calm = 0.0, bow = 0.0;
+    float calm = 0.0, bow = 0.0, under = 1.0;
     float2 down_drift = float2(m.warp.z, -m.warp.w);
     for (int i = 0; i < int(m.standing.x); i++) {
         float2 foot = m.view.xy + m.feet[i].xy + (m.feet[i].xy - m.view.zw) * m.map.z;
@@ -196,6 +200,9 @@ static float4 mist_at(float2 pixel, float d, float start, constant Mist &m, cons
         calm = max(calm, smoothstep(0.0, 8.0, behind) * exp(-behind / MIST_LEE) * exp(-beside * beside / (wide * wide)));
         float2 before = to + 9.0 * down_drift;
         bow = max(bow, exp(-dot(before, before) / 100.0));
+        // And where they stand there is less of it: they are in its place, walking or not.
+        float spot = MIST_STOOD.x * m.wide[i];
+        under = min(under, 1.0 - MIST_STOOD.y * exp(-dot(to, to) / (spot * spot)));
     }
     float stands = 1.0 + MIST_BOW * bow * (1.0 - calm) - MIST_LEE_LOW * calm;
     // The swell on the ground here and over the place the way to the camera passes at the mist's
@@ -237,6 +244,7 @@ static float4 mist_at(float2 pixel, float d, float start, constant Mist &m, cons
         // The fluid of the place this step is over: a trodden path is a cut through the mist, seen
         // from the side, with its near bank before it.
         float4 fluid = flows ? mist_fluid(mist_below(over_place, m), m, flow) : wake;
+        fluid.z *= under;
         float2 p = over_place * m.pitch.z - float2(fluid.x, -fluid.y) / 640.0;
         float2 s = float2(dot(p, along), dot(p, across)) + bend;
         float swell = mix(swells.x, swells.y, saturate((z - up) / max(top - up, 1e-4)));

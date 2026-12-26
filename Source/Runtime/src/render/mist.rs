@@ -122,7 +122,7 @@ const CELL: usize = 8;
 const BLUR: usize = 2;
 
 /// The shader's `Mist`, in its order.
-pub type Params = [f32; 184];
+pub type Params = [f32; 200];
 /// The most characters whose feet are told to the shader.
 const FEET: usize = 16;
 
@@ -389,6 +389,8 @@ pub fn pass() {
             let stands = fitted + *kept;
             params[108 + 4 * i..112 + 4 * i].copy_from_slice(&[at[0], at[1], stands - SCREEN_DEPTH * depth, stands]);
             params[104] = (i + 1) as f32;
+            // How wide it is, for the spot it keeps clear where it stands.
+            params[184 + i] = wide(who);
         }
         // What moves the mist at once: the lights that come up strong (a blast the game draws without
         // an attack), and the attacks' impacts.
@@ -448,7 +450,7 @@ fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug
     let (way_sin, way_cos) = way.to_radians().sin_cos();
     let along = [way_cos, way_sin / sin.max(0.1)];
     let length = along[0].hypot(along[1]);
-    let mut p = [0.0; 184];
+    let mut p = [0.0; 200];
     // The lumps go with the wide wisps and rise slowly through the mist.
     // Each offset is a whole pattern's turn from its own count of the way gone: one made from
     // another's turned-over share jumped whenever that one turned over.
