@@ -355,56 +355,147 @@ fragment MistLow fragment_mist_low(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
     return o;
 }
 
+// Whether two depths `gap` apart lie on one surface: wholly within `near` (a little over a step
+// of the scenery's depths, so a slope's steps are one surface), not at all from twice that. Eased
+// between: a hard limit cut the mist along every step of a slope, into terraces with ragged rims.
+static float mist_joined(float gap, float near) {
+    return 1.0 - smoothstep(near, 2.0 * near, gap);
+}
+static float mist_near(constant Mist &m) {
+    return max(m.more.w, 0.0015);
+}
+
 // The low mist evened out over 4 x 4 of its pixels, which hold all 16 of the steps' offsets: each
-// pixel the mean of those around it on its surface (within a little of its depth), weighted 1, 2,
-// 2, 2, 1 across and down, which counts every offset alike.
-fragment float4 fragment_mist_even(Plain in [[stage_in]], texture2d<float> low [[texture(0)]], texture2d<float> low_depth [[texture(1)]]) {
+// pixel the mean of those around it on its surface (`mist_joined`), weighted 1, 2, 2, 2, 1 across
+// and down, which counts every offset alike. And whether an edge is near (`edge`): mist around,
+// and not all of it on this pixel's surface. Only there `fragment_mist_upscale` has work to do.
+struct MistEven { float4 mist [[color(0)]]; float edge [[color(1)]]; };
+fragment MistEven fragment_mist_even(Plain in [[stage_in]], texture2d<float> low [[texture(0)]], texture2d<float> low_depth [[texture(1)]],
+                                     constant Mist &m [[buffer(0)]]) {
     int2 here = int2(in.position.xy), last = int2(low.get_width() - 1, low.get_height() - 1);
-    float d = low_depth.read(uint2(here)).r;
+    float d = low_depth.read(uint2(here)).r, near = mist_near(m);
     const float tent[5] = { 1.0, 2.0, 2.0, 2.0, 1.0 };
     float4 sum = float4(0.0);
-    float weight = 0.0;
+    float weight = 0.0, apart = 0.0;
+    bool any_mist = false;
     for (int j = -2; j <= 2; j++)
         for (int i = -2; i <= 2; i++) {
             uint2 p = uint2(clamp(here + int2(i, j), int2(0), last));
-            if (abs(low_depth.read(p).r - d) < 0.003) {
-                float w = tent[i + 2] * tent[j + 2];
-                sum += w * low.read(p);
-                weight += w;
-            }
+            float gap = abs(low_depth.read(p).r - d);
+            float4 v = low.read(p);
+            float w = tent[i + 2] * tent[j + 2] * mist_joined(gap, near);
+            sum += w * v;
+            weight += w;
+            apart = max(apart, gap);
+            any_mist = any_mist || any(v != 0.0);
         }
-    return sum / weight;
+    MistEven o;
+    o.mist = sum / weight;
+    o.edge = any_mist && apart >= near ? 1.0 : 0.0;
+    return o;
 }
 
-// The low mist scaled up to every twin pixel, as `fragment_light_upscale` does the light: only
-// from the low texels on this pixel's surface, so a leg's mist doesn't bleed onto the ground
-// behind it.
+// The low mist scaled up to every twin pixel, only from the low texels on the pixel's surface, so
+// a leg's mist doesn't bleed onto the ground behind it.
+// The scenery's depths are a hull of what is painted, a game pixel or more off its edges, and
+// where they end (a pipe before the ground behind it) the mist ended with them, from one twin
+// pixel to the next: a ragged line beside the painting's soft edge. So near an edge (`edges`) a
+// pixel of the scenery takes the mist of each of the 3 x 3 game pixels' surfaces around it, as it
+// is here, by how near each lies (a quadratic B-spline): the mist meets what stands in it in a
+// smooth ramp a game pixel or two wide. A character's own pixels keep their depth: its edge is as
+// fine as the twin.
 fragment float4 fragment_mist_upscale(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]],
                                       texture2d<float> low [[texture(1)]], texture2d<float> low_depth [[texture(2)]],
-                                      constant MistGrid &grid [[buffer(0)]]) {
+                                      texture2d<float> edges [[texture(3)]],
+                                      constant MistGrid &grid [[buffer(0)]], constant Mist &m [[buffer(1)]],
+                                      constant Fit &f [[buffer(2)]], const device float *scenery [[buffer(3)]]) {
     constexpr sampler linear(coord::normalized, filter::linear, address::clamp_to_edge);
-    float d = DEPTH_READ(uint2(in.position.xy), 0);
     float2 size = float2(low.get_width(), low.get_height());
     float scale = grid.scale;
     float2 t = (in.position.xy - floor(scale * 0.5) - 0.5 + grid.off) / scale;
-    float2 i0 = floor(t), w = t - i0;
-    // The four around, as `gather` gives them: below left, below right, above right, above left.
-    float4 gaps = abs(low_depth.gather(linear, (i0 + 1.0) / size) - d);
     float4 c;
-    if (all(gaps < 0.002)) {
+    if (edges.sample(linear, (t + 0.5) / size).r == 0.0) {
         c = low.sample(linear, (t + 0.5) / size);
     } else {
+        float d = DEPTH_READ(uint2(in.position.xy), 0), near = mist_near(m);
+        float2 i0 = floor(t), w = t - i0;
+        float2 g = game_position(in.position.xy, f);
+        int2 gp = int2(game_pixel(g));
+        // The surfaces around and each one's share; those within a third of a step are one (mostly
+        // one or two are left).
+        float2 off = g - (float2(gp) + 0.5);
+        float3 bx = float3(0.5 * (0.5 - off.x) * (0.5 - off.x), 0.75 - off.x * off.x, 0.5 * (0.5 + off.x) * (0.5 + off.x));
+        float3 by = float3(0.5 * (0.5 - off.y) * (0.5 - off.y), 0.75 - off.y * off.y, 0.5 * (0.5 + off.y) * (0.5 + off.y));
+        float surface[9], share[9];
+        int surfaces = 0;
+        float nearest_surface = 1e9;
+        for (int k = 0; k < 9; k++) {
+            int2 n = clamp(gp + int2(k % 3 - 1, k / 3 - 1), int2(0), int2(GAME_LAST, 479));
+            float z = scenery[n.y * GAME_COLS + n.x];
+            if (z < 0.0) z = d;
+            nearest_surface = min(nearest_surface, abs(z - d));
+            int same = 0;
+            while (same < surfaces && abs(surface[same] - z) > 0.25 * near) same++;
+            if (same < surfaces) share[same] += bx[k % 3] * by[k / 3];
+            else { surface[surfaces] = z; share[surfaces] = bx[k % 3] * by[k / 3]; surfaces++; }
+        }
+        // A character's pixel: nearer than the scenery here, and on none of the surfaces up to two
+        // game pixels around (the depth twin's scenery is cut finer than the game's pixels, a pixel
+        // or two off them: taken for a character's, such pixels were specks beside an edge).
+        bool body = d < scenery[gp.y * GAME_COLS + gp.x] - 0.0005 && nearest_surface > 2.5 * near;
+        for (int k = 0; k < 25 && body; k++) {
+            int2 n = clamp(gp + int2(k % 5 - 2, k / 5 - 2), int2(0), int2(GAME_LAST, 479));
+            body = abs(scenery[n.y * GAME_COLS + n.x] - d) > 2.5 * near;
+        }
+        if (body) {
+            // And part of something, alike on two sides at least: where the depths are cut along
+            // the colours they leave islands of a pixel or two beside an edge, at depths of their own.
+            float2 step = 1.2 * f.size / float2(GAME_W, 480.0);
+            const float2 beside[4] = { float2(1.0, 0.0), float2(-1.0, 0.0), float2(0.0, 1.0), float2(0.0, -1.0) };
+            int alike = 0;
+            for (int k = 0; k < 4; k++)
+                alike += int(abs(DEPTH_READ(uint2(clamp(in.position.xy + beside[k] * step, float2(0.0), f.size - 1.0)), 0) - d) < 2.5 * near);
+            body = alike >= 2;
+        }
+        if (body) { surface[0] = d; share[0] = 1.0; surfaces = 1; }
+        // The four low texels around, as `gather` gives them: below left, below right, above right,
+        // above left.
         int2 last = int2(size) - 1;
         const int2 corner[4] = { int2(0, 1), int2(1, 1), int2(1, 0), int2(0, 0) };
-        float4 sum = float4(0.0), nearest = float4(0.0);
-        float weight = 0.0, nearest_gap = 1e9;
+        float4 depths = low_depth.gather(linear, (i0 + 1.0) / size), reach;
+        float4 value[4];
         for (int k = 0; k < 4; k++) {
-            float4 v = low.read(uint2(clamp(int2(i0) + corner[k], int2(0), last)));
-            float b = (corner[k].x == 0 ? 1.0 - w.x : w.x) * (corner[k].y == 0 ? 1.0 - w.y : w.y);
-            if (gaps[k] < 0.002) { sum += b * v; weight += b; }
-            if (gaps[k] < nearest_gap) { nearest_gap = gaps[k]; nearest = v; }
+            value[k] = low.read(uint2(clamp(int2(i0) + corner[k], int2(0), last)));
+            reach[k] = (corner[k].x == 0 ? 1.0 - w.x : w.x) * (corner[k].y == 0 ? 1.0 - w.y : w.y);
         }
-        c = weight > 0.0 ? sum / weight : nearest;
+        c = float4(0.0);
+        for (int j = 0; j < surfaces; j++) {
+            float4 gaps = abs(depths - surface[j]);
+            float4 b = reach * (1.0 - smoothstep(near, 2.0 * near, gaps));
+            float weight = b.x + b.y + b.z + b.w;
+            float4 found;
+            if (weight > 1e-3) {
+                found = (b.x * value[0] + b.y * value[1] + b.z * value[2] + b.w * value[3]) / weight;
+            } else {
+                // None of the four lies on it (a thin thing): of the 4 x 4 around, those that do,
+                // else the one nearest in depth.
+                float4 sum = float4(0.0);
+                float nearest_gap = 1e9;
+                weight = 0.0;
+                found = float4(0.0);
+                for (int k = 0; k < 16; k++) {
+                    uint2 p = uint2(clamp(int2(i0) - 1 + int2(k % 4, k / 4), int2(0), last));
+                    float gap = abs(low_depth.read(p).r - surface[j]);
+                    float4 v = low.read(p);
+                    float on = mist_joined(gap, near);
+                    sum += on * v;
+                    weight += on;
+                    if (gap < nearest_gap) { nearest_gap = gap; found = v; }
+                }
+                if (weight > 1e-3) found = sum / weight;
+            }
+            c += share[j] * found;
+        }
     }
     // A grain of under one of the picture's 256 levels keeps the mist's faint slopes from showing as bands.
     float grain = fract(52.9829189 * fract(dot(floor(in.position.xy), float2(0.06711056, 0.00583715)))) - 0.5;

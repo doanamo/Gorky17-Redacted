@@ -33,8 +33,11 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **The steps must not show as layers:** started at the same height in every pixel they did, most of all in the
   casters' shadows, which are either on a step or not. Each low pixel starts its steps at one of 16 offsets, in an
   ordered pattern over 4 × 4 pixels, and a pass evens the low mist out over those (weights 1, 2, 2, 2, 1 each way,
-  which counts every offset alike, only among pixels at about the same depth) before it is scaled up. A different
+  which counts every offset alike, only among pixels on one surface) before it is scaled up. A different
   offset by pixel alone, not evened out, showed as a woven grain.
+- **One surface is depths within a little over a step of the scenery's, eased out to twice that** (`mist_joined`),
+  for the evening out and the scaling up alike. A hard limit under a step cut the mist along every step of sloping
+  ground: each step was evened out and scaled up by itself, and the mist lay in terraces with ragged rims.
 - **A character's depths are a little off the scenery's under it**, each by its own amount (`Light.md`, "Shadow maps":
   up to 0.014 in Z, where the mist's whole height is about 0.012 in a battle), so some stood, to the mist, above it or
   under the ground. Each caster's feet give how much deeper the ground under them is than the character there, and a
@@ -267,9 +270,23 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 
 ## The passes
 - After the 3D scene's bodies and the shadow pass (`shadow_texture_upload`'s hook): the mist at a third of the twin's
-  resolution each way (half where the twin is under 1200 rows), then scaled up by depth as the shadows' light is, with
+  resolution each way (half where the twin is under 1200 rows), then scaled up by depth, with
   a grain of under one of the picture's 256 levels against bands, then blended over the twin as the first draw of its
   next pass, after the light. The game's effects, flames and status texts are drawn after it, over it.
+- **Where the scenery's depths end, the mist meets them in a ramp:** the depths are a hull of what is painted, and
+  the mist ended with them from one twin pixel to the next, a ragged line beside the painting's soft edge (a pipe
+  before the misty ground behind it). Near an edge a pixel of the scenery takes the mist of each of the 3 × 3 game
+  pixels' surfaces around it, as it is at that pixel, by how near each lies (a quadratic B-spline; like surfaces
+  are looked up once). The depth twin's own edges, cut finer along the colours (`Direct3D.md`), were tried for this and
+  are too frayed: the mist showed every hair of them. Over 4 × 4 game pixels (a cubic) it is a little softer and costs
+  0.45 ms a frame more.
+- **A character's pixels keep their own depth,** so its edge in the mist is as fine as the twin. They are told from
+  the scenery's by being nearer than the game's depth there, on none of the surfaces within two game pixels, and alike
+  to the depth twin on two sides at least: the twin's finer edges leave pixels a little off the game's depths, and
+  islands of one or two beside an edge, which were specks in the mist.
+- **Only near an edge:** the pass that evens the low mist out also marks where there is mist and not all of it on one
+  surface; elsewhere the scaling up is one bilinear look-up. Done for every pixel, the edges' work cost 2.6 ms a
+  frame.
 - **The low mist's pixels lie fixed on the map, not on the screen:** the twin's first pixel's place on the map (the
   camera, less the world's shift, in twin pixels) gives how far the low pixels are moved back and which of the 16
   offsets each starts at, so a place keeps both as the camera goes. On the screen's own grid the mist at every edge of

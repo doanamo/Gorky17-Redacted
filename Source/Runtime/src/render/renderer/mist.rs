@@ -16,8 +16,9 @@ pub(super) struct Mist {
     /// `fragment_mist_low`, `fragment_mist_even`, `fragment_mist_upscale` and `fragment_apply_mist`;
     /// None once they failed.
     pipelines: Option<Option<[Pipeline; 4]>>,
-    /// The low mist, its depths and the low mist evened out, and the mist at the twin's size.
-    low: Option<(Texture, Texture, Texture)>,
+    /// The low mist, its depths, the low mist evened out and where an edge is near, and the mist at
+    /// the twin's size.
+    low: Option<(Texture, Texture, Texture, Texture)>,
     pub(super) full: Option<Texture>,
     /// The painted light of the map it is of, and the pattern (the clouds').
     glow: Option<(u64, Texture)>,
@@ -139,7 +140,7 @@ impl Renderer {
             let made = (|| {
                 Ok::<_, String>([
                     make("fragment_mist_low", &[MTLPixelFormat::RGBA16Float, MTLPixelFormat::R32Float], false)?,
-                    make("fragment_mist_even", &[MTLPixelFormat::RGBA16Float], false)?,
+                    make("fragment_mist_even", &[MTLPixelFormat::RGBA16Float, MTLPixelFormat::R8Unorm], false)?,
                     make("fragment_mist_upscale", &[MTLPixelFormat::RGBA8Unorm], false)?,
                     make("fragment_apply_mist", &[MTLPixelFormat::BGRA8Unorm], true)?,
                 ])
@@ -223,12 +224,12 @@ impl Renderer {
         let (lw, lh) = (w.div_ceil(scale) + 1, h.div_ceil(scale) + 1);
         let target_of = |format, w, h| texture(&device, format, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok();
         if self.mist.low.as_ref().is_none_or(|l| (l.0.width(), l.0.height()) != (lw, lh)) {
-            self.mist.low = (|| Some((target_of(MTLPixelFormat::RGBA16Float, lw, lh)?, target_of(MTLPixelFormat::R32Float, lw, lh)?, target_of(MTLPixelFormat::RGBA16Float, lw, lh)?)))();
+            self.mist.low = (|| Some((target_of(MTLPixelFormat::RGBA16Float, lw, lh)?, target_of(MTLPixelFormat::R32Float, lw, lh)?, target_of(MTLPixelFormat::RGBA16Float, lw, lh)?, target_of(MTLPixelFormat::R8Unorm, lw, lh)?)))();
         }
         if self.mist.full.as_ref().is_none_or(|t| (t.width(), t.height()) != (w, h)) {
             self.mist.full = target_of(MTLPixelFormat::RGBA8Unorm, w, h);
         }
-        let (Some((low, low_depth, even)), Some(full)) = (self.mist.low.clone(), self.mist.full.clone()) else { return };
+        let (Some((low, low_depth, even, edges)), Some(full)) = (self.mist.low.clone(), self.mist.full.clone()) else { return };
         let Some(commands) = command_buffer(&self.queue) else { return };
         let fit = self.shifted_fit(self.world_shift.unwrap_or([0.0; 2]));
         // The shader's `MistGrid`: where the twin's first pixel lies on the map, in twin pixels (the
@@ -264,14 +265,17 @@ impl Renderer {
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             encoder.endEncoding();
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();
-            let c = pass.colorAttachments().objectAtIndexedSubscript(0);
-            c.setTexture(Some(&even));
-            c.setLoadAction(MTLLoadAction::DontCare);
-            c.setStoreAction(MTLStoreAction::Store);
+            for (i, t) in [&even, &edges].into_iter().enumerate() {
+                let c = pass.colorAttachments().objectAtIndexedSubscript(i);
+                c.setTexture(Some(t));
+                c.setLoadAction(MTLLoadAction::DontCare);
+                c.setStoreAction(MTLStoreAction::Store);
+            }
             let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return };
             encoder.setRenderPipelineState(&even_pipeline);
             encoder.setFragmentTexture_atIndex(Some(&low), 0);
             encoder.setFragmentTexture_atIndex(Some(&low_depth), 1);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&frame.params).cast(), std::mem::size_of_val(&frame.params), 0);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             encoder.endEncoding();
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();
@@ -284,7 +288,11 @@ impl Renderer {
             encoder.setFragmentTexture_atIndex(Some(&self.depth), 0);
             encoder.setFragmentTexture_atIndex(Some(&even), 1);
             encoder.setFragmentTexture_atIndex(Some(&low_depth), 2);
+            encoder.setFragmentTexture_atIndex(Some(&edges), 3);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&grid).cast(), std::mem::size_of_val(&grid), 0);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&frame.params).cast(), std::mem::size_of_val(&frame.params), 1);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 2);
+            encoder.setFragmentBuffer_offset_atIndex(Some(&scenery), 0, 3);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             encoder.endEncoding();
         }
