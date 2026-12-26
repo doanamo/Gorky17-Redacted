@@ -75,7 +75,9 @@ kernel void scenery_detail(texture2d<float> fine [[texture(0)]], texture2d<float
     float4 c = fine.read(q);
     float2 local = (float2(q) + 0.5) / d.scale;
     float2 at = d.at + local;
-    float amount = min(amount_at(rough, local), 0.05);
+    // Levelling off where the painting is busy: more would bury its own pattern (ribbed plates).
+    float amount = amount_at(rough, local);
+    amount /= 1.0 + amount / 0.03;
     float y = luma(c.rgb);
     // Two layers, their lattices turned so no rows show: just under a game pixel, and the finest
     // the upscale can hold and still be sampled between its pixels without shimmer.
@@ -83,6 +85,6 @@ kernel void scenery_detail(texture2d<float> fine [[texture(0)]], texture2d<float
     float2 a = float2x2(float2(0.8, 0.6), float2(-0.6, 0.8)) * at / 1.5;
     float2 b = float2x2(float2(0.9285, -0.3714), float2(0.3714, 0.9285)) * at / fine_step;
     float n = 0.6 * noise(a, 1u) + 0.8 * noise(b, 2u);
-    float change = clamp(n * amount * d.strength * 2.8, -0.12, 0.12) * smoothstep(0.03, 0.2, y);
+    float change = clamp(n * amount * d.strength * 6.0, -0.16, 0.16) * smoothstep(0.03, 0.2, y);
     out.write(float4(saturate(c.rgb * (1.0 + clamp(change / max(y, 0.05), -0.4, 0.4))), c.a), q);
 }

@@ -155,7 +155,8 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   - **How strong:** by how much the painting itself varies there (the mean root of its luma's distance from its 3×3
     mean, so many small differences count and one edge hardly does, less what JPEG and 565 leave in flat areas), limited
     to that of the quietest places 4 and 8 pixels around. Without that limit smooth things look sandy along their
-    outlines (the Trabant's window frames). Near-black takes none.
+    outlines (the Trabant's window frames). It levels off where the painting is busy: in proportion, it buried the
+    ribs of `05__lab_group3`'s metal plates. Near-black takes none.
   - **No depths used:** the grain does not shrink with distance or follow a surface's slope.
   - **Check:** two runs with `--save-screens`, one with `--no-scenery-detail`. The picture's mean stays within 0.02 of
     255 in each channel, and flat or dark places within 0.1.
