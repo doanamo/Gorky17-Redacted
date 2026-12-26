@@ -157,6 +157,10 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     to that of the quietest places 4 and 8 pixels around. Without that limit smooth things look sandy along their
     outlines (the Trabant's window frames). It levels off where the painting is busy: in proportion, it buried the
     ribs of `05__lab_group3`'s metal plates. Near-black takes none.
+  - **Not on narrow smooth strips between rough areas** (the rims of those plates, about 4 game pixels wide), which have
+    no quiet place around: none where the smoothest of 16 lines through a pixel is much smoother than the average of what
+    lies around it. Neither half works alone: along themselves the rims vary as much as the Trabant battle's concrete
+    does, and the smoothest line against the average line is about the same for both.
   - **No depths used:** the grain does not shrink with distance or follow a surface's slope.
   - **Check:** two runs with `--save-screens`, one with `--no-scenery-detail`. The picture's mean stays within 0.02 of
     255 in each channel, and flat or dark places within 0.1.

@@ -57,7 +57,7 @@ impl SceneryDetail {
         let (w, h) = (low.width(), low.height());
         // SAFETY: plain descriptor setters.
         let amount = unsafe {
-            let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::R16Float, w, h, false);
+            let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::RG16Float, w, h, false);
             d.setUsage(MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite);
             d.setStorageMode(MTLStorageMode::Private);
             device.newTextureWithDescriptor(&d)?
