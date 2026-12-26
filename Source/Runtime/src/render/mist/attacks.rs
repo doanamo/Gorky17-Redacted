@@ -144,7 +144,7 @@ const EFFECTS: &[(i32, Effect)] = &[
     (122, effect(PISTOL_SHOT, None, BULLET)),           // wp_sisterofmercy.ss
     (126, effect(PISTOL_SHOT, None, BULLET)),           // wp_c_kozov.ss, wp_c_lamare.ss
     (127, effect(RIFLE_SHOT, None, BULLET)),            // wp_c_nato.ss, wp_c_specnaz.ss
-    (1001, effect(HEAVY_SHOT, None, BUCKSHOT)),         // wp_smokeridergun.ss
+    (1001, flown(LAUNCH, BLAST, 0.5)),                   // wp_smokeridergun.ss: a rocket, half a second on its way
     (1007, effect(HEAVY_SHOT, None, BUCKSHOT)),         // wp_fatmanlong.ss
     (1008, effect(None, None, BLAST)),                  // wp_incubus.ss: its blast, when it goes off
     (1009, effect(HEAVY_SHOT, None, BUCKSHOT)),         // wp_cripple.ss
