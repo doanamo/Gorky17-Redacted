@@ -199,8 +199,9 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   `mist/attacks.rs`: what happens at the attacker (a muzzle's blast, blown toward the target), along the way (a beam,
   a flame's stream) and at the target, each with its reach, how much it clears, how long that lasts and how much it
   stirs. A tile's place on the map comes from the battle's own picking run backwards (`unit_cards::grid_on_map`).
-- **The rows:** guns clear a patch at the muzzle that is back within seconds, the shotgun's the largest, and a small
-  one where the bullet lands. Blasts (grenades, rockets, the time bomb, a barrel, the Incubus's) empty some 50 to 66
+- **The rows:** guns stir the mist widely at the muzzle (26 to 46 pixels around, the shotgun's the widest) and take
+  a quarter of it or so away there, back within seconds, with a smaller patch where the bullet lands: a shot is a
+  plain disturbance, not a hole. Blasts (grenades, rockets, the time bomb, a barrel, the Incubus's) empty some 50 to 66
   pixels around them for long. Fire (the flame thrower's stream and where it ends, the Molotov, napalm, matches)
   keeps the mist away longest. The Ion Rifle and the Energy Thrower cut a lane. Liquid nitrogen and gas make mist
   instead of taking it. A blow of a blade, a claw or a bat stirs a small patch where it lands; an attack with no row

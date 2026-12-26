@@ -37,19 +37,20 @@ struct Effect {
     strike: Option<Puff>,
 }
 
-// At the attacker: a gun's blast at its muzzle, blown toward the target and back within seconds.
-const PISTOL_SHOT: Option<Puff> = puff(13.0, 0.5, 0.1, 0.25, 90.0);
-const RIFLE_SHOT: Option<Puff> = puff(17.0, 0.6, 0.1, 0.3, 130.0);
-const BURST_SHOT: Option<Puff> = puff(15.0, 0.4, 0.15, 0.3, 100.0);
-const SHOTGUN_SHOT: Option<Puff> = puff(25.0, 0.85, 0.15, 0.5, 170.0);
-const HEAVY_SHOT: Option<Puff> = puff(22.0, 0.75, 0.15, 0.45, 150.0);
+// At the attacker: a gun's blast at its muzzle, blown toward the target and back within seconds. It
+// reaches wide and stirs the mist plainly, but takes only part of it away.
+const PISTOL_SHOT: Option<Puff> = puff(26.0, 0.2, 0.1, 0.7, 150.0);
+const RIFLE_SHOT: Option<Puff> = puff(34.0, 0.25, 0.1, 0.85, 200.0);
+const BURST_SHOT: Option<Puff> = puff(30.0, 0.2, 0.15, 0.75, 160.0);
+const SHOTGUN_SHOT: Option<Puff> = puff(46.0, 0.3, 0.15, 1.1, 250.0);
+const HEAVY_SHOT: Option<Puff> = puff(40.0, 0.28, 0.15, 1.0, 220.0);
 const DART_SHOT: Option<Puff> = puff(8.0, 0.2, 0.0, 0.1, 45.0);
 const ENERGY_SHOT: Option<Puff> = puff(16.0, 0.55, 0.3, 0.35, 110.0);
 const FLAME_SHOT: Option<Puff> = puff(13.0, 0.6, 0.6, 0.3, 80.0);
 const COLD_SHOT: Option<Puff> = Some(Puff { reach: 12.0, clears: 0.0, lasts: 0.0, stirs: 0.3, jet: 70.0, adds: 0.3 });
 // At the target: what a bullet, a blade, a claw or a bolt does where it lands.
-const BULLET: Option<Puff> = puff(9.0, 0.35, 0.1, 0.2, 40.0);
-const BUCKSHOT: Option<Puff> = puff(19.0, 0.6, 0.15, 0.4, 70.0);
+const BULLET: Option<Puff> = puff(16.0, 0.2, 0.1, 0.45, 60.0);
+const BUCKSHOT: Option<Puff> = puff(28.0, 0.25, 0.15, 0.7, 90.0);
 const DART: Option<Puff> = puff(5.0, 0.12, 0.0, 0.05, 15.0);
 const BLOW: Option<Puff> = puff(11.0, 0.3, 0.05, 0.3, 55.0);
 const HEAVY_BLOW: Option<Puff> = puff(16.0, 0.45, 0.1, 0.45, 75.0);
@@ -191,7 +192,7 @@ mod tests {
         assert_eq!(rifle[1].at, [300.0, 200.0]);
         // A grenade: only where it lands, larger and longer than a bullet's strike.
         let grenade = at(11);
-        assert!(grenade.len() == 1 && grenade[0].reach > 3.0 * rifle[1].reach && grenade[0].lasts > rifle[1].lasts);
+        assert!(grenade.len() == 1 && grenade[0].reach > 2.0 * rifle[1].reach && grenade[0].clears > 2.0 * rifle[0].clears && grenade[0].lasts > rifle[1].lasts);
         // The flame thrower: a lane all the way, which stays.
         let flame = at(4);
         assert!(flame.len() > 8 && flame.iter().all(|g| g.at[0] >= 100.0 && g.at[0] <= 300.0 && g.lasts >= 0.6));
