@@ -103,37 +103,34 @@ drift), `render/mist/flow.rs` (the wake), `render/lights.rs` (attacks and fire),
   for the light alone.
 
 ## The wake
-- **A small fluid on the ground** (`flow.rs`): 128 × 80 cells of 8 map pixels around the view's middle, moved with it by
-  whole cells. Per cell a velocity beside the drift, how far the mist there has been carried (which bends the wisps: the
-  shader looks its pattern up that far back) and how much of it is gone.
-- **Who moves it:** each shadow caster's feet (so only with soft shadows on), by where they stood a frame before: the
-  mist within some 15 map pixels takes their speed and is pushed out from under them, the more the nearer walking
-  pace. A character put elsewhere (over 500 map pixels a second) moves nothing.
-- **The mist is displaced, not bent:** each cell also holds how much mist there is. A walker shoves what lies under
-  its feet into a ring around them, beside its way and ahead (hardly behind, where it would fill the trench at once),
-  so none is lost. It leaves a trail with about half its mist a second after it passed, three quarters after five
-  seconds and all of it after some ten, with banks beside it and a wave before it. The shader takes the amount as
-  the mist's density and, squared, as the height of its top. Bending the wisps by how far the fluid moved them, as
-  the wake first did, read as a picture being distorted: only a fifth of that is left (at most some 10 map pixels
-  behind a walker).
-- **What filled a trail within two seconds,** before anybody saw it, each as much as the others: the mist dragged along
-  by the walker followed it into the trail (the amount now goes with the flow by 0.15 of it); the drift carried
-  through the cells a fraction of a cell a step blurred it away (the grid itself now goes with the drift, by whole
-  cells and a rest the shader is told); and the seeping between cells that keeps single cells from standing out (now a
-  third of what it was). The flow's own parting and meeting moves the amount by 0.3 of what it would.
-- **Kept from piling up, mostly:** each step 0.6 of the flow's parting and meeting is taken out of it (six rounds of
-  Jacobi, starting from the last step's pressure), so mist pushed aside also flows around the walker and curls in
-  behind. All of it would let nothing be pushed aside; none would pile it up without end. Then everything is carried
-  along by the fluid and the drift, and eases back (the motion in about a second, the carried wisps in two, the
-  amount in seven): the wake closes.
-- **Blasts:** a light that comes up strong where none was throws the mist around it outward at once, up to 24 map
-  pixels, and pushes it on outward, which empties its middle.
+- **A grid fixed to the ground** (`flow.rs`): 128 × 80 cells of 8 map pixels around the view's middle, moved with it by
+  whole cells. Per cell how much mist there is, and a small fluid: a velocity and how far the mist there has been
+  carried (which bends the wisps: the shader looks its pattern up that far back).
+- **Two things apart:** the mist's drifting, billowing pattern is the shader's, from the clock alone; the grid only
+  says how much of it each place has. So a trail stays where it was trodden while the pattern flows through it. When
+  the amount went with the drift and with the fluid's own flow, a trail slid away, was blurred by being carried
+  through the cells a fraction of a cell a step, and was filled within two seconds by the mist the walker dragged
+  along behind it.
+- **Who moves it:** each shadow caster's feet (so only with soft shadows on), by where they stood a frame before, the
+  more the nearer walking pace. A character put elsewhere (over 500 map pixels a second) moves nothing.
+- **A trodden path:** a walker shoves the mist from under its feet, all of it within some 10 map pixels and less out
+  to 40, into a ring around them, beside its way and ahead (hardly behind, where it would fill the path at once), so
+  none is lost: a path with banks beside it. It closes from its sides (each cell goes a little toward those around
+  it) and fills evenly, to a third of its emptiness in nine seconds. The shader takes the amount as the mist's density
+  and, squared, as the height of its top.
+- **The fluid, for the wisps only:** the mist within 15 map pixels of a walker takes its speed and is pushed outward;
+  each step 0.6 of the flow's parting and meeting is taken out of it (six rounds of Jacobi, starting from the last
+  step's pressure), so it flows around the walker and curls in behind, and a fifth of how far it moves is taken as
+  the wisps' being carried (at most some 10 map pixels). In full, that bending read as a picture being distorted.
+  It calms within a second, the wisps return in two.
+- **Blasts:** a light that comes up strong where none was empties its middle into a ring around it, throws the wisps
+  outward at once, up to 24 map pixels, and pushes the fluid on outward.
 - **On the picture, not the ground:** the cells lie on the map as painted, so in a battle a circle on the ground is
   flatter by the camera's pitch; the feet's and a blast's reach are flattened to match.
 - **Steady and the same in every run:** steps of 1/60 s from the game's clock, at most four a frame, whatever the frame
-  rate; the mist never feeds back into the game. A fluid at rest is not stepped, uploaded or sampled.
-- **Check:** `--ground-mist-debug 4` shows the wake alone (carried to the right redder, down the picture greener, thinned
-  darker).
+  rate; the mist never feeds back into the game. A grid at rest is not stepped, uploaded or sampled.
+- **Check:** `--ground-mist-debug 4` shows the wake alone (carried to the right redder, down the picture greener, less
+  mist darker).
 
 ## The passes
 - After the 3D scene's bodies and the shadow pass (`shadow_texture_upload`'s hook): the mist at a third of the twin's

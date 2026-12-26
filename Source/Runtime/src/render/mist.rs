@@ -210,13 +210,10 @@ pub fn pass() {
             params[104] = (i + 1) as f32;
         }
         let blasts: Vec<([f32; 2], f32)> = lights::bursts().iter().map(|&(place, strength)| (ground.below(found.size, [place[0], place[1]]), strength)).collect();
-        // The drift on the map: a way on screen, at the pace of a 640-pixel picture's widths.
-        let (way_sin, way_cos) = way.to_radians().sin_cos();
-        let wind = [way_cos, -way_sin].map(|v| v * (SPEED * 640.0) as f32);
         let wake = state.wake.take_if(|w| w.key() == found.key).unwrap_or_else(|| flow::Wake::new(found.key));
         let wake = state.wake.insert(wake);
         let flat = if ground.walk() { ground.pitch.sin() } else { ground.pitch.sin().max(0.3) };
-        let flow = match wake.frame(view.map_point(view.centre), seconds, &feet, &blasts, wind, flat) {
+        let flow = match wake.frame(view.map_point(view.centre), seconds, &feet, &blasts, flat) {
             true => {
                 params[28..32].copy_from_slice(&wake.place());
                 Some(wake.picture())
