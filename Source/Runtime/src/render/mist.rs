@@ -251,6 +251,17 @@ struct Coming {
 /// taken for another attack.
 const REMEMBERED: f64 = 2.0;
 
+/// How many times as wide as a man what stands at `object` is: a battle's unit on 4 squares
+/// (2 x 2) or 9 (3 x 3) moves so much more of the mist, though less than its squares' side would say
+/// (its body does not fill them).
+fn wide(object: WorldObject) -> f32 {
+    let squares = bridge::battle::Unit::of(object).and_then(|unit| unit.exposed().get_checked()).map_or(1, |e| e.get());
+    1.0 + WIDER * ((squares.clamp(1, 9) as f32).sqrt() - 1.0)
+}
+
+/// How much wider a path a unit treads for each square more its side is long.
+const WIDER: f32 = 0.7;
+
 /// The class a weapon's attacks have in the mist's table (attacks.rs), if its class can be read.
 pub fn attack_class(weapon: bridge::items::Item) -> Option<i32> {
     Some(attacks::class_of(weapon.attack_kind().get_checked()?.get(), weapon.kind_number()))
@@ -352,7 +363,8 @@ pub fn pass() {
         // The fluid counts in a walking map's pixels: a battle's picture shows all larger.
         let larger = if ground.walk() { 1.0 } else { BATTLE };
         let small = |p: [f32; 2]| [p[0] / larger, p[1] / larger];
-        let feet: Vec<(WorldObject, [f32; 2])> = standing.iter().map(|&(who, at, _)| (who, small(view.map_point(at)))).collect();
+        // A unit on 2 x 2 or 3 x 3 of a battle's squares treads a path so much wider.
+        let feet: Vec<(WorldObject, [f32; 2], f32)> = standing.iter().map(|&(who, at, _)| (who, small(view.map_point(at)), wide(who))).collect();
         // Each character's depths are a little off the scenery's under it (`Runtime/Light.md`, "Shadow
         // maps"): by how much its feet are, so the shader can stand it on the ground. The ground as
         // fitted where the scenery under the feet is the ground (its depths come in steps, and feet

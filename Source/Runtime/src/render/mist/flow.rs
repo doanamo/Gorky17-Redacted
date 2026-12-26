@@ -302,10 +302,10 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
     }
 
     /// A frame: the grid follows the view's `middle` (a map point), the fluid takes what moves
-    /// (`feet`: who stands where on the map; `gusts`: shots, blows and blasts) and goes on
+    /// (`feet`: who stands where on the map, and how many times as wide as a man it is; `gusts`: shots, blows and blasts) and goes on
     /// by the time since the last frame. `flat`: how much shorter a length away from the camera is
     /// on the picture. True while anything moves in it: its `picture` is then to be drawn with.
-    pub fn frame(&mut self, middle: [f32; 2], seconds: f64, feet: &[(Who, [f32; 2])], gusts: &[Gust], flat: f32) -> bool {
+    pub fn frame(&mut self, middle: [f32; 2], seconds: f64, feet: &[(Who, [f32; 2], f32)], gusts: &[Gust], flat: f32) -> bool {
         let passed = self.last.map_or(0.0, |last| (seconds - last).clamp(0.0, 0.25)) as f32;
         self.last = Some(seconds);
         self.frames += 1;
@@ -313,7 +313,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         // Who walks, and how fast: by where each stood a frame before.
         let mut walkers = Vec::new();
         let mut footfalls = Vec::new();
-        for &(object, at) in feet {
+        for &(object, at, wide) in feet {
             let before = self.bodies.get(&object).filter(|b| b.seen + 1 == self.frames).copied();
             let mut body = Body { at, speed: [0.0; 2], seen: self.frames, walked: 0.0, side: 1.0 };
             if let (Some(b), true) = (before, passed > 0.0) {
@@ -332,12 +332,13 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             let ground = [body.speed[0], body.speed[1] / flat];
             let pace = ground[0].hypot(ground[1]);
             if pace > 2.0 {
-                walkers.push((at, ground));
+                walkers.push((at, ground, wide));
                 body.walked += pace * passed;
-                if body.walked >= 0.5 * STRIDE {
-                    body.walked = (body.walked - 0.5 * STRIDE).min(0.5 * STRIDE);
+                // A wider walker's stride is longer.
+                if body.walked >= 0.5 * STRIDE * wide {
+                    body.walked = (body.walked - 0.5 * STRIDE * wide).min(0.5 * STRIDE * wide);
                     body.side = -body.side;
-                    footfalls.push((at, [ground[0] / pace, ground[1] / pace], body.side, (pace / WALKING).min(1.0)));
+                    footfalls.push((at, [ground[0] / pace, ground[1] / pace], body.side, (pace / WALKING).min(1.0), wide));
                 }
             }
             self.bodies.insert(object, body);
@@ -349,11 +350,11 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         for gust in gusts {
             self.gust(gust, flat);
         }
-        for (at, heading, side, pace) in footfalls {
-            self.footfall(at, heading, side, pace, flat);
+        for (at, heading, side, pace, wide) in footfalls {
+            self.footfall(at, heading, side, pace, wide, flat);
         }
-        for &(at, _) in &walkers {
-            self.wake_up(at, TRODDEN * 2.0, flat);
+        for &(at, _, wide) in &walkers {
+            self.wake_up(at, TRODDEN * wide * 2.0, flat);
         }
         if self.moving.is_none() {
             self.owed = 0.0;
@@ -548,33 +549,34 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
     /// A foot comes down beside the walker's way (`heading`, a length of 1 on the ground; `side`
     /// 1 right of it, −1 left): a puff thrown aside and a little back, which the flow rolls up
     /// into a pair of whirls that goes on outward.
-    fn footfall(&mut self, at: [f32; 2], heading: [f32; 2], side: f32, pace: f32, flat: f32) {
+    /// `wide`: how many times as wide as a man the walker is: so much further aside and so much wider.
+    fn footfall(&mut self, at: [f32; 2], heading: [f32; 2], side: f32, pace: f32, wide: f32, flat: f32) {
         let aside = [-heading[1] * side, heading[0] * side];
-        let foot = [at[0] + aside[0] * ASIDE, at[1] + aside[1] * ASIDE * flat];
+        let foot = [at[0] + aside[0] * ASIDE * wide, at[1] + aside[1] * ASIDE * wide * flat];
         let throw = [aside[0] * 0.9 - heading[0] * 0.35, aside[1] * 0.9 - heading[1] * 0.35];
-        for (i, share, _) in self.around(foot, PUFF_REACH, flat) {
+        for (i, share, _) in self.around(foot, PUFF_REACH * wide, flat) {
             self.fields[U][i] += throw[0] * PUFF * pace * share;
             self.fields[V][i] += throw[1] * PUFF * pace * share;
             self.fields[LIFT][i] = (self.fields[LIFT][i] + PUFF_CHURN * pace * share).min(CHURNED);
         }
     }
 
-    fn step(&mut self, walkers: &[([f32; 2], [f32; 2])], flat: f32) {
+    fn step(&mut self, walkers: &[([f32; 2], [f32; 2], f32)], flat: f32) {
         self.steps += 1;
         // Those who walk take the mist at their feet along, churn it up and shove it aside.
-        for &(at, speed) in walkers {
+        for &(at, speed, wide) in walkers {
             let walking = speed[0].hypot(speed[1]).max(1e-3);
             let pace = (walking / WALKING).min(1.0);
             let heading = [speed[0] / walking, speed[1] / walking];
             let drag = 1.0 - (-STEP * DRAG * pace).exp();
-            for (i, share, _) in self.around(at, FEET, flat) {
+            for (i, share, _) in self.around(at, FEET * wide, flat) {
                 self.fields[U][i] += (TAKEN * speed[0] - self.fields[U][i]) * drag * share;
                 self.fields[V][i] += (TAKEN * speed[1] - self.fields[V][i]) * drag * share;
                 self.fields[LIFT][i] = (self.fields[LIFT][i] + CHURN * pace * share * STEP).min(CHURNED);
             }
             // Beside the walker's way, less ahead (what lies there is shoved again at the next step,
             // and a heap would grow before the walker), hardly behind: there the path would fill at once.
-            let cells = self.around(at, TRODDEN, flat);
+            let cells = self.around(at, TRODDEN * wide, flat);
             self.shove(&cells, 1.0 - (-STEP * SHOVE * pace).exp(), 1.0, |share, way| {
                 let along = way[0] * heading[0] + way[1] * heading[1];
                 bank(share) * (1.0 - if along < 0.0 { 0.92 } else { 0.6 } * along * along)
@@ -876,12 +878,12 @@ mod tests {
         let mut wake = open();
         let middle = [512.0, 320.0];
         let who = 1u32;
-        assert!(!wake.frame(middle, 0.0, &[(who, [400.0, 320.0])], &[], 0.5));
+        assert!(!wake.frame(middle, 0.0, &[(who, [400.0, 320.0], 1.0)], &[], 0.5));
         // Walking to the right at 60 map pixels a second, for two seconds.
         let mut time = 0.0;
         for i in 1..=120 {
             time = i as f64 / 60.0;
-            wake.frame(middle, time, &[(who, [400.0 + time as f32 * 60.0, 320.0])], &[], 0.5);
+            wake.frame(middle, time, &[(who, [400.0 + time as f32 * 60.0, 320.0], 1.0)], &[], 0.5);
         }
         // Behind the walker there is less mist, beside its way more: a path with banks, and as
         // much mist in all as before. Far off nothing.
@@ -895,13 +897,13 @@ mod tests {
         assert!(wake.fields[X][far].abs() < 1.5 && wake.fields[EXTRA][far].abs() < 0.01, "{}", wake.fields[X][far]);
         // Five seconds on the path is still there, where it was trodden.
         for i in 1..=300 {
-            wake.frame(middle, time + i as f64 / 60.0, &[(who, [520.0, 320.0])], &[], 0.5);
+            wake.frame(middle, time + i as f64 / 60.0, &[(who, [520.0, 320.0], 1.0)], &[], 0.5);
         }
         assert!(wake.cleared[behind] > 0.3, "{}", wake.cleared[behind]);
         // Standing still, it all comes to rest and the picture goes.
         let mut rests = false;
         for i in 301..=12000 {
-            rests = !wake.frame(middle, time + i as f64 / 60.0, &[(who, [520.0, 320.0])], &[], 0.5);
+            rests = !wake.frame(middle, time + i as f64 / 60.0, &[(who, [520.0, 320.0], 1.0)], &[], 0.5);
             if rests {
                 break;
             }
@@ -917,7 +919,7 @@ mod tests {
             let frames = (2.0 * rate) as usize;
             for i in 0..=frames {
                 let time = i as f64 / rate;
-                wake.frame([512.0, 320.0], time, &[(who, [400.0 + time as f32 * 60.0, 320.0])], &[], 0.5);
+                wake.frame([512.0, 320.0], time, &[(who, [400.0 + time as f32 * 60.0, 320.0], 1.0)], &[], 0.5);
             }
             wake.cleared[cell_of(&wake, [470.0, 320.0])]
         };
@@ -932,11 +934,11 @@ mod tests {
         let mut wake = open();
         for i in 0..=60 {
             let time = i as f64 / 60.0;
-            wake.frame([512.0, 320.0], time, &[(1, [400.0 + time as f32 * 60.0, 320.0])], &[], 0.5);
+            wake.frame([512.0, 320.0], time, &[(1, [400.0 + time as f32 * 60.0, 320.0], 1.0)], &[], 0.5);
         }
         let trodden = |wake: &Wake<u32>| wake.picture.bytes.chunks_exact(8).position(|t| u16::from_le_bytes([t[4], t[5]]) < 8000).map(|i| i % ACROSS);
         let before = trodden(&wake).expect("a path");
-        assert!(wake.frame([512.0 + CELL, 320.0], 1.0 + 0.001, &[(1, [460.0, 320.0])], &[], 0.5));
+        assert!(wake.frame([512.0 + CELL, 320.0], 1.0 + 0.001, &[(1, [460.0, 320.0], 1.0)], &[], 0.5));
         assert_eq!(trodden(&wake), Some(before - 1));
     }
 
@@ -950,13 +952,28 @@ mod tests {
             for i in 0..=(3.0 * rate) as usize {
                 let time = i as f64 / rate;
                 at = [400.0 + time as f32 * 60.0, 320.0 + time as f32 * 20.0];
-                wake.frame(at, time, &[(1, at)], &[], 0.5);
+                wake.frame(at, time, &[(1, at, 1.0)], &[], 0.5);
             }
             let behind = cell_of(&wake, [at[0] - 60.0, at[1] - 20.0]);
             assert!(wake.cleared[behind] > 0.5, "at {rate}: {}", wake.cleared[behind]);
             let texel = &wake.picture.bytes[behind * 8..behind * 8 + 8];
             assert!(u16::from_le_bytes([texel[4], texel[5]]) < 14000, "at {rate}: {}", u16::from_le_bytes([texel[4], texel[5]]));
         }
+    }
+
+    #[test]
+    fn a_wider_walker_treads_a_wider_path() {
+        // A walker three times as wide as a man clears the mist far beside its way, where a man's
+        // path has long ended.
+        let beside = |wide: f32| {
+            let mut wake = open();
+            for i in 0..=120 {
+                let time = i as f64 / 60.0;
+                wake.frame([512.0, 320.0], time, &[(1, [400.0 + time as f32 * 60.0, 320.0], wide)], &[], 0.5);
+            }
+            wake.cleared[cell_of(&wake, [470.0, 320.0 + 20.0])]
+        };
+        assert!(beside(1.0) < 0.2 && beside(3.0) > 0.6, "{} {}", beside(1.0), beside(3.0));
     }
 
     #[test]
@@ -1061,7 +1078,7 @@ mod tests {
         let who = 1u32;
         for i in 0..=90 {
             let time = i as f64 / 60.0;
-            wake.frame([512.0, 320.0], time, &[(who, [430.0 + time as f32 * 40.0, 320.0])], &[], 0.5);
+            wake.frame([512.0, 320.0], time, &[(who, [430.0 + time as f32 * 40.0, 320.0], 1.0)], &[], 0.5);
         }
         let near = cell_of(&wake, [480.0, 320.0]);
         let beyond = cell_of(&wake, [520.0, 320.0]);
@@ -1111,7 +1128,7 @@ mod tests {
             let at = if t < 3.0 { [330.0 + 60.0 * t, 300.0] } else if t < 5.5 { [510.0 + 42.0 * (t - 3.0), 300.0 + 21.0 * (t - 3.0)] } else { [615.0, 352.5] };
             let blasts = if i == 400 { vec![Gust::blast([450.0, 270.0], 1.0)] } else { Vec::new() };
             let started = std::time::Instant::now();
-            wake.frame([512.0, 320.0], time, &[(who, at)], &blasts, flat);
+            wake.frame([512.0, 320.0], time, &[(who, at, 1.0)], &blasts, flat);
             longest = longest.max(started.elapsed().as_secs_f32() * 1000.0);
             all += started.elapsed().as_secs_f32() * 1000.0;
             if i % 30 == 0 {

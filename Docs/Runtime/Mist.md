@@ -158,6 +158,9 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **Who moves it:** each shadow caster's feet (so only with soft shadows on), by where they stood a frame before, the
   more the nearer walking pace. A character put elsewhere (over 500 map pixels a second) moves nothing. The mist
   within 8 pixels of the feet takes 0.55 of their speed (legs are no wall) and is churned up.
+- **A larger unit moves more of it:** a battle's unit stands on 1, 4 or 9 squares (`Unit::exposed`, which is its
+  size too), and its path, the mist it takes along, its stride and its footfalls' puffs are 1.7 times as wide on 2 × 2
+  and 2.4 times on 3 × 3: less than its squares' side, as its body does not fill them. Outside a battle all are a man's.
 - **A trodden path:** a walker shoves the mist from under its feet, all of it within some 12 pixels and less out to
   50, into a ring around them: beside its way, less ahead, hardly behind (where it would fill the path at once), so
   none is lost. It shoves what the flow has brought under its feet too, first of all: the bank it shoved up ahead a
