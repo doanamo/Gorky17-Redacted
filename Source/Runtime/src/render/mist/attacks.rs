@@ -41,6 +41,10 @@ struct Effect {
     strike: Option<Puff>,
     shots: (u32, f32),
     flight: f32,
+    /// What it leaves along its way while it flies (a rocket's exhaust), one after another as it
+    /// passes; and what goes out around its strike beyond that (a great blast's wave).
+    trail: Option<Puff>,
+    wave: Option<Puff>,
 }
 
 /// Which part of an attack: what happens at the attacker and along the way, or at the target.
@@ -48,6 +52,8 @@ struct Effect {
 pub enum Part {
     Shot,
     Strike,
+    /// What is left at this share of the way to the target by what flies there.
+    Trail(f32),
 }
 
 // At the attacker: a gun's blast at its muzzle, blown toward the target and back within seconds. It
@@ -84,6 +90,10 @@ const STRIKE_FROM_ABOVE: Option<Puff> = puff(58.0, 1.0, 0.8, 1.2, 0.0);
 // The guided missile's, the largest of all by far.
 // It stirs no more than a grenade's does: over that width more wound the whole battle's mist up for half a minute.
 const MISSILE_BLAST: Option<Puff> = puff(165.0, 1.0, 0.9, 0.9, 0.0);
+// A rocket's exhaust along its way: a narrow lane stirred and blown after it, back within seconds.
+const ROCKET_TRAIL: Option<Puff> = puff(10.0, 0.25, 0.1, 0.55, 110.0);
+// Around the guided missile's blast, far beyond what it clears: the mist is stirred, none taken.
+const MISSILE_WAVE: Option<Puff> = puff(330.0, 0.0, 0.0, 0.6, 0.0);
 // What makes mist instead: liquid nitrogen's cold, a gas grenade's cloud.
 const COLD: Option<Puff> = Some(Puff { reach: 28.0, clears: 0.0, lasts: 0.0, stirs: 0.6, jet: 0.0, adds: 0.9 });
 const GAS: Option<Puff> = Some(Puff { reach: 34.0, clears: 0.25, lasts: 0.2, stirs: 0.7, jet: 0.0, adds: 0.45 });
@@ -93,17 +103,22 @@ const FLAME: Option<Puff> = puff(12.0, 0.8, 0.9, 0.3, 60.0);
 const COLD_STREAM: Option<Puff> = Some(Puff { reach: 10.0, clears: 0.0, lasts: 0.0, stirs: 0.3, jet: 50.0, adds: 0.4 });
 
 const fn effect(muzzle: Option<Puff>, way: Option<Puff>, strike: Option<Puff>) -> Effect {
-    Effect { muzzle, way, strike, shots: (1, 0.0), flight: 0.0 }
+    Effect { muzzle, way, strike, shots: (1, 0.0), flight: 0.0, trail: None, wave: None }
 }
 
 /// The same for what is thrown or launched: `flight` seconds on its way.
 const fn flown(muzzle: Option<Puff>, strike: Option<Puff>, flight: f32) -> Effect {
-    Effect { muzzle, way: None, strike, shots: (1, 0.0), flight }
+    Effect { muzzle, way: None, strike, shots: (1, 0.0), flight, trail: None, wave: None }
+}
+
+/// The same for a rocket: it leaves a trail along its way, and a great one a `wave` around its strike.
+const fn rocket(muzzle: Option<Puff>, strike: Option<Puff>, flight: f32, wave: Option<Puff>) -> Effect {
+    Effect { muzzle, way: None, strike, shots: (1, 0.0), flight, trail: ROCKET_TRAIL, wave }
 }
 
 /// The same for what comes `count` times, `every` seconds: each time all of it.
 const fn repeated(muzzle: Option<Puff>, way: Option<Puff>, strike: Option<Puff>, count: u32, every: f32) -> Effect {
-    Effect { muzzle, way, strike, shots: (count, every), flight: 0.0 }
+    Effect { muzzle, way, strike, shots: (count, every), flight: 0.0, trail: None, wave: None }
 }
 
 /// The attacks by class, with their templates' names. What is thrown or launched lands after its
@@ -114,11 +129,11 @@ const EFFECTS: &[(i32, Effect)] = &[
     (2, effect(RIFLE_SHOT, None, BULLET)),              // cw_riffle.s
     (3, flown(DART_SHOT, DART, 0.15)),                   // cw_dartgun.s
     (4, repeated(FLAME_SHOT, FLAME, FIRE, 10, 0.16)),    // cw_flame_thrower.s: while the flame blazes
-    (5, flown(BACKBLAST, BIG_BLAST, 0.65)),              // cw_rocket_launcher.s
+    (5, rocket(BACKBLAST, BIG_BLAST, 0.65, None)),       // cw_rocket_launcher.s
     (6, effect(ENERGY_SHOT, BEAM, BOLT)),               // cw_ion_rifle.s
     (7, effect(ENERGY_SHOT, BEAM, BOLT)),               // cw_blaster.s, wp_c_nato_cpt.ss
     (8, flown(None, STRIKE_FROM_ABOVE, 0.3)),            // cw_energy_beam.s, cw_lighting_strike.s, cw_missile.s
-    (MISSILE, flown(None, MISSILE_BLAST, 1.2)),          // cw_missile.s: 1.17 s on its way in the first battle
+    (MISSILE, rocket(None, MISSILE_BLAST, 1.2, MISSILE_WAVE)), // cw_missile.s: 1.17 s on its way in the first battle
     (9, effect(None, None, BIG_BLAST)),                 // cw_time_bomb.s, wp_timebomb_explode.s
     (10, effect(None, None, BLOW)),                     // cw_axe.s, cw_baseball.s, cw_bayonet.s, cw_crowbar.s
     (11, flown(None, BLAST, 0.9)),                       // cw_grenade.s
@@ -137,14 +152,14 @@ const EFFECTS: &[(i32, Effect)] = &[
     (24, effect(None, None, SHOCK)),                    // cw_shocker.s
     // The enemies' guns (`GUN_ATTACK_KINDS`) and what else they fire.
     (102, effect(RIFLE_SHOT, None, BULLET)),            // wp_garcialong.ss
-    (105, flown(LAUNCH, SMALL_BLAST, 0.5)),              // wp_jetelmer_short.ss: rockets from the body
-    (106, flown(LAUNCH, SMALL_BLAST, 0.7)),              // wp_jetelmer_long.ss
+    (105, rocket(LAUNCH, SMALL_BLAST, 0.5, None)),       // wp_jetelmer_short.ss: rockets from the body
+    (106, rocket(LAUNCH, SMALL_BLAST, 0.7, None)),       // wp_jetelmer_long.ss
     (113, effect(RIFLE_SHOT, None, BULLET)),            // wp_fanglong.ss
     (119, effect(RIFLE_SHOT, None, BULLET)),            // wp_lucylong.ss
     (122, effect(PISTOL_SHOT, None, BULLET)),           // wp_sisterofmercy.ss
     (126, effect(PISTOL_SHOT, None, BULLET)),           // wp_c_kozov.ss, wp_c_lamare.ss
     (127, effect(RIFLE_SHOT, None, BULLET)),            // wp_c_nato.ss, wp_c_specnaz.ss
-    (1001, flown(LAUNCH, BLAST, 0.5)),                   // wp_smokeridergun.ss: a rocket, half a second on its way
+    (1001, rocket(LAUNCH, BLAST, 0.5, None)),            // wp_smokeridergun.ss: a rocket, half a second on its way
     (1007, effect(HEAVY_SHOT, None, BUCKSHOT)),         // wp_fatmanlong.ss
     (1008, effect(None, None, BLAST)),                  // wp_incubus.ss: its blast, when it goes off
     (1009, effect(HEAVY_SHOT, None, BUCKSHOT)),         // wp_cripple.ss
@@ -182,13 +197,26 @@ fn row(kind: i32) -> Effect {
     EFFECTS.iter().find(|(k, _)| *k == kind).map_or(OTHER, |(_, e)| *e)
 }
 
-/// When the parts of an attack of class `kind` come, in seconds after its effect starts: each
-/// shot, and each strike; and whether the strike waits for what is on its way to the target (it
-/// then comes at the game's word, if that is sooner).
-pub fn times(kind: i32) -> (Vec<f32>, Vec<f32>, bool) {
+/// The parts of an attack of class `kind` from the map point `from` to `to` (as `gusts` takes
+/// them), each with when it comes, in seconds after the attack's effect starts, and whether it
+/// waits for what is on its way to the target: such a part comes at the game's word that it has
+/// landed, if that is sooner.
+pub fn parts(kind: i32, from: [f32; 2], to: [f32; 2], larger: f32, flat: f32) -> Vec<(Part, f32, bool)> {
     let e = row(kind);
-    let shots: Vec<f32> = (0..e.shots.0.max(1)).map(|i| i as f32 * e.shots.1).collect();
-    if e.flight > 0.0 { (shots, vec![e.flight], true) } else { (shots.clone(), shots, false) }
+    let shots = (0..e.shots.0.max(1)).map(|i| i as f32 * e.shots.1);
+    let mut parts: Vec<(Part, f32, bool)> = shots.clone().map(|t| (Part::Shot, t, false)).collect();
+    if e.flight > 0.0 {
+        if let Some(p) = e.trail {
+            // One for each of its reaches along the way, past the muzzle and short of the target.
+            let far = ((to[0] - from[0]) / larger).hypot((to[1] - from[1]) / larger / flat);
+            let count = (((far - 2.0 * MUZZLE) / p.reach).floor().max(0.0) as usize).min(LANE);
+            parts.extend((1..=count).map(|i| (MUZZLE + i as f32 * p.reach) / far).map(|share| (Part::Trail(share), e.flight * share, false)));
+        }
+        parts.push((Part::Strike, e.flight, true));
+    } else {
+        parts.extend(shots.map(|t| (Part::Strike, t, false)));
+    }
+    parts
 }
 
 /// The gusts of one `part` of an attack of class `kind` from the map point `from` to `to`, in the
@@ -214,9 +242,16 @@ pub fn gusts(kind: i32, part: Part, from: [f32; 2], to: [f32; 2], larger: f32, f
     };
     let along = |share: f32| [a[0] + (b[0] - a[0]) * share, a[1] + (b[1] - a[1]) * share];
     let mut gusts = Vec::new();
-    if part == Part::Strike {
-        gusts.extend(effect.strike.map(|p| gust(p, b)));
-        return gusts;
+    match part {
+        Part::Strike => {
+            gusts.extend(effect.strike.into_iter().chain(effect.wave).map(|p| gust(p, b)));
+            return gusts;
+        }
+        Part::Trail(share) => {
+            gusts.extend(effect.trail.map(|p| gust(p, along(share))));
+            return gusts;
+        }
+        Part::Shot => {}
     }
     if let Some(p) = effect.muzzle {
         // A little before the attacker, where the muzzle is.
@@ -245,7 +280,8 @@ mod tests {
         let (shot, strike) = (at(2, Part::Shot), at(2, Part::Strike));
         assert!(shot.len() == 1 && shot[0].at[0] > 100.0 && shot[0].at[0] < 130.0 && shot[0].jet > 0.0 && shot[0].toward == [1.0, 0.0]);
         assert_eq!(strike[0].at, [300.0, 200.0]);
-        assert_eq!(times(2), (vec![0.0], vec![0.0], false));
+        let plan = |kind: i32| parts(kind, [100.0, 200.0], [300.0, 200.0], 1.0, 0.5);
+        assert_eq!(plan(2), vec![(Part::Shot, 0.0, false), (Part::Strike, 0.0, false)]);
         // The pistol and the dart gun: smaller than the rifle's, but they stir the mist plainly.
         for kind in [1, 3] {
             let small = at(kind, Part::Shot);
@@ -254,12 +290,13 @@ mod tests {
         // A grenade: only where it lands, after its flight, larger and longer than a bullet's strike.
         let grenade = at(11, Part::Strike);
         assert!(at(11, Part::Shot).is_empty() && grenade[0].reach > 2.0 * strike[0].reach && grenade[0].clears > 2.0 * shot[0].clears && grenade[0].lasts > strike[0].lasts);
-        assert!(times(11).2 && times(11).1[0] > 0.5);
+        assert!(plan(11).iter().any(|&(part, after, waits)| part == Part::Strike && waits && after > 0.5));
         // What is launched leaves a puff at its barrel; a rocket's is blown back.
         assert!(at(16, Part::Shot)[0].reach < shot[0].reach && at(5, Part::Shot)[0].jet < 0.0);
         // The Uzi's burst and the flame thrower's stream come again and again; the stream is a
         // lane all the way, which stays.
-        assert!(times(13).0.len() >= 6 && times(13).0.last().copied().unwrap_or(0.0) > 0.8 && times(4).0.len() >= 8);
+        let shots = |kind: i32| plan(kind).into_iter().filter(|p| p.0 == Part::Shot).map(|p| p.1).collect::<Vec<f32>>();
+        assert!(shots(13).len() >= 6 && shots(13).last().copied().unwrap_or(0.0) > 0.8 && shots(4).len() >= 8);
         let flame = at(4, Part::Shot);
         assert!(flame.len() > 8 && flame.iter().all(|g| g.at[0] >= 100.0 && g.at[0] <= 300.0 && g.lasts >= 0.6));
         // Liquid nitrogen makes mist and takes none.
@@ -268,6 +305,14 @@ mod tests {
         let missile = at(class_of(8, 13), Part::Strike);
         assert!(missile[0].reach >= 2.5 * EFFECTS.iter().filter(|(k, _)| *k != MISSILE).filter_map(|(_, e)| e.strike).map(|p| p.reach).fold(0.0, f32::max));
         assert!(at(class_of(8, 11), Part::Strike)[0].reach < 0.5 * missile[0].reach);
+        // A rocket leaves a trail along its way, each part as it passes, before it lands.
+        let trail: Vec<(f32, f32)> = plan(1001).into_iter().filter_map(|(part, after, _)| if let Part::Trail(share) = part { Some((share, after)) } else { None }).collect();
+        assert!(trail.len() >= 8 && trail.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1) && trail.iter().all(|t| t.0 > 0.0 && t.0 < 1.0 && t.1 < 0.5), "{trail:?}");
+        let passed = at(1001, Part::Trail(0.5));
+        assert!(passed.len() == 1 && (passed[0].at[0] - 200.0).abs() < 0.01 && passed[0].jet > 0.0);
+        assert!(plan(11).iter().all(|p| !matches!(p.0, Part::Trail(_))));
+        // The missile's blast has a wave around it that takes no mist and reaches twice as far.
+        assert!(missile.len() == 2 && missile[1].clears == 0.0 && missile[1].reach >= 2.0 * missile[0].reach && missile[1].whirls > 0.0);
         // An attack with no row of its own is a blow where it lands.
         assert!(at(109, Part::Shot).is_empty() && at(109, Part::Strike).len() == 1);
         // No class twice, and every row does something.

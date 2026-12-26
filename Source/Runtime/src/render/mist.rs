@@ -284,7 +284,8 @@ fn attack(kind: i32, from: (i32, i32), to: (i32, i32), landed: bool, sets_off: b
         let known = s.attacks.iter().rev().find(|a| a.kind == kind && a.to == to).copied();
         if landed {
             // What was on its way has landed: its strike comes now.
-            s.coming.iter_mut().filter(|c| c.waits && c.attack.kind == kind && c.attack.to == to).for_each(|c| (c.due, c.waits) = (c.due.min(now), false));
+            // And what is left of its trail with it.
+            s.coming.iter_mut().filter(|c| (c.waits || matches!(c.part, attacks::Part::Trail(_))) && c.attack.kind == kind && c.attack.to == to).for_each(|c| (c.due, c.waits) = (c.due.min(now), false));
         }
         if known.is_some() {
             if log && landed {
@@ -299,13 +300,13 @@ fn attack(kind: i32, from: (i32, i32), to: (i32, i32), landed: bool, sets_off: b
         }
         let attack = Attack { kind, from, to, at: now };
         s.attacks.push(attack);
-        let (shots, strikes, waits) = attacks::times(kind);
-        // An impact with no effect before it: all of it now.
-        let waits = waits && !landed;
+        // Its parts, each at its time; an impact with no effect before it: all of it now.
+        let larger = if ground::now().is_some_and(|f| f.ground.walk()) { 1.0 } else { BATTLE };
+        let flat = ground::now().map_or(0.5, |f| if f.ground.walk() { f.ground.pitch.sin() } else { f.ground.pitch.sin().max(0.3) });
+        let parts = attacks::parts(kind, a, b, larger, flat);
         let after = |t: f32| if landed { now } else { now + t as f64 };
-        s.coming.extend(shots.iter().map(|&t| Coming { attack, part: attacks::Part::Shot, due: after(t), places: [a, b], waits: false }));
-        s.coming.extend(strikes.iter().map(|&t| Coming { attack, part: attacks::Part::Strike, due: after(t), places: [a, b], waits }));
-        if let (true, Some(&first)) = (sets_off, strikes.first()) {
+        s.coming.extend(parts.iter().map(|&(part, t, waits)| Coming { attack, part, due: after(t), places: [a, b], waits: waits && !landed }));
+        if let (true, Some(&(_, first, _))) = (sets_off, parts.iter().find(|p| p.0 == attacks::Part::Strike)) {
             // The barrel there goes off as the attack strikes; its own impact, later, is this blast.
             let blast = Attack { kind: attacks::BARREL, from: to, to, at: after(first) };
             if log {
