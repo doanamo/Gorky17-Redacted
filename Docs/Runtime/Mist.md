@@ -273,17 +273,15 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   resolution each way (half where the twin is under 1200 rows), then scaled up by depth, with
   a grain of under one of the picture's 256 levels against bands, then blended over the twin as the first draw of its
   next pass, after the light. The game's effects, flames and status texts are drawn after it, over it.
-- **Where the scenery's depths end, the mist meets them in a ramp:** the depths are a hull of what is painted, and
-  the mist ended with them from one twin pixel to the next, a ragged line beside the painting's soft edge (a pipe
-  before the misty ground behind it). Near an edge a pixel of the scenery takes the mist of each of the 3 × 3 game
-  pixels' surfaces around it, as it is at that pixel, by how near each lies (a quadratic B-spline; like surfaces
-  are looked up once). The depth twin's own edges, cut finer along the colours (`Direct3D.md`), were tried for this and
-  are too frayed: the mist showed every hair of them. Over 4 × 4 game pixels (a cubic) it is a little softer and costs
-  0.45 ms a frame more.
-- **A character's pixels keep their own depth,** so its edge in the mist is as fine as the twin. They are told from
-  the scenery's by being nearer than the game's depth there, on none of the surfaces within two game pixels, and alike
-  to the depth twin on two sides at least: the twin's finer edges leave pixels a little off the game's depths, and
-  islands of one or two beside an edge, which were specks in the mist.
+- **Where the scenery's depths end, the mist meets them in a ramp:** the mist would end with the depths from one twin
+  pixel to the next (a pipe before the misty ground behind it). Near an edge a pixel of the scenery takes the mist of
+  both sides' surfaces, as it is at that pixel, by the edge's soft form the depths' upscaling keeps beside them
+  (`Direct3D.md`, "The edges' soft form"): a smooth ramp along the painted edge, a game pixel to either side.
+- **Without upscaled depths** (the depth twin holds the game's own, one per game pixel) the pixel takes the mist of
+  each of the 3 × 3 game pixels' surfaces around it, by how near each lies (a quadratic B-spline). That softens the
+  game's pixels but keeps their stairs, so it is only the fallback.
+- **A character's pixels keep their own depth,** so its edge in the mist is as fine as the twin: nearer than the
+  scenery's depth there (the upscaled one where the plane drew it, as the shadow pass tells them).
 - **Only near an edge:** the pass that evens the low mist out also marks where there is mist and not all of it on one
   surface; elsewhere the scaling up is one bilinear look-up. Done for every pixel, the edges' work cost 2.6 ms a
   frame.

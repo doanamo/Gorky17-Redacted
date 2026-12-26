@@ -133,14 +133,24 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   10 pixels below the metal, the bracket's holes much smaller), so at a high scale characters were cut by edges that
   weren't the scenery's. Picking among the 2×2 nearest game pixels by colour moves an edge by one game pixel at most:
   not enough.
-- **The depths upscaled and cut again along the colours** (`recut_depths`, once with the colours; the observatory's map
-  about 70 ms on the GPU, `04_city` 160): each fine pixel lies among the 2×2 nearest game pixels. With no depth edge
+- **The depths upscaled and cut again along the colours** (`recut_votes`, `recut_depths`, `recut_edges`, once with the colours; the observatory's map
+  about 135 ms on the GPU, `04_city` 250): each fine pixel lies among the 2×2 nearest game pixels. With no depth edge
   within 8 game pixels (`depth_range_x`, `_y`: each game pixel's depth range there) it takes their bilinear blend: one
   surface, its depth steps smoothed. Near an edge the window's game pixels are split into a near and a far side (by the
   middle of its range) and each votes for its side, weighted by how alike its upscaled colour (the fine colour at its
   centre) is to the pixel's and how close it is; the game's own side starts a little ahead, so where colours tell
-  nothing the hull stays. The depth is the four nearest on that side, blended, else the window's mean on it. Where the
-  two sides' colours are close a wrong side is hard to see anyway. The cut of a character behind scenery then follows
+  nothing the hull stays (by how much of the four nearest lie on each side: by the pixel's own game pixel alone the
+  edge kept that pixel's corners). A pixel's side is the one with more of the votes around it (a Gaussian 0.4 game
+  pixels wide), not of its own alone: each pixel deciding for itself left the edge frayed, with hairs and islands of a
+  pixel or two on the wrong side, which the ground mist showed at once. The depth is the four nearest on that side,
+  blended, else that of the side's game pixels nearest. Where three depths lie near each other (a hole in a wall beside
+  the ground) and the split leaves the four nearest on one side though they are far apart, the edge between them is
+  cut instead. Where the two sides' colours are close a wrong side is hard to see anyway.
+- **The edges' soft form is kept beside the depths** (`fine_edges`): how much of what is around a fine pixel lies on
+  the near side (the settled sides, blurred over half a game pixel: a half on the edge itself, 0 and 1 a game pixel
+  off it) and the pixel's depth on the other side. A depth is one side or the other, but what must meet the scenery
+  softly (the ground mist) blends the two sides by it. The votes' own share is no such measure: it is far from 0 or 1
+  well off an edge. The cut of a character behind scenery then follows
   the edge MetalFX drew (the observatory's telescope at frame 1200 of `--level 03_museum_observator`; the Trabant
   battle's boulders, and a battle tile beside a pipe ends along its own edge instead of the pipe's steps). The shadow
   pass tells characters from scenery by the same fine depths (`fine_scenery`: the fine map where the plane drew, the

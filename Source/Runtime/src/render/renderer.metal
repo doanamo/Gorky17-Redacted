@@ -483,12 +483,14 @@ kernel void depth_range_y(texture2d<float> across [[texture(0)]], texture2d<floa
 // (by the middle of its range) and each votes for its side with a weight for how alike its
 // colour is (the fine colour at its centre, against this pixel's) and how close it is; the side
 // with more weight wins, the game's own side a little ahead (`prior`: where colours tell
-// nothing, the hull stays). The depth: the four nearest on that side, blended, else the
-// weighted mean of the window's on that side.
+// nothing, the hull stays), among the pixels around (`recut_depths`). The depth: the four nearest
+// on that side, blended, else that of the side's game pixels nearest.
 struct Recut { uint scale; float near; int radius; float colour; float space; float prior; float unused0; float unused1; };
-kernel void recut_depths(texture2d<float> depths [[texture(0)]], texture2d<float> range [[texture(1)]],
-                         texture2d<float> fine_colours [[texture(2)]], texture2d<float, access::write> out [[texture(3)]],
-                         constant Recut &p [[buffer(0)]], uint2 q [[thread_position_in_grid]]) {
+// The first half: for each fine pixel how much of the votes its near side has (0..1), the depth it
+// has on the near side and on the far one, and the split between them (0: no edge near, one depth).
+kernel void recut_votes(texture2d<float> depths [[texture(0)]], texture2d<float> range [[texture(1)]],
+                        texture2d<float> fine_colours [[texture(2)]], texture2d<float, access::write> out [[texture(3)]],
+                        constant Recut &p [[buffer(0)]], uint2 q [[thread_position_in_grid]]) {
     if (q.x >= out.get_width() || q.y >= out.get_height()) return;
     int2 last = int2(depths.get_width() - 1, depths.get_height() - 1);
     uint2 fine_last = uint2(fine_colours.get_width() - 1, fine_colours.get_height() - 1);
@@ -505,12 +507,19 @@ kernel void recut_depths(texture2d<float> depths [[texture(0)]], texture2d<float
     for (int k = 0; k < 4; k++) d[k] = depths.read(uint2(at[k])).r;
     float2 r = range.read(uint2(gp)).rg;
     if (r.y - r.x <= p.near) {
-        out.write(float4(w[0] * d[0] + w[1] * d[1] + w[2] * d[2] + w[3] * d[3]), q);
+        float z = w[0] * d[0] + w[1] * d[1] + w[2] * d[2] + w[3] * d[3];
+        out.write(float4(1.0, z, z, 0.0), q);
         return;
     }
     float split = 0.5 * (r.x + r.y);
+    // Three depths near each other (a hole in a wall beside the ground): where the split leaves
+    // the four nearest on one side though an edge runs between them, that edge is the one to cut.
+    float lo = min(min(d[0], d[1]), min(d[2], d[3])), hi = max(max(d[0], d[1]), max(d[2], d[3]));
+    if (hi - lo > 4.0 * p.near && (lo >= split || hi < split)) split = 0.5 * (lo + hi);
     float3 c = fine_colours.read(q).rgb;
-    float score[2] = { 0.0, 0.0 }, depth[2] = { 0.0, 0.0 };
+    // The votes by colour and place; and each side's depth here should none of the four nearest
+    // lie on it: of its game pixels nearest this place.
+    float score[2] = { 0.0, 0.0 }, depth[2] = { 0.0, 0.0 }, close[2] = { 0.0, 0.0 };
     for (int dy = -p.radius; dy <= p.radius; dy++) {
         for (int dx = -p.radius; dx <= p.radius; dx++) {
             int2 n = gp + int2(dx, dy);
@@ -519,23 +528,91 @@ kernel void recut_depths(texture2d<float> depths [[texture(0)]], texture2d<float
             float2 centre = float2(n) + 0.5;
             float2 away = centre - pg;
             float3 e = fine_colours.read(min(uint2(centre * s), fine_last)).rgb - c;
-            float weight = exp(-dot(e, e) / p.colour - dot(away, away) / p.space);
             int side = dn < split ? 0 : 1;
-            score[side] += weight;
-            depth[side] += weight * dn;
+            score[side] += exp(-dot(e, e) / p.colour - dot(away, away) / p.space);
+            float nearby = exp(-0.5 * dot(away, away)) + 1e-30;
+            close[side] += nearby;
+            depth[side] += nearby * dn;
         }
     }
-    int own = depths.read(uint2(gp)).r < split ? 0 : 1;
-    int side = score[0] + (own == 0 ? p.prior : 0.0) >= score[1] + (own == 1 ? p.prior : 0.0) ? 0 : 1;
-    float z = 0.0, total = 0.0;
-    for (int k = 0; k < 4; k++) {
-        if ((d[k] < split ? 0 : 1) == side) {
-            z += w[k] * d[k];
-            total += w[k];
+    float z[2], hull = 0.0;
+    for (int side = 0; side < 2; side++) {
+        float sum = 0.0, total = 0.0;
+        for (int k = 0; k < 4; k++) {
+            if ((d[k] < split ? 0 : 1) == side) {
+                sum += w[k] * d[k];
+                total += w[k];
+            }
+        }
+        z[side] = total > 0.0 ? sum / total : depth[side] / max(close[side], 1e-30);
+        if (side == 0) hull = total;
+    }
+    // The game's own side's head start, by how much of the four nearest lie on each side: by the
+    // pixel's own game pixel alone the edge kept that pixel's corners wherever colours tell nothing.
+    float near_votes = score[0] + hull * p.prior, far_votes = score[1] + (1.0 - hull) * p.prior;
+    out.write(float4(near_votes / max(near_votes + far_votes, 1e-12), z[0], z[1], split), q);
+}
+
+// The second half: a pixel's side is the one with more of the votes around it, not of its own
+// alone (a Gaussian `spread` fine pixels wide, among the pixels of the same edge): each pixel
+// voting for itself left the edge frayed, with hairs and islands of a pixel or two on the wrong
+// side. `out`: its depth on that side; `sides`: whether that is the near one, and its depth on the
+// other side (0: no edge near).
+kernel void recut_depths(texture2d<float> votes [[texture(0)]], texture2d<float, access::write> out [[texture(1)]],
+                         texture2d<float, access::write> sides [[texture(2)]],
+                         constant Recut &p [[buffer(0)]], uint2 q [[thread_position_in_grid]]) {
+    if (q.x >= out.get_width() || q.y >= out.get_height()) return;
+    float4 v = votes.read(q);
+    if (v.a == 0.0) {
+        out.write(float4(v.g), q);
+        sides.write(float4(1.0, 0.0, 0.0, 0.0), q);
+        return;
+    }
+    int2 last = int2(votes.get_width() - 1, votes.get_height() - 1);
+    float spread = 0.4 * float(p.scale);
+    int reach = int(ceil(2.2 * spread));
+    float sum = 0.0, total = 0.0;
+    for (int dy = -reach; dy <= reach; dy++) {
+        for (int dx = -reach; dx <= reach; dx++) {
+            float4 n = votes.read(uint2(clamp(int2(q) + int2(dx, dy), int2(0), last)));
+            if (n.a == 0.0 || abs(n.a - v.a) > p.near) continue;
+            float weight = exp(-float(dx * dx + dy * dy) / (2.0 * spread * spread));
+            sum += weight * n.r;
+            total += weight;
         }
     }
-    z = total > 0.0 ? z / total : depth[side] / max(score[side], 1e-12);
-    out.write(float4(z), q);
+    bool near_side = sum / total >= 0.5;
+    out.write(float4(near_side ? v.g : v.b), q);
+    sides.write(float4(near_side ? 1.0 : 0.0, near_side ? v.b : v.g, 0.0, 0.0), q);
+}
+
+// The edges' soft form, for what must meet the scenery softly (the ground mist): how much of what
+// is around a fine pixel lies on the near side (a Gaussian half a game pixel wide over `sides`:
+// 1/2 on the edge itself, 0 and 1 a game pixel off it), and its depth on the other side (0: no
+// edge near). Not the votes' own share: that is no measure of place, and far from 0 or 1 well off
+// an edge.
+kernel void recut_edges(texture2d<float> sides [[texture(0)]], texture2d<float, access::write> edges [[texture(1)]],
+                        constant Recut &p [[buffer(0)]], uint2 q [[thread_position_in_grid]]) {
+    if (q.x >= edges.get_width() || q.y >= edges.get_height()) return;
+    float2 v = sides.read(q).rg;
+    if (v.g == 0.0) {
+        edges.write(float4(1.0, 0.0, 0.0, 0.0), q);
+        return;
+    }
+    int2 last = int2(sides.get_width() - 1, sides.get_height() - 1);
+    float spread = 0.5 * float(p.scale);
+    int reach = int(ceil(2.2 * spread));
+    float sum = 0.0, total = 0.0;
+    for (int dy = -reach; dy <= reach; dy++) {
+        for (int dx = -reach; dx <= reach; dx++) {
+            float2 n = sides.read(uint2(clamp(int2(q) + int2(dx, dy), int2(0), last))).rg;
+            // Beyond the edge's window: as this pixel.
+            float weight = exp(-float(dx * dx + dy * dy) / (2.0 * spread * spread));
+            sum += weight * (n.g == 0.0 ? v.r : n.r);
+            total += weight;
+        }
+    }
+    edges.write(float4(sum / total, v.g, 0.0, 0.0), q);
 }
 
 // The scenery's depths for the shadow pass (render/shadows/map.rs) as the game's Z-buffer would

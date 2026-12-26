@@ -302,7 +302,7 @@ struct MistLow { float4 mist [[color(0)]]; float depth [[color(1)]]; };
 // back by `off` of them, and `cell` of them away from the map's first (`Renderer::mist_pass`). As
 // the camera goes, a place keeps its pixel and its step's offset: on the screen's own grid the
 // mist at every edge of the scenery changed with each pixel the camera went, and flickered.
-struct MistGrid { float scale; float unused; float2 off; float2 cell; };
+struct MistGrid { float scale; float fine; float2 off; float2 cell; };
 fragment MistLow fragment_mist_low(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]],
                                    texture2d<float> pattern [[texture(1)]], texture2d<float> glow [[texture(2)]],
                                    texture2d<float> flow [[texture(3)]], constant Mist &m [[buffer(0)]],
@@ -397,18 +397,22 @@ fragment MistEven fragment_mist_even(Plain in [[stage_in]], texture2d<float> low
 
 // The low mist scaled up to every twin pixel, only from the low texels on the pixel's surface, so
 // a leg's mist doesn't bleed onto the ground behind it.
-// The scenery's depths are a hull of what is painted, a game pixel or more off its edges, and
-// where they end (a pipe before the ground behind it) the mist ended with them, from one twin
-// pixel to the next: a ragged line beside the painting's soft edge. So near an edge (`edges`) a
-// pixel of the scenery takes the mist of each of the 3 x 3 game pixels' surfaces around it, as it
-// is here, by how near each lies (a quadratic B-spline): the mist meets what stands in it in a
-// smooth ramp a game pixel or two wide. A character's own pixels keep their depth: its edge is as
-// fine as the twin.
+// Where the scenery's depths end (a pipe before the ground behind it) the mist would end with
+// them, from one twin pixel to the next. So near an edge (`edges`) a pixel of the scenery takes
+// the mist of both sides' surfaces, as it is here, by the edge's soft form the depths' upscaling
+// keeps (`recut_depths`; `fine`, `fine_edges`, placed as `plane` drew them, where `grid.fine` says
+// so): the mist meets what stands in it in a smooth ramp along the painted edge. Without those
+// (the game's own depths in the depth twin, one per game pixel) it takes the mist of each of the
+// 3 x 3 game pixels' surfaces around it, by how near each lies (a quadratic B-spline): a ramp
+// along the game's pixels. A character's own pixels keep their depth: its edge is as fine as the
+// twin.
 fragment float4 fragment_mist_upscale(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]],
                                       texture2d<float> low [[texture(1)]], texture2d<float> low_depth [[texture(2)]],
-                                      texture2d<float> edges [[texture(3)]],
+                                      texture2d<float> edges [[texture(3)]], texture2d<float> fine [[texture(4)]],
+                                      texture2d<float> fine_edges [[texture(5)]], texture2d<float> map_depths [[texture(6)]],
                                       constant MistGrid &grid [[buffer(0)]], constant Mist &m [[buffer(1)]],
-                                      constant Fit &f [[buffer(2)]], const device float *scenery [[buffer(3)]]) {
+                                      constant Fit &f [[buffer(2)]], const device float *scenery [[buffer(3)]],
+                                      constant Plane &plane [[buffer(4)]]) {
     constexpr sampler linear(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 size = float2(low.get_width(), low.get_height());
     float scale = grid.scale;
@@ -421,43 +425,48 @@ fragment float4 fragment_mist_upscale(Plain in [[stage_in]], DEPTH_TEXTURE depth
         float2 i0 = floor(t), w = t - i0;
         float2 g = game_position(in.position.xy, f);
         int2 gp = int2(game_pixel(g));
-        // The surfaces around and each one's share; those within a third of a step are one (mostly
-        // one or two are left).
-        float2 off = g - (float2(gp) + 0.5);
-        float3 bx = float3(0.5 * (0.5 - off.x) * (0.5 - off.x), 0.75 - off.x * off.x, 0.5 * (0.5 + off.x) * (0.5 + off.x));
-        float3 by = float3(0.5 * (0.5 - off.y) * (0.5 - off.y), 0.75 - off.y * off.y, 0.5 * (0.5 + off.y) * (0.5 + off.y));
+        float own = scenery[gp.y * GAME_COLS + gp.x];
         float surface[9], share[9];
         int surfaces = 0;
-        float nearest_surface = 1e9;
-        for (int k = 0; k < 9; k++) {
-            int2 n = clamp(gp + int2(k % 3 - 1, k / 3 - 1), int2(0), int2(GAME_LAST, 479));
-            float z = scenery[n.y * GAME_COLS + n.x];
-            if (z < 0.0) z = d;
-            nearest_surface = min(nearest_surface, abs(z - d));
-            int same = 0;
-            while (same < surfaces && abs(surface[same] - z) > 0.25 * near) same++;
-            if (same < surfaces) share[same] += bx[k % 3] * by[k / 3];
-            else { surface[surfaces] = z; share[surfaces] = bx[k % 3] * by[k / 3]; surfaces++; }
+        float2 at = map_point(plane, g);
+        if (grid.fine != 0.0 && all(g >= plane.clip_from) && all(g < plane.clip_to) && on_map(plane, at)
+            && abs(own - map_depths.read(uint2(clamp(map_point(plane, float2(gp) + 0.5), 0.0, plane.map_size - 1.0))).r) < 1e-6) {
+            // The depth twin's scenery here is the upscaled map's (no background sprite over it).
+            uint2 q = min(uint2(max(at, 0.0) * float2(fine.get_width(), fine.get_height()) / plane.map_size), uint2(fine.get_width() - 1, fine.get_height() - 1));
+            float here = fine.read(q).r;
+            float2 edge = fine_edges.read(q).rg;
+            surfaces = 1;
+            share[0] = 1.0;
+            if (d < here - 0.0002) {
+                // A character's pixel.
+                surface[0] = d;
+            } else {
+                surface[0] = here;
+                if (edge.g != 0.0) {
+                    share[0] = here < edge.g ? edge.r : 1.0 - edge.r;
+                    surface[1] = edge.g;
+                    share[1] = 1.0 - share[0];
+                    surfaces = 2;
+                }
+            }
+        } else {
+            // The surfaces around and each one's share; those within a third of a step are one
+            // (mostly one or two are left).
+            float2 off = g - (float2(gp) + 0.5);
+            float3 bx = float3(0.5 * (0.5 - off.x) * (0.5 - off.x), 0.75 - off.x * off.x, 0.5 * (0.5 + off.x) * (0.5 + off.x));
+            float3 by = float3(0.5 * (0.5 - off.y) * (0.5 - off.y), 0.75 - off.y * off.y, 0.5 * (0.5 + off.y) * (0.5 + off.y));
+            for (int k = 0; k < 9; k++) {
+                int2 n = clamp(gp + int2(k % 3 - 1, k / 3 - 1), int2(0), int2(GAME_LAST, 479));
+                float z = scenery[n.y * GAME_COLS + n.x];
+                if (z < 0.0) z = d;
+                int same = 0;
+                while (same < surfaces && abs(surface[same] - z) > 0.25 * near) same++;
+                if (same < surfaces) share[same] += bx[k % 3] * by[k / 3];
+                else { surface[surfaces] = z; share[surfaces] = bx[k % 3] * by[k / 3]; surfaces++; }
+            }
+            // A character's pixel: nearer than the scenery here.
+            if (d < own - 0.0005) { surface[0] = d; share[0] = 1.0; surfaces = 1; }
         }
-        // A character's pixel: nearer than the scenery here, and on none of the surfaces up to two
-        // game pixels around (the depth twin's scenery is cut finer than the game's pixels, a pixel
-        // or two off them: taken for a character's, such pixels were specks beside an edge).
-        bool body = d < scenery[gp.y * GAME_COLS + gp.x] - 0.0005 && nearest_surface > 2.5 * near;
-        for (int k = 0; k < 25 && body; k++) {
-            int2 n = clamp(gp + int2(k % 5 - 2, k / 5 - 2), int2(0), int2(GAME_LAST, 479));
-            body = abs(scenery[n.y * GAME_COLS + n.x] - d) > 2.5 * near;
-        }
-        if (body) {
-            // And part of something, alike on two sides at least: where the depths are cut along
-            // the colours they leave islands of a pixel or two beside an edge, at depths of their own.
-            float2 step = 1.2 * f.size / float2(GAME_W, 480.0);
-            const float2 beside[4] = { float2(1.0, 0.0), float2(-1.0, 0.0), float2(0.0, 1.0), float2(0.0, -1.0) };
-            int alike = 0;
-            for (int k = 0; k < 4; k++)
-                alike += int(abs(DEPTH_READ(uint2(clamp(in.position.xy + beside[k] * step, float2(0.0), f.size - 1.0)), 0) - d) < 2.5 * near);
-            body = alike >= 2;
-        }
-        if (body) { surface[0] = d; share[0] = 1.0; surfaces = 1; }
         // The four low texels around, as `gather` gives them: below left, below right, above right,
         // above left.
         int2 last = int2(size) - 1;

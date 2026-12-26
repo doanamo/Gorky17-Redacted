@@ -237,7 +237,12 @@ impl Renderer {
         let shift = self.world_shift.unwrap_or([0.0; 2]);
         let first = [((frame.params[0] - shift[0]) * w as f32 / cols() as f32).round() as i64, ((frame.params[1] - shift[1]) * h as f32 / H as f32).round() as i64];
         let (off, cell) = (first.map(|v| v.rem_euclid(scale as i64) as f32), first.map(|v| v.div_euclid(scale as i64).rem_euclid(4) as f32));
-        let grid = [scale as f32, 0.0, off[0], off[1], cell[0], cell[1], 0.0, 0.0];
+        // The background's upscaled depths, their edges, the map's own depths and where the plane drew
+        // them, as the shadow pass takes them; else stand-ins the shader doesn't read.
+        let fine = self.plane_depth_state.as_ref().zip(self.background_map.as_ref()).and_then(|(p, m)| Some((m.fine_depths.clone()?, m.fine_edges.clone()?, m.depths.as_ref()?.0.clone(), p.params)));
+        let has_fine = fine.is_some();
+        let (fine_depths, fine_edges, map_depths, plane) = fine.unwrap_or_else(|| (pattern.clone(), pattern.clone(), pattern.clone(), [0.0; 18]));
+        let grid = [scale as f32, has_fine as u8 as f32, off[0], off[1], cell[0], cell[1], 0.0, 0.0];
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
         // SAFETY: attachments 0 and 1 exist; textures and buffers as the shaders declare them, and
         // every pixel of the targets is written (one triangle over all).
@@ -289,6 +294,10 @@ impl Renderer {
             encoder.setFragmentTexture_atIndex(Some(&even), 1);
             encoder.setFragmentTexture_atIndex(Some(&low_depth), 2);
             encoder.setFragmentTexture_atIndex(Some(&edges), 3);
+            encoder.setFragmentTexture_atIndex(Some(&fine_depths), 4);
+            encoder.setFragmentTexture_atIndex(Some(&fine_edges), 5);
+            encoder.setFragmentTexture_atIndex(Some(&map_depths), 6);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&plane).cast(), std::mem::size_of_val(&plane), 4);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&grid).cast(), std::mem::size_of_val(&grid), 0);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&frame.params).cast(), std::mem::size_of_val(&frame.params), 1);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 2);
