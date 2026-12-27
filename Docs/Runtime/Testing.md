@@ -98,7 +98,16 @@
   hand and armour, a hero's action cost, turn record, pending experience and weapon levels; an item's owner, place,
   deleted, enabled; an obstacle's grid square and away (it can be pushed; `object` blocks of older replays lack them,
   and a restore then leaves it on its first square); battle-wide the seed, the active hero, the Distractors made
-  (`distractors`, also written back by a restore) and the bestiary. No Rust state outlives a turn boundary
+  (`distractors`, also written back by a restore) and the bestiary. A property that names an object (attacker, hand,
+  armour, the active hero) is written only when its pointer is one of the level's objects, else as `-`: the game sets
+  a fighter's state attacker nowhere but in `fighter_start_state` (`f_004900f0`), not when the fighter is built, so
+  until its first state the field holds what its memory held before: zero in a game just started, anything in a block
+  freed earlier in the run (a second battle's fighters). Such a word can be the address of a class's vtable in the
+  exe, which reads as an object whose own vtable pointer is that class's first method, and a method called on it runs
+  code bytes as an address (a fatal stop at the second battle's start). `WorldObject::has_class` therefore takes only
+  a vtable pointer into the exe's read-only data, where the vtables lie and no code does, but only the level's list
+  says that a pointer is an object at all (`BattleAfterBattle.txt` enters a second battle whose Grandma's children
+  hold such junk). No Rust state outlives a turn boundary
   (`enemy_moves.rs` clears its plans when the enemies' turn ends; the other battle modules keep only an attack's or a
   search's scratch).
 - **Restoring** (`--replay-from`): at the fresh battle's first heroes' turn, while nothing is busy: variables and fields

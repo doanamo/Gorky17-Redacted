@@ -353,8 +353,10 @@ fn variable_bits(text: &str) -> Option<u32> {
     text.parse::<i32>().ok().map(|v| v as u32)
 }
 
+/// The name of an object a field or the game points at, `-` for none and for a pointer that is
+/// not one of the level's objects (`listed`).
 fn name_of(object: Option<WorldObject>) -> String {
-    object.filter(|o| o.has_class()).and_then(|o| o.name()).map_or_else(|| "-".into(), |n| n.to_string_lossy())
+    object.and_then(super::listed).and_then(|o| o.name()).map_or_else(|| "-".into(), |n| n.to_string_lossy())
 }
 
 fn item_name(item: Option<Item>) -> String {

@@ -297,7 +297,7 @@ fn party_items() -> BTreeMap<String, ItemState> {
 
 /// Each hero's hand and armour, by the hero's name.
 fn party_holding() -> BTreeMap<String, (Option<String>, Option<String>)> {
-    let name = |i: Option<Item>| i.filter(|i| i.object().has_class()).map(|i| i.object().name_text());
+    let name = |i: Option<Item>| i.and_then(|i| super::listed(i.object())).map(|o| o.name_text());
     party().into_iter().map(|h| (h.object().name_text(), (name(h.hand().get_checked()), name(h.armour().get_checked())))).collect()
 }
 

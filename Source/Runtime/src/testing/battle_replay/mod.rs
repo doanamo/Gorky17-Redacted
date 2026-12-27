@@ -131,6 +131,14 @@ fn whole_objects() -> impl Iterator<Item = WorldObject> {
     objects(10_000).filter(|o| o.has_class())
 }
 
+/// The object a pointer read from a field names, when it is one of the level's whole objects.
+/// Only then may its methods be called: a field the game never sets before first use (a
+/// fighter's state attacker) holds whatever the memory held before, which can pass for a pointer
+/// and even for an object, such as the address of a class's method table.
+fn listed(object: WorldObject) -> Option<WorldObject> {
+    whole_objects().find(|&o| o == object)
+}
+
 /// The fighters of the level.
 fn units() -> impl Iterator<Item = Unit> {
     whole_objects().filter_map(Unit::of)

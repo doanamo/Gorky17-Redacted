@@ -127,7 +127,9 @@ pub struct Character {
     /// the game's status label has no text for it (status_label.rs adds one). The turns of a
     /// state count down at the end of its own side's turn (enemy_turn_start for the heroes',
     /// enemy_turn_end for the enemies'); it misses its side's turns while above 0.
-    /// Who started its last state (fighter_start_state's attacker; not set before one starts):
+    /// Who started its last state (fighter_start_state's attacker; not set before one starts,
+    /// nor when the fighter is built: until then it is whatever the memory held, so never
+    /// follow it without checking it against the level's objects):
     /// when a state's damage at the start of its turn kills it (f_004903d0), a hero there gets
     /// the kill (f_0048fd40).
     #[at(0x2_48d8)]

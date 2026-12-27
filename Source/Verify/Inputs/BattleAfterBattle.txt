@@ -1,0 +1,14 @@
+# A second battle in one run of the game (testing/battle_replay; Runtime/Testing.md, "Battle
+# replays", the snapshot): start with --level 01__port_courtyard --skip-dialogues. The console
+# leaves the first battle for the port (a new game, which frees the battle's memory) and enters
+# the citadel's battle, whose fighters are built in memory used before: the Grandma's children
+# then hold junk as their state attacker, and the recorder's snapshots must write it as "-".
+# Fixed: the log has `replay: turn start` twice, the second for 01__port_citadel, and no fatal stop.
+# Format: input.rs, parse_script (frames count from the last `wait`).
+wait turn           # the first battle's heroes' turn
+20 key backquote    # opens the console
+40 type level 01_port
+60 key enter        # the battle is left
+400 type level 01__port_citadel
+420 key enter       # the second battle starts
+440 key backquote   # closes the console

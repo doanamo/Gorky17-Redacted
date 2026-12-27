@@ -55,10 +55,12 @@ impl WorldObject {
 }
 
 impl WorldObject {
-    /// True when its vtable pointer points into the exe's image: a whole object, whose methods
-    /// may be called (one being built or torn down can have none).
+    /// True when its vtable pointer points into the exe's read-only data, where every class's
+    /// vtable lies: a whole object, whose methods may be called (one being built or torn down
+    /// can have none). Says nothing about a pointer that may not be an object at all: memory
+    /// that held one keeps the look.
     pub fn has_class(self) -> bool {
-        (0x0040_1000..0x0060_0000).contains(&crate::machine::rd32(self.0.get()))
+        (0x0050_8000..0x0051_b000).contains(&crate::machine::rd32(self.0.get()))
     }
     /// Whether its name is `name` (any case); false for an object without one.
     pub fn is_named(self, name: &[u8]) -> bool {
