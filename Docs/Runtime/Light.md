@@ -253,9 +253,9 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
 - **The sky's share of the light:** the painting has all light mixed in. A cloud takes a part of the moon's light only,
   about the same everywhere, so the share is the map's middle brightness (black left out) over the brightness of the
   place, less in warm colours. Taken strictly it left lit ground a few percent of shadow, which nobody sees, so a lit
-  place keeps at least about half. **Known gap:** a pool of bright white moonlight passes for a lamp's.
-- **To be seen at all** in such dark pictures the clouds must be strong (a full one darkens dark ground by about half)
-  and small: with clouds wider than the view, a battle's still camera could stand in a gap for a long time.
+  place keeps at least about three quarters. **Known gap:** a pool of bright white moonlight passes for a lamp's.
+- **To be seen at all** in such dark pictures, and to shape them as dark patches do, the clouds must be strong (a full
+  one leaves dark ground about a third of its brightness, a lit street about two thirds) and small: with clouds wider than the view, a battle's still camera could stand in a gap for a long time.
 - **The ground mist takes them too**, in its own pass, with the share of the ground below (`Mist.md`, "Light").
 - **With the shadow pass:** the clouds multiply the light it works out, at its half resolution. Without a caster in view,
   or with `--no-real-shadows`, the same pass runs for the clouds alone, or they would vanish with the last character.
