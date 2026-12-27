@@ -2,7 +2,7 @@
 
 Direct3D (Metal) only, not in F1's original look. Modules: `render/mist.rs` (the locations, the painted light, the
 drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift around the scenery), `render/mist/falls.rs` (falling bodies), `render/lights.rs`
-(attacks and fire), `render/mist.metal` (`mist_at`),
+(attacks and fire), `render/mist.metal` (`mist_light`, `mist_at`),
 `render/renderer/mist.rs` (the passes), `render/ground.rs` (a pixel's place in the location); effect: `Features.md`; cost: `Performance.md`, "Cost of the options".
 
 ## Where it lies
@@ -36,7 +36,7 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **Dense enough to cover the ground:** on lit ground a crest must hide most of what is under it to be seen as mist
   (the Trabant battle), while dark ground shows it at once (the port's map): so it is thinner by up to 0.45
   where the painting is dark. And pale ground shows mist of the ground's own brightness only as a blur (the citadel):
-  the mist takes 5.2 times the painted light, well above the ground's.
+  the mist must be well brighter than it ("Light").
 - **The steps must not show as layers:** started at the same height in every pixel they did, most of all in the
   casters' shadows, which are either on a step or not. Each low pixel starts its steps at one of 16 offsets, in an
   ordered pattern over 4 × 4 pixels, and a pass evens the low mist out over those (weights 1, 2, 2, 2, 1 each way,
@@ -132,48 +132,36 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   times a gain: mist is far paler than the ground it lies on, and with the ground's own colour it could not be seen on
   lit ground at all. A faint cool light of its own keeps it from vanishing in the dark; where the painting is dark the
   mist is dark, so it does not lift the blacks.
-- **Lit from above, through itself:** each step takes the light left by the mist already passed on the way down
-  (seen from above, about what lies over it), to no less than 0.22 of it: bright on top, dim in the hollows and deep
-  inside. Its top is also shaded by its slope (toward the light brighter): the painting tells no direction of light, so
-  it stands to the upper right in every location.
-- **And from the side:** each step looks once toward that light, 3.2 of the slope's lengths further and a ninth of
-  the crests' height up, and keeps as little as 0.3 of its light by the mist that stands there: every lump has a lit
-  side and throws a shadow on what lies behind it, the fluid's banks and puffs too. Lit from above alone, mist seen from
-  above is evenly bright, and on pale ground a bank of the ground's own brightness showed no shape.
-- **The casters' shadows fall into it:** where the shadow pass ran, each step is looked up in its shadow map and keeps
+- **Lit in space, in a grid fitted to the camera's view** (`mist_light`): columns of 4 × 4 game pixels, 16 levels each by
+  height over the ground up to where the steps through the mist start. By height, not by depth: the mist is a thin
+  layer, and levels of depth would mostly lie outside it. The mist's shape stays each pixel's own; its steps only take
+  their light from the grid. One light for a pixel's whole depth of mist gave it the ground's colour and one cloud's
+  shadow all through: it passed for a stain on the ground, and its gaps and the clouds' shadows were the same soft
+  dark patches. The columns lie fixed on the map, as the low mist's pixels do ("The passes").
+- **The banks throw shadows on each other:** each cell goes toward the light through the mist, so every lump and every
+  bank the fluid leaves has a lit side and shades what lies behind it. The light stands to the upper right, as the clouds' moon, in every
+  location (the painting tells no direction), but lower (`MIST_LEAN`): on the moon's own steep way the mist is too thin a layer for its shadows to show.
+- **The casters' shadows fall into it:** where the shadow pass ran, each cell is looked up in its shadow map and keeps
   0.2 of its light in shadow, so who stands in the mist throws a soft shadow through it. Without this the mist hid the
   shadows on the ground and the characters floated: the game's own flat shadows, drawn after the mist with
-  `--no-real-shadows`, anchored them better than no shadow at all. A step's place in the shadows' camera space comes
+  `--no-real-shadows`, anchored them better than no shadow at all. A cell's place in the shadows' camera space comes
   from the scenery depth the ground's fit gives it, through the location's line bent to each caster's feet as the
   shadow pass bends it (`Light.md`, "Shadow maps"), or the shadows start a dozen pixels off.
-- **The clouds' shadows fall on it:** under a cloud all its light but that of attacks and fire is less, by the sky's
-  share of the light on the ground below (`Light.md`, "Cloud shadows"), as for that ground and who stands on it. The
-  mist hides most of the ground, so left pale it hid the cloud too, and only the characters went dark: on dark ground,
-  where the sky's share is largest, they stood nearly black in pale mist (`01_port`, by the helicopter, as the old man leaves).
+- **The clouds stop the moon's light only,** by the sky's share of the light on the ground below (`Light.md`, "Cloud
+  shadows"), each level asking for the cloud at its own height. What the sky gives from all around stays, cooler and
+  dimmer, so a cloud's shadow lies on the mist as shade, and the ground's darkness shows only in the mist's gaps. The
+  mist must not stay as pale there as elsewhere: it hides most of the ground, so it hid the cloud too, and only the characters went dark,
+  nearly black in pale mist (`01_port`, by the helicopter, as the old man leaves).
+- **Colour:** the sky's and the moon's light are cool and only as strong as the painted light there; lamps keep most of
+  their colour. Indoors all of it is the lamps', a little paler than on the floor, or the banks can't be told from it.
+- **How bright it is on the whole** (`MIST_LEVEL`): the night pictures are to stay gloomy, and light added to make the
+  banks stand out lifts all of them. After a change to the light compare the scene's mean brightness in several places,
+  over some moments, with the build before and with `--no-ground-mist`: outdoors, indoors and under heavy clouds (the city crossing), as each has
+  another mix of the lights.
 - **It lights who stands in it:** the characters' light from the scenery is raised by the location's amount of mist
   (`Light.md`, "Light from the scenery").
 - **It hides what it covers** by 0.85 of its own opacity: scattering alone, with little hidden, left the ground and
   the boots as clear as without it, and the mist looked laid under them.
-
-## Lit in space (`--volumetric-mist`)
-Off by default, a development switch: it is to become the only way once it has proved better, with a fluid in space after it.
-- **A grid fitted to the camera's view** (`mist_light`): columns of 4 × 4 game pixels, 16 levels each by height over the
-  ground up to where the steps through the mist start. By height, not by depth: the mist is a thin layer, and levels of depth would
-  mostly lie outside it. The mist's shape stays each pixel's own; its steps only take their light from the grid.
-- **What it is for:** lit as a whole for each pixel, mist took the ground's colour and one cloud's shadow through its
-  whole depth, so it passed for a stain on the ground, and its gaps and the clouds' shadows were the same soft dark patches.
-- **The clouds stop the moon's light only.** What the sky gives from all around stays, cooler and dimmer, so a cloud's
-  shadow lies on the mist as shade and the ground's darkness shows only in the mist's gaps. Each level asks for the cloud at its own height.
-- **The banks throw shadows on each other:** each cell goes toward the light through the mist, lower than the
-  moon stands (`MIST_LEAN`): on the moon's own steep way the mist is too thin a layer for its shadows to show.
-- **Colour:** the sky's and the moon's light are cool and only as strong as the painted light there, so the dark stays dark; lamps keep most
-  of their colour. Indoors all of it is the lamps', paler and brighter than on the floor, or the banks can't be told from it.
-- **As bright on the whole as the mist lit for each pixel at once** (`MIST_LEVEL`): the night pictures are to stay gloomy, and light added
-  to make the banks stand out lifts all of them. The clouds stop less of the light here, so where they lie heavily over dark ground (the city
-  crossing) the mist stays a little brighter; matched there, it would be too dark on lit ground. After a change to
-  its light compare the mean brightness of several places over some moments with and without the switch, and against `--no-ground-mist`.
-- **The columns lie fixed on the map,** as the low mist's pixels do ("The passes").
-- **Check:** `--ground-mist-debug 3` shows the grid's light at what each pixel shows.
 
 ## Lights of attacks and fire
 - **The game has no lights, only what it draws.** Every effect that glows (a shot's flash, an explosion, the Ion Rifle's

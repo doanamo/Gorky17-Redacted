@@ -270,7 +270,7 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
   7 rows of the picture in the city crossing, and moves the place found aside, so a cloud's edge was cut into
   horizontal bands. The scenery's depth is the shadow pass's smoothed one, where that is of the same surface; it doesn't
   reach over steps so wide, so in a battle what lies within a step of the fitted ground also counts as exactly on it,
-  going over to its own depth by three steps. The clouds on the mist use that ground too. Check: `--level 04__city_crossing`
+  going over to its own depth by three steps. (The mist needs none of this: its light is found by height, not from the picture's depths.) Check: `--level 04__city_crossing`
   with `--cloud-shadow-debug 2 --no-ground-mist --metal-scale 4`.
 - **The sky's share of the light:** the painting has all light mixed in. A cloud takes a part of the moon's light only,
   about the same everywhere, so the share is the map's middle brightness (black left out) over the brightness of the
