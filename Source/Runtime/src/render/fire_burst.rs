@@ -131,7 +131,8 @@ fn gobs(seed: u32, high: f32) -> Vec<Gob> {
     let mut fuel = Fling { dice: Dice(seed.wrapping_mul(0x9e37_79b1) ^ 0x51ed_270b), high, all: Vec::new() };
     fuel.fling(6, [0.8, 1.5], [2.5, 6.0], 3.5, [0.2, 0.46], [0.3, 0.55]);
     fuel.fling(10, [0.1, 0.6], [4.0, 6.5], 5.0, [0.12, 0.26], [0.16, 0.34]);
-    fuel.fling(9, [0.4, 1.1], [3.5, 6.0], 1.4, [0.06, 0.08], [0.4, 0.9]);
+    // (No faster, or the furthest would land beyond the box.)
+    fuel.fling(9, [0.4, 1.1], [3.5, 5.6], 1.4, [0.06, 0.08], [0.4, 0.9]);
     fuel.all
 }
 
