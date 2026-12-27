@@ -411,7 +411,14 @@ pub const SETTINGS: &[Setting] = &[
         name: "volumetric-fire",
         default: "true",
         kind: Kind::Switch,
-        description: "Burning characters carry a small, realistic fire on their head and shoulders that moves with them and lights them. Off: the original's flame over the whole body.",
+        description: "Burning characters carry a small, realistic fire on their shoulders and arms that moves with them and lights them. Off: the original's flame over the whole body.",
+    },
+    Setting {
+        section: "Effects",
+        name: "fire-quality",
+        default: "medium",
+        kind: Kind::Choice(&["low", "medium", "high"]),
+        description: "How detailed volumetric-fire is: low, medium or high. Lower is easier on the graphics chip, which matters most with many characters on fire.",
     },
     Setting {
         section: "Effects",

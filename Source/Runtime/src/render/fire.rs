@@ -29,9 +29,56 @@ use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH};
 
 use crate::render::shadows::map::{SCREEN_DEPTH, point_values, transform_values};
 
-/// The box's cells for the flow and for the gas (fire.metal, `FIRE_LOW`): across, up, away.
-pub const LOW: [usize; 3] = [48, 64, 48];
-pub const FINE: [usize; 3] = [96, 128, 96];
+/// How finely the fires are worked out and drawn (`--fire-quality`): everything goes by the cells,
+/// the finest wisps and the pictures' pixels too, so a lower level is the same fire in less detail.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Quality {
+    Low,
+    Medium,
+    High,
+}
+
+impl Quality {
+    pub fn parse(name: &str) -> Option<Quality> {
+        match name {
+            "low" => Some(Quality::Low),
+            "medium" => Some(Quality::Medium),
+            "high" => Some(Quality::High),
+            _ => None,
+        }
+    }
+    pub fn grid(self) -> Grid {
+        match self {
+            Quality::Low => Grid { low: [32, 40, 32], tall: 28.75, pixel: 1.3 },
+            Quality::Medium => Grid { low: [40, 48, 40], tall: 36.0, pixel: 0.9 },
+            Quality::High => Grid { low: [48, 64, 48], tall: 46.0, pixel: 0.67 },
+        }
+    }
+}
+
+/// A level's box.
+#[derive(Clone, Copy, Debug)]
+pub struct Grid {
+    /// Its cells for the flow: across, up, away (fire.metal, `FIRE_LOW`): multiples of 8, so that
+    /// the gas's tiles and the grid half as fine come out even.
+    pub low: [usize; 3],
+    /// The flow's cells in a body's height (or two thirds of its length, if that is more: `size_of`).
+    tall: f32,
+    /// How many of the game's pixels one of a fire's picture is wide, before it is scaled up.
+    pub pixel: f32,
+}
+
+impl Grid {
+    /// The cells for the gas.
+    pub fn fine(self) -> [usize; 3] {
+        self.low.map(|n| 2 * n)
+    }
+    /// What fire.metal needs of it, before the shader's source.
+    pub fn defines(self) -> String {
+        let [x, y, z] = self.low;
+        format!("#define FIRE_LOW int3({x}, {y}, {z})\n#define FIRE_DETAIL {:.4}\n#define FIRE_LOOKS {}\n", self.tall / 46.0, if self.tall < 46.0 { 2 } else { 1 })
+    }
+}
 /// The lights a fire gives (fire.metal, `FIRE_LIGHTS`) and the noise's texels a side.
 pub const LIGHTS: usize = 12;
 pub const NOISE: usize = 32;
@@ -39,9 +86,7 @@ pub const NOISE: usize = 32;
 /// The fluid's step in seconds, and the most of them a frame.
 const STEP: f32 = 1.0 / 60.0;
 const MOST_STEPS: u32 = 3;
-/// The flow's cells in a body's height (or two thirds of its length, if that is more: `size_of`),
-/// and how tall a body is taken to be, in metres: the flames are as large on every body as on a man.
-const CELLS_TALL: f32 = 46.0;
+/// How tall a body is taken to be, in metres: the flames are as large on every body as on a man.
 const METRES_TALL: f32 = 1.8;
 /// How long a fire is followed after its body stopped burning, in seconds.
 const AFTER: f64 = 1.6;
@@ -54,7 +99,7 @@ const CATCHES: f32 = 0.4;
 /// seen catching again.
 const WARM_STEPS: u32 = 14;
 /// The most fires at once; the others keep the game's sprite.
-const MOST: usize = 6;
+const MOST: usize = 9;
 /// The most points of a body that feed its fire.
 const MOST_POINTS: usize = 4000;
 /// The people's models and the bones of their heads, with what they wear on them (Fire.md, "What burns"):
@@ -389,9 +434,8 @@ fn follow(before: Option<[i32; 3]>, wanted: Vector) -> [i32; 3] {
 }
 
 impl Fire {
-    /// What the frame's faces change: where its box stands. How far
-    /// the box moved, in cells.
-    fn place(&mut self) -> [i32; 3] {
+    /// Where its box stands by the frame's faces: how far it moved, in cells.
+    fn place(&mut self, grid: Grid) -> [i32; 3] {
         let faces = std::mem::take(&mut self.faces);
         if faces.is_empty() {
             return [0; 3];
@@ -399,16 +443,16 @@ impl Fire {
         let [low, high] = bounds(&faces);
         if self.corner.is_none() {
             self.size = size_of([low, high]);
-            self.cell = (self.size / CELLS_TALL).max(1e-6);
+            self.cell = (self.size / grid.tall).max(1e-6);
         }
         self.surface = faces;
         let cell = self.cell;
         self.middle = [0.5 * (low[0] + high[0]), high[1], 0.5 * (low[2] + high[2])];
         // Half the body's height of room over it, the rest of the box around and under its top.
         let wanted = [
-            self.middle[0] / cell - 0.5 * LOW[0] as f32,
-            high[1] / cell + 0.46 * CELLS_TALL - LOW[1] as f32,
-            self.middle[2] / cell - 0.5 * LOW[2] as f32,
+            self.middle[0] / cell - 0.5 * grid.low[0] as f32,
+            high[1] / cell + 0.46 * grid.tall - grid.low[1] as f32,
+            self.middle[2] / cell - 0.5 * grid.low[2] as f32,
         ];
         let before = self.corner;
         let corner = follow(before, wanted);
@@ -474,6 +518,8 @@ pub struct Burn {
     pub points: Vec<[f32; 4]>,
     /// The middle of a person's head from the box's corner, and its radius; 0 for none.
     pub head: [f32; 4],
+    /// The box's size in cells.
+    low: [usize; 3],
     cell: f32,
 }
 
@@ -484,7 +530,7 @@ impl Burn {
         for i in 0..8 {
             let corner: Vector = std::array::from_fn(|k| {
                 let (low, high) = [(-0.2, 1.2), (-0.25, 1.0), (-0.2, 1.2)][k];
-                (self.origin[k] + LOW[k] as f32 * if i >> k & 1 == 0 { low } else { high }) * self.cell
+                (self.origin[k] + self.low[k] as f32 * if i >> k & 1 == 0 { low } else { high }) * self.cell
             });
             let [x, y, _] = ways.screen(corner)?;
             rect = [rect[0].min(x), rect[1].min(y), rect[2].max(x), rect[3].max(y)];
@@ -518,6 +564,7 @@ pub fn pass() {
         return;
     }
     let state = crate::state();
+    let grid = state.fire_quality.grid();
     let now = state.clock.now().as_secs_f64();
     let Some(ways) = Ways::now() else { return };
     let Some((target, _)) = state.ddraw.target_and_depth() else { return };
@@ -535,14 +582,15 @@ pub fn pass() {
             // many frames as steps they take turns. After a pause of the picture it goes on from
             // where it was, not faster.
             let due = f.left + gone;
-            let steps = ((due / STEP) as u32).min(MOST_STEPS);
+            // (A quarter of a step early rather than none in one frame and two in the next.)
+            let steps = ((due / STEP + 0.25) as u32).min(MOST_STEPS);
             f.left = (due - steps as f32 * STEP).min(STEP);
-            let shift = f.place();
+            let shift = f.place(grid);
             let Some(corner) = f.corner else { continue };
             // Its flame is asked for in every frame it burns, after this pass.
             let burning = f.asked + 1 >= frame;
             f.strength = if f.fading { (f.strength - gone / FADES).max(0.0) } else if burning { (f.strength + gone / CATCHES).min(1.0) } else { (f.strength - gone / 0.25).max(0.0) };
-            let far = (0..3).any(|k| shift[k].unsigned_abs() as usize > LOW[k] / 2);
+            let far = (0..3).any(|k| shift[k].unsigned_abs() as usize > grid.low[k] / 2);
             let steps = if new && f.strength >= 1.0 { WARM_STEPS } else { steps };
             // The box's move must be taken by a step.
             let steps = if shift != [0; 3] { steps.max(1) } else { steps };
@@ -568,6 +616,7 @@ pub fn pass() {
                     let at: Vector = std::array::from_fn(|k| p[k] / f.cell - corner[k] as f32);
                     [at[0], at[1], at[2], radius / f.cell]
                 }),
+                low: grid.low,
                 cell: f.cell,
             });
         }
@@ -682,7 +731,7 @@ mod tests {
         let (u, v) = 0.3f32.sin_cos();
         let matrix = [v, 0.0, u, s * u, c, -s * v, -c * u, s, c * v];
         let ways = Ways::new(matrix, [0.1, -0.2, -3.0], -1.7, [640.0, 480.0]).unwrap();
-        let burn = Burn { number: 1, new: false, steps: 1, step: STEP, metre: 25.0, time: 0.0, seed: 0.0, strength: 1.0, origin: [3.0, -8.0, 5.0], shift: [0; 3], points: Vec::new(), head: [0.0; 4], cell: 0.02 };
+        let burn = Burn { number: 1, new: false, steps: 1, step: STEP, metre: 25.0, time: 0.0, seed: 0.0, strength: 1.0, origin: [3.0, -8.0, 5.0], shift: [0; 3], points: Vec::new(), head: [0.0; 4], low: [48, 64, 48], cell: 0.02 };
         let place = [0.3, 0.2, -0.4];
         let [x, y, depth] = ways.screen(place).unwrap();
         let view = burn.view(&ways, [0.0; 2]);
@@ -700,6 +749,17 @@ mod tests {
         assert_eq!(first, [10, -5, 0]);
         assert_eq!(follow(Some(first), [12.0, -6.9, 0.4]), first);
         assert_eq!(follow(Some(first), [16.2, -4.6, 0.0]), [16, -5, 0]);
+    }
+
+    #[test]
+    fn each_quality_has_whole_groups_and_tiles() {
+        for quality in [Quality::Low, Quality::Medium, Quality::High] {
+            let grid = quality.grid();
+            // 8 x 8 x 4 cells of the flow's grid a group, and whole blocks of 2 on the half one.
+            assert!((0..3).all(|k| grid.low[k] % [8, 8, 4][k] == 0 && grid.low[k] / 2 % 2 == 0), "{quality:?}: {:?}", grid.low);
+            // A body has room for its flames above it and beside it.
+            assert!(grid.low[1] as f32 > 1.3 * grid.tall && grid.low[0] as f32 > grid.tall, "{quality:?}");
+        }
     }
 
     #[test]

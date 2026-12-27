@@ -152,7 +152,7 @@ own pose blending already is. Player view and switches: `Features.md`.
   tick's wanders by 25. Not checked on screen in real time.
 
 ## The flame and the characters in front
-The game's own flame: drawn with `--no-volumetric-fire`, in walks and past six fires at once (`Fire.md`).
+The game's own flame: drawn with `--no-volumetric-fire`, in walks and past nine fires at once (`Fire.md`).
 
 - **Original:** the "Flame" quad stands upright at one depth, the nearest of the burning model and its attachments, so
   that it covers the whole body. Where a limb reaches past another character, the quad cuts through that one: parts

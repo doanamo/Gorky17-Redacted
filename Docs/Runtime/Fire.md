@@ -27,33 +27,42 @@ flame, which it replaces: `Motion.md`, "The flame and the characters in front".
   the flame, and a dying body fading out is drawn after it. In the world that is not noticed.
 
 ## The fluid
-- **Two grids:** the air's flow and pressure on 48 × 64 × 48 cells (46 in a body's height), the hot gas (its heat, its
-  soot) on twice as many each way. The flow is smooth, what it carries is not, so the fine cells go to the gas; whirls
-  too small for the flow's grid are added to it where the gas is hot.
+- **Two grids:** the air's flow and pressure on one, the hot gas (its heat, its soot) on another with twice as many cells
+  each way. The flow is smooth, what it carries is not, so the fine cells go to the gas; whirls too small for the flow's
+  grid are added to it where the gas is hot.
+- **Quality** (`--fire-quality`; `Quality::grid`): high has 48 × 64 × 48 cells for the flow, 46 in a body's height; medium
+  40 × 48 × 40 (36), low 32 × 40 × 32 (28.75), both with fewer rounds of pressure. The wisps finer than the grid go by the
+  cells (`FIRE_DETAIL`) and the pictures' pixels are larger, so a lower level is the same fire in less detail, not
+  another one. On the larger pixels a wisp seen once in each stride fell into dots: the lower levels look twice.
 - **A step** (1/60 s of the game's clock, at most three a frame): the flow carries itself; heat lifts it, whirls are kept
-  turning, noise that repeats in space stirs it; pressure makes it keep its volume (rounds of Jacobi, most of them on a grid half as fine each way, from the last
-  step's there, and four on the flow's to finish); it carries the gas (MacCormack, held within the values it came from: plain carrying smears the flames to fog).
+  turning, noise that repeats in space stirs it; pressure makes it keep its volume (rounds of
+  Jacobi, most of them on a grid half as fine each way, from the last step's there, and a few on the flow's to finish);
+  it carries the gas (MacCormack, held within the values it came from: plain carrying smears the flames to fog).
 - **Flames end by cooling:** heat falls by a constant and by its square, so a flame's length is its speed times how long
   it stays hot. This is what makes it small; less fuel only makes it sparser.
 - **The box stands in the world** and follows the body in whole flow cells, taken up by the next step's look-up: nothing
   is resampled, a walking body leaves its flames behind, and the camera moves nothing.
 - **Only where there is fire:** the gas is worked out in tiles of 8 × 8 × 4 fine cells that have fuel or are so near hot
-  gas that a step can carry it in, about a fifth of them. A tile left goes on for two steps, or old gas would stay in
-  the other of the two grids and come back.
+  gas that a step can carry it in, about a fifth of them; the air in groups of as many of its own cells within some 8 of
+  gas, and rests elsewhere (no difference to be seen). A tile or group left goes on for two steps, or what it held would
+  stay in the other of the two grids and come back.
 - **All fires go through each stage together** (one concurrent encoder, a barrier after each stage): one fire's stages are
   too small to fill the GPU, and one after the other they mostly waited.
 - **Turns:** every other fire is half a step behind, so at 120 frames a second they don't all step in the same frames.
-  What burns is worked out on the CPU, only for a step.
+  What burns is worked out on the CPU, only for a step. A step is taken up to a quarter early, or frames as long as a
+  step would have none and then two.
 - **Nothing feeds back into the game,** and none of it uses the game's `rand`.
 
 ## The picture
 - **Against the depth twin,** in a command buffer of its own after the bodies: a way through the box ends at what is seen
   there. So limbs, other characters and scenery before the fire hide it, and it needs none of the flame's soft depth.
-- **Small, then scaled up by depth:** a way for each 1.5 of the game's pixels or so (2 × 2 of the twin's at 3×, 3 × 3 at
-  4.5×). All depths behind the fire's box count as one when scaling: the scenery's painted depths come in steps, which
+- **Small, then scaled up by depth:** at high a way for 2 × 2 of the twin's pixels at 3× and 3 × 3 at 4.5×, at medium 3 × 3
+  and 4 × 4 (`Grid::pixel`). All depths behind the fire's box count as one when scaling: the scenery's painted depths come in steps, which
   otherwise showed as lines across the flames before them.
 - **All fires in one pass,** into one texture: a way is hundreds of looks one after the other, so a pass for each fire
   takes about as long at any size.
+- **A picture stands** until its fluid takes a step or it is seen from elsewhere (a scrolling camera): at 120 frames a
+  second that is half of the drawing, and bodies move too little in between to show at the edges.
 - **Colour:** a black body's (Wien's law for three wavelengths) at 1150 to 1960 K by the heat, times the soot: gas that
   has just caught fire is almost clear, as at a real flame's root.
 - **Strides must be a third of the finest detail.** The wisps finer than the grid are folded in from noise as the picture is
@@ -71,7 +80,7 @@ flame, which it replaces: `Motion.md`, "The flame and the characters in front".
 ## When it comes and goes
 - It catches in 0.4 s; one on a body that comes into view burning is stepped ahead in its first frame instead. Put out, it burns
   down; on a dead body it goes as the body fades.
-- **The game's sprite is drawn instead** in walks (their world is flattened), past the sixth fire at once, and where the
+- **The game's sprite is drawn instead** in walks (their world is flattened), past the ninth fire at once, and where the
   renderer has no pass.
 - **Limit:** a body is no obstacle to the gas, only to the eye.
 
@@ -79,6 +88,8 @@ flame, which it replaces: `Motion.md`, "The flame and the characters in front".
 - **What costs what:** `--log-frame-timing` has the fluid and the pictures as buffers of their own, but their times
   overlap with the other passes', and leaving a part out misleads: without the pictures nothing waits for the fluid. To
   time a stage, give it a command buffer of its own and wait for it.
+- **What gained nothing:** the noise's curl from a texture made once (its looks are in the cache anyway), and ways that
+  pass the resting air a group at a time.
 - `--log-fire` prints a line per fire and frame: what feeds it, its box, its move, its strength and its place on screen.
 - A burning hero: `Build/Game --background --deterministic --skip-videos --level 01__port_trabant --repair-items
   "1200;state Sullivan 1" --save-screens DIR --screens-from 1230 --screens-every 10 --quit-after-frames 1290` (with
