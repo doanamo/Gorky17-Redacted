@@ -1101,27 +1101,37 @@ static float level_depth(float2 g, float z, constant Clouds &c) {
     float ground = c.z0 + c.height / max(c.pitch_sin + y * c.pitch_cos, 1e-3);
     return mix(ground, z, smoothstep(1.0, 3.0, abs(z - ground) / c.step));
 }
+constant float CLOUD_BEND = 0.10;
+// How far the clouds' shapes are bent aside at a place, by the pattern at a pace of its own: their
+// edges curl, and change as they go (whole multiples of the drift, which wraps at 1).
+static float2 cloud_bend(float2 place, constant Clouds &c, texture2d<float> pattern) {
+    constexpr sampler repeated(coord::normalized, filter::linear, address::repeat);
+    float2 p = place * c.per_unit;
+    return CLOUD_BEND * (float2(pattern.sample(repeated, p * 0.6 + c.drift_a).g, pattern.sample(repeated, p.yx * 0.7 + 2.0 * c.drift_a.yx).g) - 0.5);
+}
 // How thick the clouds are on the way to the moon from a point of the location (`location_place`'s
 // `place` and `up`), 0 to 1.
-static float cloud_thickness(float2 place, float up, constant Clouds &c, texture2d<float> pattern) {
+static float cloud_thickness(float2 place, float up, float2 bend, constant Clouds &c, texture2d<float> pattern) {
     constexpr sampler repeated(coord::normalized, filter::linear, address::repeat);
     // The moon's light comes down slanted, so what stands `up` over the ground is lit as the
     // ground where that light would have landed: away from the moon.
-    float2 p = (place - up * c.moon) * c.per_unit;
-    // Of the pattern's calmer value (clouds.rs, `FINER`) and large, to pass for whole clouds; the second
-    // lookup only changes their outline on the way.
-    return 0.75 * pattern.sample(repeated, p * 0.5 + c.drift_a).g + 0.25 * pattern.sample(repeated, float2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8) * 0.8 + c.drift_b).g;
+    float2 p = (place - up * c.moon) * c.per_unit + bend;
+    // The first lookup is large, to pass for whole clouds; the second changes their outline on the way.
+    return 0.76 * pattern.sample(repeated, p * 0.44 + c.drift_a).g + 0.24 * pattern.sample(repeated, float2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8) * 0.8 + c.drift_b).g;
 }
 // How much cloud stands on that way, 0 to 1, its shadow's edge between the thicknesses `edge`: narrower
 // on a body, about the same middle. The ground's edge is about as wide as a body, which then only
 // changed its brightness as a whole, with no shadow to be seen on it.
-constant float2 CLOUD_EDGE = float2(0.41, 0.55), CLOUD_EDGE_BODY = float2(0.45, 0.51);
+constant float2 CLOUD_EDGE = float2(0.39, 0.65), CLOUD_EDGE_BODY = float2(0.46, 0.58), CLOUD_CORE = float2(0.51, 0.77);
+constant float CLOUD_RIM = 0.5;
 // How much of the moon's slant a body's height counts for. In full, a head was under the cloud of ground
 // half a body's height aside: characters stayed dark on ground that had come out of a shadow, and
 // lit in one. The eye goes by the ground at their feet.
 constant float CLOUD_LEAN_BODY = 0.25;
 static float cloud_cover(float2 place, float up, constant Clouds &c, texture2d<float> pattern, float2 edge) {
-    return smoothstep(edge.x, edge.y, cloud_thickness(place, up, c, pattern));
+    float thick = cloud_thickness(place, up, cloud_bend(place, c, pattern), c, pattern);
+    // Thin at its rim, where some light comes through, and darkest in its core.
+    return smoothstep(edge.x, edge.y, thick) * mix(CLOUD_RIM, 1.0, smoothstep(CLOUD_CORE.x, CLOUD_CORE.y, thick));
 }
 // The sky's share of the light at a map point: x the ground's, y for who stands there (clouds.rs, `BODY`).
 static float2 cloud_share(float2 map_point, constant Clouds &c, texture2d<float> sky) {
@@ -1180,18 +1190,19 @@ static float cloud_rays(float2 pixel, float d, constant Clouds &c, constant Fit 
     float2 g = game_position(pixel, f);
     float high = 1.0 - smoothstep(0.0, RAY_LOW, g.y / 480.0);
     if (high <= 0.0) return 0.0;
-    float2 at, below, place; float up = 0.0;
+    float2 at, below, place = float2(0.0); float up = 0.0;
     if (d < 1.0) location_place(g, d, c.camera, c.centre, c.map_size, c.pull, c.kind, c.z0, c.height, c.focal, c.pitch_sin, c.pitch_cos, c.rise, at, below, place, up);
     // A battle's camera stands over the shafts' top.
     float top = RAY_TOP / c.per_unit;
     if (c.kind == 1.0) top = min(top, 0.8 * c.height);
     float from = clamp(up, 0.0, top);
     float sum = 0.0;
+    float2 bend = cloud_bend(place, c, pattern);
     for (int i = 0; i < RAY_STEPS; i++) {
         float h = mix(from, top, (float(i) + 0.5) / float(RAY_STEPS));
-        sum += (1.0 - smoothstep(0.30, 0.52, cloud_thickness(ray_place(g, h, c), h, c, pattern))) * smoothstep(0.0, 0.4, h / top);
+        sum += (1.0 - smoothstep(0.24, 0.44, cloud_thickness(ray_place(g, h, c), h, bend, c, pattern))) * smoothstep(0.0, 0.4, h / top);
     }
-    float lit = smoothstep(0.05, 0.55, sum / float(RAY_STEPS) * (top - from) / top);
+    float lit = smoothstep(0.10, 0.70, sum / float(RAY_STEPS) * (top - from) / top);
     // Which cloud a point of the way lies under moves this much for each unit it lies higher: a
     // shaft runs along that on the screen, so the streaks are of the place across it (of the
     // ground behind, whatever stands before it).
@@ -1200,7 +1211,7 @@ static float cloud_rays(float2 pixel, float d, constant Clouds &c, constant Fit 
     // The axis across points left on the screen, so the drift is taken off there for the streaks to
     // go the clouds' way, at about their pace (whole multiples: the drift wraps at 1).
     float2 streak = float2(dot(ground, float2(-run.y, run.x)), dot(ground, run));
-    float fine = 0.6 * pattern.sample(repeated, streak * float2(2.0, 0.08) + float2(-4.0 * c.drift_a.x, c.drift_b.y)).r
+    float fine = 0.6 * pattern.sample(repeated, streak * float2(2.0, 0.08) + float2(-5.0 * c.drift_a.x, c.drift_b.y)).r
                + 0.4 * pattern.sample(repeated, streak * float2(4.3, 0.13) + float2(-6.0 * c.drift_b.x, c.drift_a.y)).r;
     return (c.debug == 3.0 ? 1.0 : (c.debug == 4.0 ? 0.6 : c.rays)) * high * lit * smoothstep(0.38, 0.62, fine);
 }

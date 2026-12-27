@@ -96,7 +96,7 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   picture (`01__port_heavy`) has one depth, 0.5, as no walk grid is its own.
 
 ## Wisps and drift
-- **Two layers of the pattern shared with the clouds (its finer value)**, stretched along the drift into streaks, each going at its own pace and sliding
+- **Two layers of the pattern's plain noise (`clouds.rs`, `pattern`)**, stretched along the drift into streaks, each going at its own pace and sliding
   slowly across it, both bent by a third that goes slower still: the wisps change shape as they go. Finer than the
   clouds' shadows, which are wide dark patches.
 - **From a battle's low camera they are stretched away from it** (`stretch`): seen under less than 34 degrees (the

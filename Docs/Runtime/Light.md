@@ -292,13 +292,20 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
 - **To be seen at all** in such dark pictures, and to shape them as dark patches do, the clouds must be strong (a full
   one leaves dark and dimly lit ground under a third of its brightness, a lamp's bright pool about two thirds), and none much wider than the view: a battle's still camera then stands in a
   gap, or under one cloud, for minutes.
-- **To pass for clouds** they are about half a battle's view wide, from a calmer value of the pattern of their own
-  (`clouds.rs`, `FINER`): with the mist's fine noise in them they broke up into small islands that looked like moving
-  noise, however large the pattern was drawn; with too little, they are smooth blobs without a cloud's torn edges. Check: the city crossing over two minutes with `--cloud-shadow-debug 2`.
-- **They drift the ground mist's way at about half its pace** (`Mist.md`, "Wisps and drift"): at the same pace they
-  blend into it.
-- **Their edges are soft:** a range of the pattern's thickness goes from lit to dark (`CLOUD_EDGE`). The larger the
-  clouds are drawn, the narrower it must be for the same blur on the ground.
+- **What makes them pass for clouds** (`clouds.rs`, `pattern`; the shader's `cloud_thickness`, `cloud_cover`); without any
+  one of these they were stains or moving noise:
+  - **Billows:** their pattern is part round lumps, not noise alone, which has no shape to know a cloud by.
+  - **Large masses:** one lookup gives the cloud, the finer second only its outline; more of it breaks clouds into islands.
+  - **Depth:** a thin rim lets some light through and the core is darkest. One even darkness looks painted on.
+  - **They change on the way:** the second lookup goes faster and slides across, and both are bent aside by the pattern
+    at a pace of its own. Bent much further, the edges curl like ink in water.
+  - **They are seen to move:** they go the ground mist's way (`Mist.md`, "Wisps and drift") but outrun it, and cross a
+    battle's view in under a minute. At half the mist's pace they seemed to stand still.
+- **Their pattern's values are ranks**, spread evenly over 0 to 1, so the thicknesses in `CLOUD_EDGE` set how much of the
+  sky is cloud. Plain noise lies mostly near its middle, and a small change of it left the sky clear or full.
+- **The gaps' width sets the rays' strength:** after any change to the clouds compare the mean brightness of
+  `--cloud-shadow-debug 3 --no-ground-mist` over two minutes.
+- **Check:** the city crossing over two minutes with `--cloud-shadow-debug 2 --no-ground-mist --no-god-rays`.
 - **The ground mist takes them too**, in its own pass, with the share of the ground below (`Mist.md`, "Light").
 - **With the shadow pass:** the clouds multiply the light it works out, at its half resolution. Without a caster in view,
   or with `--no-real-shadows`, the same pass runs for the clouds alone, or they would vanish with the last character.

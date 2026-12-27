@@ -74,9 +74,11 @@ const RAYS: f32 = 0.224;
 /// Toward the moon, per unit of height: right and away from the camera.
 const MOON: [f32; 2] = [0.6, 0.45];
 /// How fast the clouds' two layers drift, in widths of a 640-pixel picture a second: apart, so the
-/// clouds change shape on their way. They go the ground mist's way (mist.rs, `WAY`) at about half its
-/// pace: as fast as it, they blended into it.
-const SPEEDS: [f64; 2] = [0.0065, 0.0085];
+/// clouds change shape on their way. They go the ground mist's way (mist.rs, `WAY`) and outrun it, so
+/// that light and shadow are seen to sweep over the scene: slower, they passed for stains on it.
+const SPEEDS: [f64; 2] = [0.020, 0.026];
+/// How fast the second layer slides across that way too, which changes the shapes further.
+const ACROSS: f64 = 0.007;
 /// Game pixels a side of a cell of the sky's share.
 const CELL: usize = 8;
 /// A place counts as warm by how far its red is over its blue, against its brightness; a fully
@@ -225,8 +227,10 @@ impl Place {
 /// (`cloud_thickness`).
 fn drift(way: [f32; 2], seconds: f64) -> [[f32; 2]; 2] {
     let [x, y] = way.map(f64::from);
-    let turned = [[0.5 * x, 0.5 * y], [0.8 * (0.8 * x - 0.6 * y), 0.8 * (0.6 * x + 0.8 * y)]];
-    std::array::from_fn(|i| turned[i].map(|v| (-v * SPEEDS[i] * seconds).rem_euclid(1.0) as f32))
+    let first = [SPEEDS[0] * x, SPEEDS[0] * y];
+    let second = [SPEEDS[1] * x - ACROSS * y, SPEEDS[1] * y + ACROSS * x];
+    let turned = [[0.44 * first[0], 0.44 * first[1]], [0.8 * (0.8 * second[0] - 0.6 * second[1]), 0.8 * (0.6 * second[0] + 0.8 * second[1])]];
+    turned.map(|d| d.map(|v| (-v * seconds).rem_euclid(1.0) as f32))
 }
 
 fn linear(p: u16) -> [f32; 3] {
@@ -273,28 +277,49 @@ fn sky_share(cells: &[[f32; 3]], cols: usize) -> Vec<[f32; 2]> {
 /// A side of the clouds' pattern, which repeats.
 pub const PATTERN: usize = 256;
 
-/// The pattern of the clouds and the mist, `PATTERN` a side, two values of 16 bits a texel: noise of
-/// five sizes, each half as large as the one before and `FINER` of its strength.
+/// The pattern of the clouds and the mist, `PATTERN` a side, two values of 16 bits a texel: plain
+/// noise for the mist's wisps and the rays' streaks, and the clouds' own shapes. Those are `BILLOWS`
+/// part round lumps: of noise alone a cloud was a blot with no shape to know it by.
 pub fn pattern() -> Vec<u16> {
-    let [fine, broad] = FINER.map(noise);
-    fine.into_iter().zip(broad).flat_map(|(f, b)| [f, b]).collect()
+    let lumps = scaled(&billows());
+    let shapes: Vec<f32> = scaled(&noise(5)).iter().zip(lumps).map(|(n, l)| n * (1.0 - BILLOWS) + l * BILLOWS).collect();
+    let texels = |values: Vec<f32>| values.into_iter().map(|v| (v * 65535.0) as u16);
+    texels(scaled(&noise(5))).zip(texels(ranked(&shapes))).flat_map(|(n, s)| [n, s]).collect()
 }
 
-/// For the first value, the mist's wisps and the rays' streaks; for the second, the clouds' own
-/// shapes: with as much fine noise as the wisps they broke up into small islands, and with half as
-/// much their edges were smooth blobs'.
-const FINER: [f32; 2] = [0.5, 0.44];
+const BILLOWS: f32 = 0.4;
 
-fn noise(finer: f32) -> Vec<u16> {
-    let lattice = |x: usize, y: usize, seed: u32| {
-        let mut h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77) ^ seed.wrapping_mul(0xc2b2_ae3d);
-        h = (h ^ h >> 15).wrapping_mul(0x2c1b_3c6d);
-        h = (h ^ h >> 12).wrapping_mul(0x297a_2d39);
-        (h ^ h >> 15) as f32 / u32::MAX as f32
-    };
+/// The values spread over 0 to 1.
+fn scaled(values: &[f32]) -> Vec<f32> {
+    let (low, high) = values.iter().fold((f32::MAX, f32::MIN), |(l, h), &v| (l.min(v), h.max(v)));
+    values.iter().map(|v| (v - low) / (high - low)).collect()
+}
+
+/// The share of the values that each is higher than. So the shader's thicknesses (`CLOUD_EDGE`) say how
+/// much of the sky is cloud, whatever the noise happens to be.
+fn ranked(values: &[f32]) -> Vec<f32> {
+    let mut order: Vec<usize> = (0..values.len()).collect();
+    order.sort_unstable_by(|&a, &b| values[a].total_cmp(&values[b]));
+    let mut ranks = vec![0.0; values.len()];
+    for (rank, &i) in order.iter().enumerate() {
+        ranks[i] = rank as f32 / (values.len() - 1) as f32;
+    }
+    ranks
+}
+
+/// A number from 0 to 1 for a point of a lattice.
+fn lattice(x: usize, y: usize, seed: u32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77) ^ seed.wrapping_mul(0xc2b2_ae3d);
+    h = (h ^ h >> 15).wrapping_mul(0x2c1b_3c6d);
+    h = (h ^ h >> 12).wrapping_mul(0x297a_2d39);
+    (h ^ h >> 15) as f32 / u32::MAX as f32
+}
+
+/// Noise of `sizes` sizes, each half as large and half as strong as the one before.
+fn noise(sizes: u32) -> Vec<f32> {
     let ease = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
     let mut sums = vec![0.0f32; PATTERN * PATTERN];
-    for size in 0..5u32 {
+    for size in 0..sizes {
         let cells = 4usize << size;
         let wide = PATTERN / cells;
         for (i, sum) in sums.iter_mut().enumerate() {
@@ -303,11 +328,33 @@ fn noise(finer: f32) -> Vec<u16> {
             let (tx, ty) = (ease((x % wide) as f32 / wide as f32), ease((y % wide) as f32 / wide as f32));
             let at = |dx: usize, dy: usize| lattice((cx + dx) % cells, (cy + dy) % cells, size);
             let (top, bottom) = (at(0, 0) + (at(1, 0) - at(0, 0)) * tx, at(0, 1) + (at(1, 1) - at(0, 1)) * tx);
-            *sum += (top + (bottom - top) * ty) * finer.powi(size as i32 + 1);
+            *sum += (top + (bottom - top) * ty) * 0.5f32.powi(size as i32 + 1);
         }
     }
-    let (low, high) = sums.iter().fold((f32::MAX, f32::MIN), |(l, h), &v| (l.min(v), h.max(v)));
-    sums.iter().map(|v| ((v - low) / (high - low) * 65535.0) as u16).collect()
+    sums
+}
+
+/// Round lumps of three sizes: the nearer a texel to the closest of the points strewn one to a cell,
+/// the higher.
+fn billows() -> Vec<f32> {
+    let mut sums = vec![0.0f32; PATTERN * PATTERN];
+    for (seed, cells, strength) in [(11, 8usize, 0.55), (12, 16, 0.3), (13, 32, 0.15)] {
+        let wide = (PATTERN / cells) as f32;
+        for (i, sum) in sums.iter_mut().enumerate() {
+            let (x, y) = ((i % PATTERN) as f32 / wide, (i / PATTERN) as f32 / wide);
+            let mut nearest = f32::MAX;
+            for dy in 0..3 {
+                for dx in 0..3 {
+                    // A cell before, this one and the one after, counted from one pattern on.
+                    let (cx, cy) = (x as usize + cells + dx - 1, y as usize + cells + dy - 1);
+                    let (px, py) = (lattice(cx % cells, cy % cells, seed), lattice(cx % cells, cy % cells, seed + 10));
+                    nearest = nearest.min((cx as f32 - cells as f32 + px - x).hypot(cy as f32 - cells as f32 + py - y));
+                }
+            }
+            *sum += (1.0 - nearest.min(1.0)) * strength;
+        }
+    }
+    sums
 }
 
 #[cfg(test)]
@@ -345,7 +392,7 @@ mod tests {
 
     #[test]
     fn the_pattern_repeats_without_a_seam() {
-        let p = noise(FINER[1]);
+        let p: Vec<u16> = pattern().chunks(2).map(|t| t[1]).collect();
         let gap = |a: u16, b: u16| (a as i32 - b as i32).abs();
         let inside = (0..PATTERN * PATTERN).filter(|i| i % PATTERN != 0).map(|i| gap(p[i], p[i - 1])).max();
         let seam = (0..PATTERN).map(|y| gap(p[y * PATTERN], p[y * PATTERN + PATTERN - 1])).max();
