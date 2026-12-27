@@ -49,11 +49,16 @@ pub fn status<R>(this: Character, draw: impl FnOnce() -> R) -> R {
     OWNER.set(Some(this));
     let result = draw();
     OWNER.set(None);
+    crate::render::fire::status_drawn(this);
     result
 }
 
-/// For the hook on `draw_sprite` at `FLAME_SPRITE`: the game's draw with the flame marked.
+/// For the hook on `draw_sprite` at `FLAME_SPRITE`: the volumetric fire (fire.rs) or, where there is
+/// none, the game's draw with the flame marked.
 pub fn draw(original: impl FnOnce()) {
+    if OWNER.get().is_some_and(crate::render::fire::draw) {
+        return;
+    }
     BURNING.set(OWNER.get().filter(|_| crate::state().flame_behind_characters && !crate::render::original_look::drawing()));
     original();
     BURNING.set(None);
@@ -62,6 +67,11 @@ pub fn draw(original: impl FnOnce()) {
 /// Whether `object`, drawn see-through, is the burning body whose status is drawn: its flame follows.
 pub fn fading(object: WorldObject) -> bool {
     crate::state().flame_behind_characters && !crate::render::original_look::drawing() && OWNER.get().is_some_and(|c| c.object() == object && c.burning().get() != 0)
+}
+
+/// Whether `who`'s status is being drawn: a body drawn in it fades out.
+pub fn drawing_status(who: Character) -> bool {
+    OWNER.get() == Some(who)
 }
 
 /// Whether a character's status is drawn and not its flame: its marks and texts, which glow but

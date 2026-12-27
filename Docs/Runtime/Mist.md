@@ -148,12 +148,13 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 
 ## Lights of attacks and fire
 - **The game has no lights, only what it draws.** Every effect that glows (a shot's flash, an explosion, the Ion Rifle's
-  beam, lightning, the flamethrower's stream, burning ground, the flame over a burning character) is drawn by adding its
+  beam, lightning, the flamethrower's stream, burning ground, the game's flame over a burning character) is drawn by adding its
   colours to the picture (Direct3D's destination factor ONE, the source ONE or SRCALPHA), and smoke, blood and a dying
   body's fade are blended over it instead. The effects are drawn in `location_frame`'s late pass (each object's vtable
   +0x54) and the mode's draw after it, which come after the bodies and `shadow_texture_upload`. So the triangles the
   renderer is given with an adding blend, from that hook to the frame's end, are the lights, whatever class drew them:
   no effect class needs to be known.
+- **The port's own fire** (`Fire.md`) is not blended so: it gives its glow itself (`lights::glow`).
 - **What adds but is no light:** the 3D fonts' letters (damage numbers, "Enemy Turn"), and a character's status marks
   other than its flame; both are told apart by their hooks. The battle's tile marks and the selection's brackets are drawn
   before the hook or blended over. A glow under about a twentieth of full strength is as good as none (the faint green

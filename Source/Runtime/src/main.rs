@@ -604,6 +604,11 @@ pub struct State {
     /// `--flame-behind-characters`: the flame over a burning character doesn't burn on those in
     /// front of it (the default; off with --no-flame-behind-characters; render/flame.rs).
     pub flame_behind_characters: bool,
+    /// `--volumetric-fire`: a simulated fire on what is uppermost of a burning character instead of
+    /// the game's flame over it (the default; off with --no-volumetric-fire; render/fire.rs).
+    pub volumetric_fire: bool,
+    /// `--log-fire`: a line per fire and frame: what feeds it, its box and where it is on screen.
+    pub log_fire: bool,
     /// `--rim-light`: a stylised back-light along the characters' outlines (the default; off with
     /// --no-rim-light; render/scenery_light.rs).
     pub rim_light: bool,
@@ -1238,6 +1243,8 @@ fn game() {
         scenery_light_strength: setting("--scenery-light-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=1.0).contains(v))),
         scenery_light_depth: value("--scenery-light-depth").and_then(|v| v.parse().ok()).filter(|v: &f32| *v > 0.0).unwrap_or(0.05),
         flame_behind_characters: on("--flame-behind-characters"),
+        volumetric_fire: on("--volumetric-fire"),
+        log_fire: flag("--log-fire"),
         rim_light: on("--rim-light"),
         rim_light_strength: setting("--rim-light-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=2.0).contains(v))),
         cloud_shadows: on("--cloud-shadows"),

@@ -152,6 +152,8 @@ own pose blending already is. Player view and switches: `Features.md`.
   tick's wanders by 25. Not checked on screen in real time.
 
 ## The flame and the characters in front
+The game's own flame: drawn with `--no-volumetric-fire`, in walks and past six fires at once (`Fire.md`).
+
 - **Original:** the "Flame" quad stands upright at one depth, the nearest of the burning model and its attachments, so
   that it covers the whole body. Where a limb reaches past another character, the quad cuts through that one: parts
   nearer than the limb's tip are clean, the rest burns.
@@ -176,8 +178,8 @@ own pose blending already is. Player view and switches: `Features.md`.
   frame's first 64 and all with the walk's flattened camera. The late pass's other fire (the flame thrower's stream, explosions, burning ground) is drawn apart
   and unchanged.
 - **Checking:** a replay turn with a hero beside a burning enemy, with `--deterministic --save-screens`, once with
-  `--flame-behind-characters` and once with the `--no-` form. Name the switch: a replay's own settings file turns off
-  what its build didn't have. `--repair-items "FRAME;state Sullivan 1"` sets him burning too (a FRAME after the replay
+  `--no-volumetric-fire --flame-behind-characters` and once with the `--no-` form of the second. Name the switches: a
+  replay's own settings file turns off what its build didn't have. `--repair-items "FRAME;state Sullivan 1"` sets him burning too (a FRAME after the replay
   has restored its turn). The fade-out: a replay whose last turn kills an enemy with the flame thrower beside a hero,
   with `--then play --background --quit-after-frames N`, as the playback otherwise ends before the fade.
 

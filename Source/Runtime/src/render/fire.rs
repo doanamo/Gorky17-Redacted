@@ -1,0 +1,601 @@
+//! fire.rs: volumetric fire on a burning character, instead of the flat "Flame" sprite over it.
+//!
+//! **The original:** `character_status_draw` lays one animated picture of a blaze over the whole
+//! character (flame.rs).
+//!
+//! **Here:** a small fire on what is uppermost of the body: the head, the shoulders, a bent back. It is a
+//! fluid in three dimensions, worked out on the GPU (fire.metal, renderer/fire.rs): hot gas rises,
+//! draws the air in and curls, and glows as hot soot does. This module says what burns:
+//! - each burning body's faces are taken as the game draws them (`note_part`), in the world, all of
+//!   them, also those turned from the camera;
+//! - those that face up and have nothing of the body over them (`burning_points`) feed the fire;
+//! - the fire's box (`Fire::place`) stands in the world and follows the body in whole cells, so the
+//!   fire trails behind who walks and stays where it is as the camera moves.
+//!
+//! The renderer draws the fire's picture with the scene's depth, so what stands before it hides it,
+//! and it is laid over the scene where the game would draw its sprite (`draw`). A fire put out burns down in a
+//! moment (`AFTER`) instead of vanishing. It glows for the ground mist too (`lights::glow`).
+//!
+//! Metal only, not in the original's look, and in battles only (the walk's world is flattened:
+//! render/flame.rs); elsewhere the game's sprite is drawn. `--no-volumetric-fire` turns this off (the original).
+
+use std::cell::RefCell;
+
+use bridge::characters::Character;
+use bridge::models::{MESH_TRANSFORM, MeshFaces, PERSPECTIVE, PERSPECTIVE_SCALE, VIEW_TRANSFORM};
+use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH};
+
+use crate::render::shadows::map::{SCREEN_DEPTH, point_values, transform_values};
+
+/// The box's cells for the flow and for the gas (fire.metal, `FIRE_LOW`): across, up, away.
+pub const LOW: [usize; 3] = [48, 64, 48];
+pub const FINE: [usize; 3] = [96, 128, 96];
+/// The lights a fire gives (fire.metal, `FIRE_LIGHTS`) and the noise's texels a side.
+pub const LIGHTS: usize = 12;
+pub const NOISE: usize = 32;
+
+/// The fluid's step in seconds, and the most of them a frame.
+const STEP: f32 = 1.0 / 60.0;
+const MOST_STEPS: u32 = 3;
+/// The flow's cells in a body's height (or two thirds of its length, if that is more: `size_of`),
+/// and how tall a body is taken to be, in metres: the flames are as large on every body as on a man.
+const CELLS_TALL: f32 = 46.0;
+const METRES_TALL: f32 = 1.8;
+/// How long a fire is followed after its body stopped burning, in seconds.
+const AFTER: f64 = 1.6;
+/// How long the fire on a dead body takes to burn down once the body fades out (which takes some
+/// three seconds), in seconds.
+const FADES: f32 = 2.6;
+/// How long it takes to catch, in seconds.
+const CATCHES: f32 = 0.4;
+/// The steps of a fire that already burned as its body came into view, in its first frame: it is not
+/// seen catching again.
+const WARM_STEPS: u32 = 14;
+/// The most fires at once; the others keep the game's sprite.
+const MOST: usize = 6;
+/// The most points of a body that feed its fire.
+const MOST_POINTS: usize = 6000;
+/// The strength of the fire's light on what is around it.
+const LIGHT: f32 = 320.0;
+
+type Vector = [f32; 3];
+
+fn sub(a: Vector, b: Vector) -> Vector {
+    std::array::from_fn(|k| a[k] - b[k])
+}
+fn cross(a: Vector, b: Vector) -> Vector {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+fn length(a: Vector) -> f32 {
+    a.iter().map(|v| v * v).sum::<f32>().sqrt()
+}
+fn times(m: &[f32; 9], p: Vector) -> Vector {
+    std::array::from_fn(|r| m[3 * r] * p[0] + m[3 * r + 1] * p[1] + m[3 * r + 2] * p[2])
+}
+fn smoothstep(from: f32, to: f32, v: f32) -> f32 {
+    let t = ((v - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// A face of a burning body in the world (y up): its corners, and how far it faces up (the up
+/// part of its normal, 1 straight up).
+#[derive(Clone, Copy, Debug)]
+struct Face {
+    corners: [Vector; 3],
+    up: f32,
+}
+
+/// A character's fire.
+struct Fire {
+    who: Character,
+    number: u64,
+    /// The frame (`State::frame`) its flame was last asked for, and when.
+    asked: u64,
+    burned: f64,
+    /// Whether its picture is this frame's.
+    drawn: bool,
+    /// Its body fades out (flame.rs, `fading`).
+    fading: bool,
+    /// How much of it burns, 0 to 1.
+    strength: f32,
+    /// The body's faces gathered since the last frame.
+    faces: Vec<Face>,
+    /// The points that feed it, in the fine cells of the world, and how strongly.
+    points: Vec<[f32; 4]>,
+    /// The flow's cell in the world's units, and the box's first corner in cells; none before the first frame.
+    cell: f32,
+    corner: Option<[i32; 3]>,
+    /// The middle of what burns in the world, for its glow, and the body's size there.
+    middle: Vector,
+    size: f32,
+}
+
+#[derive(Default)]
+struct State {
+    fires: Vec<Fire>,
+    frame: u64,
+    numbers: u64,
+    /// The last frame's time, and what of it is not stepped yet.
+    last: Option<f64>,
+    left: f32,
+    /// The frame of the last pass the renderer did.
+    passed: Option<u64>,
+    /// The frame each character's status was last drawn in: who came into view, and who only caught fire.
+    seen: std::collections::HashMap<Character, u64>,
+}
+
+thread_local! {
+    static STATE: RefCell<State> = RefCell::new(State::default());
+}
+
+fn wanted() -> bool {
+    let s = crate::state();
+    s.volumetric_fire && s.direct3d && !crate::render::original_look::drawing() && PERSPECTIVE.get()
+}
+
+/// A location was loaded (depth_calibration.rs).
+pub fn new_location() {
+    STATE.with_borrow_mut(|s| {
+        s.fires.clear();
+        s.seen.clear();
+    });
+}
+
+/// For the hook on `draw_sprite` at the flame's call: the fire of `who` instead of the game's
+/// sprite; false where the sprite is to be drawn.
+pub fn draw(who: Character) -> bool {
+    if !wanted() {
+        return false;
+    }
+    let now = crate::state().clock.now().as_secs_f64();
+    let number = STATE.with_borrow_mut(|s| {
+        // The renderer's pass comes earlier in each frame: without one there is no fire of ours.
+        if s.passed != Some(s.frame) {
+            return None;
+        }
+        let frame = s.frame;
+        if let Some(fire) = s.fires.iter_mut().find(|f| f.who == who) {
+            (fire.asked, fire.burned) = (frame, now);
+            return Some(fire.number);
+        }
+        if s.fires.len() >= MOST {
+            return None;
+        }
+        s.numbers += 1;
+        let in_view = s.seen.get(&who).is_some_and(|&seen| seen + 2 >= frame);
+        s.fires.push(Fire { who, number: s.numbers, asked: frame, burned: now, drawn: false, fading: false, strength: if in_view { 0.0 } else { 1.0 }, faces: Vec::new(), points: Vec::new(), cell: 0.0, corner: None, middle: [0.0; 3], size: 0.0 });
+        Some(s.numbers)
+    });
+    number.is_some()
+}
+
+/// After a character's status is drawn: its fire over the scene, also while it burns down.
+pub fn status_drawn(who: Character) {
+    if !wanted() {
+        return;
+    }
+    let number = STATE.with_borrow_mut(|s| {
+        if s.seen.len() > 256 {
+            s.seen.clear();
+        }
+        s.seen.insert(who, s.frame);
+        s.fires.iter().find(|f| f.who == who && f.drawn).map(|f| f.number)
+    });
+    let state = crate::state();
+    if let (Some(number), Some((target, depth))) = (number, state.ddraw.target_and_depth()) {
+        if let Some(m) = state.ddraw.metal.as_mut() {
+            m.fire_over(target, depth, number);
+        }
+    }
+}
+
+/// From the hook on the mesh faces routines (hooks.rs), after scenery_light.rs has noted the part:
+/// the faces of a burning body, all of them, put in the world.
+pub fn note_part(faces: Option<MeshFaces>, count: i32) {
+    if !wanted() || !(1..=100_000).contains(&count) || STATE.with_borrow(|s| s.fires.is_empty()) {
+        return;
+    }
+    let (Some(who), Some(faces)) = (crate::render::scenery_light::body_part(), faces) else { return };
+    STATE.with_borrow_mut(|s| {
+        let Some(fire) = s.fires.iter_mut().find(|f| f.who == who) else { return };
+        // A body fading out is drawn with its status, after the others.
+        fire.fading |= crate::render::flame::drawing_status(who);
+        let (matrix, translation) = transform_values(MESH_TRANSFORM);
+        for i in 0..count as u32 {
+            let face = faces.face(i);
+            let mut corners = [[0.0; 3]; 3];
+            for (k, corner) in corners.iter_mut().enumerate() {
+                let Some(at) = face.vertex(k as u32).get_checked().and_then(|v| v.position().get_checked()) else { return };
+                let p = times(&matrix, point_values(at));
+                *corner = std::array::from_fn(|r| p[r] + translation[r]);
+            }
+            // The game draws a face when its plane gives at most 0 at the eye: its normal points in.
+            let n = times(&matrix, point_values(face.normal()));
+            let long = length(n);
+            if long > 1e-9 && corners.iter().flatten().all(|v| v.is_finite()) {
+                fire.faces.push(Face { corners, up: -n[1] / long });
+            }
+        }
+    });
+}
+
+/// The least and the greatest corner of `faces`.
+fn bounds(faces: &[Face]) -> [Vector; 2] {
+    let corners = || faces.iter().flat_map(|f| f.corners);
+    [corners().fold([f32::MAX; 3], |a, p| std::array::from_fn(|k| a[k].min(p[k]))), corners().fold([f32::MIN; 3], |a, p| std::array::from_fn(|k| a[k].max(p[k])))]
+}
+
+/// A body's size by its bounds: its height, or two thirds of its length for one on all fours.
+fn size_of([low, high]: [Vector; 2]) -> f32 {
+    let wide = (high[0] - low[0]).max(high[2] - low[2]);
+    (high[1] - low[1]).max(wide / 1.5)
+}
+
+/// The points of a body that feed its fire (in `cell`s, w how strongly): over its faces that face
+/// up, with nothing of the body over them: its outline's upper side, most at the top and none
+/// at the feet.
+fn burning_points(faces: &[Face], cell: f32) -> Vec<[f32; 4]> {
+    if faces.is_empty() {
+        return Vec::new();
+    }
+    let [low, high] = bounds(faces);
+    let size = size_of([low, high]).max(1e-6);
+    // The body's top over each square of the ground, a twentieth of its size.
+    let square = size / 20.0;
+    let across = |p: Vector| [((p[0] - low[0]) / square) as usize, ((p[2] - low[2]) / square) as usize];
+    let columns = [((high[0] - low[0]) / square) as usize + 1, ((high[2] - low[2]) / square) as usize + 1];
+    if columns[0] * columns[1] > 10_000 {
+        return Vec::new();
+    }
+    let mut tops = vec![f32::MIN; columns[0] * columns[1]];
+    let place = |p: Vector| {
+        let [x, z] = across(p);
+        z.min(columns[1] - 1) * columns[0] + x.min(columns[0] - 1)
+    };
+    // Points spread evenly over a face, about one for each `apart`².
+    let spread = |f: &Face, apart: f32, mut each: Box<dyn FnMut(Vector) + '_>| {
+        let [a, b, c] = f.corners;
+        let area = 0.5 * length(cross(sub(b, a), sub(c, a)));
+        let n = ((area / (apart * apart)).ceil() as usize).clamp(1, 400);
+        for i in 0..n {
+            // The plastic number's sequence, folded into the triangle.
+            let (mut u, mut v) = ((0.5 + i as f32 * 0.754_877_7).fract(), (0.5 + i as f32 * 0.569_840_3).fract());
+            if u + v > 1.0 {
+                (u, v) = (1.0 - u, 1.0 - v);
+            }
+            each(std::array::from_fn(|k| a[k] + u * (b[k] - a[k]) + v * (c[k] - a[k])));
+        }
+    };
+    for f in faces {
+        // Twice as many as there are squares each way: none under the face is missed.
+        spread(f, 0.5 * square, Box::new(|p| {
+            let i = place(p);
+            tops[i] = tops[i].max(p[1]);
+        }));
+    }
+    let tall = (high[1] - low[1]).max(1e-6);
+    // Who stands upright burns on the head and shoulders, a body as long as it is high along its back.
+    let upright = smoothstep(0.7, 1.7, tall / (high[0] - low[0]).max(high[2] - low[2]).max(1e-6));
+    let (from, whole) = (0.15 + 0.35 * upright, 0.45 + 0.37 * upright);
+    let mut points = Vec::new();
+    for f in faces.iter().filter(|f| f.up > 0.35) {
+        let facing = smoothstep(0.35, 0.8, f.up);
+        spread(f, 0.65 * cell, Box::new(|p| {
+            let open = 1.0 - smoothstep(0.05, 0.13, (tops[place(p)] - p[1]) / size);
+            // The very top less than what is just below it: the flames of the rest meet there.
+            let up = (p[1] - low[1]) / tall;
+            let high_up = smoothstep(from, whole, up) * (1.0 - 0.3 * smoothstep(0.85, 0.97, up));
+            let strength = facing * open * high_up;
+            if strength > 0.02 {
+                points.push([p[0] / cell, p[1] / cell, p[2] / cell, strength]);
+            }
+        }));
+    }
+    // Too many: evenly fewer.
+    let every = points.len().div_ceil(MOST_POINTS).max(1);
+    points.into_iter().step_by(every).collect()
+}
+
+/// Where a box's corner stands, by where it is `wanted` and where it stood (cells): it stays through a
+/// sway, and moves on by whole cells.
+fn follow(before: Option<[i32; 3]>, wanted: Vector) -> [i32; 3] {
+    std::array::from_fn(|k| match before {
+        Some(b) if (wanted[k] - b[k] as f32).abs() < 2.5 => b[k],
+        _ => wanted[k].round() as i32,
+    })
+}
+
+impl Fire {
+    /// What the frame's faces change: the points that feed it and where its box stands. How far
+    /// the box moved, in cells.
+    fn place(&mut self) -> [i32; 3] {
+        let faces = std::mem::take(&mut self.faces);
+        if faces.is_empty() {
+            return [0; 3];
+        }
+        let [low, high] = bounds(&faces);
+        if self.corner.is_none() {
+            self.size = size_of([low, high]);
+            self.cell = (self.size / CELLS_TALL).max(1e-6);
+        }
+        self.points = burning_points(&faces, 0.5 * self.cell);
+        let cell = self.cell;
+        self.middle = [0.5 * (low[0] + high[0]), high[1], 0.5 * (low[2] + high[2])];
+        // Half the body's height of room over it, the rest of the box around and under its top.
+        let wanted = [
+            self.middle[0] / cell - 0.5 * LOW[0] as f32,
+            high[1] / cell + 0.46 * CELLS_TALL - LOW[1] as f32,
+            self.middle[2] / cell - 0.5 * LOW[2] as f32,
+        ];
+        let before = self.corner;
+        let corner = follow(before, wanted);
+        self.corner = Some(corner);
+        before.map_or([0; 3], |b| std::array::from_fn(|k| corner[k] - b[k]))
+    }
+}
+
+/// The camera: the world to the camera's space, back, and the projection.
+pub struct Ways {
+    matrix: [f32; 9],
+    translation: Vector,
+    back: [f32; 9],
+    scale: f32,
+    size: [f32; 2],
+}
+
+impl Ways {
+    fn now() -> Option<Ways> {
+        let (matrix, translation) = transform_values(VIEW_TRANSFORM);
+        Ways::new(matrix, translation, PERSPECTIVE_SCALE.get(), [PROJECTION_WIDTH.get() as f32, PROJECTION_HEIGHT.get() as f32])
+    }
+
+    fn new(matrix: [f32; 9], translation: Vector, scale: f32, size: [f32; 2]) -> Option<Ways> {
+        let row = |r: usize| [matrix[3 * r], matrix[3 * r + 1], matrix[3 * r + 2]];
+        let (a, b, c) = (row(0), row(1), row(2));
+        let columns = [cross(b, c), cross(c, a), cross(a, b)];
+        let whole: f32 = (0..3).map(|k| a[k] * columns[0][k]).sum();
+        if !(whole.abs() > 1e-12) || !(scale.abs() > 1e-6) {
+            return None;
+        }
+        Some(Ways { matrix, translation, back: std::array::from_fn(|i| columns[i % 3][i / 3] / whole), scale: scale * SCREEN_DEPTH, size })
+    }
+
+    /// Where a point of the world is on screen (game pixels) and its depth there; none behind the camera.
+    fn screen(&self, p: Vector) -> Option<[f32; 3]> {
+        let c = times(&self.matrix, p);
+        let c: Vector = std::array::from_fn(|k| c[k] + self.translation[k]);
+        if !(c[2] < -1e-4) {
+            return None;
+        }
+        let [x, y] = [c[0], c[1]].map(|v| v * self.scale / c[2]);
+        Some([(x + 1.0) * 0.5 * self.size[0], (1.0 - y) * 0.5 * self.size[1], -c[2] * SCREEN_DEPTH])
+    }
+}
+
+/// A fire for the renderer (`Renderer::fire_pass`): its box and what feeds it, lengths in the
+/// flow's cells.
+pub struct Burn {
+    pub number: u64,
+    pub new: bool,
+    pub steps: u32,
+    pub step: f32,
+    /// The cells in a metre.
+    pub metre: f32,
+    pub time: f32,
+    pub seed: f32,
+    pub strength: f32,
+    /// The box's first corner in the world, and how far it moved since the last frame.
+    pub origin: Vector,
+    pub shift: [i32; 3],
+    /// In the fine cells, from the box's corner; w how strongly each burns.
+    pub points: Vec<[f32; 4]>,
+    cell: f32,
+}
+
+impl Burn {
+    /// The rectangle on screen its fire and light can reach (game pixels), if any of it is in front of the camera.
+    pub fn reach(&self, ways: &Ways) -> Option<[f32; 4]> {
+        let mut rect = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for i in 0..8 {
+            let corner: Vector = std::array::from_fn(|k| {
+                let (low, high) = [(-0.2, 1.2), (-0.25, 1.0), (-0.2, 1.2)][k];
+                (self.origin[k] + LOW[k] as f32 * if i >> k & 1 == 0 { low } else { high }) * self.cell
+            });
+            let [x, y, _] = ways.screen(corner)?;
+            rect = [rect[0].min(x), rect[1].min(y), rect[2].max(x), rect[3].max(y)];
+        }
+        (rect[2] > 0.0 && rect[3] > 0.0 && rect[0] < ways.size[0] && rect[1] < ways.size[1]).then_some(rect)
+    }
+
+    /// The shader's `FireView`; `first`: its picture's first pixel in the twin.
+    pub fn view(&self, ways: &Ways, first: [f32; 2]) -> [[f32; 4]; 5] {
+        let cells = |v: Vector| v.map(|v| v / self.cell);
+        let from = cells(times(&ways.back, ways.translation.map(|v| -v)));
+        let right = cells(times(&ways.back, [-1.0 / ways.scale, 0.0, 0.0]));
+        let up = cells(times(&ways.back, [0.0, -1.0 / ways.scale, 0.0]));
+        let ahead = cells(times(&ways.back, [0.0, 0.0, -1.0]));
+        let with = |v: Vector, w: f32| [v[0], v[1], v[2], w];
+        [
+            with(sub(from, self.origin), self.metre),
+            with(right, first[0]),
+            with(up, first[1]),
+            with(ahead, LIGHT),
+            [ways.size[0], ways.size[1], SCREEN_DEPTH, self.time],
+        ]
+    }
+}
+
+/// The frame's fires, after the 3D scene's bodies (render/shadows/penumbra.rs, `upload`): what burns
+/// goes to the renderer, for `status_drawn`.
+pub fn pass() {
+    STATE.with_borrow_mut(|s| s.frame += 1);
+    if !wanted() {
+        return;
+    }
+    let state = crate::state();
+    let now = state.clock.now().as_secs_f64();
+    let Some(ways) = Ways::now() else { return };
+    let Some((target, _)) = state.ddraw.target_and_depth() else { return };
+    let Some(m) = state.ddraw.metal.as_mut() else { return };
+    STATE.with_borrow_mut(|s| {
+        let gone = s.last.map_or(0.0, |last| (now - last).clamp(0.0, 0.25) as f32);
+        s.last = Some(now);
+        let due = s.left + gone;
+        // After a pause of the picture it goes on from where it was, not faster.
+        let steps = ((due / STEP) as u32).min(MOST_STEPS);
+        s.left = (due - steps as f32 * STEP).min(STEP);
+        s.fires.retain(|f| now - f.burned < AFTER && now >= f.burned);
+        let frame = s.frame;
+        let mut burns = Vec::new();
+        for f in &mut s.fires {
+            f.drawn = false;
+            let new = f.corner.is_none();
+            let shift = f.place();
+            let Some(corner) = f.corner else { continue };
+            // Its flame is asked for in every frame it burns, after this pass.
+            let burning = f.asked + 1 >= frame;
+            f.strength = if f.fading { (f.strength - gone / FADES).max(0.0) } else if burning { (f.strength + gone / CATCHES).min(1.0) } else { (f.strength - gone / 0.25).max(0.0) };
+            let far = (0..3).any(|k| shift[k].unsigned_abs() as usize > LOW[k] / 2);
+            let steps = if new && f.strength >= 1.0 { WARM_STEPS } else { steps };
+            // The box's move must be taken by a step.
+            let steps = if shift != [0; 3] { steps.max(1) } else { steps };
+            f.drawn = true;
+            burns.push(Burn {
+                number: f.number,
+                new: new || far,
+                steps,
+                step: STEP,
+                metre: f.size / METRES_TALL / f.cell,
+                time: (now % 600.0) as f32,
+                seed: (f.number % 7) as f32 * 4.37,
+                strength: f.strength,
+                origin: corner.map(|v| v as f32),
+                shift: if far { [0; 3] } else { shift },
+                points: f.points.iter().map(|p| [p[0] - 2.0 * corner[0] as f32, p[1] - 2.0 * corner[1] as f32, p[2] - 2.0 * corner[2] as f32, p[3]]).collect(),
+                cell: f.cell,
+            });
+        }
+        s.passed = m.fire_pass(target, &burns, &ways).then_some(frame);
+        if s.passed.is_none() {
+            s.fires.iter_mut().for_each(|f| f.drawn = false);
+        }
+        if state.log_fire {
+            for b in &burns {
+                eprintln!("gorky17: fire {}: {} points, cell {:.6}, box at {:?} moved {:?}, {} steps, strength {:.2}, on screen {:.0?}", b.number, b.points.len(), b.cell, b.origin, b.shift, b.steps, b.strength, b.reach(&ways));
+            }
+        }
+        for f in s.fires.iter().filter(|f| f.drawn && f.strength > 0.0) {
+            // Its glow on the ground mist: about a quarter of the body wide, a little over its top.
+            let at = |up: f32, right: f32| ways.screen([f.middle[0] + right * f.size, f.middle[1] + up * f.size, f.middle[2]]);
+            if let (Some(a), Some(b)) = (at(0.0, 0.0), at(0.25, 0.0)) {
+                let flicker = 0.85 + 0.15 * ((now * 11.0).sin() * (now * 6.3 + f.number as f64).cos()) as f32;
+                crate::render::lights::glow([a[0], 0.5 * (a[1] + b[1])], a[2], (a[1] - b[1]).abs(), [1.0, 0.45, 0.13].map(|c| c * f.strength * flicker));
+            }
+        }
+    });
+}
+
+/// The noise's texels (4 signed bytes each: three smooth random fields, and one unused), level by
+/// level: they repeat, and hold no detail finer than two texels.
+pub fn noise() -> Vec<u8> {
+    let random = |x: usize, y: usize, z: usize, k: usize| {
+        let mut h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77) ^ (z as u32).wrapping_mul(0x27d4_eb2f) ^ (k as u32 + 1).wrapping_mul(0xc2b2_ae3d);
+        h = (h ^ h >> 15).wrapping_mul(0x2c1b_3c6d);
+        h = (h ^ h >> 12).wrapping_mul(0x297a_2d39);
+        (h ^ h >> 15) as f32 / u32::MAX as f32 * 2.0 - 1.0
+    };
+    let ease = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    // A random value every four texels.
+    let every = 4;
+    let points = NOISE / every;
+    let mut bytes = Vec::with_capacity(4 * NOISE * NOISE * NOISE);
+    for z in 0..NOISE {
+        for y in 0..NOISE {
+            for x in 0..NOISE {
+                let (c, t) = ([x, y, z].map(|v| v / every), [x, y, z].map(|v| ease((v % every) as f32 / every as f32)));
+                for k in 0..3 {
+                    let mut value = 0.0;
+                    for i in 0..8usize {
+                        let on = [i & 1, i >> 1 & 1, i >> 2];
+                        let weight: f32 = (0..3).map(|a| if on[a] == 1 { t[a] } else { 1.0 - t[a] }).product();
+                        value += weight * random((c[0] + on[0]) % points, (c[1] + on[1]) % points, (c[2] + on[2]) % points, k);
+                    }
+                    bytes.push((value * 127.0).round() as i8 as u8);
+                }
+                bytes.push(0);
+            }
+        }
+    }
+    bytes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A box's faces, wound any way: `up` is given.
+    fn block(low: Vector, high: Vector) -> Vec<Face> {
+        let p = |i: usize| -> Vector { std::array::from_fn(|k| if i >> k & 1 == 0 { low[k] } else { high[k] }) };
+        // Corner numbers: bit 0 x, bit 1 y, bit 2 z.
+        [([2, 3, 6, 7], 1.0), ([0, 1, 4, 5], -1.0), ([0, 1, 2, 3], 0.0), ([4, 5, 6, 7], 0.0), ([0, 2, 4, 6], 0.0), ([1, 3, 5, 7], 0.0)]
+            .iter()
+            .flat_map(|&([a, b, c, d], up)| [Face { corners: [p(a), p(b), p(c)], up }, Face { corners: [p(b), p(c), p(d)], up }])
+            .collect()
+    }
+
+    #[test]
+    fn only_the_uncovered_upper_side_burns() {
+        // Legs and a torso, a wider pair of shoulders on it, and a foot that sticks out.
+        let mut body = block([-0.2, 0.0, -0.1], [0.2, 1.4, 0.1]);
+        body.extend(block([-0.3, 1.4, -0.15], [0.3, 1.6, 0.15]));
+        body.extend(block([-0.2, 0.0, 0.1], [0.2, 0.1, 0.5]));
+        let points = burning_points(&body, 0.02);
+        assert!(points.len() > 100);
+        assert!(points.iter().all(|p| (p[1] * 0.02 - 1.6).abs() < 1e-3), "only the shoulders' top");
+        assert!(points.len() <= MOST_POINTS);
+    }
+
+    #[test]
+    fn a_body_on_all_fours_burns_along_its_back() {
+        let points = burning_points(&block([-0.8, 0.3, -0.2], [0.8, 0.7, 0.2]), 0.02);
+        let (least, most) = points.iter().fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p[0]), b.max(p[0])));
+        assert!(least * 0.02 < -0.7 && most * 0.02 > 0.7);
+    }
+
+    #[test]
+    fn the_view_looks_where_the_camera_projects() {
+        // A camera turned and tilted, the world moved before it.
+        let (s, c) = 0.5f32.sin_cos();
+        let (u, v) = 0.3f32.sin_cos();
+        let matrix = [v, 0.0, u, s * u, c, -s * v, -c * u, s, c * v];
+        let ways = Ways::new(matrix, [0.1, -0.2, -3.0], -1.7, [640.0, 480.0]).unwrap();
+        let burn = Burn { number: 1, new: false, steps: 1, step: STEP, metre: 25.0, time: 0.0, seed: 0.0, strength: 1.0, origin: [3.0, -8.0, 5.0], shift: [0; 3], points: Vec::new(), cell: 0.02 };
+        let place = [0.3, 0.2, -0.4];
+        let [x, y, depth] = ways.screen(place).unwrap();
+        let view = burn.view(&ways, [0.0; 2]);
+        let (nx, ny) = (2.0 * x / 640.0 - 1.0, 1.0 - 2.0 * y / 480.0);
+        for k in 0..3 {
+            let way = view[1][k] * nx + view[2][k] * ny + view[3][k];
+            let found = (view[0][k] + depth / SCREEN_DEPTH * way + burn.origin[k]) * burn.cell;
+            assert!((found - place[k]).abs() < 1e-3, "{k}: {found} for {}", place[k]);
+        }
+    }
+
+    #[test]
+    fn the_box_follows_in_whole_cells() {
+        let first = follow(None, [10.3, -4.6, 0.0]);
+        assert_eq!(first, [10, -5, 0]);
+        assert_eq!(follow(Some(first), [12.0, -6.9, 0.4]), first);
+        assert_eq!(follow(Some(first), [16.2, -4.6, 0.0]), [16, -5, 0]);
+    }
+
+    #[test]
+    fn the_noise_repeats_without_a_seam() {
+        let bytes = noise();
+        let at = |x: usize, y: usize, z: usize| bytes[4 * ((z * NOISE + y) * NOISE + x)] as i8 as i32;
+        let step = |a: i32, b: i32| (a - b).abs();
+        let inside = (0..NOISE * NOISE).flat_map(|i| (1..NOISE).map(move |x| (x, i % NOISE, i / NOISE))).map(|(x, y, z)| step(at(x, y, z), at(x - 1, y, z))).max().unwrap();
+        let seam = (0..NOISE * NOISE).map(|i| step(at(0, i % NOISE, i / NOISE), at(NOISE - 1, i % NOISE, i / NOISE))).max().unwrap();
+        assert!(seam <= inside + 4, "{seam} {inside}");
+    }
+}

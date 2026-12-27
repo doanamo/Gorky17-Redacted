@@ -384,10 +384,10 @@ thread_local! {
 }
 
 /// Whether anything needs the lit bodies: the light on the characters, the rim light or a flame
-/// kept off the characters in front of it (flame.rs), which needs only their outlines.
+/// kept off the characters in front of it (flame.rs) or a fire on them (fire.rs), which need only their outlines.
 fn on() -> bool {
     let s = crate::state();
-    s.scenery_light || s.rim_light || s.flame_behind_characters
+    s.scenery_light || s.rim_light || s.flame_behind_characters || s.volumetric_fire
 }
 
 /// A location was loaded (depth_calibration.rs).
@@ -433,6 +433,11 @@ pub fn model_drawn() {
 /// enemy attack effects and the facing arrows call the same routines for their own meshes).
 pub fn note_part(_faces: Option<MeshFaces>, _count: i32) {
     PART.set(on() && LIT_MODEL.get() && is_mesh_part_draw(caller()));
+}
+
+/// After `note_part`: the character whose body's part is drawn, for its fire (fire.rs).
+pub fn body_part() -> Option<Character> {
+    CHARACTER.get().filter(|_| PART.get())
 }
 
 /// A shadow caster's feet on screen (render/shadows/penumbra.rs).

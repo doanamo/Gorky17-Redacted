@@ -164,6 +164,17 @@ pub fn note(source: u32, destination: u32, vertices: &[Vertex], indices: Option<
     });
 }
 
+/// A glow the port draws itself (fire.rs): `side` game pixels a side around `at`, at depth `z`, in
+/// `colour`.
+pub fn glow(at: [f32; 2], z: f32, side: f32, colour: [f32; 3]) {
+    let diffuse = colour.iter().fold(0xff, |all, c| all << 8 | (c.clamp(0.0, 1.0) * 255.0) as u32);
+    let corner = |x: f32, y: f32| Vertex { x: at[0] + (x - 0.5) * side, y: at[1] + (y - 0.5) * side, z, rhw: 1.0, diffuse, specular: 0, u: 0.0, v: 0.0 };
+    let [a, b, c, d] = [corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0), corner(1.0, 1.0)];
+    if gathering() {
+        note(2, 2, &[a, b, c, b, d, c], None, None);
+    }
+}
+
 /// The mean colour (as drawn, 0 to 1) of the part of a texture between two corners (texels, the
 /// end exclusive), from up to 8 × 8 of its texels; times their alpha where the blend takes it.
 fn mean_colour(t: Texels, [x0, y0, x1, y1]: [u32; 4], alpha: bool) -> [f32; 3] {

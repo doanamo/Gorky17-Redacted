@@ -23,6 +23,7 @@ pub fn measure(table: u32, scale_low: u32, scale_high: u32, offset_low: u32, off
     }
     crate::render::shadows::map::new_location();
     crate::render::scenery_light::new_location();
+    crate::render::fire::new_location();
     crate::render::models::new_location();
     if crate::state().log_shadow {
         // The shadow map study: the table's scale and offset (Z = A · value / 65536 + B).

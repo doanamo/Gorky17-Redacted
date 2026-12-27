@@ -35,6 +35,7 @@ fn mesh_faces(faces: Option<models::MeshFaces>, count: i32, callback: u32, funct
     studies::log_mesh(faces, count, function);
     render::models::note_part(faces, count);
     render::scenery_light::note_part(faces, count);
+    render::fire::note_part(faces, count);
     render::shadows::map::mesh_faces(faces, count);
     if function == "mesh_faces_b" && render::models::uncut() {
         models::mesh_faces_a::original(faces, count, callback);

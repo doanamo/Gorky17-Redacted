@@ -408,6 +408,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Effects",
+        name: "volumetric-fire",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Burning characters carry a small, realistic fire on their head and shoulders that moves with them and lights them. Off: the original's flame over the whole body.",
+    },
+    Setting {
+        section: "Effects",
         name: "flame-behind-characters",
         default: "true",
         kind: Kind::Switch,
