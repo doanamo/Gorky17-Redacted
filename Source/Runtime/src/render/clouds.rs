@@ -319,7 +319,7 @@ mod tests {
         }
         let share = sky_share(&cells, 40);
         let ([ground, body], [_, dark]) = (share[25 * 40 + 20], share[4 * 40 + 4]);
-        assert!((body / ground - BODY).abs() < 0.01 && dark < 0.5 * body && dark > 0.2, "{ground} {body} {dark}");
+        assert!((body / ground - BODY).abs() < 0.01 && (dark / body - BODY_LEAST).abs() < 0.03, "{ground} {body} {dark}");
     }
 
     #[test]
