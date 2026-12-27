@@ -9,6 +9,7 @@
 #
 # Usage (from anywhere): Source/Verify/Repro/ReproWeapons.sh [game options]
 #   GIVE=frame  when the items are made instead (a frame of the run)
+#   INPUT=file  another input script, one that clicks through the main menu itself
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 give="${GIVE:-turn}"
@@ -23,4 +24,8 @@ for a in "rockets 20" "pistolammo 40" "revolverammo 40" "riffleammo 40" "shotgun
     read -r name count <<< "$a"
     actions+=";ammo ca_$name.s Sullivan $count"
 done
+# Another script (INPUT=file) starts at the main menu, as ReproBattle.sh's do.
+if [ -n "${INPUT:-}" ]; then
+    exec Source/Verify/Repro/ReproBattle.sh --repair-items "$actions" ${args[@]+"${args[@]}"}
+fi
 INPUT=Source/Verify/Inputs/BattleWeapons.txt exec Source/Verify/Repro/ReproBattle.sh --load 1 --repair-items "$actions" ${args[@]+"${args[@]}"}
