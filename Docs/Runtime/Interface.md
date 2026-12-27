@@ -128,8 +128,9 @@
   (`sprite_batch_flush`), then queues its own; `location_frame` draws the last one after the late pass. Texts
   (`draw_menu_text`) are drawn at once, so the sprite queued just before a text is drawn over it. With the blood moved
   first, an explosion's sprite came right before the rocket's damage number and covered it. The port draws the queued
-  sprite before each text and after each hit's drops, and lays the volumetric fires that are no body's over the last of them. With
-  those fires a rocket's smoke trail is drawn first too, as the simulated explosion covers its end.
+  sprite before each text and after each hit's drops, and lays the volumetric fires that are no body's over the last of them. From
+  a simulated explosion on, its rocket's smoke trail is drawn first too, as the ball covers its end; not before, as the objects are
+  ticked in the same order and a trail ahead of its rocket lives a tick longer.
 - **Checking:** `ReproRocket.sh` with `--save-screens` from frame 1488 shows the explosion over the drops and the number
   "38" over the explosion; `--log-objects` lists the order (`--no-blood-mist`: the original's). `ReproBlood.sh`; the
   `rocket` group. Not seen on screen: a text made after a hit drawn over its splats (no repro puts one there; the order

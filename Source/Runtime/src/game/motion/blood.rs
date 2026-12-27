@@ -205,10 +205,11 @@ pub fn draw_order() {
     }
 }
 
-/// What the late pass draws first (`draw_order`), under the volumetric fires (fire.rs): the blood of hits, and with
-/// those fires the smoke trails of rockets, which end where the rocket explodes.
+/// What the late pass draws first (`draw_order`), under the volumetric fires (fire.rs): the blood of hits, and once a
+/// rocket explodes in one of those its smoke trail, which ends there. (Not before: the objects are ticked in this
+/// order too, and ahead of its rocket a trail lives a tick longer.)
 pub fn beneath(object: WorldObject) -> bool {
-    object.as_particle_hit().is_some() || state().volumetric_fire && object.is_smoke_trail()
+    object.as_particle_hit().is_some() || crate::render::fire_burst::any() && object.is_smoke_trail()
 }
 
 /// Hook on `smoke_trail_draw`: its last puff is drawn at once, as a hit's last drop (`draw`).

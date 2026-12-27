@@ -198,6 +198,11 @@ pub fn made(sprite: SpriteEffect, name: GameStr) {
     });
 }
 
+/// Whether a burst is there, drawn or about to be.
+pub fn any() -> bool {
+    wanted() && STATE.with_borrow(|s| !s.bursts.is_empty())
+}
+
 /// The world's place of a point of the game's.
 fn world(p: Point) -> Vector {
     let (matrix, translation) = transform_values(WORLD_TRANSFORM);
