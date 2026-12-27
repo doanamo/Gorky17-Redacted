@@ -73,8 +73,9 @@ const RAYS: f32 = 0.224;
 /// Toward the moon, per unit of height: right and away from the camera.
 const MOON: [f32; 2] = [0.6, 0.45];
 /// How fast the clouds' two layers drift, in periods of their pattern a second: apart, so the
-/// clouds change shape on their way. Well under the ground mist's pace, so the two can be told apart.
-const DRIFT: [[f64; 2]; 2] = [[0.0096, 0.0034], [0.0180, 0.0100]];
+/// clouds change shape on their way. Below 0 they go from left to right on screen, against the
+/// ground mist (mist.rs, `WAY`): going its way, they blended into it.
+const DRIFT: [[f64; 2]; 2] = [[-0.0096, -0.0034], [-0.0180, -0.0100]];
 /// Game pixels a side of a cell of the sky's share.
 const CELL: usize = 8;
 /// A place counts as warm by how far its red is over its blue, against its brightness; a fully
@@ -205,7 +206,7 @@ impl Place {
         let (g, size) = (&self.found.ground, self.found.size);
         // Places are counted in the width of a 640-pixel picture at the ground.
         let (walk, unit) = (g.walk(), g.unit());
-        let drift = DRIFT.map(|d| d.map(|v| (seconds * v).fract() as f32));
+        let drift = DRIFT.map(|d| d.map(|v| (seconds * v).rem_euclid(1.0) as f32));
         [
             view.camera[0] as f32, view.camera[1] as f32, view.centre[0], view.centre[1],
             size[0], size[1], drift[0][0], drift[0][1],
