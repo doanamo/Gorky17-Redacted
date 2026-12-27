@@ -29,15 +29,23 @@ const FALL_SOUNDS: [&str; 2] = ["upadek", "fall"];
 /// (measured: where the body's mean height stops dropping). The Incubus lands on its knees.
 const SILENT: [(&[u8], i32); 4] = [(b"lucy", 66), (b"needle", 70), (b"sister", 17), (b"incubus", 48)];
 
-/// How much of the mist under it a landing body takes away, how much of that stays away as long
-/// as a trodden path, and how much it stirs (1: as a grenade).
-const CLEARS: f32 = 0.95;
+/// How much of the mist under it a landing body leaves there, on one of the battle's squares (a
+/// larger one's share is this to the power of its size: `super::wide`), and how much of what it
+/// takes stays away as long as a trodden path.
+const LEAVES: f32 = 0.55;
 const LASTS: f32 = 0.5;
-const STIRS: f32 = 0.9;
-/// How far beyond the body's own width it reaches (it hides what is less), and the least and the most it reaches
-/// (a walking map's pixels over the ground).
-const BEYOND: f32 = 22.0;
-const REACH: (f32, f32) = (26.0, 55.0);
+/// How far a body on one square throws the wisps, how fast the whirls it leaves turn, how much it
+/// churns the mist up and how fast it blows it on past its ends (as `Gust`'s), each times its size:
+/// a heavy push, with little of a blast's whirls.
+const THROWS: f32 = 8.0;
+const WHIRLS: f32 = 26.0;
+const CHURNS: f32 = 0.35;
+const JET: f32 = 20.0;
+/// How long the push takes, swelling and dying down (seconds): all at once it looks like a blast.
+const TAKES: f32 = 0.4;
+/// How far a body on one square reaches, times its size (a walking map's pixels over the ground):
+/// past its own width, as it hides what is cleared under it.
+const REACH: f32 = 17.0;
 
 #[derive(Default)]
 struct State {
@@ -45,6 +53,30 @@ struct State {
     landed: Vec<WorldObject>,
     /// Those of them whose gusts are still to come, at the frame's mist.
     new: Vec<WorldObject>,
+    /// The pushes under way.
+    pushes: Vec<Push>,
+}
+
+/// A landed body's push: its gusts, when it began (the mist's seconds) and how much of it is done, 0 to 1.
+struct Push {
+    gusts: Vec<Gust>,
+    began: f64,
+    done: f32,
+}
+
+impl Push {
+    /// The part of it due since the last frame.
+    fn part(&mut self, seconds: f64) -> Vec<Gust> {
+        let t = ((seconds - self.began) as f32 / TAKES).clamp(0.0, 1.0);
+        let part = (t * t * (3.0 - 2.0 * t) - self.done).max(0.0);
+        self.done += part;
+        if part == 0.0 {
+            return Vec::new();
+        }
+        // What is taken is a share of what is left, so the parts multiply up to the whole.
+        let share = |g: &Gust| Gust { clears: 1.0 - (1.0 - g.clears).powf(part), throws: g.throws * part, whirls: g.whirls * part, churns: g.churns * part, jet: g.jet * part, ..*g };
+        self.gusts.iter().map(share).collect()
+    }
 }
 
 thread_local! {
@@ -100,21 +132,29 @@ fn is_fall(name: &[u8]) -> bool {
     FALL_SOUNDS.iter().any(|part| name.contains(part))
 }
 
-/// The gusts of the bodies that landed since the last frame, in the fluid's own lengths (as
+/// This frame's part of the gusts of the bodies that have landed, in the fluid's own lengths (as
 /// `attacks::gusts`). A body that is not drawn (off the screen, or without soft shadows) moves nothing.
-pub fn gusts(found: Found, view: View, larger: f32, flat: f32) -> Vec<Gust> {
+pub fn gusts(found: Found, view: View, seconds: f64, larger: f32, flat: f32) -> Vec<Gust> {
     let new = STATE.with_borrow_mut(|s| std::mem::take(&mut s.new));
-    if new.is_empty() {
-        return Vec::new();
-    }
+    let new = if new.is_empty() { Vec::new() } else { pushes(new, found, view, seconds, larger, flat) };
+    STATE.with_borrow_mut(|s| {
+        s.pushes.extend(new);
+        let parts = s.pushes.iter_mut().flat_map(|p| p.part(seconds)).collect();
+        s.pushes.retain(|p| p.done < 1.0);
+        parts
+    })
+}
+
+/// The pushes of the bodies that landed since the last frame.
+fn pushes(new: Vec<WorldObject>, found: Found, view: View, seconds: f64, larger: f32, flat: f32) -> Vec<Push> {
     let bodies = penumbra::bodies();
     let ground = found.ground;
     let place = |p: [f32; 3]| {
         let [x, y, z] = map::to_picture(p);
         ground.place(view, found.size, [x, y], z)
     };
-    new.into_iter().flat_map(|object| {
-        let Some((_, [feet, _])) = bodies.iter().find(|b| b.0 == object) else { return Vec::new() };
+    new.into_iter().filter_map(|object| {
+        let (_, [feet, _]) = bodies.iter().find(|b| b.0 == object)?;
         // A character's depths are a little off the ground's: its body is placed by how far it lies
         // from its feet, whose place on the ground the picture tells.
         let [x, y, _] = map::to_picture(*feet);
@@ -124,11 +164,12 @@ pub fn gusts(found: Found, view: View, larger: f32, flat: f32) -> Vec<Gust> {
             let at = ground.below(found.size, [stands[0] + p[0] - off[0], stands[1] + p[1] - off[1]]);
             [at[0] / larger, at[1] / larger / flat]
         }).collect();
-        let Some(lying) = Lying::of(&points) else { return Vec::new() };
+        let lying = Lying::of(&points)?;
+        let size = super::wide(object);
         if crate::state().ground_mist_debug == 9 {
-            eprintln!("gorky17: mist: {} falls to the ground at map {:.0}, {:.0}, {:.0} long and {:.0} wide", object.name_text(), lying.middle[0] * larger, lying.middle[1] * larger * flat, 2.0 * lying.half[0], 2.0 * lying.half[1]);
+            eprintln!("gorky17: mist: {} falls to the ground at map {:.0}, {:.0}, {:.0} long and {:.0} wide, of size {size:.1}", object.name_text(), lying.middle[0] * larger, lying.middle[1] * larger * flat, 2.0 * lying.half[0], 2.0 * lying.half[1]);
         }
-        lying.gusts(flat)
+        Some(Push { gusts: lying.gusts(size, flat), began: seconds, done: 0.0 })
     }).collect()
 }
 
@@ -160,19 +201,20 @@ impl Lying {
     }
 
     /// One gust under its middle and one under each end, each blown on outward along it.
-    fn gusts(&self, flat: f32) -> Vec<Gust> {
-        let reach = (self.half[1] + BEYOND).clamp(REACH.0, REACH.1);
-        let out = (self.half[0] - 0.5 * self.half[1]).clamp(0.0, 2.0 * REACH.1);
+    /// `size`: how many times as wide as a man's its unit's place is (`super::wide`).
+    fn gusts(&self, size: f32, flat: f32) -> Vec<Gust> {
+        let reach = REACH * size;
+        let out = (self.half[0] - 0.5 * self.half[1]).clamp(0.0, 2.0 * reach);
         [-1.0f32, 0.0, 1.0].map(|end| Gust {
             at: [self.middle[0] + self.along[0] * end * out, (self.middle[1] + self.along[1] * end * out) * flat],
             toward: [self.along[0] * end, self.along[1] * end],
             reach,
-            clears: CLEARS,
+            clears: 1.0 - LEAVES.powf(size),
             lasts: LASTS,
-            throws: 26.0 * STIRS,
-            whirls: 150.0 * STIRS,
-            churns: 1.3 * STIRS,
-            jet: 60.0,
+            throws: THROWS * size,
+            whirls: WHIRLS * size,
+            churns: CHURNS * size,
+            jet: JET * size,
             adds: 0.0,
         }).to_vec()
     }
@@ -201,11 +243,27 @@ mod tests {
         assert!((lying.middle[0] - 100.0).abs() < 0.1 && (lying.middle[1] - 50.0).abs() < 0.1);
         assert!((lying.along[0] - cos).abs() < 0.01 && (lying.along[1] - sin).abs() < 0.01);
         assert!((lying.half[0] - 30.0).abs() < 1.0 && (lying.half[1] - 6.0).abs() < 1.0, "{lying:?}");
-        let gusts = lying.gusts(0.5);
+        let gusts = lying.gusts(1.0, 0.5);
         assert_eq!(gusts.len(), 3);
         // The far end's, flattened as the picture is, blows on outward.
         assert!((gusts[2].at[1] - 0.5 * (50.0 + 27.0 * sin)).abs() < 1.0);
         assert!(gusts[2].toward[0] > 0.8 && gusts[0].toward[0] < -0.8);
+        // A unit on 2 x 2 squares moves more of the mist, and further around.
+        let large = lying.gusts(1.7, 0.5);
+        assert!(large[1].reach > 1.5 * gusts[1].reach && large[1].throws > 1.5 * gusts[1].throws && large[1].clears > gusts[1].clears);
         assert_eq!(Lying::of(&[]), None);
+    }
+
+    #[test]
+    fn a_push_comes_bit_by_bit_and_adds_up_to_the_whole() {
+        for rate in [10, 60, 120] {
+            let gust = Gust { clears: 0.8, throws: THROWS, ..Gust::default() };
+            let mut push = Push { gusts: vec![gust], began: 5.0, done: 0.0 };
+            let parts: Vec<Gust> = (0..=rate).flat_map(|i| push.part(5.0 + i as f64 / rate as f64)).collect();
+            assert!(parts.len() > 2 && parts.iter().all(|g| g.throws < 0.8 * THROWS), "{rate}");
+            assert!((parts.iter().map(|g| g.throws).sum::<f32>() - THROWS).abs() < 0.01);
+            assert!((1.0 - parts.iter().map(|g| 1.0 - g.clears).product::<f32>() - 0.8).abs() < 0.01);
+            assert!(push.done >= 1.0 && push.part(7.0).is_empty(), "{rate}");
+        }
     }
 }

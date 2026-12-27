@@ -306,14 +306,19 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **Ten have no such sound.** Lucy, the Needle and the Sister of Mercy land all the same, and the Incubus drops onto its
   knees: their frames are in `falls.rs`, measured from the height of their triangles. The Messiah hangs on at the wall,
   the Cripple sags on its legs and the Judge's children crawl on the ground alive: they move nothing. Nor do the Singing Mutant
-  (its death ends the battle) and the SmokeRider's two men, whose falls are not measured.
+  and the SmokeRider's two men, whose falls are not measured.
 - **Where the body lies, not where it stood:** it falls up to a square past its feet. The triangles gathered for the
   shadow map give its middle, length and width over the ground, measured from its feet, as a character's depths are a
   little off the ground's. So a body off the screen, or without soft shadows, moves nothing, as with walkers.
-- **Three gusts along it,** the outer two blown on outward. They reach well past the body's own width: the body hides
-  what is cleared under it, and with a few pixels more nothing of it was seen.
-- **Check:** `--ground-mist-debug 9` prints each fall (`falls to the ground`): `--level 01__port_castlegate --deterministic --input
-  Source/Verify/Inputs/BattlePoisonDeaths.txt` brings down two Garcias in view.
+- **Three gusts along it,** the outer two blown on outward. They reach past the body's own width: the body hides what is
+  cleared under it, and with a few pixels more nothing of it was seen.
+- **By the unit's size:** how far they reach and how hard they push goes by its squares, as a walker's path does (1 on
+  one square, 1.7 on 2 × 2, 2.4 on 3 × 3). The body's own length only says where along it they lie.
+- **A push, not a blast:** it swells and dies down over 0.4 s, with few whirls. All at once and with a grenade's whirls it
+  drew rings in the mist around the body and looked too strong.
+- **Check:** `--ground-mist-debug 9` prints each fall and its size (`falls to the ground`): `--level 01__port_castlegate --deterministic --input
+  Source/Verify/Inputs/BattlePoisonDeaths.txt` brings down two Garcias in view (2 × 2);
+  `02__sewers_shogoth` has units on one square, `03__museum_stinger` one on 3 × 3.
 
 ## The drift around the scenery
 - **The drift goes around what stands in the mist** (`Scenery::drift`): once per map, a drift that keeps its volume and

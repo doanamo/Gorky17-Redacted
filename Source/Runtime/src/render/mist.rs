@@ -500,7 +500,7 @@ pub fn pass() {
             eprintln!("gorky17: mist: {} lights come up as blasts at {seconds:.2} s", gusts.len());
         }
         gusts.extend(due.iter().flat_map(|c| attacks::gusts(c.attack.kind, c.part, c.places[0], c.places[1], larger, flat)));
-        gusts.extend(falls::gusts(found, view, larger, flat));
+        gusts.extend(falls::gusts(found, view, seconds, larger, flat));
         if debug == 9 && seconds.fract() < 0.02 {
             let (fastest, carried, away, moving, flowing) = wake.state();
             if moving > 0 {
