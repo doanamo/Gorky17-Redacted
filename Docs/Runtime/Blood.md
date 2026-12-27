@@ -35,7 +35,8 @@ game's own blood is drawn.
   uneven ground creeps on for minutes and costs time in every frame. A patch at rest isn't stepped.
 - **It dries in the shader,** from the time each cell was last wetted: the thin first, a puddle in about half a minute, from wet and red to dull and brown.
   Fresh blood runs over blood that has set.
-- **It stays until the next location is loaded.** A battle has room for 700 patches; past them ground without blood takes none.
+- **It stays until the next location is loaded,** so a hit spills only about an eighth of a litre (`spray.rs`, `PARTICLES`): with much more, a
+  dozen hits cover the floor. A battle has room for 700 patches; past them ground without blood takes none.
 
 ## Drawing the film
 - **Over the painted scenery before the bodies,** as the scorch marks (`Fire.md`), so the squares, shadows, characters, clouds' shadows and mist lie over it.

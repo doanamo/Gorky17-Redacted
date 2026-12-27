@@ -30,13 +30,13 @@ const VOLUME: f32 = 1.25;
 const SPECK: [f32; 2] = [0.02, 0.30];
 /// How many particles a hit of the usual size throws, how many specks fly beside them, and how
 /// many drops fall from the wound afterwards, over how long (seconds).
-const PARTICLES: f32 = 320.0;
-const SPECKS: f32 = 260.0;
-const DRIPS: f32 = 16.0;
+const PARTICLES: f32 = 85.0;
+const SPECKS: f32 = 90.0;
+const DRIPS: f32 = 5.0;
 const DRIPS_FOR: f32 = 1.3;
 /// The jets the liquid leaves the wound in, and how many of ten particles go back toward the attacker.
-const JETS: usize = 8;
-const BACKWARD: usize = 3;
+const JETS: usize = 5;
+const BACKWARD: usize = 2;
 const BACK: f32 = 0.38;
 /// The wound's radius, and a jet's.
 const WOUND: f32 = 0.045;
