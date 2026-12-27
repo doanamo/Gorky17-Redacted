@@ -250,6 +250,10 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
   `BackgroundDepths.py` prints every pitch and rise, checked against `ground.rs`'s table in `RunReports.sh`.
 - **The place of a pixel** needs no difference between scenery and characters outdoors: the game compares the two depths
   as they are. Only the sky's share of a character is looked up at the ground below it, not at what it stands before.
+  What stands over the ground is under the cloud of the ground its height further from the moon, where the light it
+  stops would have landed (its own shadow's side): a character before a shadow that lies behind it stays lit, and a
+  shadow's edge leans toward the moon as it climbs a wall. Taken the other way a character went dark as soon as a
+  shadow lay behind it.
 - **The sky's share of the light:** the painting has all light mixed in. A cloud takes a part of the moon's light only,
   about the same everywhere, so the share is the map's middle brightness (black left out) over the brightness of the
   place, less in warm colours. Taken strictly it left lit ground a few percent of shadow, which nobody sees, and

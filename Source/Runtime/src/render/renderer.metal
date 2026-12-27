@@ -990,7 +990,9 @@ static void location_place(float2 g, float z, float2 camera, float2 centre, floa
 // `place` and `up`), 0 to 1.
 static float cloud_thickness(float2 place, float up, constant Clouds &c, texture2d<float> pattern) {
     constexpr sampler repeated(coord::normalized, filter::linear, address::repeat);
-    float2 p = (place + up * c.moon) * c.per_unit;
+    // The moon's light comes down slanted, so what stands `up` over the ground is lit as the
+    // ground where that light would have landed: away from the moon.
+    float2 p = (place - up * c.moon) * c.per_unit;
     // Small and close enough that a view of any battle has both clouds and gaps in it.
     return 0.65 * pattern.sample(repeated, p * 0.65 + c.drift_a).r + 0.35 * pattern.sample(repeated, float2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8) * 1.1 + c.drift_b).r;
 }
@@ -1061,7 +1063,7 @@ static float cloud_rays(float2 pixel, float d, constant Clouds &c, constant Fit 
     // Which cloud a point of the way lies under moves this much for each unit it lies higher: a
     // shaft runs along that on the screen, so the streaks are of the place across it (of the
     // ground behind, whatever stands before it).
-    float2 run = normalize(float2(c.moon.x, c.moon.y - c.pitch_cos / c.pitch_sin));
+    float2 run = normalize(float2(c.moon.x, c.moon.y + c.pitch_cos / c.pitch_sin));
     float2 ground = ray_place(g, 0.0, c) * c.per_unit;
     float2 streak = float2(dot(ground, float2(-run.y, run.x)), dot(ground, run));
     float fine = 0.6 * pattern.sample(repeated, streak * float2(2.0, 0.08) + float2(3.0 * c.drift_a.x, c.drift_b.y)).r
