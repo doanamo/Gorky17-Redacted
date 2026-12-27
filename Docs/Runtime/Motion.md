@@ -137,8 +137,9 @@ own pose blending already is. Player view and switches: `Features.md`.
   `WORLD_TRANSFORM` gives its place in the world, with the walk's camera and the battle's: what stands still has a
   motion of 0.000 pixels while the camera scrolls. Both places then go through the camera of the frame drawn, so a
   moving camera blurs nothing that stands still.
-- **Length:** the motion per tick times 0.625 ticks, a film camera's 1/48 s, so it does not depend on the frame rate;
-  at most 24 game pixels, as the fastest claws would be smeared too faint to be seen hitting.
+- **Length:** the motion per tick times 0.625 ticks, a film camera's 1/48 s, so it does not depend on the frame rate,
+  and times `--object-motion-blur-strength`, by default a little above a film's 1; at most 24 game pixels, as the
+  fastest claws would be smeared too faint to be seen hitting.
 - **A followed character:** in a walk the camera moves with the hero, who then stands still on the screen. Blurred by the
   walk he would be smeared while the eye rests on him, so as much of the camera's motion is added to each body's as
   brings it nearest to standing still on the screen: only his swinging limbs blur.
