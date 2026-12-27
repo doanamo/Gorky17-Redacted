@@ -67,6 +67,13 @@ const ADAPT_SECONDS: f32 = 3.0;
 const COLOUR: f32 = 0.5;
 const TINT: (f32, f32) = (0.75, 1.3);
 const BRIGHTNESS: (f32, f32) = (0.2, 1.6);
+/// The ground mist's light on who stands in it: how much brighter a body is on ground as bright as
+/// the mean where a location has 1 of mist (mist.rs), and how far from the mean that reaches (in
+/// the ratio's logarithm). The mist is far paler than the ground it lies on, so beside it a body
+/// with the light of the bare ground is too dark; in the dark the mist is dark too, and on lit
+/// ground the body is bright already.
+const MIST_LIGHT: f32 = 1.5;
+const MIST_REACH: f32 = 0.7;
 /// Where the light is gathered around the feet: taps `step` cells apart, `across` each way and
 /// `rows` up (negative) and down, weighted by a Gaussian of `reach` taps around the tap row
 /// `centre`; `prior` the weight of the picture's mean, as a share of the taps' weights.
@@ -514,7 +521,8 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
             height = if l.frame == st.frame { l.height } else { l.reached }.max(8.0);
         }
         let cells = st.cells.as_ref()?;
-        let shown = |(local, share): ([f32; 3], f32)| if debug == 2 { [share; 3] } else { factor(local, mean, strength, BRIGHTNESS.0) };
+        let mist = MIST_LIGHT * crate::render::mist::amount();
+        let shown = |(local, share): ([f32; 3], f32)| if debug == 2 { [share; 3] } else { factor(local, mean, strength, BRIGHTNESS.0, mist) };
         let last = object.and_then(|o| st.last.get(&o)).filter(|l| l.frame + 1 >= st.frame);
         let (mut side, mut angle, mut speed, mut lit) = (1.0, 0.0, 0.0, Rim::default());
         let (mut walking, mut left, mut pace) = ([0.0; 2], None, 0.0);
@@ -551,7 +559,7 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
             let (row, column) = (i / LEG_COLUMNS, i % LEG_COLUMNS);
             let at = [place[0] + (column as f32 - (LEG_COLUMNS - 1) as f32 / 2.0) * LEG_SPACING.0, place[1] - row as f32 * LEG_SPACING.1];
             let (local, share) = pixels(&patch, at, ground, sigma, mean);
-            let own = if debug == 2 { [share; 3] } else { factor(local, mean, (strength * LEG_CONTRAST).min(1.0), LEG_LOW) };
+            let own = if debug == 2 { [share; 3] } else { factor(local, mean, (strength * LEG_CONTRAST).min(1.0), LEG_LOW, mist) };
             let strength = (2.0 - spread).max(0.0) * (1.0 - row as f32 / LEG_ROWS as f32);
             std::array::from_fn(|k| body[k] + (own[k] - body[k]) * strength)
         });
@@ -986,9 +994,13 @@ fn rim(around: [[f32; 3]; RIM_WAYS], reach: f32, from: [f32; 2]) -> Rim {
 /// 2.2). The tint is the local colour against grey or against the mean's, whichever is less, and
 /// none where they disagree: brown ground in a brown location is nothing special, and grey floor
 /// beside bright cyan water is not red.
-fn factor(local: [f32; 3], mean: [f32; 3], strength: f32, low: f32) -> [f32; 3] {
+fn factor(local: [f32; 3], mean: [f32; 3], strength: f32, low: f32, mist: f32) -> [f32; 3] {
     let (lr, lm) = (luminance(local).max(1e-4), luminance(mean).max(1e-4));
     let f = (lr / lm).powf(strength).clamp(low, BRIGHTNESS.1);
+    // The mist's light, by the ratio as limited: past the limits it stays as it is there, or a
+    // body on brighter ground yet would be darker again.
+    let far = f.ln() / strength.max(1e-3) / MIST_REACH;
+    let f = f * (1.0 + mist * (-0.5 * far * far).exp());
     let tint: [f32; 3] = std::array::from_fn(|k| {
         let own = local[k] / lr;
         let against = own / (mean[k] / lm).max(1e-3);
@@ -1005,7 +1017,7 @@ mod tests {
 
     #[test]
     fn light_as_the_mean_changes_nothing() {
-        let f = factor([0.2, 0.1, 0.05], [0.2, 0.1, 0.05], 0.5, BRIGHTNESS.0);
+        let f = factor([0.2, 0.1, 0.05], [0.2, 0.1, 0.05], 0.5, BRIGHTNESS.0, 0.0);
         assert!(f.iter().all(|v| (v - 1.0).abs() < 1e-5), "{f:?}");
     }
 
@@ -1013,17 +1025,28 @@ mod tests {
     fn darker_and_brighter_places_stay_within_the_limits() {
         let mean = [0.1; 3];
         let (low, high) = (BRIGHTNESS.0.powf(1.0 / 2.2), BRIGHTNESS.1.powf(1.0 / 2.2));
-        assert!((factor([1e-4; 3], mean, 0.5, BRIGHTNESS.0)[0] - low).abs() < 1e-5);
-        assert!((factor([10.0; 3], mean, 0.5, BRIGHTNESS.0)[0] - high).abs() < 1e-5);
+        assert!((factor([1e-4; 3], mean, 0.5, BRIGHTNESS.0, 0.0)[0] - low).abs() < 1e-5);
+        assert!((factor([10.0; 3], mean, 0.5, BRIGHTNESS.0, 0.0)[0] - high).abs() < 1e-5);
         // Twice the mean's light, softened by the square root.
-        assert!((factor([0.2; 3], mean, 0.5, BRIGHTNESS.0)[0] - 2f32.sqrt().powf(1.0 / 2.2)).abs() < 1e-5);
+        assert!((factor([0.2; 3], mean, 0.5, BRIGHTNESS.0, 0.0)[0] - 2f32.sqrt().powf(1.0 / 2.2)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn mist_brightens_a_body_on_middling_ground_most() {
+        let mean = [0.1; 3];
+        let gain = |v: f32| factor([v; 3], mean, 0.5, BRIGHTNESS.0, 0.3)[0] / factor([v; 3], mean, 0.5, BRIGHTNESS.0, 0.0)[0];
+        assert!((gain(0.1) - 1.3f32.powf(1.0 / 2.2)).abs() < 1e-5);
+        assert!(gain(0.01) < 1.001 && gain(0.03) < gain(0.1) && gain(0.3) < gain(0.1));
+        // Brighter ground still gives a brighter body.
+        let lit = |v: f32| factor([v; 3], mean, 0.5, BRIGHTNESS.0, 0.3)[0];
+        assert!((1..40).all(|i| lit(0.01 * 1.15f32.powi(i)) >= lit(0.01 * 1.15f32.powi(i - 1))));
     }
 
     #[test]
     fn grey_ground_gives_no_tint_beside_coloured_scenery() {
-        let f = factor([0.1; 3], [0.05, 0.1, 0.1], 0.5, BRIGHTNESS.0);
+        let f = factor([0.1; 3], [0.05, 0.1, 0.1], 0.5, BRIGHTNESS.0, 0.0);
         assert!((f[0] - f[1]).abs() < 1e-5 && (f[1] - f[2]).abs() < 1e-5, "{f:?}");
-        let f = factor([0.2, 0.1, 0.05], [0.1; 3], 0.5, BRIGHTNESS.0);
+        let f = factor([0.2, 0.1, 0.05], [0.1; 3], 0.5, BRIGHTNESS.0, 0.0);
         assert!(f[0] > f[1] && f[1] > f[2], "{f:?}");
     }
 

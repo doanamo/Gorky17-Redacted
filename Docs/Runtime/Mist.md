@@ -118,6 +118,8 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   `--no-real-shadows`, anchored them better than no shadow at all. A step's place in the shadows' camera space comes
   from the scenery depth the ground's fit gives it, through the location's line bent to each caster's feet as the
   shadow pass bends it (`Light.md`, "Shadow maps"), or the shadows start a dozen pixels off.
+- **It lights who stands in it:** the characters' light from the scenery is raised by the location's amount of mist
+  (`Light.md`, "Light from the scenery").
 - **It hides what it covers** by 0.85 of its own opacity: scattering alone, with little hidden, left the ground and
   the boots as clear as without it, and the mist looked laid under them.
 

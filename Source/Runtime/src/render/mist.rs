@@ -269,6 +269,15 @@ pub fn here() -> bool {
     s.ground_mist && s.direct3d && CURRENT_SCREEN.get() == SCREEN_LOCATION && STATE.with_borrow(|s| s.misty.is_some())
 }
 
+/// How much mist there is here (`MIST`'s share times `ground-mist-strength`, to no more than 1),
+/// for the light it gives who stands in it (scenery_light.rs).
+pub fn amount() -> f32 {
+    if !here() {
+        return 0.0;
+    }
+    STATE.with_borrow(|s| s.misty.map_or(0.0, |(much, _)| (much * crate::state().ground_mist_strength).clamp(0.0, 1.0)))
+}
+
 /// An attack whose effect has started: the weapon's class, the attacker's and the target's
 /// tiles, and when.
 #[derive(Clone, Copy, PartialEq)]

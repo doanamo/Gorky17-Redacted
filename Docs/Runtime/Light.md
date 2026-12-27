@@ -149,6 +149,13 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.
   by 8–22% with it, 0.83–1.12 with the plain mean). The ratio to the mean is raised to `scenery-light-strength` (0.5),
   limited to 0.2–1.6 (a higher floor left a character deep inside a black shadow standing out of it), and applied in
   gamma 2.2 terms to the draw's colours in the 3D shader.
+- **The ground mist lights who stands in it:** the mist is far paler than the ground it lies on (`Mist.md`, "Light"),
+  so a body with the bare ground's light is too dark beside it. That shows on middling ground: there the scenery's
+  light changes nothing, while in the dark the mist is dark too and on lit ground the body is bright already. So the
+  factor is raised most where the ground is as bright as the mean, by 1.5 times the location's amount of mist (0.6
+  inland, 0.75 by the shore), and less the further the ratio is from 1 (a bell 0.7 wide in its logarithm, taken
+  where the limits hold the ratio, so that brighter ground never gives a darker body). The legs' samples take it too.
+  None without mist (`--no-ground-mist`, a location that has none).
 - **Where an object stands:** a shadow caster's feet from the soft shadows' caster hook (`penumbra.rs`), else the draw's
   lowest vertex (items, crates). Every part of an object uses its feet, so body and weapon agree. A body's object is its
   character (`body_owner`), anything else the location's drawing object.
