@@ -9,7 +9,8 @@
 //! taken part of the way ahead to where its walk ends (so the average hardly moves while they
 //! walk). An enemy's weight grows and fades over some ticks, so one that starts or is done
 //! shifts the average little by little. An attack under way counts more, its target too, and
-//! both always stay in the picture. When the enemies are too far apart for one picture, it shows
+//! both always stay well inside the picture; once no other enemy has anything left to do, the
+//! picture is centred between the two. When the enemies are too far apart for one picture, it shows
 //! the part of them that holds the most, and stays with it until another holds clearly more.
 //! The picture holds still while its middle is near enough to theirs (`SLACK`).
 //!
@@ -46,6 +47,9 @@ const FADE: f64 = 1.0 / 30.0;
 const SLACK: Place = (110.0, 60.0);
 /// The weight of the enemy whose attack plays, and of its target.
 const ATTACK_WEIGHT: f64 = 2.0;
+/// How much of the way from the picture's middle to where one is still seen well an attack may lie
+/// while others act too.
+const ATTACK_PART: f64 = 0.6;
 /// How much more another part of the enemies must weigh for the camera to leave for it.
 const CLEARLY_MORE: f64 = 0.9;
 /// The spring's pull (per tick): nine tenths of a way takes 3.9 / pull ticks.
@@ -62,6 +66,13 @@ const OWN: f64 = 2.0;
 enum Who<U> {
     Enemy(U),
     TargetOf(U),
+}
+
+impl<U: Copy + PartialEq> Who<U> {
+    /// Whether it is the attack of `unit`: the enemy itself or its target.
+    fn attack_of(self, unit: U) -> bool {
+        self == Who::Enemy(unit) || self == Who::TargetOf(unit)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -107,6 +118,11 @@ impl<U: Copy + PartialEq> Group<U> {
             now.retain(|n| n.0 != Who::Enemy(unit));
             now.extend([(Who::Enemy(unit), from, ATTACK_WEIGHT), (Who::TargetOf(unit), target, ATTACK_WEIGHT)]);
         }
+        // The attack is all that is left: the ones that are done no longer hold the camera, nor
+        // draw it back once the attack is over.
+        if let Some((unit, ..)) = attack.filter(|a| now.iter().all(|n| n.0.attack_of(a.0))) {
+            self.members.retain(|m| m.who.attack_of(unit));
+        }
         let first = self.members.is_empty();
         // The ones that are done keep their weights while all the others are seen, so the camera
         // doesn't go after the last ones acting in the picture.
@@ -129,6 +145,11 @@ impl<U: Copy + PartialEq> Group<U> {
 
     /// Where the picture's middle goes; `half`: how far from it an enemy is still seen well.
     fn goal(&mut self, attack: Option<(U, Place, Place)>, half: Place) -> Option<Place> {
+        if let Some((_, from, target)) = attack.filter(|a| self.members.iter().all(|m| m.who.attack_of(a.0))) {
+            self.middle = Some(((from.0 + target.0) / 2.0, (from.1 + target.1) / 2.0));
+            self.goal = self.middle;
+            return self.goal;
+        }
         // The average, and again of those seen from there: it settles on one part of them.
         let settle = |from: Place| (0..4).fold((from, 0.0), |(at, _), _| average(&self.members, at, half));
         let everywhere = (f64::INFINITY, f64::INFINITY);
@@ -153,8 +174,8 @@ impl<U: Copy + PartialEq> Group<U> {
             goal = (last.0.clamp(goal.0 - SLACK.0, goal.0 + SLACK.0), last.1.clamp(goal.1 - SLACK.1, goal.1 + SLACK.1));
         }
         if let Some((_, from, target)) = attack {
-            goal.0 = keeping(goal.0, [from.0, target.0].into_iter(), half.0);
-            goal.1 = keeping(goal.1, [from.1, target.1].into_iter(), half.1);
+            goal.0 = keeping(goal.0, [from.0, target.0].into_iter(), half.0 * ATTACK_PART);
+            goal.1 = keeping(goal.1, [from.1, target.1].into_iter(), half.1 * ATTACK_PART);
         }
         self.goal = Some(goal);
         Some(goal)
@@ -335,17 +356,34 @@ mod tests {
     }
 
     #[test]
-    fn an_attack_stays_in_the_picture() {
+    fn an_attack_stays_well_inside_the_picture() {
         let mut group = Group::new();
         let pack = [(1, (100.0, 100.0)), (2, (150.0, 100.0)), (3, (120.0, 100.0))];
         goal(&mut group, &pack, None);
         let (from, target) = ((700.0, 300.0), (900.0, 400.0));
         let at = goal(&mut group, &pack, Some((4, from, target)));
         for place in [from, target] {
-            assert!((place.0 - at.0).abs() <= HALF.0 && (place.1 - at.1).abs() <= HALF.1, "{at:?}");
+            assert!((place.0 - at.0).abs() <= HALF.0 * ATTACK_PART + 1e-6 && (place.1 - at.1).abs() <= HALF.1 * ATTACK_PART + 1e-6, "{at:?}");
         }
         // Alone, it is shown between the two.
         assert_eq!(goal(&mut Group::new(), &[(4, from)], Some((4, from, target))), (800.0, 350.0));
+    }
+
+    #[test]
+    fn an_attack_after_the_others_are_done_is_centred_and_stays_so() {
+        let mut group = Group::new();
+        let (from, target) = ((300.0, 300.0), (240.0, 340.0));
+        for _ in 0..40 {
+            goal(&mut group, &[(1, (700.0, 200.0)), (2, (800.0, 200.0)), (3, from)], None);
+        }
+        // The last one attacks: at the middle at once, not at the picture's edge.
+        assert_eq!(goal(&mut group, &[(3, from)], Some((3, from, target))), (270.0, 320.0));
+        // Its attack over, the others don't draw the camera back.
+        for enemies in [&[(3, from)][..], &[]] {
+            for _ in 0..40 {
+                assert_eq!(goal(&mut group, enemies, None), (270.0, 320.0));
+            }
+        }
     }
 
     #[test]

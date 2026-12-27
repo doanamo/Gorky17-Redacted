@@ -245,8 +245,10 @@
 - **The camera on the group** (`group_camera.rs`, `--no-group-camera`): the game's follow goes a sixth of the way a
   tick from the first tick on, so given one enemy after another (the attack under way, else the first one walking) it
   swings across the battle at every change. Instead one goal is worked out from all enemies with something left to do:
-  their average, the attacker and its target weighing more and always kept in the picture; when they don't fit in one
-  picture, the part that holds the most. A critically damped spring goes there. Most of the calm comes from not moving:
+  their average, the attacker and its target weighing more and always kept well inside the picture; when they don't fit
+  in one picture, the part that holds the most. An attack that is all that is left is centred between the attacker and
+  its target, and those that are done stop counting then: they would hold it at the picture's edge, or draw the camera
+  back after it. A critically damped spring goes there. Most of the calm comes from not moving:
   the picture holds while the enemies' middle is near its own, and those that are done keep counting while all the
   others are seen (without this the camera slides after the last one acting). An enemy's place is taken ahead toward
   its walk's end, or its attack square while the attack is to come. Once all are done it stays, as `ACTING_ENEMY` is still
