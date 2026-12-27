@@ -544,7 +544,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "floating-dust",
         default: "true",
         kind: Kind::Switch,
-        description: "Specks of dust float in the air of the small rooms, where there is no ground mist, and show where the room is lit. Off: as the original, clear air.",
+        description: "Specks of dust float in the air of the small rooms, where there is no ground mist, and show where the room is lit. Those who walk through stir them. Off: as the original, clear air.",
     },
     Setting {
         section: "Lighting",
