@@ -387,6 +387,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Effects",
+        name: "scorch-marks",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Explosions leave a scorch mark on the ground, which fades away over twenty seconds. Off: as the original, no marks.",
+    },
+    Setting {
+        section: "Effects",
         name: "blood-mist",
         default: "true",
         kind: Kind::Switch,

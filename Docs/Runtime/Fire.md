@@ -138,6 +138,20 @@ characters in front".
 - **They are drawn before the bursts' fire is laid over the scene,** so the smoke hides those behind it, and also those in front of it.
 - **Checking:** the grenade below ("Checking"), with `--quit-after-frames 2100`: they fly from frame 1480 on.
 
+## Scorch marks
+Module: `render/scorch.rs`, `scorch.metal`; the original leaves none. They need no volumetric fire.
+
+- **Drawn over the painted scenery before the bodies,** right after the background's plane and its animated sprites, by the map's own depths. So
+  nothing has to tell characters from scenery, and the game's squares, shadows and blood, the clouds' shadows and the mist lie over a mark as over
+  the ground. Where the plane isn't used (the original's looks, another filter) there are none.
+- **Only at its own height:** the depth of a pixel says how high it lies over the mark's ground (`Light.md`, "Cloud shadows"); past about a
+  quarter of a man's height over or under it there is no mark, so crates, walls and lower floors stay clean while kerbs and rubble take it. The mark's height
+  is the middle one of what is painted around its place, or the location's ground where something tall hides the place.
+- **Its shape goes by the even ground,** not by each pixel's own depth, whose steps would cut it into bands.
+- **Its place** comes from the battle's grid as the game's picking sees it (`grid_on_map`), which also holds in the battle without perspective.
+- **Check:** `--repair-items "360;scorch 7 9"` leaves a mark on that tile without an explosion (`--level 03__museum_stairs` has a statue, a console and stairs to
+  test the height); `--log-fire` prints each mark's place and height. A real one: the grenade under "Checking".
+
 ## The fluid
 - **Two grids:** the air's flow and pressure on one, the hot gas (its heat, its soot) on another with twice as many cells
   each way. The flow is smooth, what it carries is not, so the fine cells go to the gas; whirls too small for the flow's

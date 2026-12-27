@@ -197,7 +197,7 @@ fn screen_to_grid(x: i32, y: i32) -> (f64, f64) {
 
 /// A world point's place on the battle grid, in tiles (tile x, y spans x to x + 1; off the grid
 /// too).
-fn world_to_grid(world: [f32; 3]) -> (f64, f64) {
+pub fn world_to_grid(world: [f32; 3]) -> (f64, f64) {
     let world = world.map(f64::from);
     let origin = GRID_ORIGIN.coordinates().map(|v| v.get() as f64);
     let along = |axis: bridge::world::Point| {

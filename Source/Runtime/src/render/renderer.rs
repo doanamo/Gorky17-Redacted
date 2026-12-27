@@ -52,6 +52,7 @@ use crate::platform::mac::cursor::Frame;
 mod apart;
 mod dust;
 mod embers;
+mod scorch;
 mod fire;
 mod mist;
 mod motion_blur;
@@ -474,7 +475,7 @@ const PLANE_FILL: u16 = 0xf81f ^ MARK;
 pub const PLANE_DEPTH_FILL: u16 = 0xfffe;
 
 
-const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("dust.metal"), include_str!("embers.metal"), include_str!("fire.metal"));
+const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("dust.metal"), include_str!("embers.metal"), include_str!("scorch.metal"), include_str!("fire.metal"));
 
 /// How the game's own 640×480 picture is scaled into the twins (`--filter`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -652,6 +653,8 @@ pub struct Renderer {
     /// The background sprites over the plane (`plane_sprite`), and their frames upscaled as the
     /// map, by look and scale (colours, shape).
     plane_sprite: Pipeline,
+    /// A scorch mark over the plane (renderer/scorch.rs).
+    scorch: Pipeline,
     plane_sprite_looks: HashMap<(u64, usize), Option<(Texture, Texture)>>,
     plane_sprite_scalers: HashMap<((usize, usize), usize), Option<Upscaler>>,
     /// The scenery's depths for the shadow pass from the map (`scenery_values`).
@@ -981,6 +984,8 @@ pub struct Shaders {
     plane: Pipeline,
     plane_depth: Pipeline,
     plane_sprite: Pipeline,
+    /// A scorch mark over the plane (renderer/scorch.rs).
+    scorch: Pipeline,
     plane_scenery: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
     depth_upscale: [Retained<ProtocolObject<dyn MTLComputePipelineState>>; 5],
     paint_overlay: Pipeline,
@@ -1053,13 +1058,13 @@ impl Shaders {
         let paint_upscaled = pipeline("vertex_full", "fragment_paint_upscaled", &bgra, true, MTLColorWriteMask::All)?;
         let plane = pipeline("vertex_full", "fragment_background_plane", &bgra, true, MTLColorWriteMask::All)?;
         let plane_depth = pipeline("vertex_full", "fragment_plane_depth", &bgra, true, MTLColorWriteMask::None)?;
-        // A background sprite over the plane: its colours blended by its upscaled shape
-        // (premultiplied: two frames crossfaded).
-        let plane_sprite = {
+        // What lies over the plane, premultiplied: a background sprite (its colours blended by its
+        // upscaled shape, two frames crossfaded) and a scorch mark.
+        let over_plane = |fragment: &str| -> Result<Pipeline, String> {
             let d = MTLRenderPipelineDescriptor::new();
             d.setRasterSampleCount(samples);
             d.setVertexFunction(Some(&*function(&library, "vertex_full")?));
-            d.setFragmentFunction(Some(&*function(&library, "fragment_plane_sprite")?));
+            d.setFragmentFunction(Some(&*function(&library, fragment)?));
             // SAFETY: index 0 exists.
             let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(0) };
             a.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
@@ -1069,8 +1074,10 @@ impl Shaders {
             a.setSourceAlphaBlendFactor(MTLBlendFactor::One);
             a.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
             d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
-            device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_plane_sprite: {e}"))?
+            device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline {fragment}: {e}"))
         };
+        let plane_sprite = over_plane("fragment_plane_sprite")?;
+        let scorch = over_plane("fragment_scorch")?;
         let plane_scenery = device
             .newComputePipelineStateWithFunction_error(&*function(&library, "plane_scenery")?)
             .map_err(|e| format!("no pipeline plane_scenery: {e}"))?;
@@ -1175,7 +1182,7 @@ impl Shaders {
                 pipelines.insert(key, blend_pipeline(device, &library, samples, plain, key)?);
             }
         }
-        Ok(Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_sprite, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light })
+        Ok(Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_sprite, scorch, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light })
     }
 }
 
@@ -1205,7 +1212,7 @@ impl Renderer {
     /// `asked`: whether affine, the multisampling and the filter (`Renderer::asked`).
     fn make(asked: (bool, u32, Filter), fixed_scale: Option<f32>, plain: bool, shaders: Shaders) -> Result<Renderer, String> {
         let (affine, _, filter) = asked;
-        let Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_sprite, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light } = shaders;
+        let Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_sprite, scorch, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light } = shaders;
         let metal = crate::platform::mac::display::metal()?;
         let (device, queue) = (metal.device.clone(), metal.queue.clone());
         let size = match fixed_scale {
@@ -1236,6 +1243,7 @@ impl Renderer {
             plane,
             plane_depth,
             plane_sprite,
+            scorch,
             plane_sprite_looks: HashMap::new(),
             plane_sprite_scalers: HashMap::new(),
             plane_scenery,
@@ -3377,6 +3385,22 @@ impl Renderer {
         self.plane_depth_state = None;
     }
 
+    /// The twin pixels of the map's part from `from` to `to` (map points) that lie within the clip of
+    /// `plane` (`plane_params`), moved with the world; None when there are none.
+    fn plane_scissor(&self, plane: &PlaneParams, view: View, from: [f32; 2], to: [f32; 2]) -> Option<MTLScissorRect> {
+        let (from, to) = (view.screen_point(from), view.screen_point(to));
+        let from = [from[0].max(plane[10]), from[1].max(plane[11])];
+        let to = [to[0].min(plane[12]), to[1].min(plane[13])];
+        if !(from[0] < to[0] && from[1] < to[1]) {
+            return None;
+        }
+        let (sx, sy) = (self.size.0 as f32 / cols() as f32, self.size.1 as f32 / H as f32);
+        let twin = |g: f32, shift: f32, s: f32, limit: u32| ((g + shift) * s).clamp(0.0, limit as f32);
+        let (x1, y1) = (twin(from[0], plane[4], sx, self.size.0).floor() as usize, twin(from[1], plane[5], sy, self.size.1).floor() as usize);
+        let (x2, y2) = (twin(to[0], plane[4], sx, self.size.0).ceil() as usize, twin(to[1], plane[5], sy, self.size.1).ceil() as usize);
+        (x1 < x2 && y1 < y2).then(|| MTLScissorRect { x: x1, y: y1, width: x2 - x1, height: y2 - y1 })
+    }
+
     /// background_plane.rs, instead of a background sprite's frame written over the background:
     /// `layers[0]`, its frame now (a frame, its look's key and the map point its corner lies
     /// at), and `layers[1]`, the frame before it, crossfaded: the frame now weighs
@@ -3392,23 +3416,9 @@ impl Renderer {
         let Some(plane) = self.plane_params(view, clip) else { return };
         let rect = |(f, _, at, _): (&Frame, u64, [i32; 2], Option<&[u32]>)| [at[0] as f32, at[1] as f32, at[0] as f32 + f.width as f32, at[1] as f32 + f.height as f32];
         let (now, before) = (rect(layers[0]), rect(layers[1]));
-        // Only the twin pixels of the frames' game pixels within the clip, moved with the world.
-        let from = view.screen_point([now[0].min(before[0]), now[1].min(before[1])]);
-        let to = view.screen_point([now[2].max(before[2]), now[3].max(before[3])]);
-        let from = [from[0].max(plane[10]), from[1].max(plane[11])];
-        let to = [to[0].min(plane[12]), to[1].min(plane[13])];
-        if from[0] >= to[0] || from[1] >= to[1] {
-            return;
-        }
+        let Some(scissor) = self.plane_scissor(&plane, view, [now[0].min(before[0]), now[1].min(before[1])], [now[2].max(before[2]), now[3].max(before[3])]) else { return };
         let Some((colour, shape)) = self.plane_sprite_textures(layers[0].0, layers[0].1, layers[0].2, layers[0].3, scale) else { return };
         let Some((colour_before, shape_before)) = self.plane_sprite_textures(layers[1].0, layers[1].1, layers[1].2, layers[1].3, scale) else { return };
-        let (sx, sy) = (self.size.0 as f32 / cols() as f32, self.size.1 as f32 / H as f32);
-        let twin = |g: f32, shift: f32, s: f32, limit: u32| ((g + shift) * s).clamp(0.0, limit as f32);
-        let (x1, y1) = (twin(from[0], plane[4], sx, self.size.0).floor() as usize, twin(from[1], plane[5], sy, self.size.1).floor() as usize);
-        let (x2, y2) = (twin(to[0], plane[4], sx, self.size.0).ceil() as usize, twin(to[1], plane[5], sy, self.size.1).ceil() as usize);
-        if x1 >= x2 || y1 >= y2 {
-            return;
-        }
         // `PlaneSprite`: the plane's parameters, each frame's corner and size, the weight.
         let mut params = [0.0f32; 28];
         params[..18].copy_from_slice(&plane);
@@ -3420,7 +3430,7 @@ impl Renderer {
         encoder.setRenderPipelineState(&self.plane_sprite);
         encoder.setDepthStencilState(Some(&depth_state));
         encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
-        encoder.setScissorRect(MTLScissorRect { x: x1, y: y1, width: x2 - x1, height: y2 - y1 });
+        encoder.setScissorRect(scissor);
         // SAFETY: textures 0 to 3 are the shader's colours and shapes (the frame now, then the
         // one before), buffer 1 its `PlaneSprite` (28 floats).
         unsafe {

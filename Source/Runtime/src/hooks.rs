@@ -421,11 +421,13 @@ pub fn install() {
             render::fire_burst::made(this, name);
             render::embers::made(this, name);
             render::blast_fire::made(this, name);
+            render::scorch::made(this, name);
             bridge::Flow::Done(made)
         }),
         bridge::effects::sprite_particle_draw::replace(|this| {
             render::embers::drawn(this);
             render::blast_fire::drawn(this);
+            render::scorch::drawn(this);
             render::fire_burst::draw(this)
         }),
         characters::character_draw::replace(|this| {

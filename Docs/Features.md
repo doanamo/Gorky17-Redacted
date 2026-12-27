@@ -63,6 +63,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Detailed enemy pictures**: the defeated enemies on the battle summary shown as detailed pictures of their 3D models, with upscaled textures and a red light from the right, instead of the game's small ones; F1 shows the original's. `render/enemy_pictures.rs`. Off: `--no-detailed-enemy-pictures`.
 - **New facing-arrow texture**: smooth and symmetrical, in the game's style. `render/textures/arrow.rs`. Off: `--no-smooth-arrows`.
 - **Blood spray**: many small drops, a mist and heavy drops; solid splats (no rim) fade over twenty seconds, under the texts and effects that come after them. `blood.rs`. Off: `--no-blood-mist`.
+- **Scorch marks**: in battles, rockets, grenades, time bombs and barrels leave a burned mark on the ground that fades over twenty seconds, only on scenery at its own height, under characters and shadows (Metal). `render/scorch.rs`. Off: `--no-scorch-marks`.
 - **Electrified fade-out**: the current over a stunned character fades out over its last 0.4 s, still moving, and is gone when the original cuts it, instead of vanishing in one frame (Metal). `shock_fade.rs`. Off: `--no-fading-shock`.
 
 ## Models

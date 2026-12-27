@@ -384,6 +384,18 @@ impl Ground {
         self.z0 + self.height / (self.pitch.sin() + y * self.pitch.cos()).max(1e-3)
     }
 
+    /// The place on the ground of what is seen at map point `at`, as if nothing stood before it.
+    pub fn on_ground(&self, size: [f32; 2], at: [f32; 2]) -> [f32; 2] {
+        let z = if self.walk() { self.z0 } else { self.z0 + self.height / (self.pitch.sin() + (at[1] - 0.5 * size[1]) / self.focal * self.pitch.cos()).max(1e-3) };
+        let [x, y, _] = self.place_on_map(size, at, z);
+        [x, y]
+    }
+
+    /// The ground `up` higher (in the units of `place`), as the ground of the same picture.
+    pub fn raised(&self, up: f32) -> Ground {
+        if self.walk() { Ground { z0: self.z0 - up * self.pitch.cos() / self.rise, ..*self } } else { Ground { height: self.height - up, ..*self } }
+    }
+
     /// The map point of the ground under `place` (its first two numbers).
     pub fn below(&self, size: [f32; 2], place: [f32; 2]) -> [f32; 2] {
         if self.walk() {

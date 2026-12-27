@@ -660,6 +660,9 @@ pub struct State {
     /// shadows in it, 6: the drift around the scenery (held up bluer, sped on redder), 9: a line per glowing draw
     /// gathered into a light and per attack.
     pub ground_mist_debug: u32,
+    /// `--scorch-marks`: explosions leave a mark on the ground that fades (the default; off with
+    /// --no-scorch-marks; render/scorch.rs).
+    pub scorch_marks: bool,
     /// `--floating-dust`: specks of dust afloat in the small rooms (the default; off with
     /// --no-floating-dust; render/dust.rs).
     pub floating_dust: bool,
@@ -1279,6 +1282,7 @@ fn game() {
         ground_mist: on("--ground-mist"),
         ground_mist_strength: setting("--ground-mist-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=2.0).contains(v))),
         ground_mist_debug: value("--ground-mist-debug").and_then(|v| v.parse().ok()).unwrap_or(0),
+        scorch_marks: on("--scorch-marks"),
         floating_dust: on("--floating-dust"),
         floating_dust_strength: setting("--floating-dust-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=2.0).contains(v))),
         scenery_light_debug: value("--scenery-light-debug").and_then(|v| v.parse().ok()).unwrap_or(0),
