@@ -1118,8 +1118,8 @@ impl Shaders {
             a.setDestinationAlphaBlendFactor(MTLBlendFactor::One);
             device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_shadow: {e}"))?
         };
-        let shadow_light = pipeline("vertex_full", "fragment_shadow_light", &[MTLPixelFormat::R32Float], false, MTLColorWriteMask::All)?;
-        let shadow_light_low = pipeline("vertex_full", "fragment_shadow_light_low", &[MTLPixelFormat::RG32Float], false, MTLColorWriteMask::All)?;
+        let shadow_light = pipeline("vertex_full", "fragment_shadow_light", &[MTLPixelFormat::RG32Float], false, MTLColorWriteMask::All)?;
+        let shadow_light_low = pipeline("vertex_full", "fragment_shadow_light_low", &[MTLPixelFormat::RGBA32Float], false, MTLColorWriteMask::All)?;
         let outline = {
             let d = MTLRenderPipelineDescriptor::new();
             d.setVertexFunction(Some(&*function(&library, "vertex_3d")?));
@@ -1137,7 +1137,7 @@ impl Shaders {
             unsafe { d.colorAttachments().objectAtIndexedSubscript(0) }.setPixelFormat(MTLPixelFormat::R32Uint);
             device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_outline_added: {e}"))?
         };
-        let light_upscale = pipeline("vertex_full", "fragment_light_upscale", &[MTLPixelFormat::R32Float], false, MTLColorWriteMask::All)?;
+        let light_upscale = pipeline("vertex_full", "fragment_light_upscale", &[MTLPixelFormat::RG32Float], false, MTLColorWriteMask::All)?;
         let apply_light = {
             let d = MTLRenderPipelineDescriptor::new();
             d.setRasterSampleCount(samples);
@@ -1146,10 +1146,10 @@ impl Shaders {
             // SAFETY: attachment 0 exists.
             let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(0) };
             a.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
-            // The twin times the light, as `shadow` blends.
+            // The twin times the light (the alpha), as `shadow` blends, plus the clouds' rays.
             a.setBlendingEnabled(true);
-            a.setSourceRGBBlendFactor(MTLBlendFactor::DestinationColor);
-            a.setDestinationRGBBlendFactor(MTLBlendFactor::Zero);
+            a.setSourceRGBBlendFactor(MTLBlendFactor::One);
+            a.setDestinationRGBBlendFactor(MTLBlendFactor::SourceAlpha);
             a.setSourceAlphaBlendFactor(MTLBlendFactor::Zero);
             a.setDestinationAlphaBlendFactor(MTLBlendFactor::One);
             d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
@@ -2400,14 +2400,14 @@ impl Renderer {
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
         let (w, h) = (self.targets[index].color.width(), self.targets[index].color.height());
         if !debug && self.light.as_ref().is_none_or(|l| (l.width(), l.height()) != (w, h)) {
-            self.light = Some(texture(&self.device, MTLPixelFormat::R32Float, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).expect("Direct3D on Metal: no light texture"));
+            self.light = Some(texture(&self.device, MTLPixelFormat::RG32Float, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).expect("Direct3D on Metal: no light texture"));
         }
         // `--shadow-light-scale N`: the light at every Nth pixel first (`light_low`, with its
         // depths), then scaled up into `light` by depth (`fragment_light_upscale`).
         let scale = crate::state().shadow_light_scale.max(1) as usize;
         let low = (!debug && scale > 1).then(|| (w.div_ceil(scale), h.div_ceil(scale)));
         if let Some((lw, lh)) = low.filter(|&size| self.light_low.as_ref().is_none_or(|l| (l.width(), l.height()) != size)) {
-            self.light_low = Some(texture(&self.device, MTLPixelFormat::RG32Float, lw, lh, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).expect("Direct3D on Metal: no light texture"));
+            self.light_low = Some(texture(&self.device, MTLPixelFormat::RGBA32Float, lw, lh, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).expect("Direct3D on Metal: no light texture"));
         }
         // SAFETY: attachment 0 exists; the textures are live.
         unsafe {
@@ -2466,7 +2466,7 @@ impl Renderer {
             encoder.setFragmentBuffer_offset_atIndex(Some(smooth), 0, 4);
             // Without clouds (their `kind` 0) stand-ins the shader doesn't read.
             let (sky, pattern) = cloud_maps.unwrap_or_else(|| (self.shrunk_color.clone(), self.shrunk_color.clone()));
-            let cloud_params = clouds.map_or([0.0; 24], |(p, _)| *p);
+            let cloud_params = clouds.map_or([0.0; 26], |(p, _)| *p);
             encoder.setFragmentTexture_atIndex(Some(&sky), 7);
             encoder.setFragmentTexture_atIndex(Some(&pattern), 8);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&cloud_params).cast(), std::mem::size_of_val(&cloud_params), 7);

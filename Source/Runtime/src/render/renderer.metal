@@ -958,6 +958,7 @@ struct Clouds {
     float pull; float kind; float strength; float per_unit;
     float z0; float height; float focal; float pitch_sin; float pitch_cos; float rise;
     float debug; float cell;
+    float rays; float unused;
 };
 // Where what is seen at game position `g` with depth `z` lies in the location (render/ground.rs,
 // `Ground::place`; `kind` 1 a battle's picture in perspective, 2 a walking map of heights): `at` its
@@ -985,14 +986,17 @@ static void location_place(float2 g, float z, float2 camera, float2 centre, floa
         below = float2(place.x * (pitch_sin + y * pitch_cos) / height, y) * focal + 0.5 * map_size;
     }
 }
-// How much cloud stands on the way to the moon from a point of the location (`location_place`'s
+// How thick the clouds are on the way to the moon from a point of the location (`location_place`'s
 // `place` and `up`), 0 to 1.
-static float cloud_cover(float2 place, float up, constant Clouds &c, texture2d<float> pattern) {
+static float cloud_thickness(float2 place, float up, constant Clouds &c, texture2d<float> pattern) {
     constexpr sampler repeated(coord::normalized, filter::linear, address::repeat);
     float2 p = (place + up * c.moon) * c.per_unit;
     // Small and close enough that a view of any battle has both clouds and gaps in it.
-    float n = 0.65 * pattern.sample(repeated, p * 0.65 + c.drift_a).r + 0.35 * pattern.sample(repeated, float2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8) * 1.1 + c.drift_b).r;
-    return smoothstep(0.40, 0.56, n);
+    return 0.65 * pattern.sample(repeated, p * 0.65 + c.drift_a).r + 0.35 * pattern.sample(repeated, float2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8) * 1.1 + c.drift_b).r;
+}
+// How much cloud stands on that way, 0 to 1.
+static float cloud_cover(float2 place, float up, constant Clouds &c, texture2d<float> pattern) {
+    return smoothstep(0.40, 0.56, cloud_thickness(place, up, c, pattern));
 }
 // The sky's share of the light at a map point.
 static float cloud_share(float2 map_point, constant Clouds &c, texture2d<float> sky) {
@@ -1015,7 +1019,54 @@ static float cloud_light(float2 pixel, float d, const device float *scenery, con
     float cloud = cloud_cover(place, up, c, pattern);
     if (c.debug == 1.0) return share;
     if (c.debug == 2.0) return 1.0 - 0.8 * cloud;
+    if (c.debug == 3.0) return 0.0;
     return pow(1.0 - c.strength * cloud * share, 1.0 / 2.2);
+}
+// Where the point at height `up` on the way from the camera to game position `g` stands over the
+// ground (`location_place`'s `place`, for a height instead of a depth).
+static float2 ray_place(float2 g, float up, constant Clouds &c) {
+    float2 at = c.camera + g + (g - c.centre) * c.pull;
+    if (c.kind == 2.0) return float2(at.x, -(at.y + up * c.pitch_cos) / c.pitch_sin);
+    float2 p = (at - 0.5 * c.map_size) / c.focal;
+    float away = (c.height - up) / max(c.pitch_sin + p.y * c.pitch_cos, 1e-3);
+    return float2(p.x * away, away * (c.pitch_cos - p.y * c.pitch_sin));
+}
+// The moonlight the air before a twin pixel sends to the eye, 0 to `rays`: the gaps between the
+// clouds met on the way from the camera down to what is seen there, up to `RAY_TOP` over the
+// ground, so the light stands over the lit ground between the clouds' shadows and leans toward
+// the moon. That alone is as wide as a gap, so it is split into narrow shafts: streaks of the
+// pattern that run along the moon's light and wander at about the clouds' pace. A shaft thins out
+// toward the ground, and the air shows it in the upper part of the screen only.
+#define RAY_STEPS 8
+#define RAY_TOP 0.9     // in widths of a picture at the ground
+#define RAY_LOW 0.62    // the part of the screen's height, from the top, where they have faded out
+static float cloud_rays(float2 pixel, float d, constant Clouds &c, constant Fit &f, texture2d<float> pattern) {
+    constexpr sampler repeated(coord::normalized, filter::linear, address::repeat);
+    if (c.kind == 0.0 || c.rays == 0.0) return 0.0;
+    float2 g = game_position(pixel, f);
+    float high = 1.0 - smoothstep(0.0, RAY_LOW, g.y / 480.0);
+    if (high <= 0.0) return 0.0;
+    float2 at, below, place; float up = 0.0;
+    if (d < 1.0) location_place(g, d, c.camera, c.centre, c.map_size, c.pull, c.kind, c.z0, c.height, c.focal, c.pitch_sin, c.pitch_cos, c.rise, at, below, place, up);
+    // A battle's camera stands over the shafts' top.
+    float top = RAY_TOP / c.per_unit;
+    if (c.kind == 1.0) top = min(top, 0.8 * c.height);
+    float from = clamp(up, 0.0, top);
+    float sum = 0.0;
+    for (int i = 0; i < RAY_STEPS; i++) {
+        float h = mix(from, top, (float(i) + 0.5) / float(RAY_STEPS));
+        sum += (1.0 - smoothstep(0.30, 0.52, cloud_thickness(ray_place(g, h, c), h, c, pattern))) * smoothstep(0.0, 0.4, h / top);
+    }
+    float lit = smoothstep(0.05, 0.55, sum / float(RAY_STEPS) * (top - from) / top);
+    // Which cloud a point of the way lies under moves this much for each unit it lies higher: a
+    // shaft runs along that on the screen, so the streaks are of the place across it (of the
+    // ground behind, whatever stands before it).
+    float2 run = normalize(float2(c.moon.x, c.moon.y - c.pitch_cos / c.pitch_sin));
+    float2 ground = ray_place(g, 0.0, c) * c.per_unit;
+    float2 streak = float2(dot(ground, float2(-run.y, run.x)), dot(ground, run));
+    float fine = 0.6 * pattern.sample(repeated, streak * float2(2.0, 0.08) + float2(3.0 * c.drift_a.x, c.drift_b.y)).r
+               + 0.4 * pattern.sample(repeated, streak * float2(4.3, 0.13) + float2(2.0 * c.drift_b.x, c.drift_a.y)).r;
+    return (c.debug == 3.0 ? 1.0 : c.rays) * high * lit * smoothstep(0.38, 0.62, fine);
 }
 #define SHADOW_INPUTS DEPTH_TEXTURE depth [[texture(0)]], depth2d<float> map [[texture(1)]], \
     const device float *scenery [[buffer(0)]], constant ShadowParams &s [[buffer(1)]], \
@@ -1029,48 +1080,54 @@ fragment float4 fragment_shadow(Plain in [[stage_in]], SHADOW_INPUTS) {
     return shadow_light(in.position.xy, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, s.debug);
 }
 
-// The light alone, into a one-sample texture the twin's size (`Renderer::shadow_pass`): the twin
-// itself is multiplied by it in its next pass (`fragment_apply_light`), which loads and stores the
-// multisampled twin anyway.
-fragment float fragment_shadow_light(Plain in [[stage_in]], SHADOW_INPUTS) {
-    float under = cloud_light(in.position.xy, DEPTH_READ(uint2(in.position.xy), 0), scenery, clouds, f, sky, pattern);
-    return s.only_clouds != 0 ? under : under * shadow_light(in.position.xy, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, 0).x;
+// The light alone, into a one-sample texture the twin's size (`Renderer::shadow_pass`), and with it
+// the clouds' rays (`cloud_rays`): the twin itself is multiplied by the one and gets the other in
+// its next pass (`fragment_apply_light`), which loads and stores the multisampled twin anyway.
+fragment float2 fragment_shadow_light(Plain in [[stage_in]], SHADOW_INPUTS) {
+    float d = DEPTH_READ(uint2(in.position.xy), 0);
+    float under = cloud_light(in.position.xy, d, scenery, clouds, f, sky, pattern);
+    float rays = cloud_rays(in.position.xy, d, clouds, f, pattern);
+    return float2(s.only_clouds != 0 ? under : under * shadow_light(in.position.xy, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, 0).x, rays);
 }
 
 // `--shadow-light-scale N`: the light at every Nth twin pixel (texel i: twin pixel N i + N / 2),
-// with that pixel's depth, for `fragment_light_upscale`.
-fragment float2 fragment_shadow_light_low(Plain in [[stage_in]], SHADOW_INPUTS, constant float &scale [[buffer(5)]]) {
+// with that pixel's depth and rays, for `fragment_light_upscale`.
+fragment float4 fragment_shadow_light_low(Plain in [[stage_in]], SHADOW_INPUTS, constant float &scale [[buffer(5)]]) {
     float2 pixel = floor(in.position.xy) * scale + floor(scale * 0.5);
     float d = DEPTH_READ(uint2(pixel), 0);
     float under = cloud_light(pixel + 0.5, d, scenery, clouds, f, sky, pattern);
-    if (s.only_clouds != 0) return float2(under, d);
-    return float2(under * shadow_light(pixel + 0.5, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, 0).x, d);
+    float rays = cloud_rays(pixel + 0.5, d, clouds, f, pattern);
+    if (s.only_clouds != 0) return float4(under, d, rays, 0.0);
+    return float4(under * shadow_light(pixel + 0.5, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, 0).x, d, rays, 0.0);
 }
 
 // The low light scaled up to every twin pixel: the 2 x 2 nearest low texels, bilinear, each only
 // where its depth is this pixel's (the same surface: a character's light doesn't bleed onto the
 // ground beside it, nor the ground's onto it); none on this pixel's surface, the nearest in depth.
-fragment float fragment_light_upscale(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]],
+fragment float2 fragment_light_upscale(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]],
                                       texture2d<float> low [[texture(1)]], constant float &scale [[buffer(0)]]) {
     float d = DEPTH_READ(uint2(in.position.xy), 0);
     float2 t = (in.position.xy - floor(scale * 0.5) - 0.5) / scale;
     float2 i0 = floor(t), w = t - i0;
     int2 last = int2(low.get_width() - 1, low.get_height() - 1);
-    float sum = 0.0, weight = 0.0, nearest = 1.0, nearest_gap = 1e9;
+    float2 sum = 0.0, nearest = float2(1.0, 0.0);
+    float weight = 0.0, nearest_gap = 1e9;
     for (int j = 0; j <= 1; j++)
         for (int i = 0; i <= 1; i++) {
-            float2 v = low.read(uint2(clamp(int2(i0) + int2(i, j), int2(0), last))).xy;
+            float3 v = low.read(uint2(clamp(int2(i0) + int2(i, j), int2(0), last))).xyz;
             float gap = abs(v.y - d);
             float b = (i == 0 ? 1.0 - w.x : w.x) * (j == 0 ? 1.0 - w.y : w.y);
-            if (gap < 0.0005) { sum += b * v.x; weight += b; }
-            if (gap < nearest_gap) { nearest_gap = gap; nearest = v.x; }
+            if (gap < 0.0005) { sum += b * v.xz; weight += b; }
+            if (gap < nearest_gap) { nearest_gap = gap; nearest = v.xz; }
         }
     return weight > 0.0 ? sum / weight : nearest;
 }
 
-// The light of `fragment_shadow_light` at this pixel, for the twin to be multiplied by.
+// The light of `fragment_shadow_light` at this pixel, for the twin to be multiplied by (the
+// alpha), and its rays in the moon's colour, added to that.
 fragment float4 fragment_apply_light(Plain in [[stage_in]], texture2d<float> light [[texture(0)]]) {
-    return float4(float3(light.read(uint2(in.position.xy)).x), 1.0);
+    float2 l = light.read(uint2(in.position.xy)).xy;
+    return float4(float3(0.62, 0.78, 1.0) * l.y, l.x);
 }
 
 // The twins shrunk to 640x480 for guest memory: the average colour of the twin pixels each game

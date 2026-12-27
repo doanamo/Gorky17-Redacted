@@ -513,6 +513,20 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Lighting",
+        name: "god-rays",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Shows faint shafts of moonlight between the clouds' shadows in the upper part of the screen (needs cloud-shadows). Off: as the original, no such light.",
+    },
+    Setting {
+        section: "Lighting",
+        name: "god-ray-strength",
+        default: "1",
+        kind: Kind::Number { min: 0.0, max: 2.0 },
+        description: "How bright the shafts of moonlight are, 0-2.",
+    },
+    Setting {
+        section: "Lighting",
         name: "ground-mist",
         default: "true",
         kind: Kind::Switch,

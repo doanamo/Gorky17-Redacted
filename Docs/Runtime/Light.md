@@ -259,6 +259,20 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
 - **The ground mist takes them too**, in its own pass, with the share of the ground below (`Mist.md`, "Light").
 - **With the shadow pass:** the clouds multiply the light it works out, at its half resolution. Without a caster in view,
   or with `--no-real-shadows`, the same pass runs for the clouds alone, or they would vanish with the last character.
+- **God rays** (`--no-god-rays`, the shader's `cloud_rays`): the moonlight that the air shows in the gaps, worked out
+  in the same pass and added to the twin with the light (the light is the blend's alpha). For each pixel the way from the
+  camera down to what is seen there is walked in steps of height, and each step asks the clouds' pattern whether the
+  moon reaches it, so the light stands over the lit ground between the shadows, leans toward the moon and is cut off by
+  what stands before it. Three things make that read as rays:
+  - **Only the middle of a gap counts.** With the shadows' own edge the lit air was an even haze over half the picture.
+  - **The light is split into streaks.** A gap is as wide as a cloud, so its light alone is a broad patch. Under which
+    cloud a point lies moves evenly with its height, so a shaft runs along one line on the screen: the pattern, sampled
+    stretched along that line at the ground behind the pixel, gives narrow shafts that need no more steps.
+  - **They fade toward the ground and down the screen**, to nothing a little below the middle: the play is in the
+    lower part, and the dark pictures keep their blacks there.
+  A few steps are enough, as the gaps are soft and wide; steps started at another height in each pixel showed as a hatch
+  after the light's upscale.
 - **Check:** `--cloud-shadow-debug 1` dims the picture by the sky's share (black in the dome's room), `2` by the clouds as
-  if the sky were the only light, which shows whether they lie on the ground, both with the mist dimmed alike;
+  if the sky were the only light, which shows whether they lie on the ground, both with the mist dimmed alike; `3` shows
+  the rays alone, at full strength on black (with `--no-ground-mist`);
   `--log-shadow` prints the ground found and the share of points on it. An indoor location gives the same pictures with and without `--no-cloud-shadows`.

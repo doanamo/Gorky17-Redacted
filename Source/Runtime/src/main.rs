@@ -617,8 +617,13 @@ pub struct State {
     pub cloud_shadows: bool,
     /// `--cloud-shadow-strength F`: how dark they are, 0-2 (default 1).
     pub cloud_shadow_strength: f32,
+    /// `--god-rays`: faint shafts of moonlight between the clouds' shadows (the default; off with
+    /// --no-god-rays; they need cloud-shadows).
+    pub god_rays: bool,
+    /// `--god-ray-strength F`: how bright they are, 0-2 (default 1).
+    pub god_ray_strength: f32,
     /// `--cloud-shadow-debug N`: the picture dimmed by 1: the sky's share of the light, 2: the
-    /// clouds as if the sky were the only light.
+    /// clouds as if the sky were the only light; 3: undimmed, with the rays six times as bright.
     pub cloud_shadow_debug: u32,
     /// `--ground-mist`: low mist drifting over the damp locations' ground (the default; off with
     /// --no-ground-mist; render/mist.rs).
@@ -749,7 +754,7 @@ fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::Pat
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--quit-after-script", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-detail-strength", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--cloud-shadow-debug", "--ground-mist-debug", "--rim-light-strength", "--cloud-shadow-strength", "--ground-mist-strength", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--quit-after-script", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-detail-strength", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--cloud-shadow-debug", "--ground-mist-debug", "--rim-light-strength", "--cloud-shadow-strength", "--god-ray-strength", "--ground-mist-strength", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !option_values.contains(i)).map(|(_, a)| a.clone());
     let root = match &exe {
         Some(exe) => {
@@ -1231,6 +1236,8 @@ fn game() {
         rim_light_strength: setting("--rim-light-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=2.0).contains(v))),
         cloud_shadows: on("--cloud-shadows"),
         cloud_shadow_strength: setting("--cloud-shadow-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=2.0).contains(v))),
+        god_rays: on("--god-rays"),
+        god_ray_strength: setting("--god-ray-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=2.0).contains(v))),
         cloud_shadow_debug: value("--cloud-shadow-debug").and_then(|v| v.parse().ok()).unwrap_or(0),
         ground_mist: on("--ground-mist"),
         ground_mist_strength: setting("--ground-mist-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=2.0).contains(v))),

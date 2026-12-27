@@ -11,6 +11,10 @@
 //!   lamps', and a cloud takes only the moon's. The sky gives about the same light everywhere, so
 //!   its share is the smaller the brighter a place is, and smaller still in a lamp's warm colour.
 //!
+//! **Rays:** the same pass adds the moonlight that the air shows in the gaps between the clouds
+//! (the shader's `cloud_rays`), faint shafts in the upper part of the screen that stand over the
+//! lit ground between the shadows and drift with them.
+//!
 //! **Which locations:** nothing in the game's data says what lies under the open sky, so
 //! `OUTDOORS` lists it.
 
@@ -61,6 +65,9 @@ const ROOMS: &[(&str, [f32; 2], [f32; 2])] = &[("03_museum_observator", [535.0, 
 /// were lost in the dark pictures. And the most of it at any strength.
 const STRENGTH: f32 = 0.8;
 const MOST: f32 = 0.95;
+/// The most the rays add to a pixel at `god-ray-strength` 1, of full white: faint, so that the
+/// dark pictures keep their blacks.
+const RAYS: f32 = 0.16;
 /// Toward the moon, per unit of height: right and away from the camera.
 const MOON: [f32; 2] = [0.6, 0.45];
 /// How fast the clouds' two layers drift, in periods of their pattern a second: apart, so the
@@ -80,7 +87,7 @@ const SKY_LEVEL: f32 = 0.5;
 const BLACK: f32 = 0.0015;
 
 /// The shader's `Clouds`, in its order.
-pub type Params = [f32; 24];
+pub type Params = [f32; 26];
 
 /// A location's sky share for the GPU: named by the map's key, a byte a cell.
 pub struct Share {
@@ -127,7 +134,7 @@ pub fn with_clouds<R>(draw: impl FnOnce(Option<(&Params, &Share)>) -> R) -> R {
             state.place = Some(Place::new(name, found));
         }
         let place = state.place.as_ref().expect("made above");
-        let params = place.params(View::now(), s.clock.now().as_secs_f64(), (s.cloud_shadow_strength * STRENGTH).min(MOST), s.cloud_shadow_debug);
+        let params = place.params(View::now(), s.clock.now().as_secs_f64(), (s.cloud_shadow_strength * STRENGTH).min(MOST), if s.god_rays { s.god_ray_strength * RAYS } else { 0.0 }, s.cloud_shadow_debug);
         draw(Some((&params, &place.share)))
     })
 }
@@ -177,7 +184,7 @@ impl Place {
         Place { found, share: Share { key, width: cols, height: rows, values } }
     }
 
-    fn params(&self, view: View, seconds: f64, strength: f32, debug: u32) -> Params {
+    fn params(&self, view: View, seconds: f64, strength: f32, rays: f32, debug: u32) -> Params {
         let (g, size) = (&self.found.ground, self.found.size);
         // Places are counted in the width of a 640-pixel picture at the ground.
         let (walk, unit) = (g.walk(), g.unit());
@@ -189,6 +196,7 @@ impl Place {
             view.pull(), if walk { 2.0 } else { 1.0 }, strength, 1.0 / unit.max(1e-6),
             g.z0, g.height, g.focal.max(1.0), g.pitch.sin(),
             g.pitch.cos(), g.rise, debug as f32, CELL as f32,
+            rays, 0.0,
         ]
     }
 }

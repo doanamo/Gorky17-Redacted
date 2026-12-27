@@ -226,7 +226,7 @@ impl Renderer {
         let (scenery, _) = self.scenery_values(frame.depths);
         // The clouds over the mist; without them (their `kind` 0) a stand-in the shader doesn't read.
         let sky = frame.clouds.map_or_else(|| pattern.clone(), |(_, share)| self.cloud_maps(share).0);
-        let cloud_params = frame.clouds.map_or([0.0; 24], |(p, _)| *p);
+        let cloud_params = frame.clouds.map_or([0.0; 26], |(p, _)| *p);
         // The pass ends: the shader reads the depth twin. A light waiting for the twin's next pass
         // goes on waiting, and the mist joins it.
         self.end_pass();
