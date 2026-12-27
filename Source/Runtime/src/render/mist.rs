@@ -33,7 +33,7 @@ use crate::render::zoom::View;
 /// (a share of `STRENGTH`), and where it drifts if not from right to left: the way on screen in degrees, 0 to
 /// the right and 90 away from the camera. The open air has the most, by the shore more than
 /// further inland (the museum's grounds, the city), the damp sewers and the silos over them as much
-/// as inland, a room a trace, and a fight more than the map around it. The hotel's roof, high over
+/// as inland, a room a trace, and a fight more than the map around it (but in the city). The hotel's roof, high over
 /// the streets, has none, and the small rooms have floating dust instead (dust.rs).
 const MIST: &[(&str, f32, Option<f32>)] = &[
     ("01_port", SHORE, None),
@@ -53,15 +53,15 @@ const MIST: &[(&str, f32, Option<f32>)] = &[
     ("03__museum_redcard", FIGHT_INLAND, None),
     ("03__museum_stinger", FIGHT_INLAND, None),
     ("04_city", INLAND, None),
-    ("04__city_backofvideoshop", FIGHT_INLAND, None),
-    ("04__city_crossing", FIGHT_INLAND, None),
-    ("04__city_factoryentrance", FIGHT_INLAND, None),
-    ("04__city_highway", FIGHT_INLAND, None),
-    ("04__city_hotelentrance", FIGHT_INLAND, None),
-    ("04__city_mfd", FIGHT_INLAND, None),
-    ("04__city_passing", FIGHT_INLAND, None),
-    ("04__city_streentotenenment", FIGHT_INLAND, None),
-    ("04__city_trapatthetruck", FIGHT_INLAND, None),
+    ("04__city_backofvideoshop", INLAND, None),
+    ("04__city_crossing", INLAND, None),
+    ("04__city_factoryentrance", INLAND, None),
+    ("04__city_highway", INLAND, None),
+    ("04__city_hotelentrance", INLAND, None),
+    ("04__city_mfd", INLAND, None),
+    ("04__city_passing", INLAND, None),
+    ("04__city_streentotenenment", INLAND, None),
+    ("04__city_trapatthetruck", INLAND, None),
     ("02_serwers", SEWERS, None),
     ("02__sewers_shogoth", FIGHT_SEWERS, None),
     ("01__port_silos", FIGHT_SEWERS, None),
@@ -98,6 +98,7 @@ const INLAND: f32 = 0.4;
 const SEWERS: f32 = 0.4;
 const INSIDE: f32 = 0.2;
 /// The same in a fight, seen from nearer: more, a room most of all, as a trace hardly shows there.
+/// The city's fights have no more than its map: their pale, open streets show the mist most.
 const FIGHT_SHORE: f32 = 0.625;
 const FIGHT_INLAND: f32 = 0.5;
 const FIGHT_SEWERS: f32 = 0.5;
