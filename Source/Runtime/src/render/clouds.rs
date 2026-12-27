@@ -70,7 +70,7 @@ const STRENGTH: f32 = 0.93;
 const MOST: f32 = 0.97;
 /// The most the rays add to a pixel at `god-ray-strength` 1, of full white: faint, as
 /// they are moonlight. Much brighter, they pass for sunbeams.
-const RAYS: f32 = 0.19;
+const RAYS: f32 = 0.155;
 /// Toward the moon, per unit of height: right and away from the camera.
 const MOON: [f32; 2] = [0.6, 0.45];
 /// How fast the clouds' two layers drift, in widths of a 640-pixel picture a second: apart, so the
