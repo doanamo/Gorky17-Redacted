@@ -46,13 +46,15 @@ fragment float4 fragment_scorch(Plain in [[stage_in]], constant Scorch &s [[buff
     // Soot flung outward: it reaches further some ways than others, in streaks that fray at their ends.
     float2 way = off / max(far, 1e-4);
     float2 seed = float2(s.seed * 7.13, s.seed * 3.71);
-    float streaks = scorch_noise(way * 4.0 + seed) * 0.4 + scorch_noise(way * 17.0 + seed) * 0.6;
+    float streaks = scorch_noise(way * 4.0 + seed) * 0.35 + scorch_noise(way * 8.0 + seed) * 0.65;
     float patches = scorch_layers(off * 6.0 + seed) - 0.5, grain = scorch_layers(off * 30.0 + seed) - 0.5;
     // The burned middle, nearly black with a ragged side; the thinner soot around it; the streaks beyond.
     float burned = 1.0 - smoothstep(0.32, 0.46, far + 0.45 * patches + 0.3 * grain);
     float soot = 1.0 - smoothstep(0.40, 0.80, far + 0.5 * patches + 0.5 * grain);
-    float flung = smoothstep(0.50, 0.66, streaks + 0.35 * grain) * (1.0 - smoothstep(0.5, 1.0, far));
-    float dark = 1.0 - (1.0 - 0.82 * burned) * (1.0 - 0.6 * soot) * (1.0 - 0.7 * flung);
+    // (Their sides are blurred, the more the further out: sharp ones look drawn with a pen.)
+    float blur = mix(0.14, 0.26, smoothstep(0.3, 0.8, far));
+    float flung = smoothstep(0.6 - blur, 0.6 + blur, streaks + 0.08 * grain) * (1.0 - smoothstep(0.5, 1.0, far));
+    float dark = 1.0 - (1.0 - 0.82 * burned) * (1.0 - 0.6 * soot) * (1.0 - 0.8 * flung);
     dark *= 1.0 - smoothstep(0.85, 1.0, far);
     float a = clamp(dark, 0.0, 0.95) * lies * s.strength;
     return float4(float3(0.030, 0.025, 0.021) * a, a);
