@@ -299,8 +299,8 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
   - **Depth:** a thin rim lets some light through and the core is darkest. One even darkness looks painted on.
   - **They change on the way:** the second lookup goes faster and slides across, and both are bent aside by the pattern
     at a pace of its own. Bent much further, the edges curl like ink in water.
-  - **They are seen to move:** they go the ground mist's way (`Mist.md`, "Wisps and drift") but outrun it, and cross a
-    battle's view in under a minute. At half the mist's pace they seemed to stand still.
+  - **They keep apart from the ground mist:** they go its way (`Mist.md`, "Wisps and drift") at about half its pace. As
+    fast as the mist, the two blend into one.
 - **Their pattern's values are ranks**, spread evenly over 0 to 1, so the thicknesses in `CLOUD_EDGE` set how much of the
   sky is cloud. Plain noise lies mostly near its middle, and a small change of it left the sky clear or full.
 - **The gaps' width sets the rays' strength:** after any change to the clouds compare the mean brightness of
