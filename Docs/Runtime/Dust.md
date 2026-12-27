@@ -23,7 +23,7 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/dust.rs` (the
 - **A small square for each speck,** one for every cell that may be in view, placed by the vertex shader; a cell
   without a speck, or with one in the dark, gives a square of no size. Asked for every pixel of the picture instead
   (which cell is it in, is its speck here) the same specks cost 0.1 ms a frame at 3.5× and, with the air's movement,
-  0.3 to 0.5 ms; as squares, nothing that can be measured, at any resolution.
+  0.4 to 0.6 ms (0.3 with that worked out on a coarse grid); as squares, nothing that can be measured, at any resolution.
 - **Never smaller than a twin pixel can show:** at a small window a speck is drawn wider and as much fainter instead,
   or it would flicker as it crosses pixels.
 - **Not beyond the map's rim:** a speck near it is cut there. On the black around the map the half outside stood out,
