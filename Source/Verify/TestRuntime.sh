@@ -164,7 +164,7 @@ group_smoke() {
         "${unit_tests[@]}" --no-run && exec bash -c 'taskpolicy -B -p $$; exec "$@"' _ "${unit_tests[@]}"
     ) > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "443 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "451 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -574,12 +574,11 @@ group_rocket() {
     expect "rocket: the weapon and rockets made, equipped" "$(grep -E '^gorky17: repair: ' "$R" | sed 's/^gorky17: repair: //' | paste -sd'|' -)" \
         "new cw_rocket_launcher.s for Sullivan|repair_0_cw_rocket_launcher equipped by Sullivan|new ca_rockets.s for Sullivan"
     # Each kind of place effects.rs blends: on how many drawings a moving one stood still, with
-    # and without (projectile: the rocket, a class rule; particles: the hit spider's blood, 105
-    # drops blood.rs makes for the game's 15, a rule on
-    # their array; sprite: the smoke trail's puffs, through the sprite_draw_world hook).
+    # and without (projectile: the rocket, a class rule; particles: the hit spider's blood, the
+    # game's 15 drops, which still tick under blood.rs's liquid, a rule on their array; sprite: the smoke trail's puffs, through the sprite_draw_world hook).
     counts() { echo "$(Tools/Analysis/Scripts/EffectsLog.py "$R" $1 | grep '^ALL' | sed 's/^ALL //') | $(Tools/Analysis/Scripts/EffectsLog.py "$d/rocket_tick.txt" $1 | grep '^ALL' | sed 's/^ALL //')"; }
     expect "rocket: projectile: still, moving (between ticks | --no-smooth-projectiles)" "$(counts projectile)" "places=1 still=0 moving=36 | places=1 still=17 moving=35"
-    expect "rocket: particles: still, moving (between ticks | --no-smooth-projectiles)" "$(counts particles)" "places=105 still=0 moving=2663 | places=105 still=1174 moving=2453"
+    expect "rocket: particles: still, moving (between ticks | --no-smooth-projectiles)" "$(counts particles)" "places=15 still=0 moving=633 | places=15 still=294 moving=603"
     expect "rocket: sprite: still, moving (between ticks | --no-smooth-projectiles)" "$(counts sprite)" "places=10 still=0 moving=500 | places=10 still=240 moving=490"
 }
 

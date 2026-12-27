@@ -237,12 +237,9 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
     if (s.mist.x != 0) {
         // The frame's ground mist here (render/mist.rs; premultiplied, its alpha what it hides).
         float4 m = mist.read(uint2(in.position.xy));
-        // What lies on the ground but is drawn after the mist (blood) takes the mist over it: blended
-        // by its alpha over the twin, which has the mist already, it then lies under it. What must
-        // show through the mist (the battle's squares) is drawn once more over it, as much of it
-        // as the mist hid.
-        if (s.mist.x == 1) o.color.rgb = m.rgb + (1.0 - m.a) * o.color.rgb;
-        else if (s.mist.x == 2) o.color.a *= MIST_SHOWS * m.a;
+        // What must show through the mist (the battle's squares) is drawn once more over it, as much
+        // of it as the mist hid.
+        if (s.mist.x == 1) o.color.a *= MIST_SHOWS * m.a;
         else o.color *= MIST_SHOWS * m.a;
     }
     // The original hardware look, a blend that leaves the source's colour of what lies under it:

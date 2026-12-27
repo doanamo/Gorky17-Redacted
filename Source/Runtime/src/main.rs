@@ -470,7 +470,7 @@ pub struct State {
     /// --no-auto-heal-button: out of battle the panel's push button stays shut, as in the
     /// original, instead of healing the party (walk_heal.rs).
     pub original_push_button: bool,
-    /// --no-blood-mist: a hit's blood as the original's few large drops, not blood.rs's spray.
+    /// --no-fluid-blood: a hit's blood as the original's few large drops, not the liquid of render/blood.rs.
     pub original_blood: bool,
     /// --no-skip-depth-lock: a Z-buffer Lock after the GPU drew depths reads them back (a
     /// shrink, the CPU waits for the GPU), as does a colour Lock; not painting every depth at
@@ -1229,7 +1229,7 @@ fn game() {
         space_hides_panel_only: !on("--space-hides-interface"),
         original_item_use: !on("--keep-item-picked"),
         original_push_button: !on("--auto-heal-button"),
-        original_blood: !on("--blood-mist"),
+        original_blood: !on("--fluid-blood"),
         original_text_edges: !on("--crisp-text"),
         original_battle_font: !on("--battle-text-font"),
         original_fonts: !on("--smooth-fonts"),

@@ -53,6 +53,7 @@ mod apart;
 mod dust;
 mod embers;
 mod scorch;
+mod blood;
 mod fire;
 mod mist;
 mod motion_blur;
@@ -480,7 +481,7 @@ const PLANE_FILL: u16 = 0xf81f ^ MARK;
 pub const PLANE_DEPTH_FILL: u16 = 0xfffe;
 
 
-const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("dust.metal"), include_str!("embers.metal"), include_str!("scorch.metal"), include_str!("fire.metal"));
+const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("dust.metal"), include_str!("embers.metal"), include_str!("scorch.metal"), include_str!("blood.metal"), include_str!("fire.metal"));
 
 /// How the game's own 640×480 picture is scaled into the twins (`--filter`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -746,6 +747,8 @@ pub struct Renderer {
     dust: dust::Dust,
     /// The embers' pipeline (renderer/embers.rs); None within once it failed.
     embers: Option<Option<Pipeline>>,
+    /// The blood's pipelines and pictures (renderer/blood.rs).
+    blood: blood::Blood,
     /// The volumetric fires (`fire_pass`).
     fire: fire::Fire,
     stretch_upscaled: Pipeline,
@@ -1300,6 +1303,7 @@ impl Renderer {
             motion_blur: motion_blur::MotionBlur::new(),
             dust: dust::Dust::new(),
             embers: None,
+            blood: blood::Blood::default(),
             fire: fire::Fire::default(),
             pass: None,
             locked: HashMap::new(),

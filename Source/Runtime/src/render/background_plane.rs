@@ -176,6 +176,7 @@ pub fn skip_colour_lock() -> bool {
         draw_sprite(sprite, renderer, (t, z), &f);
     }
     crate::render::scorch::draw(renderer, t, z, f.view, f.clip);
+    crate::render::blood::draw(renderer, t, z, f.view, f.clip);
     true
 }
 

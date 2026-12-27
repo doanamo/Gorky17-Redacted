@@ -58,7 +58,7 @@ characters in front".
   fluid): a pixel takes one look, however many tiles burn.
 - **The painted ground is up to 0.7 m off the floor** by its depths, in steps of about a tile. What is that near the floor is taken to lie on
   it, or the steps show in the light and as lines across the low fire.
-- **Laid over the scene after the last hit's blood and the last rocket's smoke trail,** which the late pass draws first (`Interface.md`), or right after the pass
+- **Laid over the scene after the last hit's blood and the last rocket's smoke trail,** which the late pass draws first (`Blood.md`), or right after the pass
   without any, and not where the game drew its sprites: that object is gone while the last flames burn down. So are the flame
   thrower's, the Molotov's and explosions'. As in the original, blood lies under the flames, numbers and texts over them.
 

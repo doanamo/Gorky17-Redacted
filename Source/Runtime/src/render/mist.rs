@@ -253,8 +253,6 @@ thread_local! {
 pub enum Layer {
     /// As drawn.
     None,
-    /// On the ground, but drawn after the mist (a hit's blood): the mist is to lie over them.
-    Under,
     /// Drawn under the mist, but to be seen through it (the battle's squares, which the player
     /// plans by).
     Through,

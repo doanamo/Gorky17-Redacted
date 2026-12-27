@@ -501,7 +501,6 @@ pub fn install() {
         heroes::draw_portrait::replace(portrait::draw),
         sprites::sprite_shadow_draw::replace(render::renderer::shadow_drawn),
         bridge::effects::particle_hit_init::replace(blood::init),
-        bridge::effects::particles_update::replace(blood::tick),
         bridge::effects::particles_draw::replace(blood::draw),
         bridge::effects::smoke_trail_draw::replace(blood::draw_trail),
         battle::square_marks_draw::replace(|x, y| {

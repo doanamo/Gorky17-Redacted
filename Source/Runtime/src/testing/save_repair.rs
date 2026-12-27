@@ -41,6 +41,7 @@
 //!   rounds, as a hit of the Napalm Launcher does (ground_fire.rs);
 //! - `scorch X Y`: leaves an explosion's mark on tile X, Y of the battle's grid, without the
 //!   explosion (scorch.rs);
+//! - `bleed X Y`: blood over tile X, Y as from a hit (render/blood.rs), without one;
 //! - `level HERO LEVEL [HITS]`: sets HERO's level with the weapon in its hand by the game's own
 //!   `hero_set_weapon_level` (`f_0048fe30`), as the heroes' set-up does for their starting
 //!   weapons, and the hits it has landed with it (`WeaponSkill::hits`, unchanged without HITS):
@@ -82,6 +83,7 @@ pub enum Action {
     State(String, u32),
     Burn(i32, i32),
     Scorch(i32, i32),
+    Bleed(i32, i32),
     Level(String, i32, Option<i32>),
     Health(String, i32),
     Experience(String, u32),
@@ -118,6 +120,7 @@ pub fn parse(text: &str) -> Option<(When, Vec<Action>)> {
             ["state", name, kind] => Some(Action::State(name.to_string(), kind.parse().ok()?)),
             ["burn", x, y] => Some(Action::Burn(x.parse().ok()?, y.parse().ok()?)),
             ["scorch", x, y] => Some(Action::Scorch(x.parse().ok()?, y.parse().ok()?)),
+            ["bleed", x, y] => Some(Action::Bleed(x.parse().ok()?, y.parse().ok()?)),
             ["level", hero, level] => Some(Action::Level(hero.to_string(), level.parse().ok()?, None)),
             ["health", name, max] => Some(Action::Health(name.to_string(), max.parse().ok()?)),
             ["experience", hero, short] => Some(Action::Experience(hero.to_string(), short.parse().ok()?)),
@@ -211,6 +214,10 @@ pub fn run(actions: &[Action]) {
             Action::Scorch(x, y) => {
                 let done = crate::render::scorch::test_mark(*x, *y);
                 eprintln!("gorky17: repair: {} at {x}, {y}", if done { "a scorch mark" } else { "no scorch mark" });
+            }
+            Action::Bleed(x, y) => {
+                let done = crate::render::blood::test_hit(*x, *y);
+                eprintln!("gorky17: repair: {} at {x}, {y}", if done { "blood" } else { "no blood" });
             }
             Action::Leave(name) | Action::Join(name) => {
                 // The party flag: 0 in the party, 1 not.
@@ -361,6 +368,7 @@ mod tests {
         assert_eq!(parse("1000;state 01b_sfinks 2"), Some((When::Frame(1000), vec![Action::State("01b_sfinks".into(), 2)])));
         assert_eq!(parse("1000;burn 5 23"), Some((When::Frame(1000), vec![Action::Burn(5, 23)])));
         assert_eq!(parse("1000;scorch 5 23"), Some((When::Frame(1000), vec![Action::Scorch(5, 23)])));
+        assert_eq!(parse("1000;bleed 5 23"), Some((When::Frame(1000), vec![Action::Bleed(5, 23)])));
         assert_eq!(parse("1000;level Sullivan 13"), Some((When::Frame(1000), vec![Action::Level("Sullivan".into(), 13, None)])));
         assert_eq!(parse("1000;level Sullivan 12 44"), Some((When::Frame(1000), vec![Action::Level("Sullivan".into(), 12, Some(44))])));
         assert_eq!(parse("1000;health bt 100"), Some((When::Frame(1000), vec![Action::Health("bt".into(), 100)])));

@@ -577,12 +577,21 @@ pub struct Ways {
     back: [f32; 9],
     scale: f32,
     size: [f32; 2],
+    /// Without perspective (one battle's camera): what is far is seen as large as what is near.
+    flat: bool,
 }
 
 impl Ways {
     pub fn now() -> Option<Ways> {
         let (matrix, translation) = transform_values(VIEW_TRANSFORM);
-        Ways::new(matrix, translation, PERSPECTIVE_SCALE.get(), [PROJECTION_WIDTH.get() as f32, PROJECTION_HEIGHT.get() as f32])
+        let flat = !PERSPECTIVE.get();
+        let scale = if flat { 1.0 } else { PERSPECTIVE_SCALE.get() };
+        let ways = Ways::new(matrix, translation, scale, [PROJECTION_WIDTH.get() as f32, PROJECTION_HEIGHT.get() as f32])?;
+        Some(Ways { flat, ..ways })
+    }
+
+    pub fn flat(&self) -> bool {
+        self.flat
     }
 
     fn new(matrix: [f32; 9], translation: Vector, scale: f32, size: [f32; 2]) -> Option<Ways> {
@@ -593,24 +602,45 @@ impl Ways {
         if !(whole.abs() > 1e-12) || !(scale.abs() > 1e-6) {
             return None;
         }
-        Some(Ways { matrix, translation, back: std::array::from_fn(|i| columns[i % 3][i / 3] / whole), scale: scale * SCREEN_DEPTH, size })
+        Some(Ways { matrix, translation, back: std::array::from_fn(|i| columns[i % 3][i / 3] / whole), scale: scale * SCREEN_DEPTH, size, flat: false })
     }
 
     /// Where a point of the world is on screen (game pixels) and its depth there; none behind the camera.
     pub fn screen(&self, p: Vector) -> Option<[f32; 3]> {
         let c = times(&self.matrix, p);
         let c: Vector = std::array::from_fn(|k| c[k] + self.translation[k]);
-        if !(c[2] < -1e-4) {
+        if !(c[2] < -1e-4) && !self.flat {
             return None;
         }
-        let [x, y] = [c[0], c[1]].map(|v| v * self.scale / c[2]);
+        let [x, y] = [c[0], c[1]].map(|v| v * self.scale / if self.flat { 1.0 } else { c[2] });
         Some([(x + 1.0) * 0.5 * self.size[0], (1.0 - y) * 0.5 * self.size[1], -c[2] * SCREEN_DEPTH])
+    }
+
+    /// The projection's size (game pixels).
+    pub fn size(&self) -> [f32; 2] {
+        self.size
+    }
+
+    /// The camera as seen from `frame`, in its cells: where it is, and what to go for each of the camera's depths
+    /// through a point of the screen (x, y from -1 to 1): x times the second, y times the third and the fourth.
+    /// Without perspective (`flat`) the way is the fourth alone, and starts at the first with x times the second and
+    /// y times the third.
+    pub fn through(&self, frame: &Frame) -> [Vector; 4] {
+        let cells = |v: Vector| frame.cells(times(&self.back, v));
+        // (The camera looks down its own -z, where x and y are divided by z.)
+        let side = if self.flat { 1.0 } else { -1.0 } / self.scale;
+        [
+            frame.cells(sub(times(&self.back, self.translation.map(|v| -v)), frame.corner)),
+            cells([side, 0.0, 0.0]),
+            cells([0.0, side, 0.0]),
+            cells([0.0, 0.0, -1.0]),
+        ]
     }
 
     /// How long `l` of the world is at a point of it: across the screen (game pixels), and in depth.
     pub fn length(&self, p: Vector, l: f32) -> (f32, f32) {
         let row = |r: usize| length([self.matrix[3 * r], self.matrix[3 * r + 1], self.matrix[3 * r + 2]]);
-        let deep = times(&self.matrix, p)[2] + self.translation[2];
+        let deep = if self.flat { 1.0 } else { times(&self.matrix, p)[2] + self.translation[2] };
         (l * row(0) * (self.scale / deep).abs() * 0.5 * self.size[0], l * row(2) * SCREEN_DEPTH)
     }
 }
@@ -671,9 +701,14 @@ impl Frame {
     pub fn world(&self, p: Vector) -> Vector {
         std::array::from_fn(|k| self.corner[k] + (0..3).map(|i| p[i] * self.sides[i][k]).sum::<f32>())
     }
-    /// A way in the world in cells (the sides are square to each other).
-    fn cells(&self, way: Vector) -> Vector {
-        self.sides.map(|s| (0..3).map(|k| s[k] * way[k]).sum::<f32>() / s.iter().map(|v| v * v).sum::<f32>())
+    /// A way in the world in cells (the sides need not be square to each other).
+    pub fn cells(&self, way: Vector) -> Vector {
+        let [a, b, c] = self.sides;
+        let over = |across: Vector, side: Vector| {
+            let along = |v: Vector| (0..3).map(|k| across[k] * v[k]).sum::<f32>();
+            along(way) / along(side)
+        };
+        [over(cross(b, c), a), over(cross(c, a), b), over(cross(a, b), c)]
     }
 }
 
@@ -737,11 +772,7 @@ impl Burn {
 
     /// The shader's `FireView`; `first`: its picture's first pixel in the twin.
     pub fn view(&self, ways: &Ways, first: [f32; 2]) -> [[f32; 4]; 7] {
-        let cells = |v: Vector| self.frame.cells(v);
-        let from = cells(sub(times(&ways.back, ways.translation.map(|v| -v)), self.frame.corner));
-        let right = cells(times(&ways.back, [-1.0 / ways.scale, 0.0, 0.0]));
-        let up = cells(times(&ways.back, [0.0, -1.0 / ways.scale, 0.0]));
-        let ahead = cells(times(&ways.back, [0.0, 0.0, -1.0]));
+        let [from, right, up, ahead] = ways.through(&self.frame);
         let with = |v: Vector, w: f32| [v[0], v[1], v[2], w];
         [
             with(from, self.metre),

@@ -51,20 +51,6 @@ pub struct Particle {
     dead: bool,
 }
 
-/// The size of a particle in a block.
-const PARTICLE_BYTES: u32 = 0x2c;
-
-impl ParticleBlock {
-    /// A new block of `count` particles, all zero, from the game's heap (operator_new).
-    pub fn allocate(count: u32) -> Option<ParticleBlock> {
-        crate::crt::allocate(count.checked_mul(PARTICLE_BYTES)?).map(ParticleBlock)
-    }
-    /// Gives the block back to the game's heap (operator_delete).
-    pub fn free(self) {
-        crate::crt::operator_delete(Some(crate::crt::HeapBlock(self.0)));
-    }
-}
-
 impl Particles {
     /// True for a ParticleHit (the blood of a hit, made by particle_hit_init; its vtable is 0x509b98).
     pub fn is_hit(self) -> bool {
@@ -574,14 +560,14 @@ pub fn fading_text_update();
 pub fn particles_init();
 
 /// Tick of a particle system (classes 0x509ad4, 0x509b98, 0x50f3e0): +0x2d0 particles of 0x2c bytes at +0x2e0, x, y, z += velocity, size x shrink factor.
-#[game_function(0x004c_c8b0, thiscall, guess, hook = replace)]
+#[game_function(0x004c_c8b0, thiscall, guess)]
 pub fn particles_update(this: Particles) -> u32;
 
 /// Late draw of classes 0x509ad4, 0x50f3e0: each live particle as a sprite at its own x, y, z.
 #[game_function(0x004c_ca30, untyped, guess)]
 pub fn particles_draw_flat();
 
-/// Constructor of a ParticleHit (class 0x509b98, the blood of a hit; 12 args: wound, direction point, count, size, spread, vspeed, delta, speed, delta, sprite, 2 counters): each particle at the wound, a random angle in the fan, one random speed (blood.rs reseeds it).
+/// Constructor of a ParticleHit (class 0x509b98, the blood of a hit; 12 args: wound, direction point, count, size, spread, vspeed, delta, speed, delta, sprite, 2 counters): each particle at the wound, a random angle in the fan, one random speed.
 #[game_function(0x004c_cbe0, thiscall, guess, hook = replace)]
 pub fn particle_hit_init(
     this: Particles,

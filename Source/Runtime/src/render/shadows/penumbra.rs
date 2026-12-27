@@ -413,6 +413,7 @@ pub fn upload() -> Flow {
         crate::render::mist::pass();
         crate::render::motion_blur::pass();
         crate::render::dust::pass();
+        crate::render::blood::pass();
         crate::render::fire::pass();
         crate::render::embers::pass();
         return done;
@@ -422,6 +423,7 @@ pub fn upload() -> Flow {
     crate::render::mist::pass();
     crate::render::motion_blur::pass();
     crate::render::dust::pass();
+    crate::render::blood::pass();
     crate::render::fire::pass();
     crate::render::embers::pass();
     let factor = crate::state().shadow_penumbra;

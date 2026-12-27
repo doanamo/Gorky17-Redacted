@@ -330,12 +330,7 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **Check:** `--ground-mist-debug 6` (held up bluer, sped on redder); `--log-shadow` prints how many cells are solid
   and how long both took.
 
-## Under the mist and through it
-- **The game draws a hit's blood after the mist** (the late pass), though its drops lie on the ground. Such a draw
-  (`mist::Layer::Under`, set around blood.rs's draw) takes the frame's mist in `fragment_3d`: its colour becomes the
-  mist's plus what the mist leaves of it, so blended by its alpha over the twin, which has the mist already, it lies
-  under it. Only draws blended by alpha, and only our spray: with `--no-blood-mist` the original's drops are drawn
-  by the game later, over the mist.
+## The squares through the mist
 - **The battle's squares are drawn before the mist** (the move range, the overlays, the modes' squares: all through
   `battle_square_draw`), and the player plans by them. Their draws are kept (`Layer::Through`) and drawn once more
   right after the mist is laid over the twin, 0.8 of as much as the mist hid there: under thin mist they are as

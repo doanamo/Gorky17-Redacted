@@ -1,0 +1,70 @@
+# Blood
+
+Modules: `game/motion/blood.rs` (the game's side), `render/blood.rs`, `render/blood/spray.rs`, `render/blood/film.rs`, `render/renderer/blood.rs`,
+`render/blood.metal`. Setting `fluid-blood`; only with the background's plane, so not in the original's looks or with another filter, where the
+game's own blood is drawn.
+
+## The original
+- **A hit makes a ParticleHit** of some 15 particles at the wound, all of one size, in a fan of 216° toward the attacker's side. They fall, shrink
+  2% a tick, turn into a splat on the ground and are gone in about a second.
+- **The game's rand() sequence also decides hits,** so the original's init must still run. Its particles live out their time unseen; the port's
+  blood uses a generator of its own.
+- **A drop in flight** has "RedCircle"'s frame 1 or 2 (solid blobs), a landed one frame 3, a splat whose alpha thins halfway out and thickens
+  again at the edge. `--dump-textures` shows them (64×64 ARGB 4444).
+
+## In flight
+- **A liquid of particles** (double density relaxation: Clavet, Beaudoin and Poulin, 2005) in steps of 1/120 s: neighbours too near push each
+  other away, those a little further off draw each other in. So what leaves the wound together flies as threads and sheets that tear into
+  drops. Fine specks beside them feel only gravity and the air; a few drips follow from the wound.
+- **Jets, each with its own nozzle:** particles packed together at the wound burst like a firework, and jets the opposite way from one point
+  cancelled each other, so each starts a little out from the middle on its own side.
+- **All motion between neighbours is damped,** also where they part: damped only where they meet, a drop at rest shook itself to pieces.
+- **Most of it flies away from the attacker,** a good third back, unlike the original's, which all goes toward the attacker.
+- **Drawn as one surface:** the particles are summed up in a picture, tested against the scene's depth one by one, and where the sum passes a
+  threshold there is liquid. It is laid over the scene after the bodies and before the volumetric fires.
+
+## On the ground
+- **A thin film** on a sheet of cells of 9.4 mm over the battle's grid (32 tiles each way, 96 cells a tile), in patches of 64 × 64 made where blood
+  falls. It flows by the slope of its surface, held by the ground the more the thinner it lies (shallow water with the friction taken
+  implicitly, which stays stable in films this thin). What leaves a cell enters the next, so no blood is lost.
+- **Ragged rims:** blood wets dry ground only from a certain depth on, which differs from place to place; a drop's mark runs out further some ways
+  than others, the more the harder it fell, and is longer the flatter it came in. Particles that land hard throw up specks.
+- **The ground's relief is guessed from the picture:** what is darker than its surroundings is taken for a crack, up to 1.7 mm deep in all, so blood
+  gathers in the joints between tiles. A painted shadow's edge counts as relief too.
+- **It must come to rest:** without a lowest speed and clotting (twice as thick two seconds after the last fresh blood, then ever thicker) a puddle on
+  uneven ground creeps on for minutes and costs time in every frame. A patch at rest isn't stepped.
+- **It dries in the shader,** from the time each cell was last wetted: the thin first, a puddle in about half a minute, from wet and red to dull and brown.
+  Fresh blood runs over blood that has set.
+- **It stays until the next location is loaded.** A battle has room for 700 patches; past them ground without blood takes none.
+
+## Drawing the film
+- **Over the painted scenery before the bodies,** as the scorch marks (`Fire.md`), so the squares, shadows, characters, clouds' shadows and mist lie over it.
+- **Only where the scenery lies at the ground's height:** the painted ground is up to 0.7 m off the grid's floor, so its height is found at each
+  tile's corner, and blood is left out where a pixel's depth says it is a crate or a wall. Blood that would hit a wall is lost behind it.
+- **The view is worked back from the pixel** to the grid through the game's own camera. One battle (`01__port_heavy`) has no perspective: its world is
+  flattened, the floor upright in it and height only nearness, so "up" comes from how much shorter a tile is down the picture than across.
+- **A floor under its light:** lit as the ground alone, a puddle in the dark was a black hole.
+
+## The late pass's order
+- **The late pass draws in list order, newest first:** `location_frame` walks the object list from its head, and every
+  new object goes there (`world_object_add`, and copies of its linking inlined elsewhere, such as the attack code and
+  f_004dc490). So a hit's blood drew over everything made after it: a later hit's damage number, the turn text, an
+  explosion. The port moves the ParticleHits to the head before each frame's draw, from `draw_screen`: the main loop calls it outside
+  every walk of the list (`location_frame` itself also runs inside location changes). The other objects keep their
+  order.
+- **World sprites are drawn one behind:** `sprite_draw_world` first draws the sprite queued before it
+  (`sprite_batch_flush`), then queues its own; `location_frame` draws the last one after the late pass. Texts
+  (`draw_menu_text`) are drawn at once, so the sprite queued just before a text is drawn over it. With the blood moved
+  first, an explosion's sprite came right before the rocket's damage number and covered it. The port draws the queued
+  sprite before each text and after each hit's drops, and lays the volumetric fires that are no body's over the last of them. From
+  a simulated explosion on, its rocket's smoke trail is drawn first too, as the ball covers its end; not before, as the objects are
+  ticked in the same order and a trail ahead of its rocket lives a tick longer.
+
+## Checking
+- **A real hit:** `ReproBlood.sh` (a shotgun on the spider, at frame ~1125); `--no-fluid-blood` for the original's.
+- **Anywhere:** `--repair-items "400;bleed 7 9"` spills a hit's blood over a tile. `--level 03__museum_stairs` with `--no-ground-mist` shows the joints
+  between tiles, the stairs and a statue; `--level 01__port_heavy` is the battle without perspective.
+- `--log-fire` prints each hit's place, way and ground height.
+- **The order:** `ReproRocket.sh` with `--save-screens` from frame 1488 shows the number "38" over the explosion; `--log-objects` lists the
+  order (`--no-fluid-blood`: the original's).
+- **The `rocket` group** counts the game's own particles, which still tick.

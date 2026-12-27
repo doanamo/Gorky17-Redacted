@@ -134,10 +134,18 @@ impl State {
     }
 }
 
-fn mark((x, y): (f64, f64), number: u32) -> Option<Mark> {
-    if BATTLE_RUNNING.get() == 0 {
-        return None;
-    }
+/// The painted ground at a place of the battle's grid.
+pub struct Painted {
+    pub found: Found,
+    /// The map point there, and how long a tile is in the units of the location's ground.
+    pub middle: [f32; 2],
+    pub tile: f32,
+    /// How high what is painted there lies over the location's ground (0 where something tall hides it).
+    pub up: f32,
+}
+
+/// What is painted at the place `x`, `y` of the battle's grid (in tiles).
+pub fn painted_ground((x, y): (f64, f64)) -> Option<Painted> {
     let found = ground::now()?;
     let middle = grid_on_map(x, y)?;
     // A tile further each way.
@@ -150,13 +158,21 @@ fn mark((x, y): (f64, f64), number: u32) -> Option<Mark> {
         return None;
     }
     let up = painted_height(&found, middle, tile).filter(|up| up.abs() < OFF_GROUND * tile).unwrap_or(0.0);
+    Some(Painted { found, middle, tile, up })
+}
+
+fn mark(at: (f64, f64), number: u32) -> Option<Mark> {
+    if BATTLE_RUNNING.get() == 0 {
+        return None;
+    }
+    let Painted { found, middle, tile, up } = painted_ground(at)?;
     let ground = found.ground.raised(up);
     let step = found.ground.step_up(found.step);
     let mark = Mark {
         key: found.key,
         size: found.size,
         ground,
-        middle: place(&ground, middle),
+        middle: ground.on_ground(found.size, middle),
         reach: REACH * tile,
         lies: std::array::from_fn(|k| (LIES[k] * tile).max(LIES_STEPS[k] * step)),
         seed: (number % 97) as f32 + 1.0,

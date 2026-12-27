@@ -56,8 +56,8 @@ struct Through {
 }
 
 /// How much of what must show through the mist is drawn over it again, where the mist hides all.
-/// The shader's `fragment_3d` takes the layers' numbers: 1 under the mist with a blend by alpha,
-/// 2 over it again with such a blend, 3 over it again with another.
+/// The shader's `fragment_3d` takes the layers' numbers: 1 over the mist again with a blend by alpha,
+/// 2 with another.
 const BLEND_BY_ALPHA: (u32, u32) = (5, 6);
 
 impl Mist {
@@ -103,15 +103,15 @@ impl Renderer {
         }
     }
 
-    /// Where a draw with `blend` lies in the mist, for `fragment_3d`: 0 as drawn; 1 a draw that
-    /// lies on the ground but is drawn after the mist (blood): it takes the mist over it; 2 and 3
+    /// Where a draw with `blend` lies in the mist, for `fragment_3d`: 0 as drawn; 1 and 2
     /// one drawn once more over the mist: as much of it as the mist hid.
     pub(super) fn mist_layer(&self, blend: BlendKey) -> u32 {
         let by_alpha = blend.enabled && (blend.source, blend.destination) == BLEND_BY_ALPHA;
-        if self.mist.again {
-            return if by_alpha { 2 } else { 3 };
+        match self.mist.again {
+            true if by_alpha => 1,
+            true => 2,
+            false => 0,
         }
-        (self.mist.fresh && by_alpha && crate::render::mist::layer() == crate::render::mist::Layer::Under) as u32
     }
 
     fn mist_pipelines(&mut self) -> Option<[Pipeline; 4]> {

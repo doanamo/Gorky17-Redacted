@@ -80,7 +80,7 @@
   the push button shut and the tooltips without stats too, and the item list takes clicks through the game's own update,
   so the mouse meets what is shown; a scroll or a refill made in the tick is kept. The tick also takes the original's
   blood and answers the game's question whether it draws with the Software Renderer (`renderer_is_software`, 0x40a690)
-  with yes in the software look, as the effects it makes depend on them: the blood mist is seeded at the hit, and the
+  with yes in the software look, as the effects it makes depend on them: the port's blood is spilt at the hit, and the
   shot effect's constructor (0x45ded0, the pistol's and rifle's flash and smoke) picks its drawing mode by the answer;
   with Direct3D's it made a see-through smoke the original with the Software Renderer never makes, drawn by the
   translucent span routine as a big green blotch. Only the answer changes, not the flag: with the flag itself set for
@@ -165,6 +165,6 @@
   through the game's helpers goes through `bridge::software::with_target_locked`, which locks if no lock is held and
   points the target at it for the drawing. Checked: the `direct3d` group switches to the original's look in the
   inventory.
-- **Limits:** features that change what the game makes rather than how it is drawn show as the port made them: the blood
-  mist's drops (drawn the original's way, but there are more of them) and weapon effects out of the barrel. The fading
-  shock is drawn as the original (its hook draws only with Direct3D).
+- **Limits:** features that change what the game makes rather than how it is drawn show as the port made them: weapon
+  effects out of the barrel. Blood on the ground is not shown, and a hit made while the original's look is on leaves
+  none for the port's. The fading shock is drawn as the original (its hook draws only with Direct3D).

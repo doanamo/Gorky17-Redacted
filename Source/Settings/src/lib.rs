@@ -70,6 +70,7 @@ pub const RENAMED: &[(&str, &str)] = &[
     ("wide-sound", "fix-positional-audio"),
     ("better-decoy", "weaker-decoy"),
     ("start-in-original-look", "start-look"),
+    ("blood-mist", "fluid-blood"),
 ];
 
 /// Values an old name (`RENAMED`) gave that its new one says otherwise: (old name, value, new value).
@@ -350,7 +351,7 @@ mod tests {
 
     #[test]
     fn settings_become_switches() {
-        let text = "; a comment\n[Widescreen]\nwide-menu = false\nblood-mist = true\nfps = true\n\n[Gameplay]\nenemy-health = 1.5\nenemy-gap = 0\nmsaa =\nrender-scale = off\nbroken line\n= 3\nno-such = 1\nwidescreen = 800\nmsaa = true\n";
+        let text = "; a comment\n[Widescreen]\nwide-menu = false\nfluid-blood = true\nfps = true\n\n[Gameplay]\nenemy-health = 1.5\nenemy-gap = 0\nmsaa =\nrender-scale = off\nbroken line\n= 3\nno-such = 1\nwidescreen = 800\nmsaa = true\n";
         let (switches, problems) = switches(text);
         let own = ["--no-wide-menu", "--fps", "--enemy-health", "1.5", "--render-scale", "off"].map(String::from);
         assert!(switches.ends_with(&own), "{switches:?}");
@@ -371,10 +372,10 @@ mod tests {
 
     #[test]
     fn features_left_out_of_a_replays_file_are_off() {
-        let (switches, problems) = switches("blood-mist = true\nstun-resistance =\n");
+        let (switches, problems) = switches("fluid-blood = true\nstun-resistance =\n");
         assert!(problems.is_empty(), "{problems:?}");
         let mut expected: Vec<String> =
-            defaults().into_iter().filter(|&(n, d)| d == "true" && n != "blood-mist" && !LAUNCHER_ONLY.contains(&n)).map(|(n, _)| format!("--no-{n}")).collect();
+            defaults().into_iter().filter(|&(n, d)| d == "true" && n != "fluid-blood" && !LAUNCHER_ONLY.contains(&n)).map(|(n, _)| format!("--no-{n}")).collect();
         expected.extend(ORIGINAL_VALUES.iter().flat_map(|&(name, value)| [format!("--{name}"), value.to_string()]));
         assert_eq!(switches, expected, "every improvement but the one turned on, the empty one too; no opt-in; a left-out value only from ORIGINAL_VALUES");
         assert!(!super::switches("keep-replays = 5\n").0.iter().any(|s| s == "0"), "a file that gives the value keeps it");
@@ -423,7 +424,7 @@ mod tests {
     fn settings_are_read_with_their_defaults() {
         let args: Vec<String> = ["--no-wide-menu", "--wide-menu", "--enemy-health", "2", "--msaa", "3", "--turn-speed", "500", "--fps"].map(String::from).to_vec();
         assert!(!on(&args, "--wide-menu"), "the first place wins");
-        assert!(on(&args, "--blood-mist") && on(&args, "--fps") && !on(&args, "--low-power"));
+        assert!(on(&args, "--fluid-blood") && on(&args, "--fps") && !on(&args, "--low-power"));
         assert_eq!(value(&args, "--enemy-health", |v| v.parse::<f32>().ok()), 2.0);
         assert_eq!(value(&args, "--boss-health", |v| v.parse::<f32>().ok()), 1.0);
         let msaa = |v: &str| v.parse::<u32>().ok().filter(|v| [1, 2, 4, 8].contains(v));

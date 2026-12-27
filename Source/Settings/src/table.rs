@@ -394,10 +394,10 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Effects",
-        name: "blood-mist",
+        name: "fluid-blood",
         default: "true",
         kind: Kind::Switch,
-        description: "Blood sprays in many small drops, a mist and heavy drops, and splats fade away over twenty seconds. Off: the game's own blood.",
+        description: "Hits spill blood that flows like a real liquid: it flies in threads and drops, splashes on the ground, runs together into puddles, dries and stays for the rest of the battle. Off: as the original, a few red circles that vanish at once.",
     },
     Setting {
         section: "Effects",
