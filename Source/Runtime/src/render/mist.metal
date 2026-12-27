@@ -170,8 +170,12 @@ static float4 mist_at(float2 pixel, float d, float start, float z0, constant Mis
     float3 here = float3(place, clamp(up, 0.0, m.body.y));
     // Less of both under a cloud, by the sky's share of the light on the ground below: as the
     // ground it hides and who stands in it are darkened (`cloud_light`), or they would stand
-    // black in pale mist.
-    if (clouds.kind != 0.0) c *= 1.0 - clouds.strength * cloud_cover(place, here.z, clouds, pattern) * cloud_share(below, clouds, sky);
+    // black in pale mist. `--cloud-shadow-debug` dims it as `cloud_light` dims them (there a
+    // factor on the encoded colour, here on the light).
+    if (clouds.kind != 0.0) {
+        float cloud = cloud_cover(place, here.z, clouds, pattern), share = cloud_share(below, clouds, sky);
+        c *= clouds.debug == 1.0 ? pow(share, 2.2) : (clouds.debug == 2.0 ? pow(1.0 - 0.8 * cloud, 2.2) : 1.0 - clouds.strength * cloud * share);
+    }
     for (int i = 0; i < int(m.more.x); i++) {
         float3 to = m.light_at[i].xyz - here;
         float far = 1.0 + dot(to, to) * m.light_at[i].w;

@@ -260,5 +260,5 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
 - **With the shadow pass:** the clouds multiply the light it works out, at its half resolution. Without a caster in view,
   or with `--no-real-shadows`, the same pass runs for the clouds alone, or they would vanish with the last character.
 - **Check:** `--cloud-shadow-debug 1` dims the picture by the sky's share (black in the dome's room), `2` by the clouds as
-  if the sky were the only light, which shows whether they lie on the ground; `--log-shadow` prints the ground found
-  and the share of points on it. An indoor location gives the same pictures with and without `--no-cloud-shadows`.
+  if the sky were the only light, which shows whether they lie on the ground, both with the mist dimmed alike;
+  `--log-shadow` prints the ground found and the share of points on it. An indoor location gives the same pictures with and without `--no-cloud-shadows`.
