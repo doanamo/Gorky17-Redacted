@@ -14,7 +14,8 @@
 // place and height, 1 / their reach squared; colour (linear). `standing`: how many characters'
 // `feet` follow: where on screen (game pixels), how much deeper the scenery under them is than
 // the character there, and the scenery's depth there; its y: 1 where the shadow pass ran (`shadows`, `sp`);
-// its z: how much churning a texel of 1 of `flow` stands for. `lift`: how far the
+// its z: how much churning a texel of 1 of `flow` stands for; its w: how much the patterns are
+// stretched away from a low camera (mist.rs, `stretch`). `lift`: how far the
 // lumps have gone along and across the drift and up, in their pattern's periods, and how many of
 // those lie in the pattern's unit. `lee`: the side of a cell of `held` (how the drift goes around the scenery) in map pixels, and how many
 // map pixels further along its drift the mist is where a texel of it is 1; then where what bends the
@@ -185,10 +186,12 @@ static float4 mist_at(float2 pixel, float d, float start, float z0, constant Mis
     // The way to the camera from here, over the ground for each unit of height: a walking map is seen
     // from one side everywhere, a battle's picture from its camera's place.
     float2 lean = m.map.w == 2.0 ? float2(0.0, -m.pitch.y / m.pitch.x) : -place / max(m.ground.y - up, 1e-4);
-    float2 carried = float2(wake.x, -wake.y) / 640.0;
-    float2 along = m.warp.zw, across = float2(-m.warp.w, m.warp.z);
+    float2 carried = float2(wake.x, -wake.y * m.standing.w) / 640.0;
+    // From a low camera the patterns are stretched away from it, and the way they go with them.
+    float2 scale = m.pitch.z * float2(1.0, m.standing.w);
+    float2 along = normalize(m.warp.zw * float2(1.0, m.standing.w)), across = float2(-along.y, along.x);
     // What bends the wisps, once: it changes little over the few steps.
-    float2 q = place * m.pitch.z - carried;
+    float2 q = place * scale - carried;
     float2 s0 = float2(dot(q, along), dot(q, across));
     // The drift goes around the scenery: the mist here is this much further along than over open
     // ground (held up before a wall, sped on past its corners), so the wisps are looked up there.
@@ -213,7 +216,7 @@ static float4 mist_at(float2 pixel, float d, float start, float z0, constant Mis
     float stands = 1.0 + MIST_BOW * bow * (1.0 - calm) - MIST_LEE_LOW * calm;
     // The swell on the ground here and over the place the way to the camera passes at the mist's
     // top: each step takes its own between the two.
-    float2 top_place = (place + lean * (MIST_RISE * MIST_TOP * m.body.y - up)) * m.pitch.z - carried;
+    float2 top_place = (place + lean * (MIST_RISE * MIST_TOP * m.body.y - up)) * scale - carried;
     float2 swells = float2(mist_swell(s0 + bend, m, pattern), mist_swell(float2(dot(top_place, along), dot(top_place, across)) + bend, m, pattern));
     // Through the mist from its highest crest down to what is seen, a few steps along the way to
     // the camera, each with the mist of the place the way passes over at that height. Each pixel
@@ -250,7 +253,7 @@ static float4 mist_at(float2 pixel, float d, float start, float z0, constant Mis
         // The fluid of the place this step is over: a trodden path is a cut through the mist, seen
         // from the side, with its near bank before it.
         float4 fluid = flows ? mist_fluid(mist_below(over_place, m), m, flow) : wake;
-        float2 p = over_place * m.pitch.z - float2(fluid.x, -fluid.y) / 640.0;
+        float2 p = over_place * scale - float2(fluid.x, -fluid.y * m.standing.w) / 640.0;
         float2 s = float2(dot(p, along), dot(p, across)) + bend;
         float swell = mix(swells.x, swells.y, saturate((z - up) / max(top - up, 1e-4)));
         float wave = stands * mix(1.0, mix(MIST_SWELL.x, MIST_SWELL.y, swell), mix(1.0, MIST_LEE_SWELL, calm));
@@ -343,7 +346,15 @@ fragment MistLow fragment_mist_low(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
     bool storeys = grid.floors != 0.0 && m.map.w == 2.0;
     float z0 = m.ground.x;
     if (storeys) z0 = floors.read(uint2(clamp(m.view.xy + g + (g - m.view.zw) * m.map.z, float2(0.0), m.map.xy - 1.0))).r;
-    if (m.standing.x > 0.0 && d < scenery[gp.y * GAME_COLS + gp.x] - 0.0005) {
+    // Nearer than the scenery a row up and down too: where the ground goes from one of the depths' steps
+    // to the next, the twin's finer edge lies a little off the game's, and rows of ground a step nearer
+    // than the scenery's own depth there were moved as a character, which striped the mist.
+    float behind = scenery[gp.y * GAME_COLS + gp.x];
+    for (int i = -1; i <= 1; i += 2) {
+        float z = scenery[uint(clamp(int(gp.y) + i, 0, 479)) * GAME_COLS + gp.x];
+        if (z >= 0.0) behind = min(behind, z);
+    }
+    if (m.standing.x > 0.0 && d < behind - 0.0005) {
         float all = 0.0, nearest = 1e9;
         float2 whose = float2(0.0);
         for (int i = 0; i < int(m.standing.x); i++) {

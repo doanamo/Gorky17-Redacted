@@ -127,6 +127,11 @@ const STANDS_OUT: f32 = 4.5;
 const GOES_AROUND: f32 = 0.6;
 /// How much larger a battle's picture shows its characters than a walking map does.
 const BATTLE: f32 = 1.8;
+/// The pitch of a battle's camera (its sine: 34 degrees) from which the mist's patterns lie on the ground as
+/// they are. A lower camera sees them foreshortened into thin streaks, and looks through several at once, which
+/// evens them out: there they are stretched away from it (`stretch`), to no less than this share of their scale.
+const STEEP: f32 = 0.559;
+const STRETCHED: f32 = 0.35;
 /// How fast it drifts, in widths of a 640-pixel picture a second, and how the pace swells and
 /// ebbs: shares of it, each with its turns a second.
 const SPEED: f64 = 0.013;
@@ -537,11 +542,19 @@ fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug
         NIGHT[0], NIGHT[1], NIGHT[2], PAINTED,
         lit.len().min(lights::MOST) as f32, flow::REACH, HIDES, 1.2 * found.step,
     ]);
+    p[107] = stretch(sin, g.walk());
     for (i, l) in lit.iter().take(lights::MOST).enumerate() {
         p[40 + 4 * i..44 + 4 * i].copy_from_slice(&[l.place[0], l.place[1], l.place[2], 1.0 / (l.reach * l.reach).max(1e-12)]);
         p[72 + 4 * i..75 + 4 * i].copy_from_slice(&l.colour.map(|c| c * LIT));
     }
     p
+}
+
+/// The scale of the mist's patterns away from the camera, as a share of that across the picture: a
+/// battle's low camera (the sine of its pitch) sees them as deep as a steeper one would, and once more by as
+/// much, as each line of sight goes through more of them.
+fn stretch(sin: f32, walk: bool) -> f32 {
+    if walk { 1.0 } else { (sin / STEEP).powi(2).clamp(STRETCHED, 1.0) }
 }
 
 /// How far each of the three patterns (the wide wisps, the fine ones, what bends them) has gone
@@ -730,6 +743,15 @@ mod tests {
             }
             before = now;
         }
+    }
+
+    #[test]
+    fn only_a_battles_low_camera_stretches_the_patterns() {
+        let of = |degrees: f32, walk| stretch(degrees.to_radians().sin(), walk);
+        assert_eq!((of(30.0, true), of(48.0, false)), (1.0, 1.0));
+        assert!((of(34.0, false) - 1.0).abs() < 0.001);
+        assert!(of(26.0, false) < 0.7 && of(21.0, false) < of(26.0, false));
+        assert_eq!(of(8.2, false), STRETCHED);
     }
 
     #[test]

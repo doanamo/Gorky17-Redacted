@@ -58,6 +58,9 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   Only pixels within 40 game pixels of some feet are moved
   in full, none beyond 70 (1.8 times that in a battle): a chest is nearer than the scenery too but no caster, and
   moved by the feet nearest on screen, one of them behind a wall, its mist jumped as the characters walked about.
+  A character's pixel is nearer than the scenery in its own row and in those above and below: where the ground goes
+  from one depth step to the next, the upscaled depths' edge lies a little off the game's, and those rows, a whole step
+  nearer than the game's depth there, were moved as a character's, which striped the mist around everyone.
 - **The scenery's depths come in steps** (8 bits): in a battle a step is about a fourteenth of a character's height,
   a third of the mist's, and ground that is not quite level (a raised slab) showed bands 3 to 4 game pixels wide. The
   pass evens each depth out over the surface around it, up to 5 game pixels up and down the picture (the steps run
@@ -93,6 +96,12 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **Two layers of the clouds' pattern**, stretched along the drift into streaks, each going at its own pace and sliding
   slowly across it, both bent by a third that goes slower still: the wisps change shape as they go. Finer than the
   clouds' shadows, which are wide dark patches.
+- **From a battle's low camera they are stretched away from it** (`stretch`): seen under less than 34 degrees (the
+  park 26, the passage 23.5) the same wisps are foreshortened into thin level streaks, and each line of sight, which
+  goes over more ground for its height, passes through several and evens them out: a flat haze with no banks or gaps.
+  Scaled by the square of the pitch's sine over that of 34 degrees, wisps, lumps and swell look as deep as from a
+  steeper camera; the drift's way is scaled with them. Not on walking maps, whose pitch is always 30. Check:
+  `--ground-mist-debug 2` in `01__port_park` against `01__port_trabant`.
 - **The swell:** waves of height run through the mist along its drift, 3.2 times as fast as it, their fronts across
   it and some 180 pixels apart: in a trough the mist stands 0.62 as high as at rest, on a crest 1.42, and the lumps
   inside ride up and down with it. Each step through the volume takes the swell between that on the ground and that
