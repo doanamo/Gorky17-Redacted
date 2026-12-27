@@ -32,8 +32,8 @@ use crate::render::zoom::View;
 /// The locations with mist (their backgrounds' names, which ground.rs must have): how much of it
 /// (a share of `STRENGTH`), and where it drifts if not from right to left: the way on screen in degrees, 0 to
 /// the right and 90 away from the camera. The open air has the most, by the shore more than
-/// further inland (the museum's grounds, the city), the damp sewers as much as inland, a room a
-/// trace. The hotel's roof, high over the streets, has none, and the small rooms have floating dust
+/// further inland (the museum's grounds, the city), the damp sewers and the silos over them as much
+/// as inland, a room a trace. The hotel's roof, high over the streets, has none, and the small rooms have floating dust
 /// instead (dust.rs).
 const MIST: &[(&str, f32, Option<f32>)] = &[
     ("01_port", SHORE, None),
@@ -64,10 +64,10 @@ const MIST: &[(&str, f32, Option<f32>)] = &[
     ("04__city_trapatthetruck", INLAND, None),
     ("02_serwers", SEWERS, None),
     ("02__sewers_shogoth", SEWERS, None),
-    ("01__port_silos", INSIDE, None),
+    ("01__port_silos", SEWERS, None),
+    ("01_port_silos", SEWERS, None),
     ("01__port_store", INSIDE, None),
     ("01_port_chief", INSIDE, None),
-    ("01_port_silos", INSIDE, None),
     ("03_museum", INSIDE, None),
     ("03_museum_forgotten", INSIDE, None),
     ("03_museum_oldship", INSIDE, None),
@@ -92,7 +92,7 @@ const MIST: &[(&str, f32, Option<f32>)] = &[
     ("05__lab_rightlowercorner", INSIDE, None),
     ("05__lab_thelastbattle", INSIDE, None),
 ];
-/// How much mist the open air has by the shore and inland, the sewers and a room.
+/// How much mist the open air has by the shore and inland, the sewers (and silos) and a room.
 const SHORE: f32 = 0.5;
 const INLAND: f32 = 0.4;
 const SEWERS: f32 = 0.4;
