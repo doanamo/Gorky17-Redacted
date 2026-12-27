@@ -30,3 +30,4 @@ pub mod status_label;
 pub mod stun_resistance;
 pub mod stun_turns;
 pub mod turn_speed;
+pub mod uzi_burst;

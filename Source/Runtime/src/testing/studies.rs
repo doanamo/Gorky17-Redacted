@@ -14,6 +14,7 @@ use bridge::battle::{GAME_OVER_MODE, VICTORY_MODE, game_over_start, victory_star
 use bridge::camera::{CAMERA, VIEW_3D, VIEW_SCALES};
 use bridge::canvas::get_string;
 use bridge::heroes::{ACTIVE_HERO, PARTY, hero_add_experience, hero_level_experience};
+use bridge::items::AREA_SHAPE_TILES;
 use bridge::location::{DRAWING_OBJECT, PANORAMA_HEIGHT, PANORAMA_ON};
 use bridge::models::{MeshFaces, PERSPECTIVE, PERSPECTIVE_SCALE};
 use bridge::program::CURRENT_SCREEN;
@@ -97,7 +98,8 @@ fn text(s: Option<GameStr>) -> String {
 /// (and whether an object of that name is a hero),
 /// its attack kind and damage, the efficiencies (percent) at each range distance (the larger of the x
 /// and y steps), its effective range (the farthest distance at its best efficiency) and its full
-/// reach. Prints `gorky17: reach frame N:` lines and goes on.
+/// reach, and before that line its steps (offset, line, hit shape) and the tiles of its four hit
+/// shapes (`Item::area_tile`), on a `gorky17: reach shapes frame N:` line. Prints `gorky17: reach frame N:` lines and goes on.
 pub fn dump_reach(frame: u32) {
     for item in objects(5000).filter_map(|object| object.as_item()) {
         if item.weapon() == 0 || item.reach_step_count().get() <= 0 {
@@ -117,6 +119,20 @@ pub fn dump_reach(frame: u32) {
             .iter()
             .map(|(d, e)| format!("{d}:{}", e.iter().map(|e| e.to_string()).collect::<Vec<_>>().join("/")))
             .collect();
+        let steps: Vec<String> = (0..item.reach_step_count().get().min(1000) as u32)
+            .map(|i| item.reach_step(i))
+            .map(|s| format!("{},{},{},{}", s.dx().get(), s.dy().get(), s.line().get(), s.shape().get()))
+            .collect();
+        let shapes: Vec<String> = (0..4u32)
+            .map(|shape| {
+                let tiles: Vec<String> = (0..item.area_tile_count(shape).get().clamp(0, AREA_SHAPE_TILES as i32) as u32)
+                    .map(|i| item.area_tile(shape * AREA_SHAPE_TILES + i))
+                    .map(|t| format!("{},{}", t.dx().get(), t.dy().get()))
+                    .collect();
+                format!("shape{shape}=[{}]", tiles.join(" "))
+            })
+            .collect();
+        eprintln!("gorky17: reach shapes frame {frame}: {} steps(dx,dy,line,shape)=[{}] {}", text(item.object().name()), steps.join(" "), shapes.join(" "));
         let owner = text(item.owner().get_checked());
         let hero = objects(5000).any(|object| object.name_text().eq_ignore_ascii_case(&owner) && object.is_hero());
         eprintln!(

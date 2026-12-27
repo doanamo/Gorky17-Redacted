@@ -14,7 +14,7 @@
 #   battle   the save loaded, walk into the first battle
 #   cursor   the game's cursor and the Mac's (hardware) cursor in the battle
 #   aim      a click on the battle panel while aiming cancels the aim, one that would hit no enemy or waste
-#            the Decoy does nothing, the damage preview under the crosshair
+#            the Decoy does nothing, the damage preview under the crosshair, the Uzi's burst on a large enemy
 #   decoy    the Decoy lures for one enemies' turn
 #   cards    the targets' cards during attacks, weapon levels past 10
 #   stun     a second stun resisted, a boss's stun cut short
@@ -778,6 +778,20 @@ group_aim() {
     run "$d/preview.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleAimPreview.txt --quit-after-script 60 --quit-after-frames 3000 \
         --repair-items "turn;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/PreviewLoad"
     expect "aim: the preview card on the spider"   "$(grep -E '^gorky17: attack preview: ' "$d/preview.txt" | sed 's/^gorky17: attack preview: //' | paste -sd'|' -)" "35-44? damage, 100% hit"
+    # uzi_burst.rs: BattleRocket.txt with the Uzi (25 damage; its hit covers three tiles side by
+    # side) fires at the spider, which stands on two of them: the card and the hit count both
+    # tiles. With --no-uzi-hits-each-tile: one.
+    local uzi_items="turn;equip cw_chaingun.s Sullivan;ammo ca_chaingun_ammo.s Sullivan 20"
+    use_new_game_save "$d/UziLoad"
+    run "$d/uzi.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleRocket.txt --quit-after-script 200 --quit-after-frames 4000 \
+        --repair-items "$uzi_items" --saves "$d/UziLoad"
+    expect "aim: the Uzi counts both of the spider's tiles" "$(grep -E '^gorky17: (attack preview|uzi burst): ' "$d/uzi.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
+        "attack preview: 18-22? damage, 100% hit|uzi burst: 01b_sfinks on 2 tiles, 10 each"
+    use_new_game_save "$d/UziOriginalLoad"
+    run "$d/uzi_original.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleRocket.txt --quit-after-script 200 --quit-after-frames 4000 \
+        --repair-items "$uzi_items" --saves "$d/UziOriginalLoad" --no-uzi-hits-each-tile
+    expect "aim: the Uzi as the original"           "$(grep -E '^gorky17: (attack preview|uzi burst): ' "$d/uzi_original.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
+        "attack preview: 9-11? damage, 100% hit"
     # empty_attack.rs: BattleAimParty.txt aims the rocket launcher at an empty tile beside the other
     # hero (8,4; the blast covers the party, no enemy): ignored. Then at an empty tile beside the spider (3,4): its
     # blast reaches the spider, so the rocket fires (attack_cards.rs traces the attack).

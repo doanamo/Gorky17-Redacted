@@ -271,6 +271,9 @@ pub struct State {
     /// other (fire_combo.rs; by default an attack that sets a flammable target on fire goes for
     /// the flammable heroes first).
     pub fire_combo: bool,
+    /// --no-uzi-hits-each-tile: the Uzi's burst deals a unit its damage once however many of its
+    /// three tiles the unit stands on, as the original (uzi_burst.rs; by default once a tile).
+    pub uzi_hits_each_tile: bool,
     /// --no-soldier-gun-falloff: the soldiers' rifles and pistols hit at full strength up to 6
     /// squares, as the original (gun_falloff.rs; by default they drop after 3 as the heroes' do).
     pub soldier_gun_falloff: bool,
@@ -1110,6 +1113,7 @@ fn game() {
         grandma_turn: on("--fix-grandma-turn"),
         fire_combo: on("--flammable-combo"),
         soldier_gun_falloff: on("--soldier-gun-falloff"),
+        uzi_hits_each_tile: on("--uzi-hits-each-tile"),
         soldier_best_shots: on("--soldier-best-shots"),
         soldier_max_distance: setting("--soldier-max-distance", |v| v.parse().ok().filter(|v: &i32| (1..=10).contains(v))),
         weapon_levels: on("--higher-weapon-levels"),

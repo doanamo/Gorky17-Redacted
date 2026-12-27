@@ -709,6 +709,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Difficulty",
+        name: "uzi-hits-each-tile",
+        default: "true",
+        kind: Kind::Switch,
+        description: "The Uzi's burst, three tiles wide, hurts a large enemy once for each of those tiles it stands on, so it pays against big enemies as against several abreast. Off: as the original, once however many tiles it fills.",
+    },
+    Setting {
+        section: "Difficulty",
         name: "weaker-decoy",
         default: "true",
         kind: Kind::Switch,

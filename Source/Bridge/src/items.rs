@@ -58,6 +58,13 @@ pub struct Item {
     reach_step: [ReachStep],
     #[at(0x1730)]
     reach_step_count: i32,
+    /// The tiles a hit covers, as offsets from the target tile (x, y bytes), for each of the
+    /// weapon's four hit shapes (`weapon_area`): shape s's start at `AREA_SHAPE_TILES` × s.
+    #[at(0x1734, stride = 2)]
+    area_tile: [AreaTile],
+    /// How many tiles each hit shape (0-3) covers.
+    #[at(0x1a54)]
+    area_tile_count: [i32],
     /// Points at a weapon's attack kind (an int): kinds 9 and 0x12 do their damage without the
     /// roll around the attacker's skill (`weapon_attack_roll`).
     #[at(0x1a68)]
@@ -189,6 +196,21 @@ pub struct ReachStep {
     #[at(0x4)]
     efficiency: u8,
 }
+
+/// A tile of a weapon's hit shape (`Item::area_tile`), as its offset from the target tile.
+#[game_struct]
+pub struct AreaTile {
+    #[at(0x0)]
+    dx: i8,
+    #[at(0x1)]
+    dy: i8,
+}
+
+/// The room each hit shape has in `Item::area_tile`.
+pub const AREA_SHAPE_TILES: u32 = 100;
+
+/// The attack kind of the Uzi (`cw_chaingun.s`), whose hit covers three tiles side by side.
+pub const BURST_GUN_KIND: i32 = 13;
 
 /// The scratch buffer `hit_efficiency` gives `area`: the count and the tiles, 2 bytes each (as
 /// large as `weapon_targets` keeps on its stack).

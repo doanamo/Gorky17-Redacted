@@ -62,6 +62,17 @@
   the unit and marks it shown, later times answer the same silently. **Port** (`immunity_messages.rs`): a shown immunity
   is put back to immune before the original runs, so the text floats every time. Checked: in the hotel entrance with a
   Decoy placed both Squeakers show "Osłona przed wabikami" in their first turn, one with `--no-immunity-messages`.
+- **Hit shapes:** a reach step names one of the weapon's four hit shapes (`Item::area_tile`, offsets from the target
+  tile; `weapon_area`), and `weapon_targets` lists each unit on the shape's tiles once, however many of them it stands
+  on. `--dump-reach` prints every weapon's steps and shapes (`reach shapes` lines).
+- **The Uzi's burst** (attack kind `BURST_GUN_KIND`, 25 damage as the rifle): it fires along the four straight lines
+  only (no diagonals; 100% to 3 squares, then 75%, 50%, 25% to 6) and its hit covers three tiles side by side, the
+  target's and the two beside it across the line of fire (shape 0 for a shot along y, 1 along x). It makes one impact,
+  so in the original it pays only against enemies standing abreast: a large enemy on two or three of the tiles takes
+  one rifle shot's damage. **Port** (`uzi_burst.rs`): while the Uzi's `weapon_hit` runs, a unit's `fighter_take_hit`
+  gets the rolled damage times the number of the hit's tiles it stands on (one blow, one number; side bonus, armour and
+  rage count once), and the aiming card shows the same. Off: `--no-uzi-hits-each-tile`. `aim` group: at the first
+  battle's spider, on two of the tiles, the card reads 18-22 and the hit is 2 × 10; 9-11 with the switch.
 - **Where the roll's efficiency comes from:** `attack_start` asks the weapon's reach method (vtable +0x104) whether the
   target tile is in reach. `weapon_attack_roll` then takes the efficiency `weapon_targets` returns, which is what the
   weapon's area method (vtable +0x108) returns; the aiming mode calls the same method every update to fill its blast
