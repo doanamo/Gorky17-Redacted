@@ -36,6 +36,8 @@ pub(super) struct Mist {
     flow: Option<(u64, Texture)>,
     /// The twin whose next pass is to have the mist laid over it first (`apply_mist`).
     pub(super) pending: Option<Mem>,
+    /// Whether `Renderer::light` holds the clouds' rays of that mist's frame.
+    rays: bool,
     /// Whether this frame's mist is worked out: what is drawn from then on can take it.
     fresh: bool,
     /// The frame's draws that must show through the mist (`Layer::Through`), drawn once more
@@ -62,7 +64,7 @@ const BLEND_BY_ALPHA: (u32, u32) = (5, 6);
 
 impl Mist {
     pub(super) fn new() -> Mist {
-        Mist { pipelines: None, low: None, full: None, glow: None, around: None, floors: None, pattern: None, detail: None, no_shadows: None, flows: Reuse::new(), flow: None, pending: None, fresh: false, through: Vec::new(), again: false }
+        Mist { pipelines: None, low: None, full: None, glow: None, around: None, floors: None, pattern: None, detail: None, no_shadows: None, flows: Reuse::new(), flow: None, pending: None, rays: false, fresh: false, through: Vec::new(), again: false }
     }
 
     /// The twins have another size: the mist's pictures are made anew.
@@ -331,6 +333,8 @@ impl Renderer {
         }
         self.committed("mist", &commands);
         self.mist.pending = Some(target);
+        // `--shadow-debug` draws into the twin and leaves the light as it was.
+        self.mist.rays = frame.clouds.is_some() && crate::state().shadow_debug == 0;
         self.mark_newer(target.surface);
         self.drawn_over(target.surface, [0.0, 0.0, cols() as f32, H as f32]);
         self.mist.fresh = true;
@@ -349,9 +353,14 @@ impl Renderer {
         let (Some([_, _, _, apply]), Some(full)) = (self.mist_pipelines(), self.mist.full.clone()) else { return };
         encoder.setRenderPipelineState(&apply);
         encoder.setDepthStencilState(Some(&self.depth_state(8, false)));
-        // SAFETY: texture 0 as the shader declares it, the twin's size.
+        let light = self.light.clone().filter(|l| self.mist.rays && (l.width(), l.height()) == (full.width(), full.height()));
+        let rays = light.is_some() as u8 as f32;
+        // SAFETY: textures and the buffer as the shader declares them, the twin's size; without rays
+        // the light is a stand-in it doesn't read.
         unsafe {
             encoder.setFragmentTexture_atIndex(Some(&full), 0);
+            encoder.setFragmentTexture_atIndex(Some(light.as_ref().unwrap_or(&full)), 1);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&rays).cast(), 4, 0);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
     }

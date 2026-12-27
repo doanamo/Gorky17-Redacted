@@ -321,6 +321,8 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
     The streaks have a drift of their own, which must go the clouds' way: the eye follows them, not the gap.
   - **They fade toward the ground and down the screen**, to nothing a little below the middle: the play is in the
     lower part, and the dark pictures keep their blacks there.
+  The ground mist is laid over the picture after them and would hide them, though they stand in the air above it: it
+  adds again what it hides of them (`fragment_apply_mist`).
   A few steps are enough, as the gaps are soft and wide; steps started at another height in each pixel showed as a hatch
   after the light's upscale.
 - **Check:** `--cloud-shadow-debug 1` dims the picture by the sky's share (black in the dome's room), `2` by the clouds as

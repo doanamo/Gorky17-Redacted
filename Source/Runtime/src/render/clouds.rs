@@ -68,9 +68,9 @@ const ROOMS: &[(&str, [f32; 2], [f32; 2])] = &[("03_museum_observator", [535.0, 
 /// dark pictures. And the most of it at any strength.
 const STRENGTH: f32 = 0.93;
 const MOST: f32 = 0.97;
-/// The most the rays add to a pixel at `god-ray-strength` 1, of full white: faint, so that the
-/// dark pictures keep their blacks.
-const RAYS: f32 = 0.224;
+/// The most the rays add to a pixel at `god-ray-strength` 1, of full white: enough to be
+/// seen before pale mist and lit ground, while the dark pictures keep their blacks.
+const RAYS: f32 = 0.36;
 /// Toward the moon, per unit of height: right and away from the camera.
 const MOON: [f32; 2] = [0.6, 0.45];
 /// How fast the clouds' two layers drift, in widths of a 640-pixel picture a second: apart, so the

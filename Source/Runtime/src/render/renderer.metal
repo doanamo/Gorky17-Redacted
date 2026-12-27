@@ -1272,9 +1272,10 @@ fragment float2 fragment_light_upscale(Plain in [[stage_in]], DEPTH_TEXTURE dept
 
 // The light of `fragment_shadow_light` at this pixel, for the twin to be multiplied by (the
 // alpha), and its rays in the moon's colour, added to that.
+constant float3 RAY_COLOUR = float3(0.62, 0.78, 1.0);
 fragment float4 fragment_apply_light(Plain in [[stage_in]], texture2d<float> light [[texture(0)]]) {
     float2 l = light.read(uint2(in.position.xy)).xy;
-    return float4(float3(0.62, 0.78, 1.0) * l.y, l.x);
+    return float4(RAY_COLOUR * l.y, l.x);
 }
 
 // The twins shrunk to 640x480 for guest memory: the average colour of the twin pixels each game

@@ -555,7 +555,11 @@ fragment float4 fragment_mist_upscale(Plain in [[stage_in]], DEPTH_TEXTURE depth
 }
 
 // The mist over the twin, the first draw of its next pass after the light (`Renderer::apply_mist`):
-// blended as premultiplied.
-fragment float4 fragment_apply_mist(Plain in [[stage_in]], texture2d<float> mist [[texture(0)]]) {
-    return mist.read(uint2(in.position.xy));
+// blended as premultiplied. The clouds' rays (`light`'s second value, where `rays` is not 0) are in
+// the twin already but stand in the air over the mist: what it hides of them is added again.
+fragment float4 fragment_apply_mist(Plain in [[stage_in]], texture2d<float> mist [[texture(0)]],
+                                    texture2d<float> light [[texture(1)]], constant float &rays [[buffer(0)]]) {
+    float4 c = mist.read(uint2(in.position.xy));
+    if (rays != 0.0) c.rgb += RAY_COLOUR * light.read(uint2(in.position.xy)).y * c.a;
+    return c;
 }
