@@ -115,7 +115,7 @@ const FIGHT_INSIDE: f32 = 0.4;
 /// shape), as a multiple of the pace `params` gives its patterns: the wind from the sea is strongest
 /// in the port, weaker in the city and on the museum's grounds, the air of the large interiors (the
 /// museum, the sewers, the silos, the laboratory) moves slowly, and that of a small room hardly at all.
-const IN_PORT: f64 = 1.2;
+const IN_PORT: f64 = 0.9;
 const IN_CITY: f64 = 0.75;
 const IN_HALL: f64 = 0.4;
 const IN_ROOM: f64 = 0.2;
