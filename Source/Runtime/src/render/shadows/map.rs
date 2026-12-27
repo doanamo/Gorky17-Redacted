@@ -221,7 +221,8 @@ pub fn before_draw(zbuffer: &crate::render::renderer::Mem) {
             return;
         };
         let (_, x, y, depth) = s.pending.swap_remove(i);
-        let (w, h) = (crate::game::widescreen::width() as f32, crate::platform::mac::display::HEIGHT as f32);
+        // The frame drawn, which may be narrower than the surfaces: beyond it there is no scenery to read.
+        let (w, h) = (crate::game::widescreen::active() as f32, crate::platform::mac::display::HEIGHT as f32);
         if !(0.0..w).contains(&x) || !(0.0..h).contains(&y) {
             return;
         }

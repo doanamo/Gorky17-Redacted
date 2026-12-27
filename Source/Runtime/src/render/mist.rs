@@ -395,10 +395,11 @@ pub fn pass() {
     let seconds = s.clock.now().as_secs_f64();
     let (strength, debug) = (s.ground_mist_strength, s.ground_mist_debug);
     let standing = crate::render::shadows::penumbra::standing();
-    // Where each stands on the scenery: its depth there, before the renderer is borrowed.
-    let under: Vec<f32> = standing.iter().map(|&(_, at, _)| {
-        let inside = at[0] >= 0.0 && at[1] >= 0.0 && at[0] < crate::game::widescreen::width() as f32 && at[1] < 480.0;
-        if inside { crate::render::background_plane::scenery_depth(&depths, at[0] as u32, at[1] as u32) as f32 / 65535.0 } else { 1.0 }
+    // Where each stands on the scenery: its depth there, before the renderer is borrowed. None for
+    // feet outside the frame drawn: the game still tells the feet of who stands just beyond its edge.
+    let under: Vec<Option<f32>> = standing.iter().map(|&(_, at, _)| {
+        let inside = at[0] >= 0.0 && at[1] >= 0.0 && at[0] < crate::game::widescreen::active() as f32 && at[1] < 480.0;
+        inside.then(|| crate::render::background_plane::scenery_depth(&depths, at[0] as u32, at[1] as u32) as f32 / 65535.0)
     }).collect();
     let Some(m) = s.ddraw.metal.as_mut() else { return };
     STATE.with_borrow_mut(|state| {
@@ -433,15 +434,26 @@ pub fn pass() {
         for (i, (&(who, at, depth), &seen)) in standing.iter().zip(&under).take(FEET).enumerate() {
             // A walking map's ground there is the floor it stands on.
             let fitted = floors.as_ref().map_or_else(|| ground.depth(view, found.size, at), |f| f.at(view.map_point(at)));
-            let off = ((seen - fitted).abs() / found.step - 1.5) / 1.5;
-            // Scenery well before the feet hides them (a wall the character stands behind): that is
-            // not what it stands on.
-            let hidden = seen < SCREEN_DEPTH * depth - HIDDEN * found.step;
-            let now = if hidden { fitted } else { fitted + (seen - fitted) * off.clamp(0.0, 1.0) };
+            // Feet outside the frame have no scenery to stand on there: the character keeps what it
+            // had (the fitted ground if it was never seen). Read as the far depth, as no scenery is,
+            // it stood a third of the depths' range under its feet, and the characters near it
+            // inside the frame, who take a share of that, sank into the mist at the frame's edge.
+            let now = seen.map(|seen| {
+                let off = ((seen - fitted).abs() / found.step - 1.5) / 1.5;
+                // Scenery well before the feet hides them (a wall the character stands behind): that is
+                // not what it stands on.
+                let hidden = seen < SCREEN_DEPTH * depth - HIDDEN * found.step;
+                if hidden { fitted } else { fitted + (seen - fitted) * off.clamp(0.0, 1.0) }
+            });
             // Its ground against the fitted ground there, which changes as it walks; a jump is a new place.
-            let kept = state.stands.entry(who).or_insert(now - fitted);
-            *kept = if (now - fitted - *kept).abs() > 6.0 * found.step { now - fitted } else { *kept + (now - fitted - *kept) * follow };
+            let kept = state.stands.entry(who).or_insert(now.map_or(0.0, |now| now - fitted));
+            if let Some(now) = now {
+                *kept = if (now - fitted - *kept).abs() > 6.0 * found.step { now - fitted } else { *kept + (now - fitted - *kept) * follow };
+            }
             let stands = fitted + *kept;
+            if crate::state().log_shadow {
+                eprintln!("gorky17: mist: stands {i} at {:.1},{:.1} depth {:.5} seen {seen:.5?} fitted {fitted:.5} kept {:.5}", at[0], at[1], SCREEN_DEPTH * depth, *kept);
+            }
             params[108 + 4 * i..112 + 4 * i].copy_from_slice(&[at[0], at[1], stands - SCREEN_DEPTH * depth, stands]);
             params[104] = (i + 1) as f32;
         }
