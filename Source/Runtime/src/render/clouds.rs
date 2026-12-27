@@ -214,7 +214,7 @@ impl Place {
             view.pull(), if walk { 2.0 } else { 1.0 }, strength, 1.0 / unit.max(1e-6),
             g.z0, g.height, g.focal.max(1.0), g.pitch.sin(),
             g.pitch.cos(), g.rise, debug as f32, CELL as f32,
-            rays, 0.0,
+            rays, self.found.step.max(1e-6),
         ]
     }
 }

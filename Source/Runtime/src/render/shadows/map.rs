@@ -1156,14 +1156,18 @@ pub fn cloud_pass() {
     }
     let Some((target, Some(z))) = s.ddraw.target_and_depth() else { return };
     let Some(m) = s.ddraw.metal.as_mut() else { return };
-    let (scenery, _) = m.scenery_values(z);
+    let (scenery, version) = m.scenery_values(z);
     let params = ShadowParams { slope: 1.0, fine_scenery: m.fine_scenery() as u32, only_clouds: 1, ..ShadowParams::default() };
     // SAFETY: a plain #[repr(C)] struct of 4-byte fields, read as its bytes.
     let bytes = unsafe { std::slice::from_raw_parts((&params as *const ShadowParams).cast::<u8>(), std::mem::size_of::<ShadowParams>()) };
     GPU.with_borrow_mut(|gpu| {
         // The shadows' textures and buffers are stand-ins the shader doesn't read.
         let Some(g) = gpu_or_new(gpu) else { return };
-        clouds::with_clouds(|clouds| m.shadow_pass(target, &g.closed, &g.owner, &g.min_map, &scenery, &scenery, &g.min_map, bytes, &[], clouds));
+        let Some((smooth, commands)) = g.smooth(&scenery, version, crate::game::widescreen::width() as usize, crate::platform::mac::display::HEIGHT) else { return };
+        if let Some(commands) = &commands {
+            m.note_committed("smooth", commands);
+        }
+        clouds::with_clouds(|clouds| m.shadow_pass(target, &g.closed, &g.owner, &g.min_map, &scenery, &smooth, &g.min_map, bytes, &[], clouds));
     });
 }
 

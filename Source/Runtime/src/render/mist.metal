@@ -174,7 +174,11 @@ static float4 mist_at(float2 pixel, float d, float start, float z0, constant Mis
     // black in pale mist. `--cloud-shadow-debug` dims it as `cloud_light` dims them (there a
     // factor on the encoded colour, here on the light).
     if (clouds.kind != 0.0) {
-        float cloud = cloud_cover(place, here.z, clouds, pattern, CLOUD_EDGE), share = cloud_share(below, clouds, sky).x;
+        // As on that ground, without the depths' steps (`level_depth`).
+        float2 cloud_at, cloud_below, cloud_place; float cloud_up;
+        location_place(g, level_depth(g, d, clouds), m.view.xy, m.view.zw, m.map.xy, m.map.z, m.map.w, z0, m.ground.y, m.ground.z,
+                       m.pitch.x, m.pitch.y, m.ground.w, cloud_at, cloud_below, cloud_place, cloud_up);
+        float cloud = cloud_cover(cloud_place, clamp(cloud_up, 0.0, m.body.y), clouds, pattern, CLOUD_EDGE), share = cloud_share(below, clouds, sky).x;
         c *= clouds.debug == 1.0 ? pow(share, 2.2) : (clouds.debug == 2.0 || clouds.debug == 4.0 ? pow(1.0 - 0.8 * cloud, 2.2) : 1.0 - clouds.strength * cloud * share);
     }
     for (int i = 0; i < int(m.more.x); i++) {

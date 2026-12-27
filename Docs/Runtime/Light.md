@@ -260,6 +260,12 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
   stops would have landed (its own shadow's side; a character less, below): a character before a shadow that lies
   behind it stays lit, and a shadow's edge leans toward the moon as it climbs a wall. Taken the other way a character went dark as soon as a
   shadow lay behind it.
+- **The depth picture's steps are taken out first** (`cloud_depth`, `level_depth`): on a battle's ground one step is some
+  7 rows of the picture in the city crossing, and moves the place found aside, so a cloud's edge was cut into
+  horizontal bands. The scenery's depth is the shadow pass's smoothed one, where that is of the same surface; it doesn't
+  reach over steps so wide, so in a battle what lies within a step of the fitted ground also counts as exactly on it,
+  going over to its own depth by three steps. The clouds on the mist use that ground too. Check: `--level 04__city_crossing`
+  with `--cloud-shadow-debug 2 --no-ground-mist --metal-scale 4`.
 - **The sky's share of the light:** the painting has all light mixed in. A cloud takes a part of the moon's light only,
   about the same everywhere, so the share is the map's middle brightness (black left out) over the brightness of the
   place, less in warm colours. Taken strictly it left lit ground a few percent of shadow, which nobody sees, and

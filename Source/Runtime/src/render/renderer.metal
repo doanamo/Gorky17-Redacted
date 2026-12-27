@@ -656,13 +656,10 @@ float4 light_clip(constant ShadowParams &s, float3 p) {
                   dot(s.light[2].xyz, p) + s.light[2].w, dot(s.light[3].xyz, p) + s.light[3].w);
 }
 float2 map_uv(float4 c) { return float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5); }
-// The scenery's camera depth at game position `g` (pixel centres at + 0.5): from the smoothed
-// picture (no terraces), bilinear between game pixels, where a neighbour lies across an edge
-// (more than two steps away) the pixel's own; through the location's line, bent toward each
-// caster's own offset near its feet (render/shadows/map.rs, feet_offset): weighted by
-// 1 / distance², so at a caster's feet exactly its offset, and smoothly between casters.
-// Casters whose offset is unknown (w 1e9) don't count.
-static float scenery_depth(float2 g, constant ShadowParams &s, constant float4 *feet, const device float *smooth) {
+// The scenery's Z at game position `g` (pixel centres at + 0.5) from the smoothed picture (no
+// terraces), bilinear between game pixels; where a neighbour lies across an edge (more than two
+// steps away) the pixel's own.
+static float smooth_scenery(float2 g, const device float *smooth) {
     uint2 gp = game_pixel(g);
     float2 q = clamp(g - 0.5, float2(0.0), float2(GAME_LAST, 479));
     uint2 a = uint2(q);
@@ -675,6 +672,14 @@ static float scenery_depth(float2 g, constant ShadowParams &s, constant float4 *
     float z = own;
     if (abs(z00 - own) < edge && abs(z10 - own) < edge && abs(z01 - own) < edge && abs(z11 - own) < edge)
         z = mix(mix(z00, z10, t.x), mix(z01, z11, t.x), t.y);
+    return z;
+}
+// The scenery's camera depth at game position `g`: `smooth_scenery` through the location's line,
+// bent toward each caster's own offset near its feet (render/shadows/map.rs, feet_offset): weighted
+// by 1 / distance², so at a caster's feet exactly its offset, and smoothly between casters.
+// Casters whose offset is unknown (w 1e9) don't count.
+static float scenery_depth(float2 g, constant ShadowParams &s, constant float4 *feet, const device float *smooth) {
+    float z = smooth_scenery(g, smooth);
     float wsum = 0.0, wbend = 0.0;
     for (uint i = 0; i < s.feet; i++) {
         if (abs(feet[i].w) >= 1.0) continue;
@@ -963,7 +968,7 @@ struct Clouds {
     float pull; float kind; float strength; float per_unit;
     float z0; float height; float focal; float pitch_sin; float pitch_cos; float rise;
     float debug; float cell;
-    float rays; float unused;
+    float rays; float step;   // the Z between two values of the depth picture
 };
 // Where what is seen at game position `g` with depth `z` lies in the location (render/ground.rs,
 // `Ground::place`; `kind` 1 a battle's picture in perspective, 2 a walking map of heights): `at` its
@@ -991,6 +996,15 @@ static void location_place(float2 g, float z, float2 camera, float2 centre, floa
         below = float2(place.x * (pitch_sin + y * pitch_cos) / height, y) * focal + 0.5 * map_size;
     }
 }
+// The depth to take the clouds at for scenery seen at game position `g` with depth `z`: in a battle
+// what lies within a step or so of the level ground is on it. The depth picture's steps are rows of
+// the picture high there, and a cloud's edge, moved aside by each, was cut into bands.
+static float level_depth(float2 g, float z, constant Clouds &c) {
+    if (c.kind != 1.0) return z;
+    float y = (c.camera.y + g.y + (g.y - c.centre.y) * c.pull - 0.5 * c.map_size.y) / c.focal;
+    float ground = c.z0 + c.height / max(c.pitch_sin + y * c.pitch_cos, 1e-3);
+    return mix(ground, z, smoothstep(1.0, 3.0, abs(z - ground) / c.step));
+}
 // How thick the clouds are on the way to the moon from a point of the location (`location_place`'s
 // `place` and `up`), 0 to 1.
 static float cloud_thickness(float2 place, float up, constant Clouds &c, texture2d<float> pattern) {
@@ -1017,20 +1031,27 @@ static float2 cloud_share(float2 map_point, constant Clouds &c, texture2d<float>
     constexpr sampler near_edge(coord::normalized, filter::linear, address::clamp_to_edge);
     return sky.sample(near_edge, map_point / (c.cell * float2(sky.get_width(), sky.get_height()))).rg;
 }
+// The depth to take the clouds at for a twin pixel of depth `d`: a character's own, the scenery's
+// without its steps (`smooth_scenery`, unless that is of another surface across an edge; `level_depth`).
+static float cloud_depth(float2 g, float d, bool character, constant Clouds &c, const device float *smooth) {
+    if (character || d >= 1.0) return d;
+    float z = smooth_scenery(g, smooth);
+    return level_depth(g, abs(z - d) < 2.0 * c.step ? z : d, c);
+}
 // The light the clouds leave at a twin pixel, 0 to 1 (a factor on its gamma-encoded colour): its
 // place in the location from its depth, there the cloud on the way to the moon, as much as the
 // sky's share of the light. A character's share is that of the ground below it, not of what it
 // stands before.
 static float cloud_light(float2 pixel, float d, const device float *scenery, texture2d<float> fine, texture2d<float> low,
                          constant Plane &plane, constant ShadowParams &s, constant Clouds &c, constant Fit &f,
-                         texture2d<float> sky, texture2d<float> pattern) {
+                         texture2d<float> sky, texture2d<float> pattern, const device float *smooth) {
     if (c.kind == 0.0 || d >= 1.0) return 1.0;
     float2 g = game_position(pixel, f);
     // By the upscaled depths: by the game's own, every step of a car's bonnet passed for a character's
     // edge and stood out as a line.
     bool character = before_scenery(g, d, scenery, fine, low, plane, s);
     float2 at, below, place; float up;
-    location_place(g, d, c.camera, c.centre, c.map_size, c.pull, c.kind, c.z0, c.height, c.focal, c.pitch_sin, c.pitch_cos, c.rise, at, below, place, up);
+    location_place(g, cloud_depth(g, d, character, c, smooth), c.camera, c.centre, c.map_size, c.pull, c.kind, c.z0, c.height, c.focal, c.pitch_sin, c.pitch_cos, c.rise, at, below, place, up);
     float share = character ? cloud_share(below, c, sky).y : cloud_share(at, c, sky).x;
     float cloud = cloud_cover(place, character ? up * CLOUD_LEAN_BODY : up, c, pattern, character ? CLOUD_EDGE_BODY : CLOUD_EDGE);
     if (c.debug == 1.0) return share;
@@ -1103,7 +1124,7 @@ fragment float4 fragment_shadow(Plain in [[stage_in]], SHADOW_INPUTS) {
 // its next pass (`fragment_apply_light`), which loads and stores the multisampled twin anyway.
 fragment float2 fragment_shadow_light(Plain in [[stage_in]], SHADOW_INPUTS) {
     float d = DEPTH_READ(uint2(in.position.xy), 0);
-    float under = cloud_light(in.position.xy, d, scenery, fine, low, plane, s, clouds, f, sky, pattern);
+    float under = cloud_light(in.position.xy, d, scenery, fine, low, plane, s, clouds, f, sky, pattern, smooth);
     float rays = cloud_rays(in.position.xy, d, clouds, f, pattern);
     return float2(s.only_clouds != 0 ? under : under * shadow_light(in.position.xy, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, 0).x, rays);
 }
@@ -1113,7 +1134,7 @@ fragment float2 fragment_shadow_light(Plain in [[stage_in]], SHADOW_INPUTS) {
 fragment float4 fragment_shadow_light_low(Plain in [[stage_in]], SHADOW_INPUTS, constant float &scale [[buffer(5)]]) {
     float2 pixel = floor(in.position.xy) * scale + floor(scale * 0.5);
     float d = DEPTH_READ(uint2(pixel), 0);
-    float under = cloud_light(pixel + 0.5, d, scenery, fine, low, plane, s, clouds, f, sky, pattern);
+    float under = cloud_light(pixel + 0.5, d, scenery, fine, low, plane, s, clouds, f, sky, pattern, smooth);
     float rays = cloud_rays(pixel + 0.5, d, clouds, f, pattern);
     if (s.only_clouds != 0) return float4(under, d, rays, 0.0);
     return float4(under * shadow_light(pixel + 0.5, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, 0).x, d, rays, 0.0);
