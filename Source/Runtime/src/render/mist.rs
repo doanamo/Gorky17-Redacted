@@ -159,7 +159,7 @@ const RISES: f64 = 0.035;
 /// slide across the drift, in their periods a second.
 const SWELL: [f64; 3] = [3.2, 3.6, 0.013];
 /// The way it drifts on screen where a location names none: to the left, a little toward the camera.
-const WAY: f32 = 188.0;
+pub const WAY: f32 = 188.0;
 /// The night's own light on the mist (linear), which keeps it faintly seen in the dark, and how
 /// much of the painted light around it it takes.
 const NIGHT: [f32; 3] = [0.0042, 0.0050, 0.0064];
@@ -526,10 +526,7 @@ fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug
     let (sin, cos) = g.pitch.sin_cos();
     let d = drift(seconds);
     let far = drifted(seconds);
-    // The way over the ground of a way on screen: what goes away from the camera goes up the picture.
-    let (way_sin, way_cos) = way.to_radians().sin_cos();
-    let along = [way_cos, way_sin / sin.max(0.1)];
-    let length = along[0].hypot(along[1]);
+    let along = over_ground(way, sin);
     let mut p = [0.0; 184];
     // The lumps go with the wide wisps and rise slowly through the mist.
     // Each offset is a whole pattern's turn from its own count of the way gone: one made from
@@ -546,7 +543,7 @@ fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug
         g.z0, g.height, g.focal.max(1.0), g.rise,
         sin, cos, 1.0 / g.unit().max(1e-6), CELL as f32,
         d[0][0], d[0][1], d[1][0], d[1][1],
-        d[2][0], d[2][1], along[0] / length, along[1] / length,
+        d[2][0], d[2][1], along[0], along[1],
         strength, g.tall(HEIGHT), 0.75 * g.step_up(found.step), debug as f32,
         0.0, 0.0, 0.0, 0.0,
         NIGHT[0], NIGHT[1], NIGHT[2], PAINTED,
@@ -558,6 +555,15 @@ fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug
         p[72 + 4 * i..75 + 4 * i].copy_from_slice(&l.colour.map(|c| c * LIT));
     }
     p
+}
+
+/// The way over the ground (across and away from the camera, 1 long) of a way on screen in degrees, seen by a
+/// camera with this sine of its pitch: what goes away from it goes up the picture, foreshortened.
+pub fn over_ground(way: f32, sin: f32) -> [f32; 2] {
+    let (up, across) = way.to_radians().sin_cos();
+    let along = [across, up / sin.max(0.1)];
+    let length = along[0].hypot(along[1]);
+    along.map(|v| v / length)
 }
 
 /// The scale of the mist's patterns away from the camera, as a share of that across the picture: a

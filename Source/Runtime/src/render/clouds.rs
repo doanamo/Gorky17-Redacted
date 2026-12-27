@@ -25,6 +25,7 @@ use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION};
 
 use crate::render::background_plane::map_part;
 use crate::render::ground::{self, Found};
+use crate::render::mist;
 use crate::render::zoom::View;
 
 /// The locations under the open sky (their backgrounds' names, which ground.rs must have).
@@ -72,10 +73,10 @@ const MOST: f32 = 0.97;
 const RAYS: f32 = 0.224;
 /// Toward the moon, per unit of height: right and away from the camera.
 const MOON: [f32; 2] = [0.6, 0.45];
-/// How fast the clouds' two layers drift, in periods of their pattern a second: apart, so the
-/// clouds change shape on their way. Below 0 they go from left to right on screen, against the
-/// ground mist (mist.rs, `WAY`): going its way, they blended into it.
-const DRIFT: [[f64; 2]; 2] = [[-0.0096, -0.0034], [-0.0180, -0.0100]];
+/// How fast the clouds' two layers drift, in widths of a 640-pixel picture a second: apart, so the
+/// clouds change shape on their way. They go the ground mist's way (mist.rs, `WAY`) at about half its
+/// pace: as fast as it, they blended into it.
+const SPEEDS: [f64; 2] = [0.0065, 0.0085];
 /// Game pixels a side of a cell of the sky's share.
 const CELL: usize = 8;
 /// A place counts as warm by how far its red is over its blue, against its brightness; a fully
@@ -206,7 +207,7 @@ impl Place {
         let (g, size) = (&self.found.ground, self.found.size);
         // Places are counted in the width of a 640-pixel picture at the ground.
         let (walk, unit) = (g.walk(), g.unit());
-        let drift = DRIFT.map(|d| d.map(|v| (seconds * v).rem_euclid(1.0) as f32));
+        let drift = drift(mist::over_ground(mist::WAY, g.pitch.sin()), seconds);
         [
             view.camera[0] as f32, view.camera[1] as f32, view.centre[0], view.centre[1],
             size[0], size[1], drift[0][0], drift[0][1],
@@ -217,6 +218,15 @@ impl Place {
             rays, self.found.step.max(1e-6),
         ]
     }
+}
+
+/// How far the shader's two lookups of the pattern have moved at `seconds`, in its periods, for the
+/// clouds to go `way` over the ground: back along it, at each lookup's scale and turn
+/// (`cloud_thickness`).
+fn drift(way: [f32; 2], seconds: f64) -> [[f32; 2]; 2] {
+    let [x, y] = way.map(f64::from);
+    let turned = [[0.65 * x, 0.65 * y], [1.1 * (0.8 * x - 0.6 * y), 1.1 * (0.6 * x + 0.8 * y)]];
+    std::array::from_fn(|i| turned[i].map(|v| (-v * SPEEDS[i] * seconds).rem_euclid(1.0) as f32))
 }
 
 fn linear(p: u16) -> [f32; 3] {
