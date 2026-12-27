@@ -33,8 +33,6 @@ pub const ACROSS: usize = 3;
 pub const NUMBER: u64 = 0;
 /// How far beyond the burning tiles their light is drawn, in tiles.
 pub const BEYOND: f32 = 1.5;
-/// How far the flames may reach beyond them as they fade at their sides (fire.metal, `fire_map`).
-const EDGE: f32 = 0.15;
 /// How many tiles are as long as a man is tall.
 const TILES_TALL: f32 = 2.0;
 /// How long a tile takes to catch and to go out, in seconds.
@@ -112,9 +110,9 @@ pub fn burn(now: f64, gone: f32, ways: &Ways) -> Option<Burn> {
         // The cells in a tile.
         let cells = grid.low[0] as f32 / ACROSS as f32;
         let frame = Frame { corner, sides: [across.map(|v| v / cells), [0.0, tile / cells, 0.0], away.map(|v| v / cells)] };
-        // In whole blocks of two cells, within the map.
-        let from = |t: usize| ((t as f32 - EDGE).max(0.0) * cells / 2.0).floor() * 2.0;
-        let to = |t: usize| ((t as f32 + 1.0 + EDGE).min(SIDE as f32) * cells / 2.0).ceil() * 2.0;
+        // In whole blocks of two cells. (The flames end inside their tiles: fire.metal, `fire_map`.)
+        let from = |t: usize| (t as f32 * cells / 2.0).floor() * 2.0;
+        let to = |t: usize| ((t as f32 + 1.0) * cells / 2.0).ceil() * 2.0;
         let mut tiles = Box::new([0; TILES]);
         tiles.iter_mut().zip(s.strength.iter()).for_each(|(t, v)| *t = (v * 255.0) as u8);
         let mut burn = Burn {

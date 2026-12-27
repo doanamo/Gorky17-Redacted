@@ -404,20 +404,27 @@ kernel void fire_where(texture3d<float> found [[texture(0)]], texture3d<float, a
 }
 
 // The ground's map, by its tiles' strengths. The player must see which squares burn, so x, the even low
-// fire, fills each up to its sides and fades over a narrow strip there; y, where the flames may stand
-// tall, comes up only further in.
+// fire, fills each and fades out just inside its sides, which stay free for the grid's cursor; y, where
+// the flames may stand tall, comes up only further in.
 kernel void fire_map(texture2d<float, access::write> out [[texture(0)]], constant uchar *tiles [[buffer(0)]], uint2 id [[thread_position_in_grid]]) {
     float2 at = (float2(id) + 0.5) * float(FIRE_FIELD) / float2(out.get_width(), out.get_height()), from = floor(at - 0.5), w = at - 0.5 - from;
-    float2 strip = saturate((w - 0.5) / 0.3 + 0.5);
-    float low = 0.0, tall = 0.0;
+    float2 strip = saturate((w - 0.5) / 0.7 + 0.5);
+    float low = 0.0, tall = 0.0, strong = 0.0;
     for (int i = 0; i < 4; i++) {
         int2 c = int2(i & 1, i >> 1), t = int2(from) + c;
         if (any(t < 0) || any(t >= FIRE_FIELD)) continue;
         float strength = float(tiles[t.y * FIRE_FIELD + t.x]) / 255.0;
-        low += strength * (c.x == 0 ? 1.0 - strip.x : strip.x) * (c.y == 0 ? 1.0 - strip.y : strip.y);
-        tall += strength * (c.x == 0 ? 1.0 - w.x : w.x) * (c.y == 0 ? 1.0 - w.y : w.y);
+        // A tile counts in full soon after it catches, but not at once, or the fire beside it would jump.
+        float there = saturate(4.0 * strength), share = there * (c.x == 0 ? 1.0 - strip.x : strip.x) * (c.y == 0 ? 1.0 - strip.y : strip.y);
+        low += share;
+        strong += share * strength;
+        tall += there * (c.x == 0 ? 1.0 - w.x : w.x) * (c.y == 0 ? 1.0 - w.y : w.y);
     }
-    out.write(float4(smoothstep(0.3, 0.9, low), smoothstep(0.55, 0.9, tall), 0.0, 0.0), id);
+    // `low` is a half at a side of the area and rises by 1 in 0.7 of a tile: no fire up to 0.05 of a
+    // tile from it, all of it from 0.32 on. (Squared: the fire is so bright that half of it looks like all.)
+    float fades = smoothstep(0.57, 0.95, low);
+    strong /= max(low, 1e-3);
+    out.write(float4(strong * fades * fades, strong * smoothstep(0.65, 0.95, tall), 0.0, 0.0), id);
 }
 
 // The light the burning tiles throw, at the places of a coarse grid over the field: xyz whence it

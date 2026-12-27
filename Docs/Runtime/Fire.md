@@ -36,9 +36,9 @@ characters in front".
   (looks and neighbours wrap around, and the noise that drives it repeats a whole number of times). It is laid over all
   the ground that burns, so its cost does not grow with the tiles; that it repeats every three tiles does not show,
   as the noise finer than the grid does not.
-- **The player must see which squares burn,** which comes before looking real: a low fire covers each burning square evenly up to its
-  straight sides and fades in a narrow strip there; only further inside may flames stand tall, as they
-  would hide the side. Real tongues with bare ground between them did not show the area. The mist beside takes little of the glow for the same reason.
+- **The player must see which squares burn,** which comes before looking real: a low fire covers the burning squares evenly and
+  fades out softly just inside the area's straight sides, which stay free, or the line of the grid's cursor is lost in the fire
+  on the outer squares; only further inside may flames stand tall, as they would hide the side. Real tongues with bare ground between them did not show the area. The mist beside takes little of the glow for the same reason.
 - **A map cuts that out of the fluid** (`fire_map`): for each place how much of the low fire burns there, and whether flames may be tall.
   So a tile catches and goes out by itself without the fluid knowing. Heat must be taken to nothing at the map's end, or
   the flames are cut off along it. The ground glows by itself under the flames, so no square has a gap.
