@@ -281,8 +281,9 @@ pub fn pattern() -> Vec<u16> {
 }
 
 /// For the first value, the mist's wisps and the rays' streaks; for the second, the clouds' own
-/// shapes: with as much fine noise as the wisps they broke up into small islands.
-const FINER: [f32; 2] = [0.5, 0.25];
+/// shapes: with as much fine noise as the wisps they broke up into small islands, and with half as
+/// much their edges were smooth blobs'.
+const FINER: [f32; 2] = [0.5, 0.44];
 
 fn noise(finer: f32) -> Vec<u16> {
     let lattice = |x: usize, y: usize, seed: u32| {

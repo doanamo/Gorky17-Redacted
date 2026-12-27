@@ -292,9 +292,9 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
 - **To be seen at all** in such dark pictures, and to shape them as dark patches do, the clouds must be strong (a full
   one leaves dark and dimly lit ground under a third of its brightness, a lamp's bright pool about two thirds), and none much wider than the view: a battle's still camera then stands in a
   gap, or under one cloud, for minutes.
-- **To pass for clouds** they are about half a battle's view wide, from a smooth value of the pattern of their own
+- **To pass for clouds** they are about half a battle's view wide, from a calmer value of the pattern of their own
   (`clouds.rs`, `FINER`): with the mist's fine noise in them they broke up into small islands that looked like moving
-  noise, however large the pattern was drawn. Check: the city crossing over two minutes with `--cloud-shadow-debug 2`.
+  noise, however large the pattern was drawn; with too little, they are smooth blobs without a cloud's torn edges. Check: the city crossing over two minutes with `--cloud-shadow-debug 2`.
 - **They drift the ground mist's way at about half its pace** (`Mist.md`, "Wisps and drift"): at the same pace they
   blend into it.
 - **Their edges are soft:** a range of the pattern's thickness goes from lit to dark (`CLOUD_EDGE`). The larger the

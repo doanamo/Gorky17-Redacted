@@ -1108,7 +1108,7 @@ static float cloud_thickness(float2 place, float up, constant Clouds &c, texture
     // The moon's light comes down slanted, so what stands `up` over the ground is lit as the
     // ground where that light would have landed: away from the moon.
     float2 p = (place - up * c.moon) * c.per_unit;
-    // Of the pattern's smooth value (clouds.rs, `FINER`) and large, to pass for whole clouds; the second
+    // Of the pattern's calmer value (clouds.rs, `FINER`) and large, to pass for whole clouds; the second
     // lookup only changes their outline on the way.
     return 0.75 * pattern.sample(repeated, p * 0.5 + c.drift_a).g + 0.25 * pattern.sample(repeated, float2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8) * 0.8 + c.drift_b).g;
 }
