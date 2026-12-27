@@ -1,4 +1,5 @@
-//! The floating dust's draw (render/dust.rs, dust.metal): one triangle over the twin, added to it.
+//! The floating dust's draw (render/dust.rs, dust.metal): a small square for each speck, added to
+//! the twin.
 
 use super::*;
 use crate::render::dust::{Light, Params};
@@ -21,7 +22,7 @@ impl Renderer {
         if self.dust.pipeline.is_none() {
             let made = (|| {
                 let d = MTLRenderPipelineDescriptor::new();
-                d.setVertexFunction(Some(&*function(&self.library, "vertex_full")?));
+                d.setVertexFunction(Some(&*function(&self.library, "vertex_dust")?));
                 d.setFragmentFunction(Some(&*function(&self.library, "fragment_dust")?));
                 // SAFETY: index 0 exists.
                 let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(0) };
@@ -41,10 +42,10 @@ impl Renderer {
         self.dust.pipeline.clone().flatten()
     }
 
-    /// The dust over `target`'s twin as it is now (render/dust.rs, after the 3D scene's bodies):
+    /// `specks` squares of dust over `target`'s twin as it is now (render/dust.rs, after the 3D scene's bodies):
     /// drawn into its pass, after a light or mist still waiting for it.
-    pub fn dust_pass(&mut self, target: Mem, depth: Option<Mem>, params: &Params, light: &Light) {
-        if self.plain {
+    pub fn dust_pass(&mut self, target: Mem, depth: Option<Mem>, params: &Params, light: &Light, specks: usize) {
+        if self.plain || specks == 0 {
             return;
         }
         let Some(pipeline) = self.dust_pipeline() else { return };
@@ -58,10 +59,11 @@ impl Renderer {
         encoder.setDepthStencilState(Some(&self.depth_state(8, false)));
         // SAFETY: the texture and buffers as the shader declares them.
         unsafe {
-            encoder.setFragmentTexture_atIndex(Some(&lit), 0);
+            encoder.setVertexTexture_atIndex(Some(&lit), 0);
+            encoder.setVertexBytes_length_atIndex(NonNull::from(params).cast(), std::mem::size_of_val(params), 0);
+            encoder.setVertexBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 1);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(params).cast(), std::mem::size_of_val(params), 0);
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 1);
-            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+            encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(MTLPrimitiveType::Triangle, 0, 6, specks);
         }
         self.mark_newer(target.surface);
         self.drawn_over(target.surface, [0.0, 0.0, cols() as f32, H as f32]);

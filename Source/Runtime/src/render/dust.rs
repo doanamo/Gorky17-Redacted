@@ -1,18 +1,21 @@
 //! dust.rs: specks of dust afloat in the small rooms (Direct3D on Metal only). The original's air
 //! is empty.
 //!
-//! **How** (`Runtime/Dust.md`): one draw over the location's picture, after its bodies and their
-//! shadows (the shader's `fragment_dust`). The specks are not kept anywhere: each is worked out
-//! anew from the time and its cell of a grid that lies on the map, so they stay in the room as
-//! the camera goes. A speck shows by the light of the place it floats over, which this module
-//! takes once per map from the painting (`Light`).
+//! **How** (`Runtime/Dust.md`): a small square for each speck, drawn over the location's picture
+//! after its bodies and their shadows (the shader's `vertex_dust`). The specks are not kept
+//! anywhere: each is worked out anew from the time and its cell of a grid that lies on the map,
+//! so they stay in the room as the camera goes. A speck shows by the light of the place it floats over, which this module
+//! takes once per map from the painting (`Light`). Who walks through the room stirs the air: the
+//! shader moves the specks out of each walker's way by how fast it has been going (`Walker`).
 //!
 //! **Which locations:** nothing in the game's data says what a small room is, so `ROOMS` lists
 //! them. A location has dust or the ground mist (mist.rs), never both.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION};
+use bridge::world::WorldObject;
 
 use crate::render::background_plane::{map_for_light, map_part};
 use crate::render::mist::{blur, linear};
@@ -54,8 +57,56 @@ const DIM: f32 = 0.6;
 /// enough until then.
 const TIME_WRAPS: f64 = 4096.0;
 
+/// How many walkers stir the dust at once (the shader's `walkers`).
+const WALKERS: usize = 4;
+/// The pace (map pixels a second) at which a walker stirs the air fully, and how long the air
+/// takes to follow: quick to rise, slow to calm.
+const PACE: f32 = 45.0;
+const RISES: f32 = 0.35;
+const CALMS: f32 = 2.5;
+/// A step longer than this in a frame is a jump to another place, not a walk.
+const JUMP: f32 = 40.0;
+
 /// The shader's `Dust`, in its order.
-pub type Params = [f32; 12];
+pub type Params = [f32; 12 + 4 * WALKERS + 4 * SIDES.len()];
+
+/// A cell's side in each of the specks' three grids, map pixels: two of fine specks, and one of
+/// few large, soft ones.
+const SIDES: [f32; 3] = [17.0, 26.0, 44.0];
+/// The furthest the air is moved, map pixels (the shader's `DUST_REACH`): the grids' cells that
+/// far around the view have their specks drawn too.
+const REACH: f32 = 40.0;
+
+/// The cells across and down of a grid with cells of `side` that cover a view `wide` game pixels
+/// across (never more of the map than that: the zoom only enlarges) and `REACH` around it.
+fn cells(side: f32, wide: f32) -> [usize; 2] {
+    [wide, 480.0].map(|v| ((v + 2.0 * REACH) / side).ceil() as usize + 1)
+}
+
+/// Someone in the room: where the feet were (map pixels) and when, and how much the air around
+/// is stirred, 0 to 1.
+#[derive(Clone, Copy)]
+struct Walker {
+    at: [f32; 2],
+    seen: f64,
+    stir: f32,
+}
+
+impl Walker {
+    /// The walker is at `at` at `seconds`: the stir follows its pace.
+    fn moved(&mut self, at: [f32; 2], seconds: f64) {
+        let dt = (seconds - self.seen) as f32;
+        if dt <= 0.0 {
+            return;
+        }
+        let step = (at[0] - self.at[0]).hypot(at[1] - self.at[1]);
+        // After a jump or a long gap (another screen was shown) the air is as it was left.
+        let pace = if step > JUMP || dt > 0.5 { 0.0 } else { (step / dt / PACE).min(1.0) };
+        let takes = if pace > self.stir { RISES } else { CALMS };
+        self.stir += (pace - self.stir) * (1.0 - (-dt / takes).exp());
+        (self.at, self.seen) = (at, seconds);
+    }
+}
 
 /// A room's light for the GPU: named by the map's key, four bytes a cell (the light's colour as a
 /// share of the room's full light, its square root).
@@ -73,6 +124,7 @@ struct State {
     /// Whether the background loaded now is one of `ROOMS`.
     room: bool,
     light: Option<Light>,
+    walkers: HashMap<WorldObject, Walker>,
 }
 
 thread_local! {
@@ -82,7 +134,7 @@ thread_local! {
 /// A location's background was loaded (background_plane.rs).
 pub fn background_loaded(name: &[u8]) {
     let room = ROOMS.iter().any(|n| n.as_bytes().eq_ignore_ascii_case(name));
-    STATE.with_borrow_mut(|s| *s = State { room, light: None });
+    STATE.with_borrow_mut(|s| *s = State { room, ..State::default() });
 }
 
 /// Whether there is dust here at all.
@@ -103,6 +155,7 @@ pub fn pass() {
     let seconds = s.clock.now().as_secs_f64();
     let strength = (s.floating_dust_strength * STRENGTH).min(MOST);
     let log = s.log_shadow;
+    let standing = crate::render::shadows::penumbra::standing();
     let Some(m) = s.ddraw.metal.as_mut() else { return };
     STATE.with_borrow_mut(|state| {
         if state.light.as_ref().is_none_or(|l| l.key != key) {
@@ -114,12 +167,36 @@ pub fn pass() {
         }
         let light = state.light.as_ref().expect("made above");
         let view = View::now();
-        let params: Params = [
+        // Who is here now, the most stirring first; who left is forgotten.
+        let mut here: Vec<Walker> = standing
+            .iter()
+            .map(|&(who, at, _)| {
+                let at = view.map_point(at);
+                let walker = state.walkers.entry(who).or_insert(Walker { at, seen: seconds, stir: 0.0 });
+                walker.moved(at, seconds);
+                *walker
+            })
+            .collect();
+        state.walkers.retain(|_, w| w.seen == seconds);
+        here.sort_by(|a, b| b.stir.total_cmp(&a.stir));
+        here.truncate(WALKERS);
+        let mut params: Params = [0.0; 12 + 4 * WALKERS + 4 * SIDES.len()];
+        params[..12].copy_from_slice(&[
             view.camera[0] as f32, view.camera[1] as f32, view.centre[0], view.centre[1],
             width as f32, height as f32, view.pull(), CELL as f32,
-            (seconds % TIME_WRAPS) as f32, strength * light.bright, 0.0, 0.0,
-        ];
-        m.dust_pass(target, depth, &params, light);
+            (seconds % TIME_WRAPS) as f32, strength * light.bright, here.len() as f32, 0.0,
+        ]);
+        for (i, w) in here.iter().enumerate() {
+            params[12 + 4 * i..16 + 4 * i].copy_from_slice(&[w.at[0], w.at[1], w.stir, 0.0]);
+        }
+        let mut specks = 0;
+        for (i, side) in SIDES.into_iter().enumerate() {
+            let [across, down] = cells(side, 2.0 * view.centre[0]);
+            let from = 12 + 4 * WALKERS + 4 * i;
+            params[from..from + 4].copy_from_slice(&[across as f32, down as f32, specks as f32, side]);
+            specks += across * down;
+        }
+        m.dust_pass(target, depth, &params, light, specks);
     });
 }
 
@@ -179,6 +256,36 @@ mod tests {
         let (values, full) = shares(cells, 40);
         let (pool, dark) = (&values[(14 * 40 + 16) * 4..][..3], &values[(27 * 40 + 36) * 4..][..3]);
         assert!(pool[0] == 255 && pool[0] > pool[2] && dark[0] < 128 && full < LIT_ROOM, "{pool:?} {dark:?} {full}");
+    }
+
+    #[test]
+    fn a_walk_stirs_the_air_at_once_and_it_calms_slowly() {
+        let mut w = Walker { at: [100.0, 100.0], seen: 0.0, stir: 0.0 };
+        // A second's walk at the full pace, 30 frames a second.
+        for i in 1..=30 {
+            w.moved([100.0 + PACE * i as f32 / 30.0, 100.0], i as f64 / 30.0);
+        }
+        let walking = w.stir;
+        // Standing a second, then a jump elsewhere: neither stirs.
+        for i in 31..=60 {
+            w.moved(w.at, i as f64 / 30.0);
+        }
+        let stood = w.stir;
+        w.moved([900.0, 500.0], 61.0 / 30.0);
+        assert!(walking > 0.9 && stood > 0.5 && stood < walking && w.stir < stood, "{walking} {stood} {}", w.stir);
+        // The same time twice (a frame drawn again) changes nothing.
+        let before = w.stir;
+        w.moved([950.0, 500.0], 61.0 / 30.0);
+        assert_eq!(w.stir, before);
+    }
+
+    #[test]
+    fn the_cells_cover_the_view_and_the_airs_reach_wherever_the_grid_lies() {
+        for side in SIDES {
+            let [across, down] = cells(side, 640.0);
+            // The first cell starts up to a side before the view's corner less the reach.
+            assert!((across as f32 - 1.0) * side >= 640.0 + 2.0 * REACH && (down as f32 - 1.0) * side >= 480.0 + 2.0 * REACH);
+        }
     }
 
     #[test]
