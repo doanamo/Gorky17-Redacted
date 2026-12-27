@@ -389,6 +389,9 @@ pub struct State {
     /// --no-keep-chest-ammo: ammo taken from a chest is lost when the hero has no stack of it, as in
     /// the original (chest_take.rs).
     pub original_chests: bool,
+    /// --no-hide-speaker-ring: the pulsing green ring under the character who speaks in a
+    /// dialogue is drawn, as in the original (speaker_ring.rs).
+    pub speaker_ring: bool,
     /// --no-steady-empty-chests: a chest open and empty pulses while a hero is near, as in the
     /// original (empty_chests.rs).
     pub pulsing_empty_chests: bool,
@@ -1154,6 +1157,7 @@ fn game() {
         log_objects: value("--log-objects").and_then(|v| testing::studies::parse_range(&v)),
         original_chests: !on("--keep-chest-ammo"),
         pulsing_empty_chests: !on("--steady-empty-chests"),
+        speaker_ring: !on("--hide-speaker-ring"),
         layered_fades: !on("--whole-fades"),
         original_party_items: !on("--items-to-leader"),
         click_cancels_aim: on("--click-cancels-aim"),

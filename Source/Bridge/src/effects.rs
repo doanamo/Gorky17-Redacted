@@ -476,6 +476,10 @@ pub fn disturb_update(rings: Disturb);
 #[game_function(0x004a_a970, untyped, guess)]
 pub fn disturb_create();
 
+/// Draws a flat textured disc on the ground (cdecl: a point's three floats, three more floats, the size, the texture, 0): its model (loaded at the first call) with that texture, placed and scaled, in the colour set before the call. `walk_target_draw` and `dialogue_box_draw` draw their rings with it. Hooked (speaker_ring.rs).
+#[game_function(0x004c_7c30, cdecl, guess, hook = replace)]
+pub fn ground_disc_draw(point: u32, turn: u32, size: f32, texture: i32, flag: u32);
+
 /// 3D draw (+0x50) of class 0x509884: the ring (disturb.3df) the walk mode's ground click puts
 /// where the party is sent (made by f_004c8560 with the "setway" sound); hooked (bare_screen.rs).
 #[game_function(0x004c_8120, thiscall, guess, hook = replace)]

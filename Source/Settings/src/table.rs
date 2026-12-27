@@ -891,6 +891,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "General",
+        name: "hide-speaker-ring",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Removes the pulsing green ring under the character who speaks in a dialogue. Off: as the original, the ring shows.",
+    },
+    Setting {
+        section: "General",
         name: "auto-heal-button",
         default: "true",
         kind: Kind::Switch,

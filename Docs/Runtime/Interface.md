@@ -81,6 +81,16 @@
   shows it again when a battle or cutscene starts/ends and after every load (`hud_restore.rs`). Repro: `ReproHud.sh`.
   Not seen: a cutscene start or end.
 
+## The ring under the speaker
+- **Original:** the dialogue mode's second draw (`dialogue_box_draw` `f_00459e60`) puts a ring on the ground under the
+  character whose line is shown, before the box's rectangle: only while the line has a speaker who stands in the
+  location, so a line of someone absent has none. It is the walk target's texture (disturb.3df, loaded with the
+  dialogue) drawn by the same function (`ground_disc_draw` `f_004c7c30`), 350 units across, green, its brightness
+  pulsing with the clock. Whole dialogues and a cutscene's pages both draw it.
+- **Port** (`speaker_ring.rs`): the call is skipped, told from the walk target's by its caller; the original looks draw
+  it. Check: `--level 01_port` without `--skip-dialogues`, about 600 frames in (the ring under the speaker's feet with
+  `--no-hide-speaker-ring`, none without).
+
 ## The fade after a battle
 - **What the game does:** Close on the summary draws the location once as it will be (its interface included, the
   summary gone), copies that frame and cross-fades from the battle's picture to it with `fade_draw`, a whole picture

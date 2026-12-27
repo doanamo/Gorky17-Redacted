@@ -54,9 +54,12 @@ pub fn dialogue_update();
 #[game_function(0x0045_9b40, thiscall, guess, hook = replace)]
 pub fn dialogue_draw(this: DialogueMode);
 
-/// The dialogue mode's second draw (vtable 0x508df8, slot 4): the box's rectangle (f_0040c7d0) at x, y (+0x2b0, +0x2b4), the box's width (0x64f264) and colour.
+/// The dialogue mode's second draw (vtable 0x508df8, slot 4): while the line shown has a speaker (the line's +0x14) who is in the location (the speaker's +0x5c), a ring under the speaker (`ground_disc_draw`, disturb.3df loaded by `dialogue_load` into +0x2a8, size 350, green pulsing with |sin| of the clock; Medusa's (kind 0x8e) moved while her frame is 0x4a3-0x4dc); then the box's rectangle (f_0040c7d0) at x, y (+0x2b0, +0x2b4), the box's width (0x64f264) and colour.
 #[game_function(0x0045_9e60, thiscall, guess, hook = replace)]
 pub fn dialogue_box_draw(this: DialogueMode);
+
+/// dialogue_box_draw's call of ground_disc_draw for the ring under the speaker.
+pub const SPEAKER_RING: crate::Caller = crate::Caller(0x0045_9fc5);
 
 /// A scriptlet's `DIALOG_DISPLAY(n)` (cdecl, the page): `dialogue_show_page` on the scriptlet's dialogue.
 #[game_function(0x0045_b440, untyped, sure)]
