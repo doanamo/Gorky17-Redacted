@@ -274,6 +274,7 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
   - **The light is split into streaks.** A gap is as wide as a cloud, so its light alone is a broad patch. Under which
     cloud a point lies moves evenly with its height, so a shaft runs along one line on the screen: the pattern, sampled
     stretched along that line at the ground behind the pixel, gives narrow shafts that need no more steps.
+    The streaks have a drift of their own, which must go the clouds' way: the eye follows them, not the gap.
   - **They fade toward the ground and down the screen**, to nothing a little below the middle: the play is in the
     lower part, and the dark pictures keep their blacks there.
   A few steps are enough, as the gaps are soft and wide; steps started at another height in each pixel showed as a hatch

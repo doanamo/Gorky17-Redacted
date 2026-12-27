@@ -1065,9 +1065,11 @@ static float cloud_rays(float2 pixel, float d, constant Clouds &c, constant Fit 
     // ground behind, whatever stands before it).
     float2 run = normalize(float2(c.moon.x, c.moon.y + c.pitch_cos / c.pitch_sin));
     float2 ground = ray_place(g, 0.0, c) * c.per_unit;
+    // The axis across points left on the screen, so the drift is taken off there for the streaks to
+    // go the clouds' way, at about their pace (whole multiples: the drift wraps at 1).
     float2 streak = float2(dot(ground, float2(-run.y, run.x)), dot(ground, run));
-    float fine = 0.6 * pattern.sample(repeated, streak * float2(2.0, 0.08) + float2(3.0 * c.drift_a.x, c.drift_b.y)).r
-               + 0.4 * pattern.sample(repeated, streak * float2(4.3, 0.13) + float2(2.0 * c.drift_b.x, c.drift_a.y)).r;
+    float fine = 0.6 * pattern.sample(repeated, streak * float2(2.0, 0.08) + float2(-3.0 * c.drift_a.x, c.drift_b.y)).r
+               + 0.4 * pattern.sample(repeated, streak * float2(4.3, 0.13) + float2(-4.0 * c.drift_b.x, c.drift_a.y)).r;
     return (c.debug == 3.0 ? 1.0 : (c.debug == 4.0 ? 0.6 : c.rays)) * high * lit * smoothstep(0.38, 0.62, fine);
 }
 #define SHADOW_INPUTS DEPTH_TEXTURE depth [[texture(0)]], depth2d<float> map [[texture(1)]], \
