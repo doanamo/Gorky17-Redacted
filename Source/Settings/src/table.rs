@@ -807,6 +807,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Battle pace",
+        name: "group-camera",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Shows the middle of the enemies moving at the same time and moves the camera gently, with each attack in the picture. Off: the camera follows one enemy after another, as the original does, and swings between them.",
+    },
+    Setting {
+        section: "Battle pace",
         name: "enemy-pauses",
         default: "33",
         kind: Kind::Integer { min: 1, max: 100 },

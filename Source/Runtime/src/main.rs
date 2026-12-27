@@ -228,6 +228,10 @@ pub struct State {
     /// when their ways do not cross, the next enemy is planned while the last one moves, an
     /// enemy whose gun attack waits for an earlier one aims meanwhile: aim_ahead.rs).
     pub simultaneous_enemies: bool,
+    /// --no-group-camera: while enemies move at the same time the camera follows the first of
+    /// them, or shows the attack under way (enemy_moves.rs; by default it shows the middle of
+    /// them and moves gently: group_camera.rs).
+    pub group_camera: bool,
     /// --no-immunity-messages: an enemy kind's immunity is named ("Osłona przed …") only
     /// the first time it holds, as the original (immunity_messages.rs; by default every time).
     pub immunity_messages: bool,
@@ -1159,6 +1163,7 @@ fn game() {
         weapon_levels: on("--higher-weapon-levels"),
         original_death_wait: !on("--skip-death-wait"),
         simultaneous_enemies: on("--simultaneous-enemies"),
+        group_camera: on("--group-camera"),
         immunity_messages: on("--immunity-messages"),
         enemy_health: if tougher { setting("--enemy-health", health_scale) } else { 1.0 },
         boss_health: if tougher { setting("--boss-health", health_scale) } else { 1.0 },

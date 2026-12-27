@@ -206,8 +206,7 @@
   the death animation. When the turn's start has set off an Incubus mine and more are due
   (`turns_left` 1), the pause is cleared and the turn holds its update 9 ticks (0.3 s) before the next: they explode in
   quick succession, the camera on the middle of their squares, and only the last pause is kept (a time bomb before a
-  mine in the list keeps its own pause). The camera (`enemy_turn_camera`) eases between the attacker and the target
-  while an attack plays, else follows the first walking enemy. A walk that is clear while others walk starts after a
+  mine in the list keeps its own pause). The camera shows the enemies together (below). A walk that is clear while others walk starts after a
   stagger of 0 to 8 ticks (a hash of the plan's order, not `rand`), so the enemies do not move in step. Each plan keeps
   its commit's lists; the overlays' draw shows the union of the move ranges of the plans walking up to their attack
   (none after it, as the game's 0x32 switches it off) and the lists of the attack in its waits 0x32 and 0x33 and on to
@@ -243,7 +242,18 @@
   Trantigne take the rolls made at the commit; with every roll forced to 0 (a local build) the attack waited for the
   other plans, the counter-attack started, and the turn went on after it; the Squeakers countered at their attack before
   walking on stood on the grid on their attack squares ((2, 22), (0, 22)), and on their last squares after the walk.
-- **Limits:** not checked on screen (the camera shows one unit or one attack, not the group). The random numbers come in
+- **The camera on the group** (`group_camera.rs`, `--no-group-camera`): the game's follow goes a sixth of the way a
+  tick from the first tick on, so given one enemy after another (the attack under way, else the first one walking) it
+  swings across the battle at every change. Instead one goal is worked out from all enemies with something left to do:
+  their average, the attacker and its target weighing more and always kept in the picture; when they don't fit in one
+  picture, the part that holds the most. A critically damped spring goes there. Most of the calm comes from not moving:
+  the picture holds while the enemies' middle is near its own, and those that are done keep counting while all the
+  others are seen (without this the camera slides after the last one acting). An enemy's place is taken ahead toward
+  its walk's end, or its attack square while the attack is to come. Once all are done it stays, as `ACTING_ENEMY` is still
+  the last one planned. The effects, explosions and bosses with a commit of their own keep the game's camera. To
+  check: `ReplayBattle.sh … --resync --deterministic --log-camera` with `--group-camera` (a replay recorded before a
+  setting existed plays without it) and with `--no-group-camera`; the turns play the same.
+- **Limits:** The random numbers come in
   another order than the original's (the counter rolls, the animations overlapping), so a deterministic run plays
   differently. Explosions beyond the hit area (a barrel's) are not reserved, but a barrel in the area makes a barrier. A
   state an earlier attack starts on a hero is not seen by a later plan's threat map. A turn whose enemies' attacks are

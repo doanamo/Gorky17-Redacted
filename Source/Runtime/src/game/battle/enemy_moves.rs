@@ -55,8 +55,9 @@
 //!   and a unit it killed falls on its own while the turn goes on; at the turn's start, the Incubus's mines
 //!   due to explode go off `BLAST_GAP` ticks apart (the game sets them off one by one, with a
 //!   pause after each), the camera on the middle of them;
-//! - `enemy_turn_camera` shows the attack under way (attacker and target), else the first
-//!   walking enemy;
+//! - `enemy_turn_camera` shows the middle of the enemies with something left to do and the
+//!   attack under way (group_camera.rs), or with `--no-group-camera` the attack under way
+//!   (attacker and target), else the first walking enemy;
 //! - `battle_overlays_draw` draws the move ranges of all walking enemies together (each up to
 //!   its attack) and the reach and area of the attack under way up to its hit, which go first
 //!   where they meet, from the lists each commit made (the game keeps one of each, which the
@@ -218,10 +219,14 @@ impl Plan {
     fn at_attack(&self) -> bool {
         self.attack.as_ref().is_some_and(|attack| !pending(self.character(), attack.start + ACTION_QUEUE_LENGTH - 1))
     }
+    /// At its attack, which is not over.
+    fn at_attack_now(&self) -> bool {
+        self.at_attack() && !self.attack_over()
+    }
     /// Walking now: its walk under way and not stopped at its attack (after an attack in the
     /// middle of its walk, it walks on).
     fn moving(&self) -> bool {
-        self.walk_started && self.walk_left() > 0 && !(self.at_attack() && !self.attack_over())
+        self.walk_started && self.walk_left() > 0 && !self.at_attack_now()
     }
     /// Its move range shows: while it walks up to its attack (the attack switches it off, as the
     /// game's own step 0x32 does).
@@ -1094,11 +1099,47 @@ fn attacks_under_way(list: &[Plan]) -> impl Iterator<Item = (&Plan, &Attack)> {
     under_way(false).chain(under_way(true))
 }
 
-/// Hook on `enemy_turn_camera`: while plans play, the attack under way (attacker and target),
-/// else the first walking enemy; otherwise the game's own camera.
+/// The middle of a unit of `side` squares standing on `square`, on the map.
+fn on_map((x, y): Square, side: i32) -> Option<(f64, f64)> {
+    let half = side as f64 / 2.0;
+    super::unit_cards::grid_on_map(x as f64 + half, y as f64 + half).map(|[x, y]| (x as f64, y as f64))
+}
+
+/// `enemy_turn_camera` showing the enemies together (group_camera.rs): those whose plans are not
+/// over and the attack under way. False: the game's own camera.
+fn group_camera() -> bool {
+    let turn = *TURN_STARTED.lock().unwrap();
+    let (enemies, attack) = {
+        let plans = plans();
+        let place = |plan: &Plan| plan.character().map_point().map(|(x, y)| (x as f64, y as f64));
+        let mut enemies: Vec<(Unit, (f64, f64))> = Vec::new();
+        // One that neither walks nor attacks only ends its turn.
+        for plan in plans.list.iter().filter(|plan| !plan.over() && (plan.path.len() > 1 || plan.attack.is_some())) {
+            // The first of its plans (the Incubus may have two).
+            if enemies.iter().any(|enemy| enemy.0 == plan.unit) {
+                continue;
+            }
+            let Some(at) = place(plan) else { continue };
+            // Where it walks now: up to its attack, then to its last square.
+            let to = plan.attack.as_ref().filter(|_| !plan.attack_over()).map_or(plan.path[plan.path.len() - 1], |attack| attack.from);
+            let end = if plan.walk_left() > 0 && !plan.at_attack_now() { on_map(to, plan.side) } else { None };
+            enemies.push((plan.unit, end.map_or(at, |end| super::group_camera::ahead(at, end))));
+        }
+        let attack = attacks_under_way(&plans.list).next().and_then(|(plan, attack)| Some((plan.unit, place(plan)?, on_map(attack.target, 1)?)));
+        (enemies, attack)
+    };
+    super::group_camera::tick(turn, &enemies, attack)
+}
+
+/// Hook on `enemy_turn_camera`: while plans play, the enemies together (`group_camera`), or with
+/// `--no-group-camera` the attack under way (attacker and target), else the first walking enemy;
+/// otherwise the game's own camera.
 pub fn camera() -> Flow<()> {
     if !enabled() {
         return Flow::RunOriginal;
+    }
+    if crate::state().group_camera {
+        return if group_camera() { Flow::Done(()) } else { Flow::RunOriginal };
     }
     let focus = {
         let plans = plans();

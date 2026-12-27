@@ -17,6 +17,7 @@ pub mod enemy_moves;
 pub mod enemy_turn;
 pub mod fire_combo;
 pub mod grandma_turn;
+pub mod group_camera;
 pub mod gun_falloff;
 pub mod gun_height;
 pub mod incubus_blast;
