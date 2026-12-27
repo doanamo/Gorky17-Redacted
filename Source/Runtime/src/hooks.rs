@@ -492,6 +492,7 @@ pub fn install() {
         bridge::effects::particle_hit_init::replace(blood::init),
         bridge::effects::particles_update::replace(blood::tick),
         bridge::effects::particles_draw::replace(blood::draw),
+        bridge::effects::smoke_trail_draw::replace(blood::draw_trail),
         battle::square_marks_draw::replace(|x, y| {
             square_marks::placed(x, y);
             if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }

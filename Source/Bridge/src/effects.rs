@@ -323,6 +323,10 @@ impl WorldObject {
         let particles = Particles(self.0);
         particles.is_hit().then_some(particles)
     }
+    /// Whether it is the smoke trail of a rocket or missile, by its vtable's tick update.
+    pub fn is_smoke_trail(self) -> bool {
+        self.has_entry(0x24, smoke_trail_update::FUNCTION)
+    }
 }
 
 /// The effects whose draw works out where to draw from fields of their own (so the draw
@@ -611,6 +615,6 @@ pub const SMOKE_TRAIL_RAND: [crate::Caller; 3] = [crate::Caller(0x004c_d333), cr
 #[game_function(0x004c_d3d0, untyped, guess)]
 pub fn smoke_trail_add();
 
-/// Late draw of a smoke trail: each puff of the ring with sprite_draw_world, size and alpha falling along the trail.
-#[game_function(0x004c_d4a0, untyped, guess)]
-pub fn smoke_trail_draw();
+/// Late draw of a smoke trail: each puff of the ring with sprite_draw_world, size and alpha falling along the trail; hooked (blood.rs: under the volumetric fires).
+#[game_function(0x004c_d4a0, fastcall, sure, hook = replace)]
+pub fn smoke_trail_draw(trail: WorldObject);

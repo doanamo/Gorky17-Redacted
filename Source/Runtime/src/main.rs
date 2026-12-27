@@ -613,7 +613,7 @@ pub struct State {
     /// front of it (the default; off with --no-flame-behind-characters; render/flame.rs).
     pub flame_behind_characters: bool,
     /// `--volumetric-fire`: a simulated fire on what is uppermost of a burning character instead of
-    /// the game's flame over it, low over burning ground, from a flame thrower and where a Molotov breaks (the default; off with
+    /// the game's flame over it, low over burning ground, from a flame thrower, where a Molotov breaks and where something explodes (the default; off with
     /// --no-volumetric-fire; render/fire.rs, render/ground_fire.rs, render/flame_jet.rs,
     /// render/fire_burst.rs).
     pub volumetric_fire: bool,

@@ -22,6 +22,7 @@ pub(super) struct Pipelines {
     ground: Kind,
     jet: Kind,
     burst: Kind,
+    blast: Kind,
     /// A picture over the twin.
     over: Pipeline,
 }
@@ -33,6 +34,7 @@ impl Pipelines {
             Shape::Ground => &self.ground,
             Shape::Jet => &self.jet,
             Shape::Burst => &self.burst,
+            Shape::Blast => &self.blast,
         }
     }
 }
@@ -84,7 +86,7 @@ const LIGHT_LAYERS: usize = 12;
 const GROUND_LIGHTS: usize = ground_fire::ACROSS * ground_fire::ACROSS;
 fn light_count(grid: Grid) -> usize {
     match grid.shape {
-        Shape::Body | Shape::Burst => LIGHTS,
+        Shape::Body | Shape::Burst | Shape::Blast => LIGHTS,
         Shape::Ground | Shape::Jet => GROUND_LIGHTS,
     }
 }
@@ -128,7 +130,8 @@ impl Ahead {
                 values.setConstantValue_type_atIndex(NonNull::from(&looks).cast(), MTLDataType::Int, 2);
                 values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Ground)).cast(), MTLDataType::Bool, 3);
                 values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Jet)).cast(), MTLDataType::Bool, 4);
-                values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Burst)).cast(), MTLDataType::Bool, 5);
+                values.setConstantValue_type_atIndex(NonNull::from(&matches!(grid.shape, Shape::Burst | Shape::Blast)).cast(), MTLDataType::Bool, 5);
+                values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Blast)).cast(), MTLDataType::Bool, 6);
             }
             self.library.newFunctionWithName_constantValues_error(&NSString::from_str(name), &values).map_err(|e| format!("no {name}: {e}"))
         };
@@ -163,6 +166,7 @@ impl Ahead {
             ground: kind(quality.ground())?,
             jet: kind(quality.jet())?,
             burst: kind(quality.burst())?,
+            blast: kind(quality.blast())?,
             over: make(function(&self.library, "fragment_fire_over")?, "fragment_fire_over", &[MTLPixelFormat::BGRA8Unorm], true)?,
         })
     }
@@ -268,7 +272,9 @@ impl Volume {
         let low = |format| volume_texture(device, format, grid.low, MTLStorageMode::Private);
         let half = || volume_texture(device, MTLPixelFormat::R16Float, blocks, MTLStorageMode::Private);
         // Both lie between 0 and 1: a byte each does, and most of the time goes into fetching them.
-        let fine = || volume_texture(device, MTLPixelFormat::RG8Unorm, grid.fine(), MTLStorageMode::Private);
+        // (An explosion's holds its smoke too.)
+        let gas = if grid.shape == Shape::Blast { MTLPixelFormat::RGBA8Unorm } else { MTLPixelFormat::RG8Unorm };
+        let fine = || volume_texture(device, gas, grid.fine(), MTLStorageMode::Private);
         let field = || {
             let map = texture(device, MTLPixelFormat::RG8Unorm, MAP_SIDE, MAP_SIDE, MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite, MTLStorageMode::Private).ok()?;
             Some(Field { map, spill: volume_texture(device, MTLPixelFormat::RGBA16Float, SPILL_SIZE, MTLStorageMode::Private)?, tiles: None })

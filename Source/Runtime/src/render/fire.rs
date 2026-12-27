@@ -23,8 +23,8 @@
 
 use std::cell::RefCell;
 
+use bridge::{Place, place};
 use bridge::characters::Character;
-use bridge::effects::Particles;
 use bridge::models::{DRAWN_PART, MESH_TRANSFORM, MeshFaces, ModelPart, PERSPECTIVE, PERSPECTIVE_SCALE, VIEW_TRANSFORM};
 use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH};
 
@@ -81,6 +81,14 @@ impl Quality {
             Quality::High => Grid { low: [64, 72, 64], tall: 25.0, pixel: 1.0, shape: Shape::Burst },
         }
     }
+    /// An explosion's: some 5.6 metres each way and 6.4 up, room for its smoke.
+    pub fn blast(self) -> Grid {
+        match self {
+            Quality::Low => Grid { low: [40, 48, 40], tall: 13.0, pixel: 1.5, shape: Shape::Blast },
+            Quality::Medium => Grid { low: [56, 64, 56], tall: 18.0, pixel: 1.2, shape: Shape::Blast },
+            Quality::High => Grid { low: [64, 72, 64], tall: 20.5, pixel: 1.0, shape: Shape::Blast },
+        }
+    }
 }
 
 /// The kinds of fire (fire.metal).
@@ -93,6 +101,8 @@ pub enum Shape {
     Jet,
     /// Where a Molotov breaks (`FIRE_BURST`).
     Burst,
+    /// An explosion's: a burst that leaves smoke (`FIRE_SMOKE` too).
+    Blast,
 }
 
 /// A level's box.
@@ -117,7 +127,7 @@ impl Grid {
     pub fn detail(self) -> (f32, i32) {
         // (Finer wisps than these make the low fire on the ground grainy. A burst's cells are so large that
         // wisps of their size would look like wool.)
-        let finer = if self.shape == Shape::Burst { 1.25 } else { 1.0 };
+        let finer = if matches!(self.shape, Shape::Burst | Shape::Blast) { 1.25 } else { 1.0 };
         ((finer * self.tall / 46.0).min(if self.shape == Shape::Ground { 0.7 } else { 1.0 }), if self.pixel > 0.7 { 2 } else { 1 })
     }
 }
@@ -142,8 +152,8 @@ const CATCHES: f32 = 0.4;
 const WARM_STEPS: u32 = 14;
 /// The most fires at once; the others keep the game's sprite.
 const MOST: usize = 9;
-/// More hits than a location ever holds the blood of (`pass`).
-const MOST_HITS: usize = 10_000;
+/// More hits and smoke trails than a location ever holds (`pass`).
+const MOST_BENEATH: usize = 10_000;
 /// The most points of a body that feed its fire.
 const MOST_POINTS: usize = 4000;
 /// The people's models and the bones of their heads, with what they wear on them (Fire.md, "What burns"):
@@ -261,9 +271,9 @@ struct State {
     last: Option<f64>,
     /// The frame of the last pass the renderer did.
     passed: Option<u64>,
-    /// The fires to be laid over the scene once the blood of the hit `after` is drawn (`blood_drawn`).
+    /// The fires to be laid over the scene once `after` is drawn, the last of what lies beneath them (`beneath_drawn`).
     over: Vec<u64>,
-    after: Option<Particles>,
+    after: Option<Place>,
     /// The frame each character's status was last drawn in: who came into view, and who only caught fire.
     seen: std::collections::HashMap<Character, u64>,
 }
@@ -321,7 +331,7 @@ pub fn status_drawn(who: Character) {
     if !wanted() {
         return;
     }
-    blood_drawn(None);
+    beneath_drawn(None);
     let number = STATE.with_borrow_mut(|s| {
         if s.seen.len() > 256 {
             s.seen.clear();
@@ -337,9 +347,9 @@ pub fn status_drawn(who: Character) {
     }
 }
 
-/// After a hit's blood was drawn, or (`None`) by when all of it must have been: the fires that waited for the last.
-pub fn blood_drawn(hit: Option<Particles>) {
-    let over = STATE.with_borrow_mut(|s| if hit.is_none() || s.after == hit { std::mem::take(&mut s.over) } else { Vec::new() });
+/// After a hit's blood or a rocket's trail was drawn, or (`None`) by when all of them must have been: the fires that waited for the last.
+pub fn beneath_drawn(object: Option<Place>) {
+    let over = STATE.with_borrow_mut(|s| if object.is_none() || s.after == object { std::mem::take(&mut s.over) } else { Vec::new() });
     if over.is_empty() {
         return;
     }
@@ -690,7 +700,7 @@ impl Burn {
                 let beyond = match self.grid.shape {
                     Shape::Ground => ground_fire::BEYOND * self.grid.low[0] as f32 / ground_fire::ACROSS as f32,
                     Shape::Jet => flame_jet::BEYOND * self.metre,
-                    Shape::Burst => fire_burst::BEYOND * self.metre,
+                    Shape::Burst | Shape::Blast => fire_burst::BEYOND * self.metre,
                     Shape::Body => 0.2 * self.grid.low[k] as f32,
                 };
                 match (i >> k & 1 == 0, k) {
@@ -722,7 +732,7 @@ impl Burn {
             [ways.size[0], ways.size[1], SCREEN_DEPTH, self.time],
             with(self.seen[0], match self.grid.shape {
                 Shape::Jet => flame_jet::BEYOND,
-                Shape::Burst => fire_burst::BEYOND,
+                Shape::Burst | Shape::Blast => fire_burst::BEYOND,
                 Shape::Ground | Shape::Body => ground_fire::BEYOND,
             }),
             with(self.seen[1], 0.0),
@@ -838,10 +848,10 @@ pub fn pass() {
         flame_jet::passed(s.passed.is_some());
         fire_burst::passed(s.passed.is_some());
         // The ground's, the flame throwers' and the bursts' are laid over the scene at once, also while they burn down with
-        // nothing left of the game's; the bodies' where their status is drawn. But the blood, which the late
-        // pass draws first (blood.rs), lies under them.
+        // nothing left of the game's; the bodies' where their status is drawn. But the blood and the rockets'
+        // trails, which the late pass draws first (blood.rs), lie under them.
         s.over = burns.iter().filter(|b| b.grid.shape != Shape::Body && s.passed.is_some()).map(|b| b.number).collect();
-        s.after = if state.original_blood || s.over.is_empty() { None } else { bridge::world::objects(MOST_HITS).map_while(|o| o.as_particle_hit()).last() };
+        s.after = if state.original_blood || s.over.is_empty() { None } else { bridge::world::objects(MOST_BENEATH).take_while(|o| crate::game::motion::blood::beneath(*o)).last().map(place) };
         if s.after.is_none() {
             s.over.drain(..).for_each(|n| m.fire_over(target, depth, n));
         }

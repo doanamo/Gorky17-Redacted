@@ -38,15 +38,16 @@
 //! objects keep their order.
 //!
 //! `--no-blood-mist` keeps the original particles and order. Hooks: `particle_hit_init`,
-//! `particles_update`, `particles_draw`, and `draw_screen` for the order.
+//! `particles_update`, `particles_draw`, and `draw_screen` for the order;
+//! `smoke_trail_draw`, as a rocket's trail is ordered with the blood.
 
 use crate::state;
 use bridge::Flow;
 use bridge::effects::{
-    GRAVITY, PARTICLE_COUNTER_END, PARTICLE_FADE_FROM, ParticleBlock, Particles, particle_hit_init, particles_draw, particles_update,
+    GRAVITY, PARTICLE_COUNTER_END, PARTICLE_FADE_FROM, ParticleBlock, Particles, particle_hit_init, particles_draw, particles_update, smoke_trail_draw,
 };
 use bridge::sprites::sprite_batch_flush;
-use bridge::world::{self, Point};
+use bridge::world::{self, Point, WorldObject};
 use std::cell::Cell;
 
 /// While a ParticleHit ticks and draws, the game's particle counter end and fade start are set
@@ -176,7 +177,7 @@ pub fn draw(this: Particles) -> Flow<u32> {
         flow
     });
     if matches!(flow, Flow::Done(_)) {
-        crate::render::fire::blood_drawn(Some(this));
+        crate::render::fire::beneath_drawn(Some(bridge::place(this)));
     }
     flow
 }
@@ -200,8 +201,25 @@ pub fn drop_frame(frame: u32, point: Option<Point>) -> u32 {
 /// texts and fading bodies made after the hit over it.
 pub fn draw_order() {
     if !state().original_blood {
-        world::objects_to_front(|o| o.as_particle_hit().is_some());
+        world::objects_to_front(beneath);
     }
+}
+
+/// What the late pass draws first (`draw_order`), under the volumetric fires (fire.rs): the blood of hits, and with
+/// those fires the smoke trails of rockets, which end where the rocket explodes.
+pub fn beneath(object: WorldObject) -> bool {
+    object.as_particle_hit().is_some() || state().volumetric_fire && object.is_smoke_trail()
+}
+
+/// Hook on `smoke_trail_draw`: its last puff is drawn at once, as a hit's last drop (`draw`).
+pub fn draw_trail(trail: WorldObject) -> Flow<()> {
+    if state().original_blood {
+        return Flow::RunOriginal;
+    }
+    smoke_trail_draw::original(trail);
+    sprite_batch_flush();
+    crate::render::fire::beneath_drawn(Some(bridge::place(trail)));
+    Flow::Done(())
 }
 
 /// Before a text is drawn (`draw_menu_text`): the sprite still queued in the batch is drawn

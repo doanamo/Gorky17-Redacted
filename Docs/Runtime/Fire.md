@@ -1,8 +1,8 @@
 # Fire
 
-The fire on a burning character, on ground set alight, from a flame thrower and where a Molotov breaks. Direct3D (Metal) only, not in F1's original looks, in battles
+The fire on a burning character, on ground set alight, from a flame thrower, where a Molotov breaks and where something explodes. Direct3D (Metal) only, not in F1's original looks, in battles
 only. Modules: `render/fire.rs` (what burns of a body, the fire's box, the camera), `render/ground_fire.rs` (the burning
-ground), `render/flame_jet.rs` (the flame thrower), `render/fire_burst.rs` (the Molotov), `render/renderer/fire.rs` (the passes), `render/fire.metal` (the fluid and the picture); effect: `Features.md`;
+ground), `render/flame_jet.rs` (the flame thrower), `render/fire_burst.rs` (the Molotov and explosions), `render/renderer/fire.rs` (the passes), `render/fire.metal` (the fluid and the picture); effect: `Features.md`;
 cost: `Performance.md`, "Cost of the options". The game's own flame, which it replaces: `Motion.md`, "The flame and the
 characters in front".
 
@@ -58,9 +58,9 @@ characters in front".
   fluid): a pixel takes one look, however many tiles burn.
 - **The painted ground is up to 0.7 m off the floor** by its depths, in steps of about a tile. What is that near the floor is taken to lie on
   it, or the steps show in the light and as lines across the low fire.
-- **Laid over the scene after the last hit's blood,** which the late pass draws first (`Interface.md`), or right after the pass
+- **Laid over the scene after the last hit's blood and the last rocket's smoke trail,** which the late pass draws first (`Interface.md`), or right after the pass
   without any, and not where the game drew its sprites: that object is gone while the last flames burn down. So are the flame
-  thrower's and the Molotov's. As in the original, blood lies under the flames, numbers and texts over them.
+  thrower's, the Molotov's and explosions'. As in the original, blood lies under the flames, numbers and texts over them.
 
 ## The flame thrower
 - **Original:** two classes alike, the heroes' Flame Thrower (`HandStream`) and the Reverend Insect's breath (`HandSpray`). Each
@@ -85,8 +85,7 @@ characters in front".
 ## The Molotov
 - **Original:** the bottle flies as other thrown things do; its impact makes one standing sprite of "molotov" (`sprite_effect_init`), 18
   pictures of a blast some four men high, over 36 ticks. Whoever it hits burns from then on; the ground does not.
-- **Told by the sprite's name** as it is made: rockets, grenades and barrels make the same kind of object with other pictures
-  ("explosion1", also flat fire, which the port leaves).
+- **Told by the sprite's name** as it is made, as explosions are.
 - **Gobs of fuel drive the fluid** (`gobs`), as puffs do the flame thrower's: a few large ones sent up make the ball, others splash over the
   three tiles each way that the blast hits, small drops fly further. They fall and slow down on the CPU and take the air along while they fly.
 - **What lies on the ground is one pool,** ragged at its side, that dries up in patches from there inward. Gobs that burn on where
@@ -97,6 +96,22 @@ characters in front".
   wisps are finer next to them than the other fires', or it looks like wool.
 - **Hot and bright in the middle:** the ball is so thick that only its outside is seen. With one brightness for all heats it is a flat yellow.
 
+## Explosions
+- **Original:** rockets, missiles, grenades, time bombs and barrels all call one routine, which makes the Molotov's kind of sprite with
+  "explosion1": 11 pictures of flat fire some four men high, no smoke. The Incubus's mine has a picture of its own ("KulaExpl", pale and
+  electric), which is no fire and stays.
+- **A burst like the Molotov's** with no pool: more fuel sent faster and to all sides, from where the sprite stands, and sparks. Up to four
+  bursts are simulated at once; any more get the game's sprite.
+- **Smoke is a third value of the gas** beside heat and soot, only in this kind (`FIRE_SMOKE`). Soot goes with the heat, as it makes flames glow; smoke is what
+  gas leaves as it cools, and it stays, so tiles, air and the picture's map follow it too. It must not come in the first tenth of a second, or the
+  ball is wrapped in it before it has burned. Smoke that is cold hardly rises, so it is given a lift of its own.
+- **Black smoke needs light on one side.** Dark all over it is a hole in the picture, and lit from right above it is one grey, as the camera looks
+  down on it: it is lit from the side and above. How much of that light the smoke hides is worked out with the gas and kept as its
+  fourth value; looked for on each way of the picture it made most of the cost.
+- **The fire's light on it** reaches only what no smoke hides, or the whole ball turns brown.
+- **Its wisps are coarser** than flames' and drift slower, so ways take longer strides through smoke alone, and step back where they meet a flame.
+- **The player must see the squares again:** it thins out from 0.9 s on and is gone after 2.9 s.
+
 ## The fluid
 - **Two grids:** the air's flow and pressure on one, the hot gas (its heat, its soot) on another with twice as many cells
   each way. The flow is smooth, what it carries is not, so the fine cells go to the gas; whirls too small for the flow's
@@ -106,9 +121,9 @@ characters in front".
   cells (`FIRE_DETAIL`) and the pictures' pixels are larger, so a lower level is the same fire in less detail, not
   another one. On the larger pixels a wisp seen once in each stride fell into dots: the lower levels look twice, in longer
   strides. The ground's box is 64 × 32 × 64, 48 × 24 × 48 and 40 × 16 × 40, a flame
-  thrower's 72 × 48 × 72, 56 × 40 × 56 and 48 × 32 × 48 in slightly larger cells than a body's, a Molotov's 64 × 72 × 64, 56 × 64 × 56 and
-  40 × 48 × 40 in nearly twice as large ones.
-- **The gas takes a byte each** for heat and soot, which both lie between 0 and 1: fetching it is most of a picture's work,
+  thrower's 72 × 48 × 72, 56 × 40 × 56 and 48 × 32 × 48 in slightly larger cells than a body's, a Molotov's and an explosion's
+  64 × 72 × 64, 56 × 64 × 56 and 40 × 48 × 40 in nearly twice as large ones, an explosion's the largest.
+- **The gas takes a byte each** for heat and soot (and an explosion's smoke and its shade), which all lie between 0 and 1: fetching it is most of a picture's work,
   and half floats took over a third longer with nothing to be seen for it.
 - **A step** (1/60 s of the game's clock, at most three a frame): the flow carries itself; heat lifts it, whirls are kept
   turning, noise that repeats in space stirs it; pressure makes it keep its volume (rounds of
@@ -177,7 +192,7 @@ characters in front".
   the whole fire some 4 to 7 % less, as two thirds of its time are the pictures.
 - **Memory:** Metal rounds a volume's width and height up (80 × 96 × 80 cells take the room of 128 × 128 × 80), so count
   with `allocatedSize`, not with cells.
-- `--log-fire` prints a line per fire and frame (0 is the ground, numbers from 4294967296 on are flame throwers, from 8589934592 on Molotovs): what feeds it, its box, its move, its strength and its place on screen.
+- `--log-fire` prints a line per fire and frame (0 is the ground, numbers from 4294967296 on are flame throwers, from 8589934592 on Molotovs and explosions): what feeds it, its box, its move, its strength and its place on screen.
 - A burning hero: `Build/Game --background --deterministic --skip-videos --level 01__port_trabant --repair-items
   "1200;state Sullivan 1" --save-screens DIR --screens-from 1230 --screens-every 10 --quit-after-frames 1290` (with
   `--saves` and `--game-folder`; `Source/Verify/Inputs/BattleStatusScroll.txt` as `--input` scrolls the camera). Other names for
@@ -185,6 +200,6 @@ characters in front".
 - Burning ground: `--repair-items "300;burn 10 14"` in `--level 01__port_park` sets the tiles around 10, 14 alight as the
   launcher does (more `burn`s for more); with `Source/Verify/Inputs/BattleEndTurns.txt` as `--input` it burns out in the third round.
 - A flame thrower: `Source/Verify/Repro/ReproBattle.sh --repair-items "1000;equip cw_flame_thrower.s Sullivan;ammo ca_napalm.s Sullivan 9"`
-  with `Source/Verify/Inputs/BattleFlameThrower.txt` as `INPUT` burns the spider from frame 1395 to 1580. With `1000;equip cw_molotov.s Sullivan` it is a Molotov, from frame 1450. The Reverend Insect's
+  with `Source/Verify/Inputs/BattleFlameThrower.txt` as `INPUT` burns the spider from frame 1395 to 1580. With `1000;equip cw_molotov.s Sullivan` it is a Molotov, from frame 1450, with `cw_grenade.s` an explosion. The Reverend Insect's
   breath: `--level 04__city_hotelroof` with `BattleSqueaker.txt`, from frame 1190.
 - Death: the console's `weaken` and the turn ended while they burn, with `--no-simultaneous-enemies --no-skip-death-wait`.
