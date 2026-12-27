@@ -2,14 +2,15 @@
 # The first battle with every weapon and ammo in Sullivan's bag, for trying the projectiles and
 # effects (effects.rs). Real time, in the window (add --background for none). Sullivan holds the
 # rocket launcher; the rest is in his bag (item list button, then click an item and drop it on
-# the attack box). Weapons and ammo are made as the heroes' first turn starts (GIVE=turn; not
-# before the battle: items made in the first location lose their ammo in it) with --repair-items
-# (save_repair.rs). The new game save is loaded directly (--load 1) and BattleWeapons.txt walks
-# into the battle, waiting for the game at each step, not for frames.
+# the attack box). The game starts in the battle itself (--level 01__port_bulldozer: a new game's
+# party, no menu, no save and no walk there), and the weapons and ammo are made as the heroes'
+# first turn starts (GIVE=turn; not before the battle: items made earlier lose their ammo in it)
+# with --repair-items (save_repair.rs).
 #
 # Usage (from anywhere): Source/Verify/Repro/ReproWeapons.sh [game options]
 #   GIVE=frame  when the items are made instead (a frame of the run)
-#   INPUT=file  another input script, one that clicks through the main menu itself
+#   INPUT=file  an input script that loads the new game save and walks into the battle itself,
+#               as ReproBattle.sh's do: the run then starts at the main menu through that script
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 give="${GIVE:-turn}"
@@ -24,8 +25,10 @@ for a in "rockets 20" "pistolammo 40" "revolverammo 40" "riffleammo 40" "shotgun
     read -r name count <<< "$a"
     actions+=";ammo ca_$name.s Sullivan $count"
 done
-# Another script (INPUT=file) starts at the main menu, as ReproBattle.sh's do.
 if [ -n "${INPUT:-}" ]; then
     exec Source/Verify/Repro/ReproBattle.sh --repair-items "$actions" ${args[@]+"${args[@]}"}
 fi
-INPUT=Source/Verify/Inputs/BattleWeapons.txt exec Source/Verify/Repro/ReproBattle.sh --load 1 --repair-items "$actions" ${args[@]+"${args[@]}"}
+game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
+test -x Build/Game || { echo "ReproWeapons: Build/Game missing: run Source/Build.sh first" >&2; exit 1; }
+rm -rf Build/Repro/Saves  # this run's own saves, never the player's
+exec Build/Game --skip-videos --saves Build/Repro/Saves --level 01__port_bulldozer --repair-items "$actions" ${args[@]+"${args[@]}"} --game-folder "$game"

@@ -1,8 +1,0 @@
-# Walks from the new game save into the first battle and stops there (ReproWeapons.sh, which
-# loads the save itself with --load 1: no main menu). Every step waits for the game, so the run
-# idles nowhere in real time.
-# Format: input.rs, parse_script (frames count from the last `wait`).
-wait ready          # the first location takes input
-5 move 120 340      # south-west of the party
-10 click left
-70 click left       # the second walk click reaches the battle
