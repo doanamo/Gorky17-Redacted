@@ -362,7 +362,13 @@ pub fn tick_battle(point: Point) {
         return;
     };
     let Line::Act { action, seed } = line else {
-        // A turn line: its boundary comes by itself; the end line: the battle ends by itself.
+        // A turn line: its boundary comes by itself; the end line: the battle ends by itself,
+        // unless the player left it (a save loaded, a new game, the console's `level`), which
+        // no action brings back: once the game waits for the player, the playback is done.
+        if matches!(&line, Line::Over(how) if how == "left") && super::takes_input() {
+            eprintln!("gorky17: replay: every action played (the recorded battle was left here, by no action of its own)");
+            finish(&mut p, 0);
+        }
         put(p);
         return;
     };

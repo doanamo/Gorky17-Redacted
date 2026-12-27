@@ -145,7 +145,9 @@
   never written back (addresses; an empty one reads "" or "(null)"). An action the player made while a unit was still
   turning plays after it has turned. A push needs a unit whose `movable` variable is set (no unit of the first battle or
   the hotel entrance has it). A hero's counter-attack is recorded and played like an attack (playback waits for the aim
-  mode `counter_attack_start` enters).
+  mode `counter_attack_start` enters). A battle the player left by no action of its own (a save loaded, a new game,
+  the console's `level`) ends in `over left` like one a script leaves, and nothing played makes it end: at that line
+  the playback is done once the game waits for the player (`takes_input`).
 - **Checking:** the `replay`, `levelup` and `hotel` groups (the first battle with `BattleReplay.txt` and a rocket
   launcher given before the battle; the port's heavy battle, whose restore shows a stray write before the grid as a
   crash, and the hotel entrance, both with `BattleEndTurns.txt`): played from the start and from each
