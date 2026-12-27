@@ -1,25 +1,36 @@
 //! dust.rs: specks of dust afloat in the small rooms (Direct3D on Metal only). The original's air
 //! is empty.
 //!
-//! **How** (`Runtime/Dust.md`): a small square for each speck, drawn over the location's picture
-//! after its bodies and their shadows (the shader's `vertex_dust`). The specks are not kept
-//! anywhere: each is worked out anew from the time and its cell of a grid that lies on the map,
-//! so they stay in the room as the camera goes. A speck shows by the light of the place it floats over, which this module
-//! takes once per map from the painting (`Light`). Who walks through the room stirs the air: the
-//! shader moves the specks out of each walker's way by how fast it has been going (`Walker`).
+//! **How** (`Runtime/Dust.md`): each speck has its own place in the room (`dust/specks.rs`), which
+//! the game's own camera takes to the screen, so it passes behind a pillar or a character as it
+//! should and is the smaller the further off it is. The air carries it (`dust/air.rs`): a fluid
+//! over the room's floor, stirred by those who walk and going around the scenery. A speck shows
+//! by the light of what is painted where it is seen, which this module takes once per map from the
+//! painting (`Light`).
 //!
 //! **Which locations:** nothing in the game's data says what a small room is, so `ROOMS` lists
 //! them. A location has dust or the ground mist (mist.rs), never both.
 
+mod air;
+mod specks;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use bridge::models::{PERSPECTIVE, PERSPECTIVE_SCALE, VIEW_TRANSFORM};
 use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION};
+use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH};
 use bridge::world::WorldObject;
 
-use crate::render::background_plane::{map_for_light, map_part};
+use self::air::Air;
+use self::specks::{Camera, Room, Specks};
+use crate::render::background_plane::{map_for_light, map_part, scenery_depth};
 use crate::render::mist::{blur, linear};
+use crate::render::shadows::map::SCREEN_DEPTH;
+use crate::render::shadows::penumbra;
 use crate::render::zoom::View;
+
+pub use self::specks::Drawn;
 
 /// The small rooms with no battle in them (their backgrounds' names), most of them entered by one
 /// character alone.
@@ -53,60 +64,18 @@ const BLACK: f32 = 0.0015;
 /// brightness: as bright as a lit room's they glowed in the dark.
 const LIT_ROOM: f32 = 0.08;
 const DIM: f32 = 0.6;
-/// The time the shader counts in starts anew after this many seconds: single floats hold it finely
-/// enough until then.
-const TIME_WRAPS: f64 = 4096.0;
-
-/// How many walkers stir the dust at once (the shader's `walkers`).
-const WALKERS: usize = 4;
-/// The pace (map pixels a second) at which a walker stirs the air fully, and how long the air
-/// takes to follow: quick to rise, slow to calm.
-const PACE: f32 = 45.0;
-const RISES: f32 = 0.35;
-const CALMS: f32 = 2.5;
-/// A step longer than this in a frame is a jump to another place, not a walk.
-const JUMP: f32 = 40.0;
+/// Game pixels between the points of the scenery asked for what stands in the room; what counts:
+/// points this high over the floor (body heights), so many in a cell of the air. Asked again once
+/// the view has moved on by so many pixels.
+const EVERY: usize = 4;
+const STANDS: [f32; 2] = [0.25, 0.9];
+const POINTS: u32 = 3;
+const MOVED_ON: i32 = 40;
+/// A body's height on the screen, game pixels, until one is seen.
+const TALL: f32 = 130.0;
 
 /// The shader's `Dust`, in its order.
-pub type Params = [f32; 12 + 4 * WALKERS + 4 * SIDES.len()];
-
-/// A cell's side in each of the specks' three grids, map pixels: two of fine specks, and one of
-/// few large, soft ones.
-const SIDES: [f32; 3] = [17.0, 26.0, 44.0];
-/// The furthest the air is moved, map pixels (the shader's `DUST_REACH`): the grids' cells that
-/// far around the view have their specks drawn too.
-const REACH: f32 = 40.0;
-
-/// The cells across and down of a grid with cells of `side` that cover a view `wide` game pixels
-/// across (never more of the map than that: the zoom only enlarges) and `REACH` around it.
-fn cells(side: f32, wide: f32) -> [usize; 2] {
-    [wide, 480.0].map(|v| ((v + 2.0 * REACH) / side).ceil() as usize + 1)
-}
-
-/// Someone in the room: where the feet were (map pixels) and when, and how much the air around
-/// is stirred, 0 to 1.
-#[derive(Clone, Copy)]
-struct Walker {
-    at: [f32; 2],
-    seen: f64,
-    stir: f32,
-}
-
-impl Walker {
-    /// The walker is at `at` at `seconds`: the stir follows its pace.
-    fn moved(&mut self, at: [f32; 2], seconds: f64) {
-        let dt = (seconds - self.seen) as f32;
-        if dt <= 0.0 {
-            return;
-        }
-        let step = (at[0] - self.at[0]).hypot(at[1] - self.at[1]);
-        // After a jump or a long gap (another screen was shown) the air is as it was left.
-        let pace = if step > JUMP || dt > 0.5 { 0.0 } else { (step / dt / PACE).min(1.0) };
-        let takes = if pace > self.stir { RISES } else { CALMS };
-        self.stir += (pace - self.stir) * (1.0 - (-dt / takes).exp());
-        (self.at, self.seen) = (at, seconds);
-    }
-}
+pub type Params = [f32; 12];
 
 /// A room's light for the GPU: named by the map's key, four bytes a cell (the light's colour as a
 /// share of the room's full light, its square root).
@@ -124,7 +93,14 @@ struct State {
     /// Whether the background loaded now is one of `ROOMS`.
     room: bool,
     light: Option<Light>,
-    walkers: HashMap<WorldObject, Walker>,
+    /// The floor's height and a body's, in the room's units, and whether a body gave them.
+    measured: Option<(f32, f32, bool)>,
+    /// How deep the walkers are seen.
+    sharp: Option<f32>,
+    specks: Specks,
+    air: Option<Air<WorldObject>>,
+    /// Where the view and the floor were when the scenery was last asked for what stands in the room.
+    looked: Option<([i32; 2], f32)>,
 }
 
 thread_local! {
@@ -143,6 +119,15 @@ pub fn here() -> bool {
     s.floating_dust && s.direct3d && CURRENT_SCREEN.get() == SCREEN_LOCATION && STATE.with_borrow(|s| s.room)
 }
 
+/// The game's camera now; None with the walking maps' flat one.
+fn camera() -> Option<Camera> {
+    if !PERSPECTIVE.get() {
+        return None;
+    }
+    let (m, t) = (VIEW_TRANSFORM.matrix().values(), VIEW_TRANSFORM.translation().coordinates().map(|v| v.get()));
+    Camera::new(m, t, PERSPECTIVE_SCALE.get(), [PROJECTION_WIDTH.get() as f32, PROJECTION_HEIGHT.get() as f32])
+}
+
 /// The frame's dust, after the 3D scene's bodies, their shadows and the light on them
 /// (render/shadows/penumbra.rs, `upload`), under the interface.
 pub fn pass() {
@@ -150,54 +135,124 @@ pub fn pass() {
         return;
     }
     let s = crate::state();
-    let Some((target, depth)) = s.ddraw.target_and_depth() else { return };
+    let Some((target, Some(depths))) = s.ddraw.target_and_depth() else { return };
     let Some((key, width, height)) = map_for_light() else { return };
+    let Some(camera) = camera() else { return };
     let seconds = s.clock.now().as_secs_f64();
     let strength = (s.floating_dust_strength * STRENGTH).min(MOST);
     let log = s.log_shadow;
-    let standing = crate::render::shadows::penumbra::standing();
-    let Some(m) = s.ddraw.metal.as_mut() else { return };
-    STATE.with_borrow_mut(|state| {
+    let view = View::now();
+    // The part of the frame that shows the map.
+    let (first, last) = (view.screen_point([0.0; 2]), view.screen_point([width as f32, height as f32]));
+    let shown = [first[0].max(0.0), first[1].max(0.0), last[0].min(2.0 * view.centre[0]), last[1].min(480.0)];
+    if shown[2] - shown[0] < 32.0 || shown[3] - shown[1] < 32.0 {
+        return;
+    }
+    let scenery = |at: [f32; 2]| match scenery_depth(&depths, at[0] as u32, at[1] as u32) {
+        u16::MAX => None,
+        z => Some(z as f32 / 65535.0 / SCREEN_DEPTH),
+    };
+    let bodies: Vec<(WorldObject, [[f32; 3]; 2])> = penumbra::bodies().into_iter().map(|(who, b)| (who, b.map(|p| camera.room(p)))).collect();
+    let drawn = STATE.with_borrow_mut(|state| {
+        let started = std::time::Instant::now();
         if state.light.as_ref().is_none_or(|l| l.key != key) {
-            let started = std::time::Instant::now();
             state.light = Some(light(key, width, height));
-            if log {
-                eprintln!("gorky17: dust: the room's light made in {:.1} ms", started.elapsed().as_secs_f32() * 1000.0);
-            }
         }
-        let light = state.light.as_ref().expect("made above");
-        let view = View::now();
-        // Who is here now, the most stirring first; who left is forgotten.
-        let mut here: Vec<Walker> = standing
-            .iter()
-            .map(|&(who, at, _)| {
-                let at = view.map_point(at);
-                let walker = state.walkers.entry(who).or_insert(Walker { at, seen: seconds, stir: 0.0 });
-                walker.moved(at, seconds);
-                *walker
-            })
-            .collect();
-        state.walkers.retain(|_, w| w.seen == seconds);
-        here.sort_by(|a, b| b.stir.total_cmp(&a.stir));
-        here.truncate(WALKERS);
-        let mut params: Params = [0.0; 12 + 4 * WALKERS + 4 * SIDES.len()];
-        params[..12].copy_from_slice(&[
+        state.measure(&camera, shown, &scenery, &bodies);
+        let (floor, tall, _) = state.measured?;
+        let deep = bodies.iter().map(|b| camera.screen(b.1[0]).1).fold(f32::MAX, f32::min);
+        // The eye follows who walks nearest, over a moment.
+        let sharp = match state.sharp {
+            _ if bodies.is_empty() => state.sharp.or_else(|| scenery([0.5 * (shown[0] + shown[2]), 0.5 * (shown[1] + shown[3])]))?,
+            Some(was) => was + (deep - was) * 0.05,
+            None => deep,
+        };
+        state.sharp = Some(sharp);
+        let cell = tall * air::CELL;
+        let air = state.air.get_or_insert_with(Air::new);
+        if state.looked.is_none_or(|(at, level)| (0..2).any(|k| (at[k] - view.camera[k]).abs() > MOVED_ON) || (floor - level).abs() > STANDS[0] * tall) {
+            if state.looked.is_some_and(|(_, level)| (floor - level).abs() > STANDS[0] * tall) {
+                // Another floor (the elevator goes down): other things stand on it.
+                air.clear();
+            }
+            state.looked = Some((view.camera, floor));
+            let walls = walls(&camera, shown, &scenery, floor, tall);
+            if log {
+                eprintln!("gorky17: dust: floor {floor:.2}, a body {tall:.3} tall, scenery in {} cells of the air, looked in {:.1} ms", walls.len(), started.elapsed().as_secs_f32() * 1000.0);
+            }
+            air.stand(walls);
+        }
+        let here: Vec<_> = bodies.iter().map(|&(who, [feet, _])| (who, [feet[0] / cell, feet[2] / cell])).collect();
+        air.frame(seconds, &here);
+        let room = Room { camera, shown, floor, tall, sharp, scenery: &scenery };
+        let drawn = state.specks.frame(seconds, &room, air);
+        if log {
+            eprintln!("gorky17: dust: {} specks and the air in {:.3} ms", drawn.len(), started.elapsed().as_secs_f32() * 1000.0);
+        }
+        Some(drawn)
+    });
+    let (Some(drawn), Some(m)) = (drawn, s.ddraw.metal.as_mut()) else { return };
+    STATE.with_borrow(|state| {
+        let Some(light) = &state.light else { return };
+        let params: Params = [
             view.camera[0] as f32, view.camera[1] as f32, view.centre[0], view.centre[1],
             width as f32, height as f32, view.pull(), CELL as f32,
-            (seconds % TIME_WRAPS) as f32, strength * light.bright, here.len() as f32, 0.0,
-        ]);
-        for (i, w) in here.iter().enumerate() {
-            params[12 + 4 * i..16 + 4 * i].copy_from_slice(&[w.at[0], w.at[1], w.stir, 0.0]);
-        }
-        let mut specks = 0;
-        for (i, side) in SIDES.into_iter().enumerate() {
-            let [across, down] = cells(side, 2.0 * view.centre[0]);
-            let from = 12 + 4 * WALKERS + 4 * i;
-            params[from..from + 4].copy_from_slice(&[across as f32, down as f32, specks as f32, side]);
-            specks += across * down;
-        }
-        m.dust_pass(target, depth, &params, light, specks);
+            strength * light.bright, SCREEN_DEPTH, 0.0, 0.0,
+        ];
+        m.dust_pass(target, Some(depths), &params, light, &drawn);
     });
+}
+
+impl State {
+    /// The floor's height, where the walkers' feet are, and a body's, by the tallest character seen
+    /// here (who bends down is less); before one is seen as good as the scenery tells.
+    fn measure(&mut self, camera: &Camera, shown: [f32; 4], scenery: &dyn Fn([f32; 2]) -> Option<f32>, bodies: &[(WorldObject, [[f32; 3]; 2])]) {
+        let tallest = bodies.iter().map(|b| (b.1[0][1], b.1[1][1] - b.1[0][1])).max_by(|a, b| a.1.total_cmp(&b.1)).filter(|b| b.1 > 0.0);
+        match (self.measured, tallest) {
+            (Some((_, tall, true)), Some((floor, now))) if now < 1.05 * tall => {
+                self.measured = Some((floor, tall, true));
+                return;
+            }
+            (Some(_), None) => return,
+            (_, Some((floor, tall))) => self.measured = Some((floor, tall, true)),
+            (None, None) => {
+                let mut seen: Vec<(f32, f32)> = points(shown).filter_map(|at| scenery(at).map(|z| (camera.seen(at, z)[1], z))).collect();
+                if seen.is_empty() {
+                    return;
+                }
+                let few = seen.len() / 20;
+                let floor = seen.select_nth_unstable_by(few, |a, b| a.0.total_cmp(&b.0)).1.0;
+                let middle = [0.5 * (shown[0] + shown[2]), 0.5 * (shown[1] + shown[3])];
+                let depth = scenery(middle).unwrap_or(0.5);
+                let tall = camera.seen([middle[0], middle[1] - TALL], depth)[1] - camera.seen(middle, depth)[1];
+                self.measured = Some((floor, tall.abs().max(1e-4), false));
+            }
+        }
+        // The air's cells are of another size now.
+        (self.air, self.looked) = (None, None);
+    }
+}
+
+/// The points of the picture the scenery is asked at.
+fn points([x0, y0, x1, y1]: [f32; 4]) -> impl Iterator<Item = [f32; 2]> {
+    (y0 as usize..y1 as usize).step_by(EVERY).flat_map(move |y| (x0 as usize..x1 as usize).step_by(EVERY).map(move |x| [x as f32 + 0.5, y as f32 + 0.5]))
+}
+
+/// The cells of the air that the scenery stands in, as far as the picture shows it: those with a
+/// few points at the height of a body.
+fn walls(camera: &Camera, shown: [f32; 4], scenery: &dyn Fn([f32; 2]) -> Option<f32>, floor: f32, tall: f32) -> Vec<[i32; 2]> {
+    let cell = tall * air::CELL;
+    let mut found: HashMap<[i32; 2], u32> = HashMap::new();
+    for at in points(shown) {
+        let Some(depth) = scenery(at) else { continue };
+        let [x, y, z] = camera.seen(at, depth);
+        if (STANDS[0]..STANDS[1]).contains(&((y - floor) / tall)) {
+            *found.entry([(x / cell).floor() as i32, (z / cell).floor() as i32]).or_default() += 1;
+        }
+    }
+    let mut cells: Vec<_> = found.into_iter().filter(|f| f.1 >= POINTS).map(|f| f.0).collect();
+    cells.sort_unstable();
+    cells
 }
 
 /// The light of the map the game holds: each cell's mean colour, blurred, as a share of the
@@ -259,33 +314,21 @@ mod tests {
     }
 
     #[test]
-    fn a_walk_stirs_the_air_at_once_and_it_calms_slowly() {
-        let mut w = Walker { at: [100.0, 100.0], seen: 0.0, stir: 0.0 };
-        // A second's walk at the full pace, 30 frames a second.
-        for i in 1..=30 {
-            w.moved([100.0 + PACE * i as f32 / 30.0, 100.0], i as f64 / 30.0);
-        }
-        let walking = w.stir;
-        // Standing a second, then a jump elsewhere: neither stirs.
-        for i in 31..=60 {
-            w.moved(w.at, i as f64 / 30.0);
-        }
-        let stood = w.stir;
-        w.moved([900.0, 500.0], 61.0 / 30.0);
-        assert!(walking > 0.9 && stood > 0.5 && stood < walking && w.stir < stood, "{walking} {stood} {}", w.stir);
-        // The same time twice (a frame drawn again) changes nothing.
-        let before = w.stir;
-        w.moved([950.0, 500.0], 61.0 / 30.0);
-        assert_eq!(w.stir, before);
-    }
-
-    #[test]
-    fn the_cells_cover_the_view_and_the_airs_reach_wherever_the_grid_lies() {
-        for side in SIDES {
-            let [across, down] = cells(side, 640.0);
-            // The first cell starts up to a side before the view's corner less the reach.
-            assert!((across as f32 - 1.0) * side >= 640.0 + 2.0 * REACH && (down as f32 - 1.0) * side >= 480.0 + 2.0 * REACH);
-        }
+    fn a_crate_stands_in_the_air_and_the_floor_does_not() {
+        // The castle's camera over its floor, with a crate half a body high before the middle.
+        let camera = Camera::new([0.1535, 0.0, 0.0478, 0.0155, 0.2089, -0.0497, -0.0280, 0.0144, 0.0900], [-0.212, 0.052, -0.540], -1.0, [640.0, 480.0]).unwrap();
+        let (floor, tall, shown) = (-0.86, 0.9, [0.0, 200.0, 640.0, 430.0]);
+        // Along the way of sight until it meets the floor or the crate.
+        let scenery = |at: [f32; 2]| {
+            (1..4000).map(|i| i as f32 * 2.5e-4).find(|&d| {
+                let [x, y, z] = camera.seen(at, d);
+                y <= floor || (y <= floor + 0.5 * tall && (0.2..0.8).contains(&x) && (1.6..2.2).contains(&z))
+            })
+        };
+        let cells = walls(&camera, shown, &scenery, floor, tall);
+        let cell = tall * air::CELL;
+        assert!(cells.len() > 8, "{}", cells.len());
+        assert!(cells.iter().all(|c| (0.1..0.9).contains(&(c[0] as f32 * cell)) && (1.5..2.3).contains(&(c[1] as f32 * cell))), "{cells:?}");
     }
 
     #[test]

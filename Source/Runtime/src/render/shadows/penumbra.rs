@@ -69,6 +69,8 @@ struct Foot {
     depth: f32,
     /// The ground it stands on, in camera space: height above it in model units = n · p + w.
     ground: [f32; 4],
+    /// The feet and the top of the head over them, in camera space.
+    body: [[f32; 3]; 2],
 }
 
 /// The blur radius (screen pixels) at `d` screen pixels from the nearest feet, whose shadow is
@@ -230,7 +232,7 @@ pub fn caster(
         f32::INFINITY // the light below the top: no tip on the ground
     };
     if s.feet.len() < 256 {
-        s.feet.push(Foot { x: foot.0, y: foot.1, length, object, depth: -feet_camera[2], ground: ground_plane([cx, ground, cz]) });
+        s.feet.push(Foot { x: foot.0, y: foot.1, length, object, depth: -feet_camera[2], ground: ground_plane([cx, ground, cz]), body: [feet_camera, to_camera(top)] });
     }
     if crate::state().log_shadow {
         eprintln!("gorky17: shadow: feet {:.1},{:.1} length {length:.1} caster {after}", foot.0, foot.1);
@@ -389,6 +391,12 @@ pub fn grounds() -> Vec<[f32; 4]> {
 /// caster's feet, for the ground mist (render/mist.rs).
 pub fn standing() -> Vec<(WorldObject, [f32; 2], f32)> {
     STATE.lock().unwrap().feet.iter().filter_map(|f| Some((f.object?, [f.x, f.y], f.depth))).collect()
+}
+
+/// Every character among this frame's casters: its feet and its top over them in camera space, for
+/// the floating dust (render/dust.rs).
+pub fn bodies() -> Vec<(WorldObject, [[f32; 3]; 2])> {
+    STATE.lock().unwrap().feet.iter().filter_map(|f| Some((f.object.filter(|o| o.as_character().is_some())?, f.body))).collect()
 }
 
 /// The casters' objects, in the order of `feet`.
