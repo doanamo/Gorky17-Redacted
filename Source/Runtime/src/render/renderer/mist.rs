@@ -73,7 +73,7 @@ impl Mist {
     }
 }
 
-fn filled(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, w: usize, h: usize, bytes: &[u8]) -> Option<Texture> {
+pub(super) fn filled(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, w: usize, h: usize, bytes: &[u8]) -> Option<Texture> {
     let t = texture(device, format, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
     fill(&t, w, h, bytes);
     Some(t)

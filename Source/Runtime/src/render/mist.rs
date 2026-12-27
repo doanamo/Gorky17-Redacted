@@ -33,7 +33,8 @@ use crate::render::zoom::View;
 /// (a share of `STRENGTH`), and where it drifts if not from right to left: the way on screen in degrees, 0 to
 /// the right and 90 away from the camera. The open air has the most, by the shore more than
 /// further inland (the museum's grounds, the city), the damp sewers as much as inland, a room a
-/// trace. The hotel's roof, high over the streets, has none.
+/// trace. The hotel's roof, high over the streets, has none, and the small rooms have floating dust
+/// instead (dust.rs).
 const MIST: &[(&str, f32, Option<f32>)] = &[
     ("01_port", SHORE, None),
     ("01__port_barge", SHORE, None),
@@ -686,13 +687,13 @@ fn scenery(found: Found, cell: f32) -> flow::Scenery {
     flow::Scenery { cols, rows, solid }
 }
 
-fn linear(p: u16) -> [f32; 3] {
+pub(super) fn linear(p: u16) -> [f32; 3] {
     let part = |v: u16, most: f32| (v as f32 / most).powi(2); // near enough to gamma 2.2
     [part(p >> 11, 31.0), part(p >> 5 & 63, 63.0), part(p & 31, 31.0)]
 }
 
 /// Each cell the mean of those within `reach` of it, across then down, three times: near a Gaussian.
-fn blur(cells: &mut [[f32; 3]], cols: usize, reach: usize) {
+pub(super) fn blur(cells: &mut [[f32; 3]], cols: usize, reach: usize) {
     let rows = cells.len() / cols.max(1);
     for (along, across, step, skip) in [(cols, rows, 1, cols), (rows, cols, cols, 1)] {
         for _ in 0..3 {
@@ -725,6 +726,8 @@ mod tests {
             assert_eq!(ground::name(), Some(*name));
         }
         assert!(WATER.iter().all(|w| MIST.iter().any(|(n, ..)| n == w)));
+        // A small room has floating dust instead (dust.rs).
+        assert!(MIST.iter().all(|(n, ..)| !crate::render::dust::ROOMS.contains(n)));
     }
 
     #[test]

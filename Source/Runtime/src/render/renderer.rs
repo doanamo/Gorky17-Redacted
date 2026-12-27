@@ -50,6 +50,7 @@ use crate::render::zoom::View;
 use crate::platform::mac::cursor::Frame;
 
 mod apart;
+mod dust;
 mod mist;
 pub use apart::{Apart, ApartDraw, ApartLight};
 
@@ -470,7 +471,7 @@ const PLANE_FILL: u16 = 0xf81f ^ MARK;
 pub const PLANE_DEPTH_FILL: u16 = 0xfffe;
 
 
-const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"));
+const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("dust.metal"));
 
 /// How the game's own 640×480 picture is scaled into the twins (`--filter`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -726,6 +727,8 @@ pub struct Renderer {
     pending_light: Option<Mem>,
     /// The ground mist's pictures (renderer/mist.rs).
     mist: mist::Mist,
+    /// The floating dust's pipeline and light (renderer/dust.rs).
+    dust: dust::Dust,
     stretch_upscaled: Pipeline,
     pass: Option<Pass>,
     /// Guest memory as it was at Lock, by surface.
@@ -1263,6 +1266,7 @@ impl Renderer {
             cloud_maps: None,
             pending_light: None,
             mist: mist::Mist::new(),
+            dust: dust::Dust::new(),
             pass: None,
             locked: HashMap::new(),
             pictures: Vec::new(),

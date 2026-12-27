@@ -540,6 +540,20 @@ pub const SETTINGS: &[Setting] = &[
         description: "How dense the ground mist is, 0-2.",
     },
     Setting {
+        section: "Lighting",
+        name: "floating-dust",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Specks of dust float in the air of the small rooms, where there is no ground mist, and show where the room is lit. Off: as the original, clear air.",
+    },
+    Setting {
+        section: "Lighting",
+        name: "floating-dust-strength",
+        default: "1",
+        kind: Kind::Number { min: 0.0, max: 2.0 },
+        description: "How bright the specks of dust are, 0-2.",
+    },
+    Setting {
         section: "Motion",
         name: "smooth-camera",
         default: "true",

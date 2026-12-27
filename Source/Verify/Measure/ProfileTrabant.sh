@@ -15,6 +15,8 @@
 # Settings sweep for Docs/Performance.md, "Cost of the options": run `bridge` with no options, --no-smooth-models,
 # --no-real-shadows, both, --msaa 1 and --filter sharp. All at 3.5x (--metal-scale 3.5), or at the
 # scale in the environment variable TRAB_SCALE (e.g. TRAB_SCALE=4.5 for a 4K-high picture).
+# TRAB_LEVEL=NAME measures another location or battle instead, standing still (no input script):
+# for an option that only some locations have (TRAB_LEVEL=01_port_castle for the floating dust).
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
@@ -25,8 +27,10 @@ mode=${1:?mode: bridge or sample}; shift
 run() { # logfile frames options...
     local log=$1 frames=$2; shift 2
     rm -rf Build/Repro/TrabantSaves; mkdir -p Build/Repro/TrabantSaves
+    local place=(--level 01__port_trabant --input Source/Verify/Inputs/TrabantFacing.txt)
+    [ -n "${TRAB_LEVEL:-}" ] && place=(--level "$TRAB_LEVEL" --skip-dialogues)
     Build/Game --background --deterministic --skip-intro-videos --saves Build/Repro/TrabantSaves \
-        --level 01__port_trabant --input Source/Verify/Inputs/TrabantFacing.txt --metal-scale "${TRAB_SCALE:-3.5}" \
+        "${place[@]}" --metal-scale "${TRAB_SCALE:-3.5}" \
         --quit-after-frames "$frames" "$@" --game-folder "$game" > "$log" 2>&1
 }
 case $mode in
