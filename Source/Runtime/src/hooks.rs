@@ -158,17 +158,23 @@ pub fn install() {
         }),
         // A hit is noted in the battle's replay with the health it left (battle_replay).
         battle::fighter_take_hit::replace(|this, damage, weapon, attacker| {
-            let before = battle_replay::health(this);
-            let damage = uzi_burst::damage(this, damage, weapon);
             if incubus_blast::spared(this, weapon, attacker) {
                 return Flow::Done(0);
             }
-            let result = match enemy_moves::take_hit(this, damage, weapon, attacker) {
-                Flow::Done(result) => result,
-                Flow::RunOriginal => battle::fighter_take_hit::original(this, damage, weapon, attacker),
+            let hit = |damage| {
+                let before = battle_replay::health(this);
+                let result = match enemy_moves::take_hit(this, damage, weapon, attacker) {
+                    Flow::Done(result) => result,
+                    Flow::RunOriginal => battle::fighter_take_hit::original(this, damage, weapon, attacker),
+                };
+                battle_replay::hit(this, damage, attacker, before);
+                result
             };
-            battle_replay::hit(this, damage, attacker, before);
-            Flow::Done(result)
+            // The Uzi's burst hits once for each tile of a large enemy it covers (uzi_burst.rs).
+            Flow::Done(match uzi_burst::hits(this, damage, weapon) {
+                Some((count, each)) => uzi_burst::land(this, count, each, hit),
+                None => hit(damage),
+            })
         }),
         // The heroes' actions, noted for the battle's replay where the game carries them out
         // (battle_replay).

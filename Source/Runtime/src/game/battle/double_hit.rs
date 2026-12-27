@@ -120,13 +120,19 @@ pub fn level_made() {
 /// The second blow: an impact with the rest of the damage. Its damage numbers go a line below
 /// the first blow's when they would cover them.
 fn land(blow: Blow) -> u32 {
+    blow.weapon.rolled_damage().set(blow.damage);
+    eprintln!("gorky17: double hit: {:#x} second blow {}", blow.class, blow.damage);
+    below_earlier(|| weapon_hit::original(blow.weapon, blow.attacker, blow.from.0, blow.from.1, blow.to.0, blow.to.1, 1))
+}
+
+/// Runs a further blow: the damage numbers it floats go a line below those already up over the
+/// same unit when they would cover them.
+pub(super) fn below_earlier<R>(blow: impl FnOnce() -> R) -> R {
     let mut before: [Option<ScreenMessage>; MOST_MESSAGES] = [None; MOST_MESSAGES];
     for (slot, message) in before.iter_mut().zip(messages()) {
         *slot = Some(message);
     }
-    blow.weapon.rolled_damage().set(blow.damage);
-    eprintln!("gorky17: double hit: {:#x} second blow {}", blow.class, blow.damage);
-    let result = weapon_hit::original(blow.weapon, blow.attacker, blow.from.0, blow.from.1, blow.to.0, blow.to.1, 1);
+    let result = blow();
     let earlier = || before.iter().flatten().map(|m| (m.x().get(), m.y().get()));
     for message in messages().filter(|m| !before.iter().flatten().any(|b| place(*b) == place(*m))) {
         let (x, y) = (message.x().get(), message.y().get());

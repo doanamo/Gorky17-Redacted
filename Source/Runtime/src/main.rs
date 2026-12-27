@@ -271,8 +271,8 @@ pub struct State {
     /// other (fire_combo.rs; by default an attack that sets a flammable target on fire goes for
     /// the flammable heroes first).
     pub fire_combo: bool,
-    /// --no-uzi-hits-each-tile: the Uzi's burst deals a unit its damage once however many of its
-    /// three tiles the unit stands on, as the original (uzi_burst.rs; by default once a tile).
+    /// --no-uzi-hits-each-tile: the Uzi's burst hits a unit once however many of its three tiles
+    /// the unit stands on, as the original (uzi_burst.rs; by default once a tile, a little weaker).
     pub uzi_hits_each_tile: bool,
     /// --no-soldier-gun-falloff: the soldiers' rifles and pistols hit at full strength up to 6
     /// squares, as the original (gun_falloff.rs; by default they drop after 3 as the heroes' do).

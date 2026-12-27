@@ -56,6 +56,7 @@ use bridge::heroes::{ACTIVE_HERO, item_level_for_hero};
 use bridge::input::{MOUSE_X, MOUSE_Y};
 use bridge::items::{DAMAGE_TYPES, Item};
 use bridge::{Flow, GuestValue, Var};
+use super::uzi_burst;
 use super::weapon_levels::{self, UNROLLED_KINDS};
 use std::f64::consts::PI;
 use std::sync::Mutex;
@@ -272,8 +273,8 @@ fn previews(mode: AimMode) -> Vec<(Unit, Preview)> {
         100
     };
     let from = place(attacker);
-    // The Uzi's burst deals its damage once for each tile of the hit a unit stands on (uzi_burst.rs).
-    let counts_tiles = super::uzi_burst::counts_tiles(weapon);
+    // The Uzi's burst hits a unit once for each tile of the hit it stands on (uzi_burst.rs).
+    let counts_tiles = uzi_burst::counts_tiles(weapon);
     let area: Vec<(i32, i32)> = (0..mode.area_count().get().clamp(0, 1000) as u32).map(|i| mode.area(i)).map(|t| (t.x().get() as i32, t.y().get() as i32)).collect();
     // Obstacles (barrels, breakable crates) are hit too and count above, but get no preview.
     units
@@ -286,9 +287,9 @@ fn previews(mode: AimMode) -> Vec<(Unit, Preview)> {
             };
             let (immune, armour) = known_defence(target, weapon);
             let defence = Target { bonus, immune, armour, defending: target.defending().get() != 0, frozen: target.frozen().get() != 0 };
-            let tiles = if counts_tiles { super::uzi_burst::tiles_on(target, area.iter().copied()) } else { 1 };
+            let tiles = if counts_tiles { uzi_burst::tiles_on(target, area.iter().copied()) } else { 1 };
             let preview =
-                Preview { low: take_hit(low * tiles, defence), high: take_hit(high * tiles, defence), armour_unknown: armour == Armour::Unknown, hit: hit_percent(limit) };
+                Preview { low: tiles * take_hit(uzi_burst::each(low, tiles), defence), high: tiles * take_hit(uzi_burst::each(high, tiles), defence), armour_unknown: armour == Armour::Unknown, hit: hit_percent(limit) };
             (target, preview)
         })
         .collect()

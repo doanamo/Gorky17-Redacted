@@ -69,10 +69,13 @@
   only (no diagonals; 100% to 3 squares, then 75%, 50%, 25% to 6) and its hit covers three tiles side by side, the
   target's and the two beside it across the line of fire (shape 0 for a shot along y, 1 along x). It makes one impact,
   so in the original it pays only against enemies standing abreast: a large enemy on two or three of the tiles takes
-  one rifle shot's damage. **Port** (`uzi_burst.rs`): while the Uzi's `weapon_hit` runs, a unit's `fighter_take_hit`
-  gets the rolled damage times the number of the hit's tiles it stands on (one blow, one number; side bonus, armour and
-  rage count once), and the aiming card shows the same. Off: `--no-uzi-hits-each-tile`. `aim` group: at the first
-  battle's spider, on two of the tiles, the card reads 18-22 and the hit is 2 × 10; 9-11 with the switch.
+  one rifle shot's damage. **Port** (`uzi_burst.rs`): while the Uzi's `weapon_hit` runs, a unit on several of the
+  hit's tiles goes through `fighter_take_hit` once for each, with 80% of the rolled damage, so the side or back bonus,
+  armour and rage count for every hit and each floats its own number (`fighter_take_hit` makes it; a later one is put a
+  line below, as the double attacks' second blow); the hits stop when one takes the unit out. A unit on one tile takes
+  the rolled damage. The aiming card shows the hits' sum. Off: `--no-uzi-hits-each-tile`. `aim` group: at the first
+  battle's spider, on two of the tiles, the card reads 14-16 and it takes 2 hits of 8 (rolled 10); 9-11 with the
+  switch.
 - **Where the roll's efficiency comes from:** `attack_start` asks the weapon's reach method (vtable +0x104) whether the
   target tile is in reach. `weapon_attack_roll` then takes the efficiency `weapon_targets` returns, which is what the
   weapon's area method (vtable +0x108) returns; the aiming mode calls the same method every update to fill its blast
