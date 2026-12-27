@@ -2,7 +2,7 @@
 
 The fire on a burning character, on ground set alight, from a flame thrower, where a Molotov breaks and where something explodes. Direct3D (Metal) only, not in F1's original looks, in battles
 only. Modules: `render/fire.rs` (what burns of a body, the fire's box, the camera), `render/ground_fire.rs` (the burning
-ground), `render/flame_jet.rs` (the flame thrower), `render/fire_burst.rs` (the Molotov and explosions), `render/renderer/fire.rs` (the passes), `render/fire.metal` (the fluid and the picture); effect: `Features.md`;
+ground), `render/flame_jet.rs` (the flame thrower), `render/fire_burst.rs` (the Molotov and explosions), `render/embers.rs` (what explosions leave), `render/renderer/fire.rs` (the passes), `render/fire.metal` (the fluid and the picture); effect: `Features.md`;
 cost: `Performance.md`, "Cost of the options". The game's own flame, which it replaces: `Motion.md`, "The flame and the
 characters in front".
 
@@ -111,6 +111,17 @@ characters in front".
 - **The fire's light on it** reaches only what no smoke hides, or the whole ball turns brown.
 - **Its wisps are coarser** than flames' and drift slower, so ways take longer strides through smoke alone, and step back where they meet a flame.
 - **The player must see the squares again:** it thins out from 0.9 s on and is gone after 2.9 s.
+
+## Embers
+- **Original:** an explosion leaves nothing on the ground.
+- **No part of the fluid:** a burst's box is too small for how far they fly and gone after three seconds, so they are squares
+  added to the picture. They come with the game's flat explosion too, and have their own switch (`--no-explosion-embers`).
+- **An ember's way is worked out once,** as it is thrown: a throw slowed by the air has a formula, and a bounce starts another. So the frame
+  rate changes nothing, and nothing is stepped. They know the battle's flat floor only, not what stands on it: one that lands inside
+  scenery is hidden by its depth.
+- **The painted floor's depths come in steps,** so an ember at the floor's own depth would be cut in places: they are drawn a little nearer to the camera.
+- **They are drawn before the bursts' fire is laid over the scene,** so the smoke hides those behind it, and also those in front of it.
+- **Checking:** the grenade below ("Checking"), with `--quit-after-frames 2100`: they fly from frame 1480 on.
 
 ## The fluid
 - **Two grids:** the air's flow and pressure on one, the hot gas (its heat, its soot) on another with twice as many cells

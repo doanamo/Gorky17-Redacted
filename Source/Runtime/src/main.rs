@@ -617,6 +617,9 @@ pub struct State {
     /// --no-volumetric-fire; render/fire.rs, render/ground_fire.rs, render/flame_jet.rs,
     /// render/fire_burst.rs).
     pub volumetric_fire: bool,
+    /// `--explosion-embers`: explosions throw embers about, which burn on where they land for up to ten seconds (the
+    /// default; off with --no-explosion-embers; render/embers.rs).
+    pub explosion_embers: bool,
     /// `--fire-quality low|medium|high`: how finely it is worked out and drawn.
     pub fire_quality: render::fire::Quality,
     /// `--log-fire`: a line per fire and frame: what feeds it, its box and where it is on screen.
@@ -1259,6 +1262,7 @@ fn game() {
         scenery_light_depth: value("--scenery-light-depth").and_then(|v| v.parse().ok()).filter(|v: &f32| *v > 0.0).unwrap_or(0.05),
         flame_behind_characters: on("--flame-behind-characters"),
         volumetric_fire: on("--volumetric-fire"),
+        explosion_embers: on("--explosion-embers"),
         fire_quality: setting("--fire-quality", render::fire::Quality::parse),
         log_fire: flag("--log-fire"),
         rim_light: on("--rim-light"),

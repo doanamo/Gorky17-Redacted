@@ -41,7 +41,7 @@ pub const BEYOND: f32 = 1.7;
 /// How many tiles are as long as a man is tall (as ground_fire.rs).
 const TILES_TALL: f32 = 2.0;
 /// How fast what flies falls, in metres / s^2.
-const FALLS: f32 = 9.8;
+pub const FALLS: f32 = 9.8;
 /// How soon the gas is done swelling, in seconds.
 const SWELLS: f32 = 0.10;
 /// The pool of fuel on the ground: how far it spreads (metres; the blast hits three tiles each way), how
@@ -89,14 +89,14 @@ impl Gob {
 }
 
 /// Numbers from 0 to 1 that look random, the same for the same burst.
-struct Dice(u32);
+pub struct Dice(pub u32);
 impl Dice {
-    fn roll(&mut self) -> f32 {
+    pub fn roll(&mut self) -> f32 {
         self.0 = self.0.wrapping_mul(0x915f_77f5).wrapping_add(0x3c6e_f35f);
         let h = (self.0 ^ self.0 >> 15).wrapping_mul(0x2c1b_3c6d);
         (h ^ h >> 13) as f32 / u32::MAX as f32
     }
-    fn between(&mut self, from: f32, to: f32) -> f32 {
+    pub fn between(&mut self, from: f32, to: f32) -> f32 {
         from + (to - from) * self.roll()
     }
 }
@@ -204,14 +204,14 @@ pub fn any() -> bool {
 }
 
 /// The world's place of a point of the game's.
-fn world(p: Point) -> Vector {
+pub fn world(p: Point) -> Vector {
     let (matrix, translation) = transform_values(WORLD_TRANSFORM);
     let p = times(&matrix, point_values(p));
     std::array::from_fn(|k| p[k] + translation[k])
 }
 
 /// A man's height in the world's units.
-fn tall() -> f32 {
+pub fn tall() -> f32 {
     let (matrix, _) = transform_values(WORLD_TRANSFORM);
     let [across, away] = [GRID_X_AXIS, GRID_Y_AXIS].map(|axis| length(times(&matrix, point_values(axis))));
     0.5 * (across + away) * TILES_TALL

@@ -418,9 +418,13 @@ pub fn install() {
         bridge::effects::sprite_effect_init::replace(|this, point, name, size, speed, red, green, blue| {
             let made = bridge::effects::sprite_effect_init::original(this, point, name, size, speed, red, green, blue);
             render::fire_burst::made(this, name);
+            render::embers::made(this, name);
             bridge::Flow::Done(made)
         }),
-        bridge::effects::sprite_particle_draw::replace(render::fire_burst::draw),
+        bridge::effects::sprite_particle_draw::replace(|this| {
+            render::embers::drawn(this);
+            render::fire_burst::draw(this)
+        }),
         characters::character_draw::replace(|this| {
             render::enemy_pictures::before_draw(this);
             match claw_lift::draw(this) {

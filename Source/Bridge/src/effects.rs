@@ -549,7 +549,7 @@ pub fn ground_disc_draw(point: u32, turn: u32, size: f32, texture: i32, flag: u3
 #[game_function(0x004c_8120, thiscall, guess, hook = replace)]
 pub fn walk_target_draw(this: u32);
 
-/// Constructor of a sprite effect (class 0x508f4c): `name`'s sprite set at `point`, its size, how many of its frames go by in a tick, its colour; where a Molotov breaks (f_0049d7d0) one of "molotov" is made, 18 frames at 0.5; hooked (render/fire_burst.rs).
+/// Constructor of a sprite effect (class 0x508f4c): `name`'s sprite set at `point`, its size, how many of its frames go by in a tick, its colour; where a Molotov breaks (f_0049d7d0) one of "molotov" is made, 18 frames at 0.5; hooked (render/fire_burst.rs, render/embers.rs).
 #[game_function(0x004c_b600, thiscall, sure, hook = replace)]
 pub fn sprite_effect_init(this: SpriteEffect, point: Point, name: GameStr, size: f32, speed: f32, red: f32, green: f32, blue: f32) -> u32;
 
@@ -557,7 +557,7 @@ pub fn sprite_effect_init(this: SpriteEffect, point: Point, name: GameStr, size:
 #[game_function(0x004c_b800, untyped, guess)]
 pub fn sprite_particle_update();
 
-/// Late draw of a sprite particle: sprite_draw_world at +0x2d0 with frame +0x300, size +0x2f0 x +0x2ec, alpha +0x304; hooked (render/fire_burst.rs).
+/// Late draw of a sprite particle: sprite_draw_world at +0x2d0 with frame +0x300, size +0x2f0 x +0x2ec, alpha +0x304; hooked (render/fire_burst.rs, render/embers.rs).
 #[game_function(0x004c_b8b0, fastcall, sure, hook = replace)]
 pub fn sprite_particle_draw(this: SpriteEffect);
 

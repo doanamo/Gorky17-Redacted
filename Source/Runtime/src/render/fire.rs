@@ -292,6 +292,7 @@ pub fn new_location() {
     ground_fire::new_location();
     flame_jet::new_location();
     fire_burst::new_location();
+    crate::render::embers::new_location();
     STATE.with_borrow_mut(|s| {
         s.fires.clear();
         s.seen.clear();
@@ -568,7 +569,7 @@ pub struct Ways {
 }
 
 impl Ways {
-    fn now() -> Option<Ways> {
+    pub fn now() -> Option<Ways> {
         let (matrix, translation) = transform_values(VIEW_TRANSFORM);
         Ways::new(matrix, translation, PERSPECTIVE_SCALE.get(), [PROJECTION_WIDTH.get() as f32, PROJECTION_HEIGHT.get() as f32])
     }
@@ -593,6 +594,13 @@ impl Ways {
         }
         let [x, y] = [c[0], c[1]].map(|v| v * self.scale / c[2]);
         Some([(x + 1.0) * 0.5 * self.size[0], (1.0 - y) * 0.5 * self.size[1], -c[2] * SCREEN_DEPTH])
+    }
+
+    /// How long `l` of the world is at a point of it: across the screen (game pixels), and in depth.
+    pub fn length(&self, p: Vector, l: f32) -> (f32, f32) {
+        let row = |r: usize| length([self.matrix[3 * r], self.matrix[3 * r + 1], self.matrix[3 * r + 2]]);
+        let deep = times(&self.matrix, p)[2] + self.translation[2];
+        (l * row(0) * (self.scale / deep).abs() * 0.5 * self.size[0], l * row(2) * SCREEN_DEPTH)
     }
 }
 
