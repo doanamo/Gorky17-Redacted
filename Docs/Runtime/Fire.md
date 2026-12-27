@@ -34,7 +34,7 @@ flame, which it replaces: `Motion.md`, "The flame and the characters in front".
   40 × 48 × 40 (36), low 32 × 40 × 32 (28.75), both with fewer rounds of pressure. The wisps finer than the grid go by the
   cells (`FIRE_DETAIL`) and the pictures' pixels are larger, so a lower level is the same fire in less detail, not
   another one. On the larger pixels a wisp seen once in each stride fell into dots: the lower levels look twice.
-- **A step** (1/60 s of the game's clock, at most three a frame): the flow carries itself; heat lifts it, whirls are kept
+- **A step** (1/60 s of the game's clock at high, 1/30 at medium and low): the flow carries itself; heat lifts it, whirls are kept
   turning, noise that repeats in space stirs it; pressure makes it keep its volume (rounds of
   Jacobi, most of them on a grid half as fine each way, from the last step's there, and a few on the flow's to finish);
   it carries the gas (MacCormack, held within the values it came from: plain carrying smears the flames to fog).
@@ -48,9 +48,14 @@ flame, which it replaces: `Motion.md`, "The flame and the characters in front".
   stay in the other of the two grids and come back.
 - **All fires go through each stage together** (one concurrent encoder, a barrier after each stage): one fire's stages are
   too small to fill the GPU, and one after the other they mostly waited.
-- **Turns:** every other fire is half a step behind, so at 120 frames a second they don't all step in the same frames.
-  What burns is worked out on the CPU, only for a step. A step is taken up to a quarter early, or frames as long as a
-  step would have none and then two.
+- **Ticks:** a fire is drawn anew 60 times a second, at most three ticks made up for in a frame. Where a step lasts two,
+  the picture of the first shows the gas halfway through it (`fire_halfway`: the states before and after, each looked up
+  along the flow, so flames move on instead of fading into one another), the second the state after it. So the delay is
+  one tick, and the halfway gas needs no memory of its own: it goes into the grid the gas was carried in. Mixing the two
+  states along each of the picture's ways instead costs more than the steps saved.
+- **Turns:** half the fires are half a tick behind, and of each half every other a tick, so they don't all step in the
+  same frames (together they would cost the same). A tick is taken up to a quarter early, or frames as long as a tick
+  would have none and then two. What burns is worked out on the CPU and the box moved only for a step.
 - **Nothing feeds back into the game,** and none of it uses the game's `rand`.
 
 ## The picture
@@ -61,7 +66,7 @@ flame, which it replaces: `Motion.md`, "The flame and the characters in front".
   otherwise showed as lines across the flames before them.
 - **All fires in one pass,** into one texture: a way is hundreds of looks one after the other, so a pass for each fire
   takes about as long at any size.
-- **A picture stands** until its fluid takes a step or it is seen from elsewhere (a scrolling camera): at 120 frames a
+- **A picture stands** until the next tick or until it is seen from elsewhere (a scrolling camera): at 120 frames a
   second that is half of the drawing, and bodies move too little in between to show at the edges.
 - **Colour:** a black body's (Wien's law for three wavelengths) at 1150 to 1960 K by the heat, times the soot: gas that
   has just caught fire is almost clear, as at a real flame's root.
@@ -89,7 +94,10 @@ flame, which it replaces: `Motion.md`, "The flame and the characters in front".
   overlap with the other passes', and leaving a part out misleads: without the pictures nothing waits for the fluid. To
   time a stage, give it a command buffer of its own and wait for it.
 - **What gained nothing:** the noise's curl from a texture made once (its looks are in the cache anyway), and ways that
-  pass the resting air a group at a time.
+  pass the resting air a group at a time. Volumes without Metal's own layout (`allowGPUOptimizedContents`) take the same
+  memory; the pictures get cheaper by as much as the fluid gets dearer.
+- **Memory:** Metal rounds a volume's width and height up (80 × 96 × 80 cells take the room of 128 × 128 × 80), so count
+  with `allocatedSize`, not with cells.
 - `--log-fire` prints a line per fire and frame: what feeds it, its box, its move, its strength and its place on screen.
 - A burning hero: `Build/Game --background --deterministic --skip-videos --level 01__port_trabant --repair-items
   "1200;state Sullivan 1" --save-screens DIR --screens-from 1230 --screens-every 10 --quit-after-frames 1290` (with

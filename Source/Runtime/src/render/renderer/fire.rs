@@ -18,9 +18,9 @@ pub(super) struct Pipelines {
 // SAFETY: Metal's pipeline states may be used from any thread (Apple's documentation).
 unsafe impl Send for Pipelines {}
 
-const KERNELS: [&str; 19] = [
+const KERNELS: [&str; 20] = [
     "fire_new", "fire_fuel", "fire_curl", "fire_move", "fire_spread", "fire_press", "fire_settle", "fire_carry", "fire_burn", "fire_light", "fire_where", "fire_find", "fire_reset",
-    "fire_tiles", "fire_half", "fire_lift", "fire_glow_layers", "fire_air", "fire_finish",
+    "fire_tiles", "fire_half", "fire_lift", "fire_glow_layers", "fire_air", "fire_finish", "fire_halfway",
 ];
 const NEW: usize = 0;
 const FUEL: usize = 1;
@@ -41,6 +41,7 @@ const LIFT: usize = 15;
 const LAYERS: usize = 16;
 const AIR: usize = 17;
 const FINISH: usize = 18;
+const HALFWAY: usize = 19;
 
 /// The fine grid's tiles (fire.metal, `FIRE_TILES`), and a tile's cells.
 const TILE: [usize; 3] = [8, 8, 4];
@@ -202,7 +203,7 @@ impl Volume {
             air: private(4 * group_count(grid))?,
             air_work: private(4 * (3 + group_count(grid)))?,
             fuel: private(4 * grid.fine().iter().product::<usize>())?,
-            lights: private(16 * (LIGHTS + LIGHT_LAYERS))?,
+            lights: private(16 * (2 * LIGHTS + LIGHT_LAYERS))?,
             latest: 0,
             picture: None,
             shown: false,
@@ -384,8 +385,16 @@ fn step_all(steps: &Steps, grid: Grid, fires: &mut [Going], noise: &Texture) {
         }
         steps.barrier();
         for g in fires.iter_mut().filter(|g| n < g.burn.steps) {
+            let [x, y, z, _] = g.shift(n, false);
             g.volume.latest = 1 - g.volume.latest;
-            steps.run(FIND, &[&g.volume.heat[g.volume.latest], &g.volume.found], blocks);
+            let v = &*g.volume;
+            // Pictures between two states need the places of both.
+            steps.values(&[x as f32, y as f32, z as f32, (grid.every > 1) as u8 as f32], 0);
+            steps.run(FIND, &[&v.heat[v.latest], &v.found, &v.heat[1 - v.latest]], blocks);
+            if g.burn.toward < 1.0 && n + 1 == g.burn.steps {
+                steps.values(&g.params(n), 0);
+                steps.run_tiles(HALFWAY, &[&v.flow[0], &v.heat[1 - v.latest], &v.heat[v.latest], &v.carried], &v.work);
+            }
         }
         steps.barrier();
         for g in fires.iter().filter(|g| n < g.burn.steps) {
@@ -521,12 +530,11 @@ impl Renderer {
             // In steps, as the reach changes with every sway: not a new picture each frame.
             let size = [(x1 - x0).next_multiple_of(128).min(w), (y1 - y0).next_multiple_of(128).min(h)];
             let first = [x0.min(w - size[0]), y0.min(h - size[1])];
-            // A picture stands until the fluid moves (60 times a second, whatever the frame rate) or it
-            // is seen from elsewhere: a body moves too little in between to show.
+            // A picture stands until the next tick (60 a second, whatever the frame rate) or it is seen from elsewhere: a body moves too little in between to show.
             let mut view = burn.view(ways, first.map(|v| v as f32));
             view[4][3] = 0.0;
             let now = Some(Drawn { place: [first[0], first[1], size[0], size[1]], view, fit, strength: burn.strength });
-            if burn.steps == 0 && volume.drawn == now && volume.picture.is_some() {
+            if !burn.moved && volume.drawn == now && volume.picture.is_some() {
                 volume.shown = true;
                 continue;
             }
@@ -557,13 +565,14 @@ impl Renderer {
         for (burn, size, top) in &seen {
             let Some(volume) = self.fire.volumes.get(&burn.number) else { continue };
             let Some((_, _, first)) = &volume.picture else { continue };
-            let params: Params = [[burn.step, burn.metre, burn.time, burn.strength], [per as f32, *top as f32, 0.0, burn.seed], [burn.origin[0], burn.origin[1], burn.origin[2], 0.0], burn.head];
+            let params: Params = [[burn.step, burn.metre, burn.time, burn.strength], [per as f32, *top as f32, burn.toward, burn.seed], [burn.origin[0], burn.origin[1], burn.origin[2], 0.0], burn.head];
             let view = burn.view(ways, first.map(|v| v as f32));
             encoder.setViewport(MTLViewport { originX: 0.0, originY: *top as f64, width: size[0] as f64, height: size[1] as f64, znear: 0.0, zfar: 1.0 });
             encoder.setScissorRect(MTLScissorRect { x: 0, y: *top, width: size[0], height: size[1] });
             // SAFETY: textures and buffers as the shader declares them.
             unsafe {
-                for (i, t) in [&self.depth, &volume.heat[volume.latest], &noise, &bodies, &volume.places].into_iter().enumerate() {
+                let gas = if burn.toward < 1.0 { &volume.carried } else { &volume.heat[volume.latest] };
+                for (i, t) in [&self.depth, gas, &noise, &bodies, &volume.places].into_iter().enumerate() {
                     encoder.setFragmentTexture_atIndex(Some(t), i);
                 }
                 encoder.setFragmentBytes_length_atIndex(NonNull::from(&view).cast(), std::mem::size_of_val(&view), 0);

@@ -49,9 +49,9 @@ impl Quality {
     }
     pub fn grid(self) -> Grid {
         match self {
-            Quality::Low => Grid { low: [32, 40, 32], tall: 28.75, pixel: 1.3 },
-            Quality::Medium => Grid { low: [40, 48, 40], tall: 36.0, pixel: 0.9 },
-            Quality::High => Grid { low: [48, 64, 48], tall: 46.0, pixel: 0.67 },
+            Quality::Low => Grid { low: [32, 40, 32], tall: 28.75, pixel: 1.3, every: 2 },
+            Quality::Medium => Grid { low: [40, 48, 40], tall: 36.0, pixel: 0.9, every: 2 },
+            Quality::High => Grid { low: [48, 64, 48], tall: 46.0, pixel: 0.67, every: 1 },
         }
     }
 }
@@ -66,6 +66,8 @@ pub struct Grid {
     tall: f32,
     /// How many of the game's pixels one of a fire's picture is wide, before it is scaled up.
     pub pixel: f32,
+    /// The ticks a step of the fluid lasts: with two, every other picture shows it halfway.
+    pub every: u32,
 }
 
 impl Grid {
@@ -76,16 +78,17 @@ impl Grid {
     /// What fire.metal needs of it, before the shader's source.
     pub fn defines(self) -> String {
         let [x, y, z] = self.low;
-        format!("#define FIRE_LOW int3({x}, {y}, {z})\n#define FIRE_DETAIL {:.4}\n#define FIRE_LOOKS {}\n", self.tall / 46.0, if self.tall < 46.0 { 2 } else { 1 })
+        format!("#define FIRE_LOW int3({x}, {y}, {z})\n#define FIRE_DETAIL {:.4}\n#define FIRE_LOOKS {}\n#define FIRE_REACH {}\n", self.tall / 46.0, if self.tall < 46.0 { 2 } else { 1 }, 4 * self.every)
     }
 }
 /// The lights a fire gives (fire.metal, `FIRE_LIGHTS`) and the noise's texels a side.
 pub const LIGHTS: usize = 12;
 pub const NOISE: usize = 32;
 
-/// The fluid's step in seconds, and the most of them a frame.
-const STEP: f32 = 1.0 / 60.0;
-const MOST_STEPS: u32 = 3;
+/// How often a fire is drawn anew, in seconds, and the most of these ticks made up for in a frame.
+/// The fluid takes a step in each or in every other (`Grid::every`).
+const TICK: f32 = 1.0 / 60.0;
+const MOST_TICKS: u32 = 3;
 /// How tall a body is taken to be, in metres: the flames are as large on every body as on a man.
 const METRES_TALL: f32 = 1.8;
 /// How long a fire is followed after its body stopped burning, in seconds.
@@ -95,9 +98,9 @@ const AFTER: f64 = 1.6;
 const FADES: f32 = 2.6;
 /// How long it takes to catch, in seconds.
 const CATCHES: f32 = 0.4;
-/// The steps of a fire that already burned as its body came into view, in its first frame: it is not
+/// The ticks of a fire that already burned as its body came into view, in its first frame: it is not
 /// seen catching again.
-const WARM_STEPS: u32 = 14;
+const WARM_TICKS: u32 = 14;
 /// The most fires at once; the others keep the game's sprite.
 const MOST: usize = 9;
 /// The most points of a body that feed its fire.
@@ -166,8 +169,9 @@ struct Fire {
     fading: bool,
     /// How much of it burns, 0 to 1.
     strength: f32,
-    /// The time not stepped yet, in seconds.
+    /// The time not made up for yet, in seconds, and the ticks since the fluid's last step.
     left: f32,
+    ticks: u32,
     /// The body's faces gathered since the last frame.
     faces: Vec<Face>,
     /// Those of the last frame with any.
@@ -236,7 +240,7 @@ pub fn draw(who: Character) -> bool {
         }
         s.numbers += 1;
         let in_view = s.seen.get(&who).is_some_and(|&seen| seen + 2 >= frame);
-        s.fires.push(Fire { who, number: s.numbers, asked: frame, burned: now, drawn: false, fading: false, strength: if in_view { 0.0 } else { 1.0 }, left: if s.numbers % 2 == 0 { 0.0 } else { 0.5 * STEP }, faces: Vec::new(), surface: Vec::new(), points: Vec::new(), head: None, cell: 0.0, corner: None, middle: [0.0; 3], size: 0.0 });
+        s.fires.push(Fire { who, number: s.numbers, asked: frame, burned: now, drawn: false, fading: false, strength: if in_view { 0.0 } else { 1.0 }, left: if s.numbers % 2 == 0 { 0.0 } else { 0.5 * TICK }, ticks: (s.numbers / 2 % 2) as u32, faces: Vec::new(), surface: Vec::new(), points: Vec::new(), head: None, cell: 0.0, corner: None, middle: [0.0; 3], size: 0.0 });
         Some(s.numbers)
     });
     number.is_some()
@@ -506,6 +510,10 @@ pub struct Burn {
     pub new: bool,
     pub steps: u32,
     pub step: f32,
+    /// Its picture is to be drawn anew, as the gas is this part of the way from its state before
+    /// the last step to that after it.
+    pub moved: bool,
+    pub toward: f32,
     /// The cells in a metre.
     pub metre: f32,
     pub time: f32,
@@ -578,22 +586,25 @@ pub fn pass() {
         for f in &mut s.fires {
             f.drawn = false;
             let new = f.corner.is_none();
-            // Half the fires are half a step behind the others (`left`): on a screen with twice as
-            // many frames as steps they take turns. After a pause of the picture it goes on from
-            // where it was, not faster.
+            // Half the fires are half a tick behind the others (`left`), and half of each a tick
+            // (`ticks`): so they take turns. After a pause of the picture it goes on from where it
+            // was, not faster.
             let due = f.left + gone;
-            // (A quarter of a step early rather than none in one frame and two in the next.)
-            let steps = ((due / STEP + 0.25) as u32).min(MOST_STEPS);
-            f.left = (due - steps as f32 * STEP).min(STEP);
-            let shift = f.place(grid);
+            // (A quarter of a tick early rather than none in one frame and two in the next.)
+            let ticks = ((due / TICK + 0.25) as u32).min(MOST_TICKS);
+            f.left = (due - ticks as f32 * TICK).min(TICK);
+            let steps = (f.ticks % grid.every + ticks) / grid.every;
+            f.ticks = (f.ticks + ticks) % grid.every;
+            let steps = if new { steps.max(1) } else { steps };
+            // The box moves only with a step, which takes the gas along.
+            let shift = if steps > 0 { f.place(grid) } else { [0; 3] };
+            f.faces.clear();
             let Some(corner) = f.corner else { continue };
             // Its flame is asked for in every frame it burns, after this pass.
             let burning = f.asked + 1 >= frame;
             f.strength = if f.fading { (f.strength - gone / FADES).max(0.0) } else if burning { (f.strength + gone / CATCHES).min(1.0) } else { (f.strength - gone / 0.25).max(0.0) };
             let far = (0..3).any(|k| shift[k].unsigned_abs() as usize > grid.low[k] / 2);
-            let steps = if new && f.strength >= 1.0 { WARM_STEPS } else { steps };
-            // The box's move must be taken by a step.
-            let steps = if shift != [0; 3] { steps.max(1) } else { steps };
+            let steps = if new && f.strength >= 1.0 { WARM_TICKS / grid.every } else { steps };
             // What burns is only asked for by a step.
             if steps > 0 {
                 f.points = burning_points(&f.surface, 0.5 * f.cell);
@@ -604,7 +615,9 @@ pub fn pass() {
                 number: f.number,
                 new: new || far,
                 steps,
-                step: STEP,
+                step: grid.every as f32 * TICK,
+                moved: ticks > 0,
+                toward: (f.ticks + 1) as f32 / grid.every as f32,
                 metre: f.size / METRES_TALL / f.cell,
                 time: (now % 600.0) as f32,
                 seed: (f.number % 7) as f32 * 4.37,
@@ -731,7 +744,7 @@ mod tests {
         let (u, v) = 0.3f32.sin_cos();
         let matrix = [v, 0.0, u, s * u, c, -s * v, -c * u, s, c * v];
         let ways = Ways::new(matrix, [0.1, -0.2, -3.0], -1.7, [640.0, 480.0]).unwrap();
-        let burn = Burn { number: 1, new: false, steps: 1, step: STEP, metre: 25.0, time: 0.0, seed: 0.0, strength: 1.0, origin: [3.0, -8.0, 5.0], shift: [0; 3], points: Vec::new(), head: [0.0; 4], low: [48, 64, 48], cell: 0.02 };
+        let burn = Burn { number: 1, new: false, steps: 1, step: TICK, moved: true, toward: 1.0, metre: 25.0, time: 0.0, seed: 0.0, strength: 1.0, origin: [3.0, -8.0, 5.0], shift: [0; 3], points: Vec::new(), head: [0.0; 4], low: [48, 64, 48], cell: 0.02 };
         let place = [0.3, 0.2, -0.4];
         let [x, y, depth] = ways.screen(place).unwrap();
         let view = burn.view(&ways, [0.0; 2]);
