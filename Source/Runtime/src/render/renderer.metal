@@ -1191,7 +1191,7 @@ static float cloud_rays(float2 pixel, float d, constant Clouds &c, constant Fit 
         float h = mix(from, top, (float(i) + 0.5) / float(RAY_STEPS));
         sum += (1.0 - smoothstep(0.30, 0.52, cloud_thickness(ray_place(g, h, c), h, c, pattern))) * smoothstep(0.0, 0.4, h / top);
     }
-    float lit = smoothstep(0.09, 0.70, sum / float(RAY_STEPS) * (top - from) / top);
+    float lit = smoothstep(0.05, 0.55, sum / float(RAY_STEPS) * (top - from) / top);
     // Which cloud a point of the way lies under moves this much for each unit it lies higher: a
     // shaft runs along that on the screen, so the streaks are of the place across it (of the
     // ground behind, whatever stands before it).
