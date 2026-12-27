@@ -411,7 +411,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "volumetric-fire",
         default: "true",
         kind: Kind::Switch,
-        description: "Burning characters carry a small, realistic fire on their shoulders and arms that moves with them, and napalm burns low over the ground; both light what is near. Off: the original's flat flames over whole bodies and tiles.",
+        description: "Burning characters carry a small, realistic fire on their shoulders and arms that moves with them, napalm burns low over the ground, and the flamethrower shoots a rolling jet; all light what is near. Off: the original's flat flames.",
     },
     Setting {
         section: "Effects",

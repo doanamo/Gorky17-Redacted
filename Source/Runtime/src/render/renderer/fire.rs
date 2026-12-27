@@ -1,10 +1,10 @@
-//! The volumetric fire's passes (render/fire.rs, render/ground_fire.rs, fire.metal): the fluids of
-//! the burning bodies and the burning ground stepped by compute kernels, all of them together, then their fires and the light they throw drawn small into
+//! The volumetric fire's passes (render/fire.rs, render/ground_fire.rs, render/flame_jet.rs, fire.metal): the fluids of
+//! the burning bodies, the burning ground and the flame throwers' flames stepped by compute kernels, all of them together, then their fires and the light they throw drawn small into
 //! one texture from the depth twin and scaled up into a picture each, after the 3D scene's bodies;
 //! and the pictures laid over the twin where the game draws the flame.
 
 use super::*;
-use crate::render::fire::{Burn, Fuel, Grid, LIGHTS, NOISE, Quality, Ways};
+use crate::render::fire::{Burn, Fuel, Grid, LIGHTS, NOISE, PUFFS, Puff, Quality, Shape, Ways};
 use crate::render::ground_fire;
 
 type Kernel = Retained<ProtocolObject<dyn MTLComputePipelineState>>;
@@ -20,13 +20,18 @@ struct Kind {
 pub(super) struct Pipelines {
     body: Kind,
     ground: Kind,
+    jet: Kind,
     /// A picture over the twin.
     over: Pipeline,
 }
 
 impl Pipelines {
     fn of(&self, grid: Grid) -> &Kind {
-        if grid.ground { &self.ground } else { &self.body }
+        match grid.shape {
+            Shape::Body => &self.body,
+            Shape::Ground => &self.ground,
+            Shape::Jet => &self.jet,
+        }
     }
 }
 // SAFETY: Metal's pipeline states may be used from any thread (Apple's documentation).
@@ -73,10 +78,10 @@ fn group_count(grid: Grid) -> usize {
 /// The layers each light is summed up in (fire.metal, `FIRE_LAYERS`).
 const LIGHT_LAYERS: usize = 12;
 
-/// The ground's lights, one for each tile of its box (fire.metal, `FIRE_PARTS`).
+/// The ground's lights, one for each tile of its box, and as many of a flame thrower's (fire.metal, `FIRE_PARTS`).
 const GROUND_LIGHTS: usize = ground_fire::ACROSS * ground_fire::ACROSS;
 fn light_count(grid: Grid) -> usize {
-    if grid.ground { GROUND_LIGHTS } else { LIGHTS }
+    if grid.shape == Shape::Body { LIGHTS } else { GROUND_LIGHTS }
 }
 
 /// The pixels a side of the ground's map (`fire_map`), and the size of the light over it
@@ -116,7 +121,8 @@ impl Ahead {
                 values.setConstantValue_type_atIndex(NonNull::from(&low).cast(), MTLDataType::Int3, 0);
                 values.setConstantValue_type_atIndex(NonNull::from(&detail).cast(), MTLDataType::Float, 1);
                 values.setConstantValue_type_atIndex(NonNull::from(&looks).cast(), MTLDataType::Int, 2);
-                values.setConstantValue_type_atIndex(NonNull::from(&grid.ground).cast(), MTLDataType::Bool, 3);
+                values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Ground)).cast(), MTLDataType::Bool, 3);
+                values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Jet)).cast(), MTLDataType::Bool, 4);
             }
             self.library.newFunctionWithName_constantValues_error(&NSString::from_str(name), &values).map_err(|e| format!("no {name}: {e}"))
         };
@@ -149,6 +155,7 @@ impl Ahead {
         Ok(Pipelines {
             body: kind(quality.grid())?,
             ground: kind(quality.ground())?,
+            jet: kind(quality.jet())?,
             over: make(function(&self.library, "fragment_fire_over")?, "fragment_fire_over", &[MTLPixelFormat::BGRA8Unorm], true)?,
         })
     }
@@ -222,6 +229,14 @@ struct Drawn {
     strength: f32,
 }
 
+/// The shader's `FireJet`.
+#[repr(C)]
+struct Jet {
+    /// How many, and how long each flies in seconds.
+    count: [f32; 4],
+    puffs: [Puff; PUFFS],
+}
+
 /// The shader's `Fire`.
 type Params = [[f32; 4]; 4];
 
@@ -267,10 +282,10 @@ impl Volume {
             work: private(4 * (3 + tile_count(grid)))?,
             air: private(4 * group_count(grid))?,
             air_work: private(4 * (3 + group_count(grid)))?,
-            // (The ground burns all over: it needs none.)
-            fuel: private(if grid.ground { 4 } else { 4 * grid.fine().iter().product::<usize>() })?,
+            // (The ground burns all over, and a flame thrower's puffs tell by themselves: they need none.)
+            fuel: private(if grid.shape == Shape::Body { 4 * grid.fine().iter().product::<usize>() } else { 4 })?,
             lights: private(16 * LIGHTS * (1 + LIGHT_LAYERS))?,
-            field: if grid.ground { Some(field()?) } else { None },
+            field: if grid.shape == Shape::Ground { Some(field()?) } else { None },
             grid,
             latest: 0,
             picture: None,
@@ -332,7 +347,7 @@ struct Going<'a> {
     volume: &'a mut Volume,
     burn: &'a Burn,
     kernels: &'a [Kernel; KERNELS.len()],
-    /// A body's points, and how many.
+    /// A body's points, or where a flame thrower's puffs are, and how many.
     points: Option<(Buffer, usize)>,
     new: bool,
 }
@@ -347,8 +362,16 @@ impl Going<'_> {
             [b.step, b.metre, b.time + n as f32 * b.step, b.strength],
             [shift[0], shift[1], shift[2], b.seed],
             [b.origin[0], b.origin[1], b.origin[2], (self.new && n == 0) as u8 as f32],
-            if let Fuel::Body { head, .. } = b.fuel { head } else { [0.0; 4] },
+            b.fuel.place(),
         ]
+    }
+    /// A flame thrower's puffs (fire.metal, `FireJet`) as buffer `index`.
+    fn puffs(&self, steps: &Steps, index: usize) {
+        if let Fuel::Jet { puffs, life, .. } = &self.burn.fuel {
+            let mut jet = Jet { count: [puffs.len().min(PUFFS) as f32, *life, 0.0, 0.0], puffs: [Puff { at: [0.0; 4], way: [0.0; 4] }; PUFFS] };
+            jet.puffs.iter_mut().zip(puffs).for_each(|(to, p)| *to = *p);
+            steps.values(&jet, index);
+        }
     }
     /// The box's move for step `n`, and `last`.
     fn shift(&self, n: u32, last: bool) -> [i32; 4] {
@@ -399,6 +422,7 @@ fn step_all(steps: &Steps, fires: &mut [Going], noise: &Texture) {
         for g in going() {
             let v = &g.volume;
             steps.values(&g.params(n), 0);
+            g.puffs(steps, 3);
             steps.run_tiles(&g.kernels[MOVE], &[&v.flow[0], &v.heat[v.latest], &v.curl, noise, &v.flow[1]], &v.air_work);
             steps.buffer(&v.tiles, 0);
             steps.buffer(&v.work, 1);
@@ -452,6 +476,7 @@ fn step_all(steps: &Steps, fires: &mut [Going], noise: &Texture) {
             steps.values(&g.params(n), 0);
             steps.buffer(&v.fuel, 1);
             steps.values(&g.shift(n, n + 1 == g.burn.steps), 3);
+            g.puffs(steps, 4);
             steps.run_tiles(&g.kernels[BURN], &[&v.flow[0], &v.heat[v.latest], noise, &v.carried, &v.heat[1 - v.latest]], &v.work);
         }
         steps.barrier();
@@ -592,7 +617,7 @@ impl Renderer {
         let steps = Steps { encoder };
         for burn in burns {
             if !self.fire.volumes.contains_key(&burn.number) {
-                let Some(volume) = self.fire.spare.iter().position(|v| v.grid.ground == burn.grid.ground).map(|i| self.fire.spare.swap_remove(i)).or_else(|| Volume::new(&device, burn.grid)) else { continue };
+                let Some(volume) = self.fire.spare.iter().position(|v| v.grid.shape == burn.grid.shape).map(|i| self.fire.spare.swap_remove(i)).or_else(|| Volume::new(&device, burn.grid)) else { continue };
                 self.fire.volumes.insert(burn.number, Volume { unused: true, drawn: None, ..volume });
             }
         }
@@ -605,6 +630,11 @@ impl Renderer {
                 let new = std::mem::take(&mut volume.unused);
                 let points = match &burn.fuel {
                     Fuel::Body { points, .. } if !points.is_empty() => Some((buffer(&device, points), points.len())),
+                    Fuel::Jet { puffs, .. } if puffs.len() > 1 => {
+                        // In the fine cells, and between them too: they are further apart than a tile.
+                        let along: Vec<[f32; 4]> = puffs.windows(2).flat_map(|p| [0.0, 0.5].map(|t| std::array::from_fn(|k| 2.0 * (p[0].at[k] + t * (p[1].at[k] - p[0].at[k]))))).collect();
+                        Some((buffer(&device, &along), along.len()))
+                    }
                     _ => None,
                 };
                 fires.push(Going { points, kernels: &pipelines.of(burn.grid).kernels, volume, burn, new });
@@ -671,7 +701,7 @@ impl Renderer {
             encoder.setRenderPipelineState(&pipelines.of(burn.grid).picture);
             let Some(volume) = self.fire.volumes.get(&burn.number) else { continue };
             let Some((_, _, first)) = &volume.picture else { continue };
-            let params: Params = [[burn.step, burn.metre, burn.time, burn.strength], [per(burn.grid) as f32, *top as f32, 0.0, burn.seed], [burn.origin[0], burn.origin[1], burn.origin[2], 0.0], [0.0; 4]];
+            let params: Params = [[burn.step, burn.metre, burn.time, burn.strength], [per(burn.grid) as f32, *top as f32, 0.0, burn.seed], [burn.origin[0], burn.origin[1], burn.origin[2], 0.0], burn.fuel.place()];
             let view = burn.view(ways, first.map(|v| v as f32));
             encoder.setViewport(MTLViewport { originX: 0.0, originY: *top as f64, width: size[0] as f64, height: size[1] as f64, znear: 0.0, zfar: 1.0 });
             encoder.setScissorRect(MTLScissorRect { x: 0, y: *top, width: size[0], height: size[1] });
@@ -684,6 +714,7 @@ impl Renderer {
                     encoder.setFragmentTexture_atIndex(Some(&field.map), 5);
                     encoder.setFragmentTexture_atIndex(Some(&field.spill), 6);
                 }
+                encoder.setFragmentTexture_atIndex(Some(&volume.flow[0]), 7);
                 encoder.setFragmentBytes_length_atIndex(NonNull::from(&view).cast(), std::mem::size_of_val(&view), 0);
                 encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 1);
                 encoder.setFragmentBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of_val(&params), 2);

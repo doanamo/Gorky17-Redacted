@@ -148,8 +148,8 @@ fn fields(effect: Effect) -> (Vec<Field>, &'static str) {
         Effect::Message(m) => (vec![Field::Pixels(m.y()), Field::Staged(m.alpha(), m.stage())], "message"),
         Effect::FadingText(t) => (vec![Float(Scalar, t.alpha()), Float(Scalar, t.second_alpha())], "fading text"),
         Effect::EnergyBeam(b) => (vec![Float(Angle, b.angle()), Float(Scalar, b.alpha())], "energy beam"),
-        Effect::HandStream(h) => ((0..h.count().get().min(HAND_STREAM_MOST)).map(|i| Field::Point(h.particle(i))).collect(), "hand stream"),
-        Effect::HandSpray(h) => ((0..h.count().get().min(HAND_SPRAY_MOST)).map(|i| Field::Point(h.particle(i))).collect(), "hand spray"),
+        Effect::HandStream(h) => ((0..h.count().get().min(HAND_STREAM_MOST)).map(|i| Field::Point(h.particle(i).position())).collect(), "hand stream"),
+        Effect::HandSpray(h) => ((0..h.count().get().min(HAND_SPRAY_MOST)).map(|i| Field::Point(h.particle(i).position())).collect(), "hand spray"),
         Effect::SpinningTile(t) => (vec![Float(Angle, t.angle())], "spinning tile"),
     }
 }

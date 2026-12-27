@@ -157,13 +157,13 @@ pub struct EnergyBeam {
     alpha: f32,
 }
 
-/// The particle stream from a character's hands (vtable +0x24 is hand_stream_update; the
-/// heroes' flamethrower and some enemies' attacks, `hand_stream_create`).
+/// The particle stream from a character's hands (vtable +0x24 is hand_stream_update): the
+/// heroes' flamethrower (`hand_stream_create`).
 #[game_struct]
 pub struct HandStream {
-    /// Its particles (`count` of them, at most HAND_STREAM_MOST).
+    /// Its particles (`count` of them, at most HAND_STREAM_MOST), the oldest first.
     #[at(0x2d0, stride = 0x1c)]
-    particle: [Point],
+    particle: [StreamParticle],
     /// Who fires it.
     #[at(0x1680)]
     attacker: Option<WorldObject>,
@@ -183,6 +183,22 @@ pub struct HandStream {
     mouth: Option<StreamMouth>,
 }
 
+/// One particle of a hand stream or spray.
+#[game_struct]
+pub struct StreamParticle {
+    #[at(0x0, inline)]
+    position: Point,
+    /// Added to the position every tick.
+    #[at(0xc, inline)]
+    velocity: Point,
+    /// The ticks it has left (HAND_STREAM_LIFE at first): at 0 it stands still and is not drawn.
+    #[at(0x18)]
+    left: i32,
+}
+
+/// How many ticks a hand stream's particle flies (the tuning variable attack_flame_life, 16).
+pub const HAND_STREAM_LIFE: Var<i32> = Var::at(0x006c_553c);
+
 /// The object a hand stream keeps at its mouth.
 #[game_struct]
 pub struct StreamMouth {
@@ -192,17 +208,22 @@ pub struct StreamMouth {
 
 pub const HAND_STREAM_MOST: u32 = 180;
 
-/// The particle spray from an enemy's hands (vtable +0x24 is hand_spray_update).
+/// The flame the Reverend Insect breathes (attack kind 0x1e; vtable +0x24 is hand_spray_update): a hand stream but shorter.
 #[game_struct]
 pub struct HandSpray {
     /// Its particles (`count` of them, at most HAND_SPRAY_MOST).
     #[at(0x2cc, stride = 0x1c)]
-    particle: [Point],
+    particle: [StreamParticle],
     #[at(0xaa4)]
     count: u32,
+    /// As a hand stream's.
+    #[at(0xab0)]
+    mouth: Option<StreamMouth>,
 }
 
 pub const HAND_SPRAY_MOST: u32 = 70;
+/// How many ticks its particles fly.
+pub const HAND_SPRAY_LIFE: Var<i32> = Var::at(0x006c_541c);
 
 /// The shape spinning on a tile (an enemy's attack; vtable +0x24 is spinning_tile_update).
 #[game_struct]
@@ -350,7 +371,7 @@ pub fn sparks_update();
 #[game_function(0x0042_60a0, untyped, guess)]
 pub fn sparks_draw();
 
-/// Starts a battle attack's effect by its kind (switch on the first word; the heroes' weapons and the enemies' attacks alike: 0x19 the flamethrower, 0x1a the Ion Rifle, 0x1c the energy thrower, 0x23 the Guard's eye lasers; 0x1d, 0x1e, 0x2b, 0x31 enemy effects named below); passed as a callback by the attack code (0x4876f6-0x48d5f8). Most kinds start their effect at the attacker's x, y and z plus a fixed height, the tuning variable attack_*_start_level times the world scale 0x51e24c. Cdecl, (the attacker's object, the effect's block); an effect of several parts queues itself again with the next part's kind; hooked (render/mist.rs: every attack moves the ground mist when its effect starts).
+/// Starts a battle attack's effect by its kind (switch on the first word; the heroes' weapons and the enemies' attacks alike: 0x19 the flamethrower, 0x1a the Ion Rifle, 0x1c the energy thrower, 0x23 the Guard's eye lasers; 0x1e the Reverend Insect's flame; 0x31 an enemy effect named below; nothing in the game starts 0x1d and 0x2b, two more hand streams); passed as a callback by the attack code (0x4876f6-0x48d5f8). Most kinds start their effect at the attacker's x, y and z plus a fixed height, the tuning variable attack_*_start_level times the world scale 0x51e24c. Cdecl, (the attacker's object, the effect's block); an effect of several parts queues itself again with the next part's kind; hooked (render/mist.rs: every attack moves the ground mist when its effect starts).
 #[game_function(0x0048_63c0, cdecl, guess, hook = replace)]
 pub fn attack_effect_start(attacker: u32, effect: Option<AttackEffect>);
 
@@ -400,15 +421,15 @@ pub fn rocket_draw();
 #[game_function(0x0049_ca40, untyped, guess)]
 pub fn projectile_update_arc();
 
-/// Tick of a hand stream (`HandStream`, class 0x50a870; attack kinds 0x19 the flamethrower, 0x1d, 0x2b): up to 180 particles of 0x1c bytes move by their velocity; every few ticks a new one starts ahead of the origin, at its height, along the line from the origin toward the attacker's "two_hands" (height left out) turned by the stream's angle, its reach scaled by the world scale; the mouth object follows that point. Hooked (gun_height.rs: a hero's new particles moved to the muzzle).
+/// Tick of a hand stream (`HandStream`, class 0x50a870; attack kind 0x19 the flamethrower; 0x1d and 0x2b are never started): up to 180 particles of 0x1c bytes move by their velocity; every few ticks a new one starts ahead of the origin, at its height, along the line from the origin toward the attacker's "two_hands" (height left out) turned by the stream's angle, its reach scaled by the world scale; the mouth object follows that point. Hooked (gun_height.rs: a hero's new particles moved to the muzzle).
 #[game_function(0x0049_fdc0, thiscall, guess, hook = replace)]
 pub fn hand_stream_update(this: HandStream);
 
-/// Late draw of the hand stream: each particle projected and drawn as a screen sprite (draw_sprite).
-#[game_function(0x004a_0270, untyped, guess)]
-pub fn hand_stream_draw();
+/// Late draw of the hand stream: each particle projected and drawn as a screen sprite (draw_sprite), a random picture of "flame2" up to 5 units beside its place (three rand calls each); hooked (render/flame_jet.rs).
+#[game_function(0x004a_0270, fastcall, sure, hook = replace)]
+pub fn hand_stream_draw(this: HandStream);
 
-/// Cdecl (origin, two words, a tile, attacker, target, angle, speed, two words): makes a hand stream (`HandStream`, class 0x50a870) and runs its first tick. `origin` is the attacker's x and y and a height (the flamethrower, kind 0x19: z plus attack_flameth_start_level 360 times 0.15; kind 0x1d the Reverend Insect's; kind 0x2b z itself); the stream keeps it, and each tick points from it toward the attacker's "two_hands" with the height left out, its particles starting along that line at the origin's height.
+/// Cdecl (origin, two words, a tile, attacker, target, angle, speed, two words): makes a hand stream (`HandStream`, class 0x50a870) and runs its first tick. `origin` is the attacker's x and y and a height (the flamethrower, kind 0x19: z plus attack_flameth_start_level 360 times 0.15; kind 0x1d another tuning variable's; kind 0x2b z itself); the stream keeps it, and each tick points from it toward the attacker's "two_hands" with the height left out, its particles starting along that line at the origin's height.
 #[game_function(0x004a_06f0, cdecl, guess)]
 pub fn hand_stream_create(origin: Point, a: u32, b: u32, attacker: Option<WorldObject>, target: u32, angle: f32, speed: f32, c: u32, d: u32);
 
@@ -416,9 +437,9 @@ pub fn hand_stream_create(origin: Point, a: u32, b: u32, attacker: Option<WorldO
 #[game_function(0x004a_0bf0, untyped, guess)]
 pub fn hand_spray_update();
 
-/// Late draw of the hand spray, as hand_stream_draw.
-#[game_function(0x004a_0fb0, untyped, guess)]
-pub fn hand_spray_draw();
+/// Late draw of the hand spray, as hand_stream_draw; hooked (render/flame_jet.rs).
+#[game_function(0x004a_0fb0, fastcall, sure, hook = replace)]
+pub fn hand_spray_draw(this: HandSpray);
 
 /// Constructor of the Ion Rifle's beam (class 0x50a9fc): the origin at +0x2e4, the attacker +0x2cc, its life +0x2f0 (attack_ion_life ticks), the "ion" texture +0x2f4.
 #[game_function(0x004a_1600, untyped, guess)]

@@ -27,7 +27,7 @@ use bridge::characters::Character;
 use bridge::models::{DRAWN_PART, MESH_TRANSFORM, MeshFaces, ModelPart, PERSPECTIVE, PERSPECTIVE_SCALE, VIEW_TRANSFORM};
 use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH};
 
-use crate::render::ground_fire;
+use crate::render::{flame_jet, ground_fire};
 use crate::render::shadows::map::{SCREEN_DEPTH, point_values, transform_values};
 
 /// How finely the fires are worked out and drawn (`--fire-quality`): everything goes by the cells,
@@ -51,19 +51,37 @@ impl Quality {
     /// The box of a body's fire.
     pub fn grid(self) -> Grid {
         match self {
-            Quality::Low => Grid { low: [32, 40, 32], tall: 28.75, pixel: 1.3, ground: false },
-            Quality::Medium => Grid { low: [40, 48, 40], tall: 36.0, pixel: 0.9, ground: false },
-            Quality::High => Grid { low: [48, 64, 48], tall: 46.0, pixel: 0.67, ground: false },
+            Quality::Low => Grid { low: [32, 40, 32], tall: 28.75, pixel: 1.3, shape: Shape::Body },
+            Quality::Medium => Grid { low: [40, 48, 40], tall: 36.0, pixel: 0.9, shape: Shape::Body },
+            Quality::High => Grid { low: [48, 64, 48], tall: 46.0, pixel: 0.67, shape: Shape::Body },
         }
     }
     /// The burning ground's: ACROSS tiles each way, about half a body's height each.
     pub fn ground(self) -> Grid {
         match self {
-            Quality::Low => Grid { low: [40, 16, 40], tall: 27.0, pixel: 1.3, ground: true },
-            Quality::Medium => Grid { low: [48, 24, 48], tall: 32.0, pixel: 0.9, ground: true },
-            Quality::High => Grid { low: [64, 32, 64], tall: 43.0, pixel: 0.67, ground: true },
+            Quality::Low => Grid { low: [40, 16, 40], tall: 27.0, pixel: 1.3, shape: Shape::Ground },
+            Quality::Medium => Grid { low: [48, 24, 48], tall: 32.0, pixel: 0.9, shape: Shape::Ground },
+            Quality::High => Grid { low: [64, 32, 64], tall: 43.0, pixel: 0.67, shape: Shape::Ground },
         }
     }
+    /// A flame thrower's: as wide each way as its flame is long, and room around it.
+    pub fn jet(self) -> Grid {
+        match self {
+            Quality::Low => Grid { low: [48, 32, 48], tall: 27.0, pixel: 1.3, shape: Shape::Jet },
+            Quality::Medium => Grid { low: [56, 40, 56], tall: 32.0, pixel: 0.9, shape: Shape::Jet },
+            Quality::High => Grid { low: [72, 48, 72], tall: 41.0, pixel: 0.67, shape: Shape::Jet },
+        }
+    }
+}
+
+/// The kinds of fire (fire.metal).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Shape {
+    Body,
+    /// The burning ground, a floor that repeats (`FIRE_GROUND`).
+    Ground,
+    /// A flame thrower's (`FIRE_JET`).
+    Jet,
 }
 
 /// A level's box.
@@ -73,11 +91,10 @@ pub struct Grid {
     /// the gas's tiles and the grid half as fine come out even.
     pub low: [usize; 3],
     /// The flow's cells in a body's height (or two thirds of its length, if that is more: `size_of`).
-    tall: f32,
+    pub tall: f32,
     /// How many of the game's pixels one of a fire's picture is wide, before it is scaled up.
     pub pixel: f32,
-    /// The burning ground's, a floor that repeats (fire.metal, `FIRE_GROUND`).
-    pub ground: bool,
+    pub shape: Shape,
 }
 
 impl Grid {
@@ -88,7 +105,7 @@ impl Grid {
     /// How fine it is next to the finest, and the looks in each stride (fire.metal, `FIRE_DETAIL`, `FIRE_LOOKS`).
     pub fn detail(self) -> (f32, i32) {
         // (Finer wisps than these make the low fire on the ground grainy.)
-        ((self.tall / 46.0).min(if self.ground { 0.7 } else { 1.0 }), if self.pixel > 0.7 { 2 } else { 1 })
+        ((self.tall / 46.0).min(if self.shape == Shape::Ground { 0.7 } else { 1.0 }), if self.pixel > 0.7 { 2 } else { 1 })
     }
 }
 /// The lights a fire gives (fire.metal, `FIRE_LIGHTS`) and the noise's texels a side.
@@ -138,7 +155,7 @@ const LIGHT: f32 = 320.0;
 
 pub type Vector = [f32; 3];
 
-fn sub(a: Vector, b: Vector) -> Vector {
+pub fn sub(a: Vector, b: Vector) -> Vector {
     std::array::from_fn(|k| a[k] - b[k])
 }
 pub fn cross(a: Vector, b: Vector) -> Vector {
@@ -245,6 +262,7 @@ pub fn wanted() -> bool {
 /// A location was loaded (depth_calibration.rs).
 pub fn new_location() {
     ground_fire::new_location();
+    flame_jet::new_location();
     STATE.with_borrow_mut(|s| {
         s.fires.clear();
         s.seen.clear();
@@ -463,7 +481,7 @@ fn burning_points(faces: &[Face], cell: f32) -> Vec<[f32; 4]> {
 
 /// Where a box's corner stands, by where it is `wanted` and where it stood (cells): it stays through a
 /// sway, and moves on by whole cells.
-fn follow(before: Option<[i32; 3]>, wanted: Vector) -> [i32; 3] {
+pub fn follow(before: Option<[i32; 3]>, wanted: Vector) -> [i32; 3] {
     std::array::from_fn(|k| match before {
         Some(b) if (wanted[k] - b[k] as f32).abs() < 2.5 => b[k],
         _ => wanted[k].round() as i32,
@@ -536,6 +554,19 @@ impl Ways {
     }
 }
 
+/// The most puffs of a flame thrower's flame (fire.metal, `FIRE_PUFFS`).
+pub const PUFFS: usize = 32;
+
+/// A puff of a flame thrower's flame (fire.metal, `FirePuff`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct Puff {
+    /// Its middle, and w how wide it is by now.
+    pub at: [f32; 4],
+    /// Where it flies (cells a second); w: the share of its life that is over.
+    pub way: [f32; 4],
+}
+
 /// What feeds a fire.
 pub enum Fuel {
     /// A burning body.
@@ -547,6 +578,20 @@ pub enum Fuel {
     },
     /// The ground: how strongly each tile of the battle's grid burns (0 to 255), row by row.
     Ground(Box<[u8; ground_fire::TILES]>),
+    /// A flame thrower's: the puffs of its flame from the muzzle on, in the flow's cells from the box's corner,
+    /// how long each flies (seconds), and the muzzle.
+    Jet { puffs: Vec<Puff>, life: f32, muzzle: Vector },
+}
+
+impl Fuel {
+    /// The shader's `Fire::head`: a person's head, or a flame thrower's muzzle.
+    pub fn place(&self) -> [f32; 4] {
+        match self {
+            Fuel::Body { head, .. } => *head,
+            Fuel::Ground(_) => [0.0; 4],
+            Fuel::Jet { muzzle, .. } => [muzzle[0], muzzle[1], muzzle[2], 0.0],
+        }
+    }
 }
 
 /// Where a fire's cells lie in the world: the point they are counted from, and a cell's three sides.
@@ -570,7 +615,7 @@ impl Frame {
 /// A fire for the renderer (`Renderer::fire_pass`): its box and what feeds it, lengths in the
 /// flow's cells.
 pub struct Burn {
-    /// A body's from 1 on; the ground's is `ground_fire::NUMBER`.
+    /// A body's from 1 on; the ground's is `ground_fire::NUMBER`, a flame thrower's from `flame_jet::NUMBER` on.
     pub number: u64,
     pub grid: Grid,
     pub new: bool,
@@ -602,12 +647,17 @@ impl Burn {
     pub fn corners(&self, ways: &Ways) -> Option<[[f32; 2]; 8]> {
         let mut corners = [[0.0; 2]; 8];
         let [low, high] = self.seen;
+        let ground = self.grid.shape == Shape::Ground;
         for (i, on_screen) in corners.iter_mut().enumerate() {
             let corner: Vector = std::array::from_fn(|k| {
                 // The light goes further than the flames: by a fifth of a body's box, or over the tile beside.
-                let beyond = if self.grid.ground { ground_fire::BEYOND * self.grid.low[0] as f32 / ground_fire::ACROSS as f32 } else { 0.2 * self.grid.low[k] as f32 };
+                let beyond = match self.grid.shape {
+                    Shape::Ground => ground_fire::BEYOND * self.grid.low[0] as f32 / ground_fire::ACROSS as f32,
+                    Shape::Jet => flame_jet::BEYOND * self.metre,
+                    Shape::Body => 0.2 * self.grid.low[k] as f32,
+                };
                 match (i >> k & 1 == 0, k) {
-                    (true, 1) => low[1] - if self.grid.ground { 0.0 } else { 0.25 * self.grid.low[1] as f32 },
+                    (true, 1) => low[1] - if ground { 0.0 } else { 0.25 * self.grid.low[1] as f32 },
                     (false, 1) => high[1],
                     (true, _) => low[k] - beyond,
                     (false, _) => high[k] + beyond,
@@ -633,7 +683,7 @@ impl Burn {
             with(up, first[1]),
             with(ahead, LIGHT),
             [ways.size[0], ways.size[1], SCREEN_DEPTH, self.time],
-            with(self.seen[0], ground_fire::BEYOND),
+            with(self.seen[0], if self.grid.shape == Shape::Jet { flame_jet::BEYOND } else { ground_fire::BEYOND }),
             with(self.seen[1], 0.0),
         ]
     }
@@ -737,20 +787,23 @@ pub fn pass() {
             burns.push(Burn { new, steps, ..burn });
         }
         burns.extend(ground_fire::burn(now, gone, &ways));
+        burns.extend(flame_jet::burns(now, gone, &ways));
         s.passed = m.fire_pass(target, &burns, &ways).then_some(frame);
         if s.passed.is_none() {
             s.fires.iter_mut().for_each(|f| f.drawn = false);
         }
         ground_fire::passed(s.passed.is_some());
-        // The ground's own is laid over the scene at once, also while it burns down with nothing left
-        // of the game's; the bodies' where their status is drawn.
-        if s.passed.is_some() && burns.iter().any(|b| b.number == ground_fire::NUMBER) {
-            m.fire_over(target, depth, ground_fire::NUMBER);
+        flame_jet::passed(s.passed.is_some());
+        // The ground's and the flame throwers' are laid over the scene at once, also while they burn down with
+        // nothing left of the game's; the bodies' where their status is drawn.
+        if s.passed.is_some() {
+            burns.iter().filter(|b| b.grid.shape != Shape::Body).for_each(|b| m.fire_over(target, depth, b.number));
         }
         if state.log_fire {
             for b in &burns {
                 let fed = match &b.fuel {
                     Fuel::Body { points, .. } => format!("{} points", points.len()),
+                    Fuel::Jet { puffs, .. } => format!("{} puffs", puffs.len()),
                     Fuel::Ground(tiles) => format!("{} tiles", tiles.iter().filter(|t| **t > 0).count()),
                 };
                 eprintln!("gorky17: fire {}: {fed}, cell {:.6}, box at {:?} moved {:?}, {} steps, strength {:.2}, on screen {:.0?}", b.number, length(b.frame.sides[0]), b.origin, b.shift, b.steps, b.strength, b.reach(&ways));

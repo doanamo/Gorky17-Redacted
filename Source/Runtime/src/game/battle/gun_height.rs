@@ -64,10 +64,10 @@ pub fn stream_tick(this: HandStream) -> Flow<()> {
         p.z().set(z);
     };
     if before == 0 && this.count().get() > 0 {
-        eprintln!("gorky17: gun height: flame z {:.1} -> {z:.1}", this.particle(0).z().get());
+        eprintln!("gorky17: gun height: flame z {:.1} -> {z:.1}", this.particle(0).position().z().get());
     }
     for i in before..this.count().get() {
-        to_muzzle(this.particle(i));
+        to_muzzle(this.particle(i).position());
     }
     if let Some(mouth) = this.mouth().get() {
         to_muzzle(mouth.point());
