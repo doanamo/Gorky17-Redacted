@@ -162,20 +162,15 @@ pub fn install() {
             if incubus_blast::spared(this, weapon, attacker) {
                 return Flow::Done(0);
             }
-            let hit = |damage| {
-                let before = battle_replay::health(this);
-                let result = match enemy_moves::take_hit(this, damage, weapon, attacker) {
-                    Flow::Done(result) => result,
-                    Flow::RunOriginal => battle::fighter_take_hit::original(this, damage, weapon, attacker),
-                };
-                battle_replay::hit(this, damage, attacker, before);
-                result
-            };
             // The Uzi's burst hits once for each tile of a large enemy it covers (uzi_burst.rs).
-            Flow::Done(match uzi_burst::hits(this, damage, weapon) {
-                Some((count, each)) => uzi_burst::land(this, count, each, hit),
-                None => hit(damage),
-            })
+            let damage = uzi_burst::damage(this, damage, weapon, attacker);
+            let before = battle_replay::health(this);
+            let result = match enemy_moves::take_hit(this, damage, weapon, attacker) {
+                Flow::Done(result) => result,
+                Flow::RunOriginal => battle::fighter_take_hit::original(this, damage, weapon, attacker),
+            };
+            battle_replay::hit(this, damage, attacker, before);
+            Flow::Done(result)
         }),
         // The heroes' actions, noted for the battle's replay where the game carries them out
         // (battle_replay).
@@ -215,6 +210,7 @@ pub fn install() {
             party_level::location_started();
             enemy_health::level_made();
             double_hit::level_made();
+            uzi_burst::level_made();
             stun_resistance::level_made();
         }),
         // Every attack moves the ground mist when its effect starts (render/mist/attacks.rs).
@@ -240,7 +236,7 @@ pub fn install() {
             }
             render::blast_fire::hit(weapon, (x, y), (to_x, to_y));
             // The Uzi's burst counts each tile of a large enemy it covers (uzi_burst.rs).
-            let burst = uzi_burst::begin(weapon, (x, y), (to_x, to_y));
+            let burst = uzi_burst::begin(weapon, attacker, (x, y), (to_x, to_y));
             let flow = double_hit::hit(weapon, attacker, x, y, to_x, to_y, apply);
             if !burst {
                 return flow;
@@ -256,7 +252,11 @@ pub fn install() {
         bridge::effects::ion_beam_create::replace(gun_height::ion),
         bridge::effects::hand_stream_update::replace(gun_height::stream_tick),
         // Weapon levels past 10, each adding 1 damage (weapon_levels.rs).
-        heroes::hero_weapon_hit::replace(weapon_levels::hit),
+        heroes::hero_weapon_hit::replace(|hero, item_id, unused| {
+            // A burst's later hits are no further use (uzi_burst.rs).
+            if uzi_burst::landing() { Flow::Done(0) } else { weapon_levels::hit(hero, item_id, unused) }
+        }),
+        battle::weapon_targets::replace(|weapon, x, y, to_x, to_y, units, count| uzi_burst::targets(weapon, (x, y), (to_x, to_y), units, count)),
         battle::weapon_attack_roll::replace(weapon_levels::roll),
         // One-turn stuns, then a stun an enemy has had resisted for the rest of the battle and
         // shown as that immunity (stun_turns.rs, stun_resistance.rs, immunity_messages.rs).
@@ -578,6 +578,7 @@ pub fn install() {
             script_events::tick(battle_replay::takes_input());
             enemy_health::tick();
             double_hit::tick();
+            uzi_burst::tick();
             walk_heal::tick();
             quick_save::frame()
         }),

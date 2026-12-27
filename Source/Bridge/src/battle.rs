@@ -1285,9 +1285,27 @@ pub fn weapon_reach_at();
 #[game_function(0x004c_e7b0, untyped, sure)]
 pub fn weapon_area();
 
-/// Thiscall on a weapon (vtable 0xe8), (from x, y, to x, y, units, count): the units a hit covers (weapon_area's tiles); returns the range efficiency.
-#[game_function(0x004c_ebe0, untyped, sure)]
-pub fn weapon_targets();
+/// Thiscall on a weapon (vtable 0xe8), (from x, y, to x, y, units, count): the units a hit covers (weapon_area's tiles); returns the range efficiency; hooked (uzi_burst.rs: a burst's later hits reach one unit only).
+#[game_function(0x004c_ebe0, thiscall, sure, hook = replace)]
+pub fn weapon_targets(this: Item, x: i32, y: i32, to_x: i32, to_y: i32, units: Option<TargetList>, count: Option<Var<i32>>) -> i32;
+
+/// The units `weapon_targets` lists: their pointers one after another, as many as its count says.
+#[game_struct]
+pub struct TargetList {
+    #[at(0x0)]
+    first: Option<Unit>,
+}
+
+impl TargetList {
+    /// Takes every unit but `unit` off a list of `count`.
+    pub fn keep_only(self, count: Var<i32>, unit: Unit) {
+        let listed = (0..count.get().max(0) as u32).any(|i| Var::<Option<Unit>>::at(self.0.get() + 4 * i).get() == Some(unit));
+        if listed {
+            self.first().set(Some(unit));
+        }
+        count.set(listed as i32);
+    }
+}
 
 /// Thiscall on a weapon (vtable 0xec), (attacker, its x, y, target x, y): rolls the attack: a miss (only weapons that can miss: accuracy, exposure, rage), then the damage (+0x1a9c, `Item::rolled_damage`, below 0 for a miss): range efficiency x damage, rolled around the attacker's weapon skill capped at 100 (not attack kinds 9 and 0x12), critical hits, rage last; 0 when out of reach; hooked (weapon_levels.rs: the damage past level 10).
 #[game_function(0x004c_ed30, thiscall, sure, hook = replace)]

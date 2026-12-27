@@ -70,12 +70,14 @@
   target's and the two beside it across the line of fire (shape 0 for a shot along y, 1 along x). It makes one impact,
   so in the original it pays only against enemies standing abreast: a large enemy on two or three of the tiles takes
   one rifle shot's damage. **Port** (`uzi_burst.rs`): while the Uzi's `weapon_hit` runs, a unit on several of the
-  hit's tiles goes through `fighter_take_hit` once for each, with 80% of the rolled damage, so the side or back bonus,
-  armour and rage count for every hit and each floats its own number (`fighter_take_hit` makes it; a later one is put a
-  line below, as the double attacks' second blow); the hits stop when one takes the unit out. A unit on one tile takes
-  the rolled damage. The aiming card shows the hits' sum. Off: `--no-uzi-hits-each-tile`. `aim` group: at the first
-  battle's spider, on two of the tiles, the card reads 14-16 and it takes 2 hits of 8 (rolled 10); 9-11 with the
-  switch.
+  hit's tiles takes 80% of the rolled damage, and the same again for each further tile while the gun fires. The game
+  queues a wait of 80 ticks for the attacker after the shot; the muzzle flashes for about its first half, then the gun
+  comes down, so the last hit lands 45% into it (2 hits: ticks 0 and 36; 3 hits: 0, 18 and 36). Each later hit is a
+  `weapon_hit` of its own from the location's tick, with its target list (`weapon_targets`) cut to that unit, so the
+  side or back bonus, armour, rage, experience (floated 40 ticks after its hit) and a kill count as for any impact, but
+  not as another use of the weapon. The hits stop when one takes the unit out. A unit on one tile takes the rolled
+  damage. The aiming card shows the hits' sum. Off: `--no-uzi-hits-each-tile`. `aim` group: at the first battle's
+  spider, on two of the tiles, the card reads 14-16 and it takes 2 hits of 8 (rolled 10); 9-11 with the switch.
 - **Where the roll's efficiency comes from:** `attack_start` asks the weapon's reach method (vtable +0x104) whether the
   target tile is in reach. `weapon_attack_roll` then takes the efficiency `weapon_targets` returns, which is what the
   weapon's area method (vtable +0x108) returns; the aiming mode calls the same method every update to fill its blast
@@ -280,8 +282,8 @@
   `Tools/Analysis/Scripts/CropGrid.py` lays saved frames out side by side.
 - **Port** (`double_hit.rs`): the first impact deals the rolled damage's larger half; the rest lands at Garcia's or the
   Sphinx's own second impact, made a damaging one, or 27 ticks after the Squeaker's first, from the location's tick. Its
-  damage numbers go a line below the first blow's (battle messages: class 0x50925c, y at +0x300 rising a pixel a tick),
-  which have risen too little to clear them. `--no-split-double-hits` turns it off.
+  damage numbers go a line below the first blow's (battle messages: class 0x50925c, y at +0x300 rising a pixel a tick
+  once their flash is over), which have risen too little to clear them: the digits are 23 pixels high, a line is 26. `--no-split-double-hits` turns it off.
 - **Armour counts twice:** a hero's armour and the side or back bonus apply to each blow, so against armour the attack
   does less in total than one hit (Garcia's 25 against Kevlar's 7: 11 instead of 18; the Sphinx's 10, two bites of 5,
   does nothing from the front to a Bulletproof Vest's 5). Accepted as a side effect.

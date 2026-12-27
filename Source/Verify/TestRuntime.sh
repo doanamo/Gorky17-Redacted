@@ -164,7 +164,7 @@ group_smoke() {
         "${unit_tests[@]}" --no-run && exec bash -c 'taskpolicy -B -p $$; exec "$@"' _ "${unit_tests[@]}"
     ) > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "432 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "433 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -780,13 +780,13 @@ group_aim() {
     expect "aim: the preview card on the spider"   "$(grep -E '^gorky17: attack preview: ' "$d/preview.txt" | sed 's/^gorky17: attack preview: //' | paste -sd'|' -)" "35-44? damage, 100% hit"
     # uzi_burst.rs: BattleRocket.txt with the Uzi (25 damage; its hit covers three tiles side by
     # side) fires at the spider, which stands on two of them: two hits of 80% of the rolled 10,
-    # and the card shows their sum. With --no-uzi-hits-each-tile: one hit of all of it.
+    # the second as the muzzle's flash ends, and the card shows their sum. With --no-uzi-hits-each-tile: one hit of all of it.
     local uzi_items="turn;equip cw_chaingun.s Sullivan;ammo ca_chaingun_ammo.s Sullivan 20"
     use_new_game_save "$d/UziLoad"
     run "$d/uzi.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleRocket.txt --quit-after-script 200 --quit-after-frames 4000 \
         --repair-items "$uzi_items" --saves "$d/UziLoad"
     expect "aim: the Uzi counts both of the spider's tiles" "$(grep -E '^gorky17: (attack preview|uzi burst): ' "$d/uzi.txt" | sed 's/^gorky17: //' | paste -sd'|' -)" \
-        "attack preview: 14-16? damage, 100% hit|uzi burst: 01b_sfinks on 2 tiles, 2 hits of 8"
+        "attack preview: 14-16? damage, 100% hit|uzi burst: 01b_sfinks on 2 tiles, 2 hits of 8 over 80 ticks|uzi burst: hit 2 of 2"
     use_new_game_save "$d/UziOriginalLoad"
     run "$d/uzi_original.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleRocket.txt --quit-after-script 200 --quit-after-frames 4000 \
         --repair-items "$uzi_items" --saves "$d/UziOriginalLoad" --no-uzi-hits-each-tile

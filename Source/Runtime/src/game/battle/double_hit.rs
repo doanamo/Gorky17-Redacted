@@ -128,25 +128,36 @@ fn land(blow: Blow) -> u32 {
 /// Runs a further blow: the damage numbers it floats go a line below those already up over the
 /// same unit when they would cover them.
 pub(super) fn below_earlier<R>(blow: impl FnOnce() -> R) -> R {
-    let mut before: [Option<ScreenMessage>; MOST_MESSAGES] = [None; MOST_MESSAGES];
-    for (slot, message) in before.iter_mut().zip(messages()) {
-        *slot = Some(message);
-    }
+    let before = messages_up();
     let result = blow();
-    let earlier = || before.iter().flatten().map(|m| (m.x().get(), m.y().get()));
-    for message in messages().filter(|m| !before.iter().flatten().any(|b| place(*b) == place(*m))) {
-        let (x, y) = (message.x().get(), message.y().get());
-        if let Some(lowered) = lowered_y((x, y), earlier()) {
-            message.y().set(lowered);
-        }
-    }
+    lower_new(&before);
     result
 }
 
-/// The most battle messages noted before a second blow (a battle has a few at a time).
+/// The battle messages up now, for `lower_new`.
+pub(super) fn messages_up() -> Vec<ScreenMessage> {
+    messages().take(MOST_MESSAGES).collect()
+}
+
+/// Puts each message made since `before` a line below those of `before` it would cover.
+pub(super) fn lower_new(before: &[ScreenMessage]) {
+    // One that has gone since is no longer in the list, and its memory not to be read.
+    let earlier: Vec<(i32, i32)> = messages().filter(|m| is_in(before, *m)).map(|m| (m.x().get(), m.y().get())).collect();
+    for message in messages().filter(|m| !is_in(before, *m)) {
+        if let Some(lowered) = lowered_y((message.x().get(), message.y().get()), earlier.iter().copied()) {
+            message.y().set(lowered);
+        }
+    }
+}
+
+fn is_in(list: &[ScreenMessage], message: ScreenMessage) -> bool {
+    list.iter().any(|m| place(*m) == place(message))
+}
+
+/// The most battle messages noted before a further blow (a battle has a few at a time).
 const MOST_MESSAGES: usize = 64;
-/// How far a damage number goes below another it would cover: a line of the font, in pixels.
-const LINE: i32 = 18;
+/// How far a damage number goes below another it would cover, in pixels: its digits are 23 high.
+const LINE: i32 = 26;
 /// How far apart in x two numbers are still over the same unit, in pixels.
 const SAME_UNIT: i32 = 24;
 
@@ -155,10 +166,18 @@ fn messages() -> impl Iterator<Item = ScreenMessage> {
     bridge::world::objects(10_000).filter_map(|o| o.as_screen_message()).filter(|m| m.pinned().get() == 0)
 }
 
+/// How far an earlier number below a new one may rise into it, in pixels, before the new one
+/// starts to rise too.
+const RISE: i32 = 20;
+
 /// The y a new number at `at` gets so that it is a line below every earlier one over the same
-/// unit (`earlier`: their x, y), which rise on away from it; None when it covers none.
-fn lowered_y(at: (i32, i32), earlier: impl Iterator<Item = (i32, i32)>) -> Option<i32> {
-    earlier.filter(|&(x, y)| (x - at.0).abs() < SAME_UNIT && y + LINE > at.1).map(|(_, y)| y + LINE).max()
+/// unit (`earlier`: their x, y) that it would meet; None when it meets none.
+fn lowered_y(at: (i32, i32), earlier: impl Iterator<Item = (i32, i32)> + Clone) -> Option<i32> {
+    let mut lowered = at.1;
+    while let Some((_, y)) = earlier.clone().find(|&(x, y)| (x - at.0).abs() < SAME_UNIT && y + LINE > lowered && y - LINE - RISE < lowered) {
+        lowered = y + LINE;
+    }
+    (lowered != at.1).then_some(lowered)
 }
 
 fn next() -> std::sync::MutexGuard<'static, Option<Blow>> {
@@ -172,10 +191,14 @@ mod tests {
     #[test]
     fn puts_a_number_below_an_earlier_one() {
         // The first blow's number has risen 10 pixels: the second goes a line below it.
-        assert_eq!(lowered_y((300, 200), [(302, 190)].into_iter()), Some(208));
+        assert_eq!(lowered_y((300, 200), [(302, 190)].into_iter()), Some(216));
         // Far enough above already, or over another unit: left where it is.
         assert_eq!(lowered_y((300, 200), [(300, 170)].into_iter()), None);
         assert_eq!(lowered_y((300, 200), [(400, 195)].into_iter()), None);
+        // Two earlier ones: below both, in whatever order they come.
+        assert_eq!(lowered_y((300, 200), [(300, 216), (300, 190)].into_iter()), Some(242));
+        // Far below, over a unit nearer the camera: left where it is.
+        assert_eq!(lowered_y((300, 200), [(300, 270)].into_iter()), None);
     }
 
     #[test]
