@@ -1122,7 +1122,7 @@ static float cloud_thickness(float2 place, float up, float2 bend, constant Cloud
 // How much cloud stands on that way, 0 to 1, its shadow's edge between the thicknesses `edge`: narrower
 // on a body, about the same middle. The ground's edge is about as wide as a body, which then only
 // changed its brightness as a whole, with no shadow to be seen on it.
-constant float2 CLOUD_EDGE = float2(0.39, 0.65), CLOUD_EDGE_BODY = float2(0.46, 0.58), CLOUD_CORE = float2(0.51, 0.77);
+constant float2 CLOUD_EDGE = float2(0.29, 0.55), CLOUD_EDGE_BODY = float2(0.36, 0.48), CLOUD_CORE = float2(0.41, 0.67);
 constant float CLOUD_RIM = 0.5;
 // How much of the moon's slant a body's height counts for. In full, a head was under the cloud of ground
 // half a body's height aside: characters stayed dark on ground that had come out of a shadow, and

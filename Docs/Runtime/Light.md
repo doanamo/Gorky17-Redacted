@@ -304,6 +304,10 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
     two blend into one.
 - **Their pattern's values are ranks**, spread evenly over 0 to 1, so the thicknesses in `CLOUD_EDGE` set how much of the
   sky is cloud. Plain noise lies mostly near its middle, and a small change of it left the sky clear or full.
+- **The clouds cover about half of the ground** (a mean `cloud_cover` of 0.52 over the ground, the thin rims counted
+  as what they stop): that keeps the outdoor nights gloomy, and at 0.4 the port and the city looked plainly lit. For more or
+  less cloud of the same look move `CLOUD_EDGE`, `CLOUD_EDGE_BODY` and `CLOUD_CORE` together, as their distances make the
+  rim and the core. A thinner rim or a softer edge lowers the cover too, and needs such a move to make up for it.
 - **The gaps' width sets the rays' strength:** after any change to the clouds compare the mean brightness of
   `--cloud-shadow-debug 3 --no-ground-mist` over two minutes.
 - **Check:** the city crossing over two minutes with `--cloud-shadow-debug 2 --no-ground-mist --no-god-rays`.
