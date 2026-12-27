@@ -377,6 +377,11 @@ fn head_of(who: Character) -> &'static [u32] {
     HEADS.iter().find(|(name, _)| model.name().eq_ignore_ascii_case(name)).map_or(&[], |(_, bones)| bones)
 }
 
+/// Whether it is a person, not a creature.
+pub fn is_person(who: Character) -> bool {
+    !head_of(who).is_empty()
+}
+
 /// How far the bones of a `head` move a point of `part`, 0 to 1.
 fn head_share(part: ModelPart, point: u32, head: &[u32]) -> f32 {
     let (Some(ranges), Some(weights)) = (part.ranges().get_checked(), part.weights().get_checked()) else { return 0.0 };

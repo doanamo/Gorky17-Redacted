@@ -390,9 +390,9 @@ pub struct AttackEffect {
     weapon: Option<crate::items::Item>,
 }
 
-/// Sprays a hit character's blood: a ParticleHit (particle_hit_init) at the wound, along the line from the attacker, with the character's blood_particle_count, _size, blood_vspeed, blood_speed (and deltas).
-#[game_function(0x0049_1510, untyped, guess)]
-pub fn character_hit_blood();
+/// Sprays a hit character's blood: a ParticleHit (particle_hit_init) at the wound, along the line from the attacker, with blood_particle_count, _size, blood_vspeed, blood_speed (and deltas), the same for every character. Its arguments are fighter_take_hit's; nothing for a character that does not bleed.
+#[game_function(0x0049_1510, thiscall, guess, hook = replace)]
+pub fn character_hit_blood(this: crate::characters::Character, damage: i32, weapon: Option<crate::items::Item>, attacker: Option<crate::characters::Character>);
 
 /// +0x20 of every projectile class (thrown and fired weapons, 13 classes; a thunk to f_004310e0): effects.rs names projectiles by it.
 #[game_function(0x0049_b6e0, untyped, guess)]

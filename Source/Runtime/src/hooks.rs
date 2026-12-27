@@ -36,6 +36,7 @@ fn mesh_faces(faces: Option<models::MeshFaces>, count: i32, callback: u32, funct
     render::models::note_part(faces, count);
     render::scenery_light::note_part(faces, count);
     render::fire::note_part(faces, count);
+    render::blood::bodies::note_part(faces, count);
     render::shadows::map::mesh_faces(faces, count);
     if function == "mesh_faces_b" && render::models::uncut() {
         models::mesh_faces_a::original(faces, count, callback);
@@ -500,6 +501,7 @@ pub fn install() {
         }),
         heroes::draw_portrait::replace(portrait::draw),
         sprites::sprite_shadow_draw::replace(render::renderer::shadow_drawn),
+        bridge::effects::character_hit_blood::replace(blood::hit),
         bridge::effects::particle_hit_init::replace(blood::init),
         bridge::effects::particles_draw::replace(blood::draw),
         bridge::effects::smoke_trail_draw::replace(blood::draw_trail),

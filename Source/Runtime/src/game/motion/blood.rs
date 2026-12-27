@@ -3,7 +3,7 @@
 //!
 //! **The original:** a hit (`character_hit_blood` f_00491510) makes a ParticleHit with
 //! `particle_hit_init` (f_004ccbe0, 12 arguments: the wound's point,
-//! a point toward the attacker's side, then the character's `blood_particle_count`, `_size`, a spread
+//! a point toward the attacker's side, then `blood_particle_count`, `_size`, a spread
 //! angle (1.2 π), `blood_vspeed`, `_vspeed_delta`, `blood_speed`, `_speed_delta`, the sprite
 //! "RedCircle" and two start counters). It seeds that many particles (usually a handful), all
 //! the same size and at the wound, each with a random direction in the 216° fan and one random
@@ -14,7 +14,7 @@
 //!
 //! **Here:** the original runs unchanged (it calls the game's rand(), which also decides hits,
 //! so the game's random sequence stays the same) and its particles live out their time, but
-//! they are not drawn: the wound, the way of the hit and the count start the liquid blood. Where
+//! they are not drawn: the wound, the way of the hit and who is hit (`render::blood::bodies`) start the liquid blood. Where
 //! that can't be shown (`render::blood::wanted`) the game's own blood is.
 //!
 //! **Draw order:** the location's late pass draws its objects from the list's head, where every
@@ -22,17 +22,19 @@
 //! number, the turn text, a rocket's explosion). Before each frame's draw the ParticleHits are
 //! moved to the list's head (`draw_order`); the other objects keep their order.
 //!
-//! `--no-fluid-blood` keeps the original particles and order. Hooks: `particle_hit_init`,
-//! `particles_draw`, and `draw_screen` for the order;
+//! `--no-fluid-blood` keeps the original particles and order. Hooks: `character_hit_blood`,
+//! `particle_hit_init`, `particles_draw`, and `draw_screen` for the order;
 //! `smoke_trail_draw`, as a rocket's trail is ordered with the blood.
 
 use crate::render::fire_burst::world;
 use crate::state;
 use bridge::Flow;
-use bridge::effects::{Particles, particle_hit_init, particles_draw, smoke_trail_draw};
+use bridge::characters::Character;
+use bridge::effects::{Particles, character_hit_blood, particle_hit_init, particles_draw, smoke_trail_draw};
+use bridge::items::Item;
 use bridge::sprites::sprite_batch_flush;
 use bridge::world::{self, Point, WorldObject};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 /// The original's particle count for the usual hit.
 const USUAL: f32 = 15.0;
@@ -44,6 +46,16 @@ const MOST: usize = 64;
 thread_local! {
     /// The ParticleHits the liquid blood stands for.
     static OURS: RefCell<Vec<Particles>> = const { RefCell::new(Vec::new()) };
+    /// Whose blood `character_hit_blood` is spraying.
+    static VICTIM: Cell<Option<Character>> = const { Cell::new(None) };
+}
+
+/// Hook on `character_hit_blood`: notes who is hit, for `init`.
+pub fn hit(this: Character, damage: i32, weapon: Option<Item>, attacker: Option<Character>) -> Flow<()> {
+    VICTIM.set(Some(this));
+    character_hit_blood::original(this, damage, weapon, attacker);
+    VICTIM.set(None);
+    Flow::Done(())
 }
 
 /// Hook on `particle_hit_init`: the original, then the liquid blood of the same hit.
@@ -78,7 +90,8 @@ pub fn init(
     if state().trace_game {
         eprintln!("gorky17: blood: count {count} size {size} spread {spread} vspeed {vspeed} +{vspeed_delta} speed {speed} +{speed_delta} height {high}");
     }
-    if crate::render::blood::hit(from, high, side, (count as f32 / USUAL).clamp(0.3, 2.0)) {
+    let much = (count as f32 / USUAL).clamp(0.3, 2.0) * VICTIM.get().map_or(1.0, crate::render::blood::bodies::much);
+    if crate::render::blood::hit(from, high, side, much) {
         OURS.with_borrow_mut(|o| {
             if o.len() >= MOST {
                 o.remove(0);

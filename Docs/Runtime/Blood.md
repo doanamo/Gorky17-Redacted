@@ -1,16 +1,29 @@
 # Blood
 
-Modules: `game/motion/blood.rs` (the game's side), `render/blood.rs`, `render/blood/spray.rs`, `render/blood/film.rs`, `render/renderer/blood.rs`,
-`render/blood.metal`. Setting `fluid-blood`; only with the background's plane, so not in the original's looks or with another filter, where the
+Modules: `game/motion/blood.rs` (the game's side), `render/blood.rs`, `render/blood/spray.rs`, `render/blood/film.rs`, `render/blood/bodies.rs`,
+`render/renderer/blood.rs`, `render/blood.metal`. Setting `fluid-blood`; only with the background's plane, so not in the original's looks or with another filter, where the
 game's own blood is drawn.
 
 ## The original
 - **A hit makes a ParticleHit** of some 15 particles at the wound, all of one size, in a fan of 216° toward the attacker's side. They fall, shrink
   2% a tick, turn into a splat on the ground and are gone in about a second.
+- **Every character bleeds the same:** the count, size and speeds are the game's tuning variables, not the character's or the hit's.
 - **The game's rand() sequence also decides hits,** so the original's init must still run. Its particles live out their time unseen; the port's
   blood uses a generator of its own.
 - **A drop in flight** has "RedCircle"'s frame 1 or 2 (solid blobs), a landed one frame 3, a splat whose alpha thins halfway out and thickens
   again at the edge. `--dump-textures` shows them (64×64 ARGB 4444).
+
+## How much
+- **It all stays** until the next location is loaded, so the usual hit spills only about an eighth of a litre (`spray.rs`, `PARTICLES`): with much
+  more, a dozen hits cover the floor.
+- **People spill half of that:** the heroes and the human enemies, whom the fire knows by their models too (`fire.rs`, `HEADS`).
+- **A creature spills by the root of its body's volume** against a man's, from a quarter (a Judge's child) over a half (a hound) to one and three
+  quarters (a Garcia and all that are larger). By the volume itself the largest would spill over ten times as much, by its height a hound more
+  than a man.
+- **The volume within the model's faces** is measured once per model in a location, as the game first draws it: it is the same in every pose, where a
+  box around the body grows with an outstretched arm. The models are broader than life (Sullivan 0.135 m³). A creature not drawn yet spills
+  the usual, and so does every creature with the scenery's light, the rim light, the flames behind characters and the volumetric fire all off.
+- **Characters are drawn larger in some city battles** (`Motion.md`), and there the same creature measures and spills more.
 
 ## In flight
 - **A liquid of particles** (double density relaxation: Clavet, Beaudoin and Poulin, 2005) in steps of 1/120 s: neighbours too near push each
@@ -35,8 +48,7 @@ game's own blood is drawn.
   uneven ground creeps on for minutes and costs time in every frame. A patch at rest isn't stepped.
 - **It dries in the shader,** from the time each cell was last wetted: the thin first, a puddle in about half a minute, from wet and red to dull and brown.
   Fresh blood runs over blood that has set.
-- **It stays until the next location is loaded,** so a hit spills only about an eighth of a litre (`spray.rs`, `PARTICLES`): with much more, a
-  dozen hits cover the floor. A battle has room for 700 patches; past them ground without blood takes none.
+- **A battle has room for 700 patches;** past them ground without blood takes none.
 
 ## Drawing the film
 - **Over the painted scenery before the bodies,** as the scorch marks (`Fire.md`), so the squares, shadows, characters, clouds' shadows and mist lie over it.
@@ -63,9 +75,10 @@ game's own blood is drawn.
 
 ## Checking
 - **A real hit:** `ReproBlood.sh` (a shotgun on the spider, at frame ~1125); `--no-fluid-blood` for the original's.
-- **Anywhere:** `--repair-items "400;bleed 7 9"` spills a hit's blood over a tile. `--level 03__museum_stairs` with `--no-ground-mist` shows the joints
+- **Anywhere:** `--repair-items "400;bleed 7 9"` spills a usual hit's blood over a tile, `bleed sullivan` a hit's from
+  the level's fighter of that name, as much as it would spill. `--level 03__museum_stairs` with `--no-ground-mist` shows the joints
   between tiles, the stairs and a statue; `--level 01__port_heavy` is the battle without perspective.
-- `--log-fire` prints each hit's place, way and ground height.
+- `--log-fire` prints each hit's place, way, amount and ground height, and a creature's volume.
 - **The order:** `ReproRocket.sh` with `--save-screens` from frame 1488 shows the number "38" over the explosion; `--log-objects` lists the
   order (`--no-fluid-blood`: the original's).
 - **The `rocket` group** counts the game's own particles, which still tick.

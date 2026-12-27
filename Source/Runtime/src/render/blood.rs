@@ -11,6 +11,7 @@
 use std::cell::{Cell, RefCell};
 
 use bridge::battle::{BATTLE_RUNNING, GRID_ORIGIN, GRID_X_AXIS, GRID_Y_AXIS};
+use bridge::characters::Character;
 use bridge::models::{PERSPECTIVE, WORLD_TRANSFORM};
 use bridge::world::Point;
 
@@ -24,6 +25,7 @@ use crate::render::scorch::painted_ground;
 use crate::render::shadows::map::{point_values, transform_values};
 use crate::render::zoom::View;
 
+pub mod bodies;
 pub mod film;
 pub mod spray;
 
@@ -155,6 +157,7 @@ pub fn wanted() -> bool {
 
 /// A location was loaded (depth_calibration.rs).
 pub fn new_location() {
+    bodies::new_location();
     STATE.set(None);
 }
 
@@ -219,6 +222,15 @@ fn spill(from: Vector, away: [f32; 2], much: f32) -> bool {
 /// Blood spilt on the battle's tile `x`, `y` as by a hit from its left (testing/save_repair.rs, `bleed`); false if it can't be.
 pub fn test_hit(x: i32, y: i32) -> bool {
     spill([(x as f32 + 0.5) * TILE, (y as f32 + 0.5) * TILE, 0.9], [1.0, 0.0], 1.0)
+}
+
+/// Blood from a character as by a hit from its left (testing/save_repair.rs, `bleed`); false if it can't be.
+pub fn test_wound(who: Character) -> bool {
+    let (Some(grid), Some([x, y, z, _])) = (grid(), who.placement()) else { return false };
+    let (matrix, translation) = transform_values(WORLD_TRANSFORM);
+    let p = times(&matrix, [x.get(), y.get(), z.get()]);
+    let from = grid.cells(fire::sub(std::array::from_fn(|k| p[k] + translation[k]), grid.corner));
+    spill([from[0], from[1], from[2] + 0.9], [1.0, 0.0], bodies::much(who))
 }
 
 /// The mean brightness (linear) of the map within a tile of a place (metres from the grid's corner).

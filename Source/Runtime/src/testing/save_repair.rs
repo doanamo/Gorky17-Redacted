@@ -42,6 +42,7 @@
 //! - `scorch X Y`: leaves an explosion's mark on tile X, Y of the battle's grid, without the
 //!   explosion (scorch.rs);
 //! - `bleed X Y`: blood over tile X, Y as from a hit (render/blood.rs), without one;
+//!   `bleed NAME`: from the level's fighter NAME, as much as a hit on it spills;
 //! - `level HERO LEVEL [HITS]`: sets HERO's level with the weapon in its hand by the game's own
 //!   `hero_set_weapon_level` (`f_0048fe30`), as the heroes' set-up does for their starting
 //!   weapons, and the hits it has landed with it (`WeaponSkill::hits`, unchanged without HITS):
@@ -84,6 +85,7 @@ pub enum Action {
     Burn(i32, i32),
     Scorch(i32, i32),
     Bleed(i32, i32),
+    Wound(String),
     Level(String, i32, Option<i32>),
     Health(String, i32),
     Experience(String, u32),
@@ -121,6 +123,7 @@ pub fn parse(text: &str) -> Option<(When, Vec<Action>)> {
             ["burn", x, y] => Some(Action::Burn(x.parse().ok()?, y.parse().ok()?)),
             ["scorch", x, y] => Some(Action::Scorch(x.parse().ok()?, y.parse().ok()?)),
             ["bleed", x, y] => Some(Action::Bleed(x.parse().ok()?, y.parse().ok()?)),
+            ["bleed", name] => Some(Action::Wound(name.to_string())),
             ["level", hero, level] => Some(Action::Level(hero.to_string(), level.parse().ok()?, None)),
             ["health", name, max] => Some(Action::Health(name.to_string(), max.parse().ok()?)),
             ["experience", hero, short] => Some(Action::Experience(hero.to_string(), short.parse().ok()?)),
@@ -219,6 +222,13 @@ pub fn run(actions: &[Action]) {
                 let done = crate::render::blood::test_hit(*x, *y);
                 eprintln!("gorky17: repair: {} at {x}, {y}", if done { "blood" } else { "no blood" });
             }
+            Action::Wound(name) => match objects(100_000).find(|o| o.is_named(name.as_bytes())).and_then(|o| o.as_character()) {
+                Some(who) => {
+                    let done = crate::render::blood::test_wound(who);
+                    eprintln!("gorky17: repair: {name}: {}", if done { "blood" } else { "no blood" });
+                }
+                None => eprintln!("gorky17: repair: {name}: no such character"),
+            },
             Action::Leave(name) | Action::Join(name) => {
                 // The party flag: 0 in the party, 1 not.
                 let (flag, done) = if matches!(action, Action::Join(_)) { (0, "joined") } else { (1, "left") };
@@ -369,6 +379,7 @@ mod tests {
         assert_eq!(parse("1000;burn 5 23"), Some((When::Frame(1000), vec![Action::Burn(5, 23)])));
         assert_eq!(parse("1000;scorch 5 23"), Some((When::Frame(1000), vec![Action::Scorch(5, 23)])));
         assert_eq!(parse("1000;bleed 5 23"), Some((When::Frame(1000), vec![Action::Bleed(5, 23)])));
+        assert_eq!(parse("1000;bleed cole"), Some((When::Frame(1000), vec![Action::Wound("cole".into())])));
         assert_eq!(parse("1000;level Sullivan 13"), Some((When::Frame(1000), vec![Action::Level("Sullivan".into(), 13, None)])));
         assert_eq!(parse("1000;level Sullivan 12 44"), Some((When::Frame(1000), vec![Action::Level("Sullivan".into(), 12, Some(44))])));
         assert_eq!(parse("1000;health bt 100"), Some((When::Frame(1000), vec![Action::Health("bt".into(), 100)])));
