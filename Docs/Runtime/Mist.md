@@ -154,7 +154,8 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   by whole cells. A battle's picture shows its characters 1.8 times as large as a walking map does, so there a cell,
   and every length below, is that much larger. Per cell: the flow over the ground, how far the mist there has been
   carried, how much mist the flow has brought there (banks, puffs), how much it is churned up, and how much of it is
-  trodden away.
+  trodden away. The grid's outermost cells are never stepped, so what a move of the grid brings onto them is dropped:
+  a flow or a pressure left there pushes on the cells beside it for good, and the fluid never comes to rest.
 - **Over the ground, not the picture:** a cell is 1 / sin(pitch) longer away from the camera than across, so a whirl
   is round on the ground and flat on the picture.
 - **A flow that keeps its volume:** each step what flows into a cell is made to flow out of it (ten rounds of Jacobi,

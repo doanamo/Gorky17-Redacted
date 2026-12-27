@@ -451,6 +451,15 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             }
             std::mem::swap(field, &mut self.spare);
         }
+        // The rim is never stepped: at rest, or what came onto it would drive the flow for good.
+        for field in self.fields.iter_mut().chain([&mut self.pressure, &mut self.cleared, &mut self.blown]) {
+            for x in 0..ACROSS {
+                (field[x], field[(DOWN - 1) * ACROSS + x]) = (0.0, 0.0);
+            }
+            for y in 0..DOWN {
+                (field[y * ACROSS], field[y * ACROSS + ACROSS - 1]) = (0.0, 0.0);
+            }
+        }
         let moved = |v: usize, by: i32, most: usize| (v as i32 - by).clamp(1, most as i32 - 2) as usize;
         let shifted = |m: [usize; 4]| [moved(m[0], by[0], ACROSS), moved(m[1], by[1], DOWN), moved(m[2], by[0], ACROSS), moved(m[3], by[1], DOWN)];
         self.moving = Some(shifted(moving));
@@ -1126,6 +1135,27 @@ mod tests {
         let into = 1.0 + (ahead[30 * cols + 35] - ahead[30 * cols + 34]);
         assert!(into.abs() < 0.45, "{into}");
         assert!(Scenery { cols, rows, solid: vec![false; cols * rows] }.drift([1.0, 0.0], 0.5).iter().all(|v| *v == 0.0));
+    }
+
+    #[test]
+    fn it_comes_to_rest_after_the_view_moved() {
+        // Blasts while the view goes to and fro, as it does when the player scrolls a battle: what
+        // the grid's move puts on its rim must not keep the fluid flowing once all is quiet.
+        for (flat, rate) in [(0.3, 60), (0.4, 20), (0.5, 60), (0.56, 30), (0.65, 60), (0.8, 20), (1.0, 60)] {
+            let mut wake = open();
+            let mut rests = None;
+            for i in 0..=90 * rate {
+                let time = i as f32 / rate as f32;
+                let middle = if time < 8.0 { [512.0 + 150.0 * (time * 0.9).sin(), 320.0 + 60.0 * (time * 0.7).cos()] } else { [512.0, 320.0] };
+                // Wide blasts at the two places the grid's edge passes over.
+                let gust = Gust { at: [if i % (4 * rate) == 0 { 80.0 } else { 940.0 }, 320.0], reach: 165.0, clears: 1.0, lasts: 0.9, throws: 52.0, whirls: 300.0, churns: 2.6, ..Gust::default() };
+                let moving = wake.frame(middle, time as f64, &[], if time < 8.0 && i % (2 * rate) == 0 { std::slice::from_ref(&gust) } else { &[] }, flat);
+                if time > 8.0 && !moving && rests.is_none() {
+                    rests = Some(time - 8.0);
+                }
+            }
+            assert!(rests.is_some_and(|s| s < 70.0), "flat {flat} at {rate}: {rests:?}");
+        }
     }
 
     /// Not a check: pictures of a walk and a blast seen from above, for looking at the fluid's
