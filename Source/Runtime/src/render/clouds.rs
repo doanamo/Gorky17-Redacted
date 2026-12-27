@@ -225,7 +225,7 @@ impl Place {
 /// (`cloud_thickness`).
 fn drift(way: [f32; 2], seconds: f64) -> [[f32; 2]; 2] {
     let [x, y] = way.map(f64::from);
-    let turned = [[0.65 * x, 0.65 * y], [1.1 * (0.8 * x - 0.6 * y), 1.1 * (0.6 * x + 0.8 * y)]];
+    let turned = [[0.5 * x, 0.5 * y], [0.8 * (0.8 * x - 0.6 * y), 0.8 * (0.6 * x + 0.8 * y)]];
     std::array::from_fn(|i| turned[i].map(|v| (-v * SPEEDS[i] * seconds).rem_euclid(1.0) as f32))
 }
 
@@ -273,9 +273,18 @@ fn sky_share(cells: &[[f32; 3]], cols: usize) -> Vec<[f32; 2]> {
 /// A side of the clouds' pattern, which repeats.
 pub const PATTERN: usize = 256;
 
-/// The clouds' pattern (16 bits a texel, `PATTERN` a side): noise of five sizes, each half as large
-/// and half as strong as the one before.
+/// The pattern of the clouds and the mist, `PATTERN` a side, two values of 16 bits a texel: noise of
+/// five sizes, each half as large as the one before and `FINER` of its strength.
 pub fn pattern() -> Vec<u16> {
+    let [fine, broad] = FINER.map(noise);
+    fine.into_iter().zip(broad).flat_map(|(f, b)| [f, b]).collect()
+}
+
+/// For the first value, the mist's wisps and the rays' streaks; for the second, the clouds' own
+/// shapes: with as much fine noise as the wisps they broke up into small islands.
+const FINER: [f32; 2] = [0.5, 0.25];
+
+fn noise(finer: f32) -> Vec<u16> {
     let lattice = |x: usize, y: usize, seed: u32| {
         let mut h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77) ^ seed.wrapping_mul(0xc2b2_ae3d);
         h = (h ^ h >> 15).wrapping_mul(0x2c1b_3c6d);
@@ -293,7 +302,7 @@ pub fn pattern() -> Vec<u16> {
             let (tx, ty) = (ease((x % wide) as f32 / wide as f32), ease((y % wide) as f32 / wide as f32));
             let at = |dx: usize, dy: usize| lattice((cx + dx) % cells, (cy + dy) % cells, size);
             let (top, bottom) = (at(0, 0) + (at(1, 0) - at(0, 0)) * tx, at(0, 1) + (at(1, 1) - at(0, 1)) * tx);
-            *sum += (top + (bottom - top) * ty) * 0.5f32.powi(size as i32 + 1);
+            *sum += (top + (bottom - top) * ty) * finer.powi(size as i32 + 1);
         }
     }
     let (low, high) = sums.iter().fold((f32::MAX, f32::MIN), |(l, h), &v| (l.min(v), h.max(v)));
@@ -335,7 +344,7 @@ mod tests {
 
     #[test]
     fn the_pattern_repeats_without_a_seam() {
-        let p = pattern();
+        let p = noise(FINER[1]);
         let gap = |a: u16, b: u16| (a as i32 - b as i32).abs();
         let inside = (0..PATTERN * PATTERN).filter(|i| i % PATTERN != 0).map(|i| gap(p[i], p[i - 1])).max();
         let seam = (0..PATTERN).map(|y| gap(p[y * PATTERN], p[y * PATTERN + PATTERN - 1])).max();

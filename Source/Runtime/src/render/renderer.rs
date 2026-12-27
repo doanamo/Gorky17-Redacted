@@ -2564,7 +2564,7 @@ impl Renderer {
         let sky = make(MTLPixelFormat::RG8Unorm, share.width, share.height, &share.values);
         let pattern = match self.cloud_maps.take() {
             Some((_, _, pattern)) => pattern,
-            None => make(MTLPixelFormat::R16Unorm, PATTERN, PATTERN, &pattern().iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()),
+            None => make(MTLPixelFormat::RG16Unorm, PATTERN, PATTERN, &pattern().iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()),
         };
         self.cloud_maps = Some((share.key, sky.clone(), pattern.clone()));
         (sky, pattern)

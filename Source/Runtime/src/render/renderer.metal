@@ -1108,13 +1108,14 @@ static float cloud_thickness(float2 place, float up, constant Clouds &c, texture
     // The moon's light comes down slanted, so what stands `up` over the ground is lit as the
     // ground where that light would have landed: away from the moon.
     float2 p = (place - up * c.moon) * c.per_unit;
-    // Small and close enough that a view of any battle has both clouds and gaps in it.
-    return 0.65 * pattern.sample(repeated, p * 0.65 + c.drift_a).r + 0.35 * pattern.sample(repeated, float2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8) * 1.1 + c.drift_b).r;
+    // Of the pattern's smooth value (clouds.rs, `FINER`) and large, to pass for whole clouds; the second
+    // lookup only changes their outline on the way.
+    return 0.75 * pattern.sample(repeated, p * 0.5 + c.drift_a).g + 0.25 * pattern.sample(repeated, float2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8) * 0.8 + c.drift_b).g;
 }
 // How much cloud stands on that way, 0 to 1, its shadow's edge between the thicknesses `edge`: narrower
 // on a body, about the same middle. The ground's edge is about as wide as a body, which then only
 // changed its brightness as a whole, with no shadow to be seen on it.
-constant float2 CLOUD_EDGE = float2(0.33, 0.63), CLOUD_EDGE_BODY = float2(0.42, 0.54);
+constant float2 CLOUD_EDGE = float2(0.41, 0.55), CLOUD_EDGE_BODY = float2(0.45, 0.51);
 // How much of the moon's slant a body's height counts for. In full, a head was under the cloud of ground
 // half a body's height aside: characters stayed dark on ground that had come out of a shadow, and
 // lit in one. The eye goes by the ground at their feet.
@@ -1190,7 +1191,7 @@ static float cloud_rays(float2 pixel, float d, constant Clouds &c, constant Fit 
         float h = mix(from, top, (float(i) + 0.5) / float(RAY_STEPS));
         sum += (1.0 - smoothstep(0.30, 0.52, cloud_thickness(ray_place(g, h, c), h, c, pattern))) * smoothstep(0.0, 0.4, h / top);
     }
-    float lit = smoothstep(0.05, 0.55, sum / float(RAY_STEPS) * (top - from) / top);
+    float lit = smoothstep(0.09, 0.70, sum / float(RAY_STEPS) * (top - from) / top);
     // Which cloud a point of the way lies under moves this much for each unit it lies higher: a
     // shaft runs along that on the screen, so the streaks are of the place across it (of the
     // ground behind, whatever stands before it).
@@ -1199,8 +1200,8 @@ static float cloud_rays(float2 pixel, float d, constant Clouds &c, constant Fit 
     // The axis across points left on the screen, so the drift is taken off there for the streaks to
     // go the clouds' way, at about their pace (whole multiples: the drift wraps at 1).
     float2 streak = float2(dot(ground, float2(-run.y, run.x)), dot(ground, run));
-    float fine = 0.6 * pattern.sample(repeated, streak * float2(2.0, 0.08) + float2(-3.0 * c.drift_a.x, c.drift_b.y)).r
-               + 0.4 * pattern.sample(repeated, streak * float2(4.3, 0.13) + float2(-4.0 * c.drift_b.x, c.drift_a.y)).r;
+    float fine = 0.6 * pattern.sample(repeated, streak * float2(2.0, 0.08) + float2(-4.0 * c.drift_a.x, c.drift_b.y)).r
+               + 0.4 * pattern.sample(repeated, streak * float2(4.3, 0.13) + float2(-6.0 * c.drift_b.x, c.drift_a.y)).r;
     return (c.debug == 3.0 ? 1.0 : (c.debug == 4.0 ? 0.6 : c.rays)) * high * lit * smoothstep(0.38, 0.62, fine);
 }
 #define SHADOW_INPUTS DEPTH_TEXTURE depth [[texture(0)]], depth2d<float> map [[texture(1)]], \

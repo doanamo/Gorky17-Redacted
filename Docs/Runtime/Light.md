@@ -290,11 +290,15 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
   character stayed dark for seconds on ground that had come out of a shadow, or lit in one. Check: the clouds alone
   (`--cloud-shadow-debug 2`) over the same frames without clouds, a body's factor against that of the ground beside its feet.
 - **To be seen at all** in such dark pictures, and to shape them as dark patches do, the clouds must be strong (a full
-  one leaves dark and dimly lit ground under a third of its brightness, a lamp's bright pool about two thirds) and small: with clouds wider than the view, a battle's still camera could stand in a gap for a long time.
+  one leaves dark and dimly lit ground under a third of its brightness, a lamp's bright pool about two thirds), and none much wider than the view: a battle's still camera then stands in a
+  gap, or under one cloud, for minutes.
+- **To pass for clouds** they are about half a battle's view wide, from a smooth value of the pattern of their own
+  (`clouds.rs`, `FINER`): with the mist's fine noise in them they broke up into small islands that looked like moving
+  noise, however large the pattern was drawn. Check: the city crossing over two minutes with `--cloud-shadow-debug 2`.
 - **They drift the ground mist's way at about half its pace** (`Mist.md`, "Wisps and drift"): at the same pace they
   blend into it.
-- **Their edges are soft:** a wide range of the pattern's thickness goes from lit to dark (`CLOUD_EDGE`). A narrow one
-  shows the pattern's finest noise as a ragged outline.
+- **Their edges are soft:** a range of the pattern's thickness goes from lit to dark (`CLOUD_EDGE`). The larger the
+  clouds are drawn, the narrower it must be for the same blur on the ground.
 - **The ground mist takes them too**, in its own pass, with the share of the ground below (`Mist.md`, "Light").
 - **With the shadow pass:** the clouds multiply the light it works out, at its half resolution. Without a caster in view,
   or with `--no-real-shadows`, the same pass runs for the clouds alone, or they would vanish with the last character.

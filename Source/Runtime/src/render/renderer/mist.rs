@@ -179,7 +179,7 @@ impl Renderer {
         }
         if self.mist.pattern.is_none() {
             use crate::render::clouds::{PATTERN, pattern};
-            self.mist.pattern = filled(&device, MTLPixelFormat::R16Unorm, PATTERN, PATTERN, &pattern().iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
+            self.mist.pattern = filled(&device, MTLPixelFormat::RG16Unorm, PATTERN, PATTERN, &pattern().iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
         }
         if let Some(f) = frame.flow.as_ref().filter(|f| self.mist.flow.as_ref().is_none_or(|have| have.0 != f.version)) {
             let fits = |t: &Texture| (t.width(), t.height()) == (f.width, f.height);
