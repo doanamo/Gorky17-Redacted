@@ -79,9 +79,12 @@ own pose blending already is. Player view and switches: `Features.md`.
   steps growing by 2 pixels a tick to at most 60 (under the blending's cut) and then a sixth of the way left, to where
   the original put the camera. The goal is kept in the camera's range (the follow clamps for 640, so in a wide frame it
   ran into the edge at full speed). A DOLLY the cutscene leaves running still moves the camera until the scriptlet ends
-  (in the original it pulls it back off the hero), so the glide starts anew after it. Faded out (`FADE_LEVEL` or its
+  (in the original it pulls it back off the hero), so the glide starts anew after it. The end drops the DOLLY where it
+  is but leaves its flag set (`CAMERA_DOLLY_ON`): only with `SCRIPT_CAMERA` set too does it move (`dolly_moves`). Taken
+  for running by the flag alone, it held the picture at its goal after MacFadden's meeting (`sewers-macfadden_found`)
+  while the game's camera, which clicks go by, went to the hero. Faded out (`FADE_LEVEL` or its
   target not 0) the camera jumps, the fade in showing the hero at once. `ReproCameraReturn.sh LOCATION SCRIPTLET` plays
-  any cutscene and prints the camera's last moves.
+  any cutscene and prints the camera's last moves and how far the picture ends from the game's camera.
 - **Checking:** `--log-camera` prints each drawing's position between pixels, where the tick's came from (`dolly`,
   `glide`, `tracked`) and the refresh's time; the step from frame to frame over the refreshes' times should stay even.
   Real-time runs: the Trabant battle (`--level 01__port_trabant`) with the mouse held at each screen edge (edge

@@ -68,8 +68,18 @@ pub struct CameraDolly {
     goal_y: i32,
 }
 pub const CAMERA_DOLLY: CameraDolly = CameraDolly(fixed(0x0059_2768));
-/// Set while a DOLLY's move runs (`dolly_start` sets it, `zoom_step` clears it at the goal).
+/// Set by `dolly_start`, cleared by `zoom_step` at the goal: a DOLLY's move that is not finished.
+/// One dropped on the way (SCRIPT_CAMERA cleared) leaves it set; see `dolly_moves`.
 pub const CAMERA_DOLLY_ON: Var<i32> = Var::at(0x0059_284c);
+/// Not 0 while a script or an attack has the camera: the scriptlet commands AUTOCAMERA_OFF and
+/// AUTOCAMERA_ON set and clear it, as does `unit_action_start`; the end of the last scriptlet
+/// clears it. `zoom_step` moves a DOLLY only while it is set, and the walk's follow waits for it.
+pub const SCRIPT_CAMERA: Var<u8> = Var::at(0x0065_1cac);
+
+/// Whether `zoom_step` moves the camera along a DOLLY.
+pub fn dolly_moves() -> bool {
+    CAMERA_DOLLY_ON.get() != 0 && SCRIPT_CAMERA.get() != 0
+}
 
 /// `Camera::background_kind` when the background is one whole picture (a decoded .jpg): its
 /// rows `map_width` pixels apart. Any other value is the .bkg file's own type word, and the
@@ -215,7 +225,7 @@ pub const SHAKE_COUNTER: Var<u32> = Var::at(0x0059_286c);
 /// Non-zero while the camera may go past the map's edges (`location_frame` sets it while it shakes); it also shows `reference_triangle_draw`'s lines, hooked away.
 pub const CAMERA_UNCLAMPED: Var<u8> = Var::at(0x0059_283d);
 
-/// Per tick: moves the zoom (0x51eccc) toward its target (0x51dff0) by the step (0x592848) and sets the camera's scale to it; also moves a DOLLY's camera (CAMERA_DOLLY, whole pixels) while 0x651cac is set.
+/// Per tick: moves the zoom (0x51eccc) toward its target (0x51dff0) by the step (0x592848) and sets the camera's scale to it; also moves a DOLLY's camera (CAMERA_DOLLY, whole pixels) while SCRIPT_CAMERA is set.
 #[game_function(0x0041_fe80, untyped, sure)]
 pub fn zoom_step();
 

@@ -54,7 +54,7 @@
 //! `--no-smooth-camera` turns this off (the original). `--log-camera` (a study) prints a line per
 //! drawing (its fields: `before_draw`).
 
-use bridge::camera::{CAMERA, CAMERA_BELOW_MAP, CAMERA_BELOW_MAP_ON, CAMERA_DOLLY, CAMERA_DOLLY_ON, CAMERA_UNCLAMPED, CameraGlide, ZOOM, ZOOM_STEP, ZOOM_TARGET, camera_build_projection, camera_set_scale};
+use bridge::camera::{CAMERA, CAMERA_BELOW_MAP, CAMERA_BELOW_MAP_ON, CAMERA_DOLLY, CAMERA_UNCLAMPED, CameraGlide, ZOOM, ZOOM_STEP, ZOOM_TARGET, camera_build_projection, camera_set_scale, dolly_moves};
 use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION, TICKS, TICK_FRACTION};
 use bridge::Flow;
 use std::cell::Cell;
@@ -251,7 +251,7 @@ struct Track {
     current: (f64, f64),
     game: (i32, i32),
     axes: [Axis; 2],
-    /// A DOLLY's move ran at the last tick (`CAMERA_DOLLY_ON`), and how far it had come.
+    /// A DOLLY's move ran at the last tick (`dolly_moves`), and how far it had come.
     dolly: bool,
     dolly_progress: f32,
     /// Its start and goal.
@@ -380,11 +380,12 @@ impl Track {
         starts
     }
 
-    /// `step_zoom`, and the camera's way started with it or with a DOLLY that just `started`.
-    fn step_zoom_and_way(&mut self, zoom: f32, goal: f32, eased: bool, started: bool, dolly_on: bool) {
+    /// `step_zoom`, and the camera's way started with it or with a DOLLY that just `started`, or
+    /// started anew without the DOLLY that was `dropped`.
+    fn step_zoom_and_way(&mut self, zoom: f32, goal: f32, eased: bool, started: bool, dropped: bool, dolly_on: bool) {
         let since = self.zoom_done;
         let starts = self.step_zoom(zoom, goal, eased);
-        if starts || started && self.zoom_done < 1.0 {
+        if starts || started && self.zoom_done < 1.0 || dropped && self.pan.is_some() {
             self.start_pan(dolly_on.then(|| dolly_end(zoom, goal)), if starts { 0.0 } else { since });
         }
     }
@@ -409,20 +410,22 @@ impl Track {
         let way = [CAMERA_DOLLY.start_x().get(), CAMERA_DOLLY.start_y().get(), CAMERA_DOLLY.goal_x().get(), CAMERA_DOLLY.goal_y().get()];
         let started = dolly_on && !self.dolly || progress < self.dolly_progress || way != self.dolly_way;
         self.dolly_way = way;
-        if started && !dolly_on {
+        if started && !dolly_on && progress >= 1.0 {
             self.cut_next = true;
         }
+        // One dropped on the way: its cutscene ended first, and the game takes the camera on.
+        let dropped = self.dolly && !dolly_on && progress < 1.0;
         self.dolly_progress = progress;
         match self.tick.map(|last| tick.wrapping_sub(last)) {
             Some(0) if now == self.game && zoom == self.zoom_game => {}
             Some(1) => {
-                self.step_zoom_and_way(zoom, goal, eased, started && dolly_on, dolly_on);
+                self.step_zoom_and_way(zoom, goal, eased, started && dolly_on, dropped, dolly_on);
                 self.step(now, glide, dolly_on);
             }
             // Several ticks at once (a slow frame): the axes carry on at their speed through the
             // ticks missed, and the last one is shown as it is.
             Some(ticks) if ticks <= GAP && ticks > 1 => {
-                self.step_zoom_and_way(zoom, goal, eased, started && dolly_on, dolly_on);
+                self.step_zoom_and_way(zoom, goal, eased, started && dolly_on, dropped, dolly_on);
                 self.zoom = [self.zoom[2]; 3];
                 for axis in &mut self.axes {
                     axis.pos += axis.vel * (ticks - 1) as f64;
@@ -658,7 +661,7 @@ pub fn before_draw() {
     let tick = TICKS.get();
     let now = camera();
     let zoom = ZOOM.get();
-    t.advance(tick, now, zoom, ZOOM_TARGET.get(), GLIDE.with(Cell::take), CAMERA_DOLLY_ON.get() != 0, !s.even_zoom);
+    t.advance(tick, now, zoom, ZOOM_TARGET.get(), GLIDE.with(Cell::take), dolly_moves(), !s.even_zoom);
     let fraction = TICK_FRACTION.get();
     let screen = CURRENT_SCREEN.get();
     let location = screen == SCREEN_LOCATION;

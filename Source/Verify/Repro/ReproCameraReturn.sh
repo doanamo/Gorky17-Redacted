@@ -2,9 +2,11 @@
 # The camera's way back to the hero after a cutscene (camera_return.rs): starts a new game in
 # LOCATION, plays its scriptlet SCRIPTLET (dialogues on by themselves) and prints the camera's
 # last 40 moves: the drawing, the tick, the position, the step in x and y, the zoom, what it
-# followed. A glide starts with short steps; `--no-smooth-camera-return` jumps in one tick.
+# followed; then how far the last picture lies from the game's camera, which clicks go by (at
+# most a pixel each way). A glide starts with short steps; `--no-smooth-camera-return` jumps in one tick.
 # Endings: 02s_toksyny (02_serwers) glides far, to the map's edge; museum-slavsky (03_museum)
-# while a DOLLY still moves the camera; museum-fakenato (03_museum) zoomed; city-macfadden_death_B
+# while a DOLLY still moves the camera; sewers-macfadden_found (02_serwers) with its last DOLLY
+# and zoom dropped on the way; museum-fakenato (03_museum) zoomed; city-macfadden_death_B
 # (04_city) cuts, on a dark screen.
 # Background, deterministic; output in Build/Repro/CameraReturn-SCRIPTLET.txt.
 # Usage: Source/Verify/Repro/ReproCameraReturn.sh LOCATION SCRIPTLET [frames (default 9000)] [more game options]
@@ -26,3 +28,5 @@ grep '^gorky17: camera: draw' "$out.txt" | awk '
     { split($14, c, ","); if ($10 != tick) { dx = c[1] - x; dy = c[2] - y
         if (dx || dy || $18 != zoom) print "draw", $4, "tick", $10, "at", $14, "step", dx, dy, "zoom", $18, $(NF - 2)
         x = c[1]; y = c[2]; zoom = $18; tick = $10 } }' | tail -40
+grep '^gorky17: camera: draw' "$out.txt" | tail -1 | awk '
+    { split($14, c, ","); split($16, s, ","); print "picture off the camera by", s[1] - c[1], s[2] - c[2] }'

@@ -2033,7 +2033,7 @@ fn floor_kept(scale: f64, map_h: i32) -> bool {
         && map_h <= HEIGHT as i32
         && CURRENT_SCREEN.get() == SCREEN_LOCATION
         && bridge::battle::BATTLE_RUNNING.get() == 0
-        && bridge::camera::CAMERA_DOLLY_ON.get() == 0
+        && !bridge::camera::dolly_moves()
 }
 
 #[cfg(test)]
