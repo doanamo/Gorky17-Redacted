@@ -4,10 +4,11 @@
 //! **The original:** one object of the battle holds which tiles of its grid burn (`BurningGround`),
 //! and draws a sprite as tall as a man on each.
 //!
-//! **Here:** low flames that lick over the ground, the same fluid as a burning body's (fire.rs,
+//! **Here:** a low, even fire over each burning square, so that the player sees which they are, with
+//! taller flames only within the area: the same fluid as a burning body's (fire.rs,
 //! fire.metal) of another kind: a floor that burns all over, three tiles each way, that goes on at
 //! its other side. That one fluid is laid over all the ground that burns, so its cost does not grow
-//! with the tiles; a map of how strongly each of them burns cuts the flames out of it as they are
+//! with the tiles; a map of how strongly each of them burns cuts the squares out of it as they are
 //! drawn, so that each catches and goes out by itself. This module follows the tiles and says where
 //! they lie in the world.
 //!
@@ -32,8 +33,8 @@ pub const ACROSS: usize = 3;
 pub const NUMBER: u64 = 0;
 /// How far beyond the burning tiles their light is drawn, in tiles.
 pub const BEYOND: f32 = 1.5;
-/// How far the flames' ragged edge may reach beyond them (fire.metal, `fire_map`).
-const EDGE: f32 = 0.5;
+/// How far the flames may reach beyond them as they fade at their sides (fire.metal, `fire_map`).
+const EDGE: f32 = 0.15;
 /// How many tiles are as long as a man is tall.
 const TILES_TALL: f32 = 2.0;
 /// How long a tile takes to catch and to go out, in seconds.
@@ -141,7 +142,7 @@ pub fn burn(now: f64, gone: f32, ways: &Ways) -> Option<Burn> {
             let at = |right: f32| ways.screen(frame.world([(x + right) * cells, 0.3 * cells, y * cells]));
             if let (Some(a), Some(b)) = (at(-0.4), at(0.4)) {
                 let flicker = 0.85 + 0.15 * ((now * 11.0 + x as f64 * 2.1).sin() * (now * 6.3 + y as f64 * 1.7).cos()) as f32;
-                crate::render::lights::glow([0.5 * (a[0] + b[0]), a[1]], a[2], (a[0] - b[0]).abs(), [1.0, 0.45, 0.13].map(|c| 0.1 * c * s.strength[i] * flicker));
+                crate::render::lights::glow([0.5 * (a[0] + b[0]), a[1]], a[2], (a[0] - b[0]).abs(), [1.0, 0.45, 0.13].map(|c| 0.045 * c * s.strength[i] * flicker));
             }
         }
         Some(burn)

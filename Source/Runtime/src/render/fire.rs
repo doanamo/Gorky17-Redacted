@@ -87,7 +87,8 @@ impl Grid {
     }
     /// How fine it is next to the finest, and the looks in each stride (fire.metal, `FIRE_DETAIL`, `FIRE_LOOKS`).
     pub fn detail(self) -> (f32, i32) {
-        (self.tall / 46.0, if self.pixel > 0.7 { 2 } else { 1 })
+        // (Finer wisps than these make the low fire on the ground grainy.)
+        ((self.tall / 46.0).min(if self.ground { 0.7 } else { 1.0 }), if self.pixel > 0.7 { 2 } else { 1 })
     }
 }
 /// The lights a fire gives (fire.metal, `FIRE_LIGHTS`) and the noise's texels a side.
@@ -632,7 +633,7 @@ impl Burn {
             with(up, first[1]),
             with(ahead, LIGHT),
             [ways.size[0], ways.size[1], SCREEN_DEPTH, self.time],
-            with(self.seen[0], 0.0),
+            with(self.seen[0], ground_fire::BEYOND),
             with(self.seen[1], 0.0),
         ]
     }

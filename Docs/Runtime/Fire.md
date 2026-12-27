@@ -36,16 +36,20 @@ characters in front".
   (looks and neighbours wrap around, and the noise that drives it repeats a whole number of times). It is laid over all
   the ground that burns, so its cost does not grow with the tiles; that it repeats every three tiles does not show,
   as the noise finer than the grid does not.
-- **A map cuts the flames out of it:** how strongly each tile burns, with a ragged edge. Toward the edge the flames get lower, not
-  paler. So a tile catches and goes out by itself without the fluid knowing.
-- **Tongues, not a carpet:** ground that burns evenly boils like a cloud. The fuel lies in patches with bare ground
-  between, where the air comes down and in and draws each patch up into a tongue. A floor differs from a body's box in this
+- **The player must see which squares burn,** which comes before looking real: a low fire covers each burning square evenly up to its
+  straight sides and fades in a narrow strip there; only further inside may flames stand tall, as they
+  would hide the side. Real tongues with bare ground between them did not show the area. The mist beside takes little of the glow for the same reason.
+- **A map cuts that out of the fluid** (`fire_map`): for each place how much of the low fire burns there, and whether flames may be tall.
+  So a tile catches and goes out by itself without the fluid knowing. Heat must be taken to nothing at the map's end, or
+  the flames are cut off along it. The ground glows by itself under the flames, so no square has a gap.
+- **Tall flames in a low fire:** ground that burns evenly boils like a cloud. In patches the fuel burns hotter than in the low fire around them,
+  where the air comes down and in and draws each patch up into a tongue. A floor differs from a body's box in this
   too: nothing flows through it, and the pressure under it is that over it.
 - **The same kernels** as a body's, made a second time with the ground's grid worked in (function constants: `Kind`).
 - **Its light** is added up once a step on a coarse grid over the ground (`fire_spill`, a light for each tile of the
   fluid): a pixel takes one look, however many tiles burn.
 - **The painted ground is up to 0.7 m off the floor** by its depths, in steps of about a tile. What is that near the floor is taken to lie on
-  it, or the steps show in the light and cut the flames' roots.
+  it, or the steps show in the light and as lines across the low fire.
 - **Laid over the scene right after the pass,** not where the game drew its sprites: that object is gone while the last flames
   burn down.
 
@@ -88,7 +92,9 @@ characters in front".
   otherwise showed as lines across the flames before them.
 - **All fires in one pass,** into one texture: a way is hundreds of looks one after the other, so a pass for each fire
   takes about as long at any size.
-- **Only the outline of the box** is drawn on screen, about two thirds of the rectangle around it.
+- **Only the outline of the box** (with room for its light) is drawn on screen, about two thirds of the rectangle around it. The light goes to nothing
+  with the length of the way through that room: it reaches further than the box, and its end showed as a hard line. By the place that is lit it
+  can't be done, as the painted ground lies too far off the floor.
 - **A picture stands** until its fluid takes a step or it is seen from elsewhere (a scrolling camera): at 120 frames a
   second that is half of the drawing, and bodies move too little in between to show at the edges.
 - **Colour:** a black body's (Wien's law for three wavelengths) at 1150 to 1960 K by the heat, times the soot: gas that

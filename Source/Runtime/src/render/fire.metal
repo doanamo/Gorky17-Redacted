@@ -177,7 +177,7 @@ kernel void fire_move(texture3d<float> flow [[texture(0)]], texture3d<float> hea
     float3 size = float3(FIRE_LOW), p = float3(id) + 0.5, q = p + f.shift.xyz;
     float3 v = fire_flow(flow, q - dt * fire_flow(flow, q));
     float hot = fire_look(heat, q / size).r;
-    v.y += dt * (FIRE_GROUND ? 1.5 : 1.0) * FIRE_RISE * metre * hot;
+    v.y += dt * (FIRE_GROUND ? 2.0 : 1.0) * FIRE_RISE * metre * hot;
     float4 turning = fire_look(curl, q / size);
     if (turning.w > 0.4) {
         float3 e = float3(1.0, 0.0, 0.0);
@@ -328,7 +328,7 @@ kernel void fire_burn(texture3d<float> flow [[texture(0)]], texture3d<float> hea
     // It cools the faster the hotter it is (it glows), and where cold air is mixed in.
     // Flames die out before a person's face.
     float face = f.head.w > 0.0 ? 1.0 - smoothstep(0.8, 1.3, distance(0.5 * p, f.head.xyz) / f.head.w) : 0.0;
-    gas.r = max(gas.r - dt * (1.9 + 2.4 * gas.r * gas.r) * (FIRE_GROUND ? 0.62 : 1.0 + 2.5 * face), 0.0);
+    gas.r = max(gas.r - dt * (1.9 + 2.4 * gas.r * gas.r) * (FIRE_GROUND ? 0.45 : 1.0 + 2.5 * face), 0.0);
     gas.g = gas.r > 0.0 ? saturate(gas.g + dt * 11.0 * (1.0 - gas.g)) : gas.g * exp(-dt * 2.5);
     // The fire on the surface: low all over, higher in patches that wander over it.
     float burning = saturate(1.75 - 0.5 * p.y);                         // the ground: its two lowest cells and a bit
@@ -342,8 +342,9 @@ kernel void fire_burn(texture3d<float> flow [[texture(0)]], texture3d<float> hea
         float slow = noise.sample(fire_tile, (world * fire_often(13.0, f) + float3(0.0, -2.2 * f.step.z, 0.7 * f.step.z) + f.shift.w) / 32.0).x;
         float quick = noise.sample(fire_tile, (world * fire_often(37.0, f) + float3(1.1 * f.step.z, -9.0 * f.step.z, 0.0) + f.shift.w) / 32.0).y;
         float patches = mix(0.42 + 0.3 * quick, 1.0, smoothstep(-0.12, 0.36, slow + 0.4 * quick));
-        // The ground's stand apart: the air between them comes down and in, and draws each into tongues.
-        if (FIRE_GROUND) patches = smoothstep(-0.08, 0.3, slow + 0.35 * quick);
+        // The ground's stand apart in a low fire that burns all over: the air between them comes down
+        // and in, and draws each into tongues.
+        if (FIRE_GROUND) patches = max(0.5 + 0.2 * quick, smoothstep(0.0, 0.3, slow + 0.35 * quick));
         float lit = burning * patches;
         gas.g = mix(gas.g, 0.0, saturate(lit * 1.4));
         gas.r = max(gas.r, saturate(lit * 1.1));
@@ -402,20 +403,21 @@ kernel void fire_where(texture3d<float> found [[texture(0)]], texture3d<float, a
     out.write(float4(any_near), id);
 }
 
-// The ground's map: how much of the fire burns at each place of the field, by its tiles' strengths.
-// Its edge is ragged and lies where the tiles end.
-kernel void fire_map(texture2d<float, access::write> out [[texture(0)]], texture3d<float> noise [[texture(1)]], constant uchar *tiles [[buffer(0)]],
-                     uint2 id [[thread_position_in_grid]]) {
+// The ground's map, by its tiles' strengths. The player must see which squares burn, so x, the even low
+// fire, fills each up to its sides and fades over a narrow strip there; y, where the flames may stand
+// tall, comes up only further in.
+kernel void fire_map(texture2d<float, access::write> out [[texture(0)]], constant uchar *tiles [[buffer(0)]], uint2 id [[thread_position_in_grid]]) {
     float2 at = (float2(id) + 0.5) * float(FIRE_FIELD) / float2(out.get_width(), out.get_height()), from = floor(at - 0.5), w = at - 0.5 - from;
-    float burns = 0.0;
+    float2 strip = saturate((w - 0.5) / 0.3 + 0.5);
+    float low = 0.0, tall = 0.0;
     for (int i = 0; i < 4; i++) {
         int2 c = int2(i & 1, i >> 1), t = int2(from) + c;
         if (any(t < 0) || any(t >= FIRE_FIELD)) continue;
-        burns += float(tiles[t.y * FIRE_FIELD + t.x]) / 255.0 * (c.x == 0 ? 1.0 - w.x : w.x) * (c.y == 0 ? 1.0 - w.y : w.y);
+        float strength = float(tiles[t.y * FIRE_FIELD + t.x]) / 255.0;
+        low += strength * (c.x == 0 ? 1.0 - strip.x : strip.x) * (c.y == 0 ? 1.0 - strip.y : strip.y);
+        tall += strength * (c.x == 0 ? 1.0 - w.x : w.x) * (c.y == 0 ? 1.0 - w.y : w.y);
     }
-    float frays = noise.sample(fire_tile, float3(at * 9.0, 5.0) / 32.0).x + 0.6 * noise.sample(fire_tile, float3(at * 21.0, 11.0) / 32.0).y;
-    // (Nothing where no tile is near: the noise alone lights nothing.)
-    out.write(float4(smoothstep(0.3, 0.75, burns + 0.22 * frays * saturate(burns * 5.0))), id);
+    out.write(float4(smoothstep(0.3, 0.9, low), smoothstep(0.55, 0.9, tall), 0.0, 0.0), id);
 }
 
 // The light the burning tiles throw, at the places of a coarse grid over the field: xyz whence it
@@ -438,7 +440,7 @@ kernel void fire_spill(texture3d<float, access::write> out [[texture(0)]], const
         float3 to = light.xyz + float3((t - part).x, 0.0, (t - part).y) * tile - place;
         float2 far = to.xz / (2.0 * tile);
         float away = dot(to, to) / (metre * metre), ends = saturate(1.0 - dot(far, far));
-        float falls = 2.0 * light.w * strength * ends * ends / (away + 0.12);     // a tile wide, no point
+        float falls = 0.7 * light.w * strength * ends * ends / (away + 0.12);     // a tile wide, no point
         sum += falls * float4(to / (metre * sqrt(away + 1e-4)), 1.0);
     }
     out.write(sum, uint3(cell));
@@ -452,7 +454,7 @@ struct FireView {
     float4 up;          // w: the same (down)
     float4 ahead;       // w: how strong the fire's light on what is around it is
     float4 screen;      // the game's projection's size, a depth on screen for one of the camera's, the time
-    float4 low, high;   // the corners of what is seen of it: the whole box, or where the ground burns
+    float4 low, high;   // the corners of what is seen of it: the whole box, or where the ground burns; low.w: how many tiles further its light goes
 };
 
 // What hot soot glows: a black body's red, green and blue (linear) at `heat` (0 to 1), 1 for the
@@ -464,6 +466,20 @@ static float3 fire_glow(float heat) {
 }
 
 static float fire_grain(float2 p) { return fract(52.9829189 * fract(dot(p, float2(0.06711056, 0.00583715)))); }
+
+// The way through a twin's pixel in cells, for each of the camera's depths.
+static float3 fire_way(float2 pixel, constant FireView &view, constant Fit &fit) {
+    float2 at = game_position(pixel, fit) - 0.5;            // Direct3D's pixel centres
+    float2 screen = float2(2.0 * at.x / view.screen.x - 1.0, 1.0 - 2.0 * at.y / view.screen.y);
+    return view.right.xyz * screen.x + view.up.xyz * screen.y + view.ahead.xyz;
+}
+
+// The depth `seen` along a way, for the burning ground. The scenery's painted depths come in steps,
+// which showed in the light on the ground and in the low fire: what is close to the ground is taken to lie on it.
+static float fire_floor(float seen, float3 way, constant FireView &view) {
+    float ground = -view.from.y / way.y, over = abs(view.from.y + seen * way.y) / view.from.w;
+    return ground > 0.0 ? mix(ground, seen, smoothstep(0.75, 1.1, over)) : seen;
+}
 
 // Of a fire's pictures only what its box covers on screen is drawn: its outline, in the target's own places (-1 to 1).
 vertex Plain vertex_fire(uint id [[vertex_id]], constant float2 *outline [[buffer(0)]]) { return { float4(outline[id], 0.0, 1.0) }; }
@@ -485,22 +501,15 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
     float per = f.shift.x;
     float2 small = floor(in.position.xy) - float2(0.0, f.shift.y);
     float2 pixel = min(floor(small * per + 0.5 * per) + 0.5 + float2(view.right.w, view.up.w), float2(depth.get_width(), depth.get_height()) - 0.5);
-    float2 at = game_position(pixel, fit) - 0.5;            // Direct3D's pixel centres
-    float2 screen = float2(2.0 * at.x / view.screen.x - 1.0, 1.0 - 2.0 * at.y / view.screen.y);
-    float3 way = view.right.xyz * screen.x + view.up.xyz * screen.y + view.ahead.xyz;
+    float3 way = fire_way(pixel, view, fit);
     float seen = DEPTH_READ(uint2(pixel), 0) / view.screen.z, metre = view.from.w;
     float3 size = float3(FIRE_LOW);
     FirePicture o;
-    o.depth = seen;
 
     // The light on what is seen here.
     bool body = bodies.get_width() > 1 && bodies.read(uint2(pixel)).r != 0;
-    if (FIRE_GROUND && !body) {
-        // The scenery's painted depths come in steps, which showed in the light on the ground and at
-        // the flames' roots: what is close to the ground is taken to lie on it.
-        float ground = -view.from.y / way.y, over = abs(view.from.y + seen * way.y) / metre;
-        if (ground > 0.0) seen = mix(ground, seen, smoothstep(0.75, 1.1, over));
-    }
+    if (FIRE_GROUND && !body) seen = fire_floor(seen, way, view);
+    o.depth = seen;
     float3 place = view.from.xyz + seen * way;
     float3 dx = dfdx(place), dy = dfdy(place);
     float3 facing = cross(dx, dy);
@@ -520,6 +529,12 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
             lit += lights[i].w * falls / (away + 0.035);
         }
     }
+    // Only what the box's room for the light covers on screen is drawn (`Burn::corners`): the light goes
+    // to nothing with the way through that, or its end shows as a line.
+    float3 room = FIRE_GROUND ? float3(view.low.w * tile, 0.0, view.low.w * tile) : size * float3(0.2, 0.25, 0.2);
+    float3 u = (view.low.xyz - room - view.from.xyz) / way, v = (view.high.xyz + float3(room.x, 0.0, room.z) - view.from.xyz) / way;
+    float3 into = min(u, v), out_of = max(u, v);
+    lit *= smoothstep(0.0, 0.3 * size.y, (min3(out_of.x, out_of.y, out_of.z) - max3(into.x, into.y, into.z)) * length(way));
     lit *= view.ahead.w;
     // Close to the fire no whiter than cloth in it; the ground's falls on the mist over the ground
     // too, which is bright by itself.
@@ -537,11 +552,13 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
     float left = 1.0;
     float3 sum = float3(0.0);
     float3 rise = float3(0.0, view.screen.w, 0.0);
-    for (int i = 0; i < 400 && t < end && left > 0.02; i++) {
+    for (int i = 0; i < 400 && t < end && left > (FIRE_GROUND ? 0.06 : 0.02); i++) {
         float3 p = view.from.xyz + t * way;
         float3 block = clamp(floor(0.5 * p), 0.5 * view.low.xyz, 0.5 * view.high.xyz - 1.0);
-        float burns = FIRE_GROUND ? map.sample(over, p.xz / (tile * FIRE_FIELD)).r : 1.0;
-        if (burns == 0.0 || where.read(uint3(block) % uint3(FIRE_LOW / 2)).r == 0.0) {
+        float2 burns = FIRE_GROUND ? map.sample(over, p.xz / (tile * FIRE_FIELD)).rg : float2(1.0);
+        // (Beside the tall flames nothing is left of them this high.)
+        bool above = FIRE_GROUND && (1.0 - burns.y) * 0.25 * (p.y - 1.5) >= 0.95;
+        if (burns.x == 0.0 || above || where.read(uint3(block) % uint3(FIRE_LOW / 2)).r == 0.0) {
             // On to where the way leaves the block, in whole strides: starting anew at its side, all
             // ways would be in step there, and it showed as a line.
             float3 out = (2.0 * block + select(float3(0.0), float3(2.0), way > 0.0) - view.from.xyz) / way;
@@ -566,19 +583,29 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
             // (One look for both: the noise's last field is twice as fine as the others.)
             float4 folds = noise.sample(fire_tile, (FIRE_DETAIL * (world * (FIRE_GROUND ? float3(62.0, 24.0, 62.0) : float3(80.0, 48.0, 80.0)) - rise * (FIRE_GROUND ? 48.0 : 72.0)) + f.shift.w) / 32.0);
             float2 gas = fire_look(heat, (p + 1.1 * folds.xyz) / size).rg;
-            // Toward the edge of the burning ground the flames get lower.
-            if (FIRE_GROUND) gas.r = max(gas.r - (1.0 - burns) * (0.3 + 0.12 * p.y), 0.0);
+            // Toward the sides of the burning ground the flames get lower, and at them thinner, to nothing.
+            if (FIRE_GROUND) gas.r = max(gas.r - (1.0 - burns.x) * 0.5 - (1.0 - burns.y) * 0.25 * max(p.y - 1.5, 0.0), 0.0);
             if (gas.r <= 0.02) continue;
             float h = saturate(gas.r + 0.24 * folds.w * (1.0 - 0.6 * gas.r) * smoothstep(0.0, 0.12, gas.r));
             // The end of the way into a surface fades in, so nothing is cut off along a line.
             float soft = saturate((end - where_in) * along / 1.2);
-            float flame = smoothstep(0.10, 0.42, h) * soft;
+            float flame = smoothstep(0.10, 0.42, h) * soft * burns.x;
             // Young flame is thin and clear; soot makes it glow. A trace of blue at its root.
-            float3 glow = fire_glow(smoothstep(0.10, 0.82, h)) * flame * (0.05 + 0.95 * gas.g) * 54.0;
+            float3 glow = fire_glow(smoothstep(FIRE_GROUND ? 0.0 : 0.10, FIRE_GROUND ? 0.72 : 0.82, h)) * flame * (0.05 + 0.95 * gas.g) * 54.0;
             glow += float3(0.05, 0.16, 0.5) * flame * (1.0 - gas.g) * (FIRE_GROUND ? 0.1 : 0.4);
             float dim = flame * gas.g * (FIRE_GROUND ? 4.0 : 8.0) + smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.10, 0.3, h)) * gas.g * 1.1 * soft;
             sum += left * glow * metres;
             left *= exp(-dim * metres);
+        }
+    }
+    // The ground itself glows evenly under the flames, so no burning square has a gap.
+    if (FIRE_GROUND && !body && place.y < 1.0) {
+        float film = map.sample(over, place.xz / (tile * FIRE_FIELD)).r;
+        if (film > 0.0) {
+            float3 world = place / metre;
+            float flicker = noise.sample(fire_tile, (world * 34.0 - rise * float3(0.0, 14.0, 0.0)) / 32.0).x + 0.6 * noise.sample(fire_tile, (world * 90.0 - rise * float3(0.0, 40.0, 0.0)) / 32.0).w;
+            sum += left * film * fire_glow(0.62 + 0.28 * flicker) * 2.2;
+            left *= 1.0 - 0.45 * film;
         }
     }
     o.fire = float4(sum, 0.0);
@@ -591,9 +618,12 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
 struct FireScaled { float4 fire [[color(0)]]; float2 rest [[color(1)]]; };
 fragment FireScaled fragment_fire_upscale(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]], texture2d<float> fire [[texture(1)]],
                                           texture2d<float> rest [[texture(2)]], texture2d<float> depths [[texture(3)]],
-                                          constant FireView &view [[buffer(0)]], constant float4 &from_small [[buffer(1)]]) {
+                                          texture2d<uint> bodies [[texture(4), function_constant(FIRE_GROUND)]],
+                                          constant FireView &view [[buffer(0)]], constant float4 &from_small [[buffer(1)]], constant Fit &fit [[buffer(2)]]) {
     float per = from_small.x;                                           // y: how far down this fire's is; zw its size
-    float seen = DEPTH_READ(uint2(in.position.xy + float2(view.right.w, view.up.w)), 0) / view.screen.z;
+    float2 pixel = in.position.xy + float2(view.right.w, view.up.w);
+    float seen = DEPTH_READ(uint2(pixel), 0) / view.screen.z;
+    if (FIRE_GROUND && !(bodies.get_width() > 1 && bodies.read(uint2(pixel)).r != 0)) seen = fire_floor(seen, fire_way(pixel, view, fit), view);
     float cell = 1.0 / length(view.ahead.xyz);                          // a cell's depth
     // All that lies behind the fire's box is behind the same flames: only depths in it are told apart
     // (the scenery's come in steps, and showed in the flames before them).

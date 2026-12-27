@@ -248,7 +248,7 @@ impl Volume {
         // Both lie between 0 and 1: a byte each does, and most of the time goes into fetching them.
         let fine = || volume_texture(device, MTLPixelFormat::RG8Unorm, grid.fine(), MTLStorageMode::Private);
         let field = || {
-            let map = texture(device, MTLPixelFormat::R8Unorm, MAP_SIDE, MAP_SIDE, MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite, MTLStorageMode::Private).ok()?;
+            let map = texture(device, MTLPixelFormat::RG8Unorm, MAP_SIDE, MAP_SIDE, MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite, MTLStorageMode::Private).ok()?;
             Some(Field { map, spill: volume_texture(device, MTLPixelFormat::RGBA16Float, SPILL_SIZE, MTLStorageMode::Private)?, tiles: None })
         };
         let private = |bytes| device.newBufferWithLength_options(bytes, MTLResourceOptions::MTLResourceStorageModePrivate);
@@ -488,7 +488,7 @@ fn step_all(steps: &Steps, fires: &mut [Going], noise: &Texture) {
         steps.values(&**tiles, 0);
         let changed = field.tiles.as_ref() != Some(tiles);
         if changed {
-            steps.run(&g.kernels[MAP], &[&field.map, noise], [MAP_SIDE, MAP_SIDE, 1]);
+            steps.run(&g.kernels[MAP], &[&field.map], [MAP_SIDE, MAP_SIDE, 1]);
             field.tiles = Some(tiles.clone());
         }
         // All of it when that changed, or else where the light reaches: two tiles around.
@@ -708,7 +708,9 @@ impl Renderer {
                     encoder.setFragmentTexture_atIndex(Some(t), i);
                 }
                 encoder.setFragmentBytes_length_atIndex(NonNull::from(&view).cast(), std::mem::size_of_val(&view), 0);
+                encoder.setFragmentTexture_atIndex(Some(&bodies), 4);
                 encoder.setFragmentBytes_length_atIndex(NonNull::from(&from_small).cast(), std::mem::size_of_val(&from_small), 1);
+                encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 2);
             }
             draw_outline(&encoder, &volume.corners, 1.0, first.map(|v| v as f32), [fire.width() as f32, fire.height() as f32]);
             encoder.endEncoding();
