@@ -92,7 +92,7 @@ const FALL: f32 = 0.6;
 /// What a cloud takes from who stands there, as a share of what it takes from the ground: a body
 /// stands up into light from all round, and has no mist lying over it to keep it pale. As dark as
 /// the ground, dark clothes were black in every shadow.
-const BODY: f32 = 0.9;
+const BODY: f32 = 0.87;
 /// And less where the painting itself is dark, between these times the sky's level, down to
 /// `BODY_LEAST` of it: no moonlight falls there that a cloud could take, and the light from the
 /// scenery (scenery_light.rs) has darkened the body for it already.

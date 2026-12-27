@@ -150,6 +150,8 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.
   its middling darkness held back first (`KNEE`): a few lamps pull the mean far above ordinary ground, and by the plain
   root a hero on a mid-grey lab floor or in most of the port lost up to half the light. It is limited to 0.2–1.6 (a higher floor left a character deep inside a black shadow standing out of it), and applied in
   gamma 2.2 terms to the draw's colours in the 3D shader.
+- **What brightens a body counts for less** (`LIT`), lit ground and mist alike: in full, characters stood out of the dark
+  pictures. What darkens them is not touched.
 - **The ground mist lights who stands in it:** the mist is far paler than the ground it lies on (`Mist.md`, "Light"),
   so a body with the bare ground's light is too dark beside it. That shows on middling ground: there the scenery's
   light changes nothing, while in the dark the mist is dark too and on lit ground the body is bright already. So the

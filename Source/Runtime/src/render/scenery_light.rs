@@ -67,6 +67,9 @@ const ADAPT_SECONDS: f32 = 3.0;
 const COLOUR: f32 = 0.5;
 const TINT: (f32, f32) = (0.75, 1.3);
 const BRIGHTNESS: (f32, f32) = (0.2, 1.6);
+/// How much is kept of what lit ground and mist add to a body's own brightness: in full they made
+/// it stand out of the dark pictures.
+const LIT: f32 = 0.5;
 /// How far below the mean (in the ratio's logarithm) the ground's darkness is held back by half:
 /// a little darker than the mean is ordinary ground, not shadow (a few lamps pull the mean up),
 /// and what is really dark still darkens a body nearly in full.
@@ -1016,6 +1019,11 @@ fn rim_shade(ratio: f32, strength: f32, mist: f32) -> f32 {
     smoothstep(RIM_SHADE, f * (1.0 + mist * (-0.5 * far * far).exp()))
 }
 
+/// A brightness factor with what is above 1 lessened (`LIT`).
+fn lit(f: f32) -> f32 {
+    if f > 1.0 { 1.0 + (f - 1.0) * LIT } else { f }
+}
+
 /// The logarithm of a brightness ratio with middling darkness held back (`KNEE`).
 fn bend(ratio: f32) -> f32 {
     if ratio < 0.0 { -ratio * ratio / (KNEE - ratio) } else { ratio }
@@ -1034,7 +1042,7 @@ fn factor(local: [f32; 3], mean: [f32; 3], strength: f32, low: f32, mist: f32) -
     // The mist's light, by the ratio as limited: past the limits it stays as it is there, or a
     // body on brighter ground yet would be darker again.
     let far = ratio.min(BRIGHTNESS.1.ln() / strength.max(1e-3)) / MIST_REACH;
-    let f = f * (1.0 + mist * (-0.5 * far * far).exp());
+    let f = lit(f * (1.0 + mist * (-0.5 * far * far).exp()));
     let tint: [f32; 3] = std::array::from_fn(|k| {
         let own = local[k] / lr;
         let against = own / (mean[k] / lm).max(1e-3);
@@ -1058,11 +1066,11 @@ mod tests {
     #[test]
     fn darker_and_brighter_places_stay_within_the_limits() {
         let mean = [0.1; 3];
-        let (low, high) = (BRIGHTNESS.0.powf(1.0 / 2.2), BRIGHTNESS.1.powf(1.0 / 2.2));
+        let (low, high) = (BRIGHTNESS.0.powf(1.0 / 2.2), lit(BRIGHTNESS.1).powf(1.0 / 2.2));
         assert!((factor([1e-4; 3], mean, 0.5, BRIGHTNESS.0, 0.0)[0] - low).abs() < 1e-5);
         assert!((factor([10.0; 3], mean, 0.5, BRIGHTNESS.0, 0.0)[0] - high).abs() < 1e-5);
         // Twice the mean's light, softened by the square root.
-        assert!((factor([0.2; 3], mean, 0.5, BRIGHTNESS.0, 0.0)[0] - 2f32.sqrt().powf(1.0 / 2.2)).abs() < 1e-5);
+        assert!((factor([0.2; 3], mean, 0.5, BRIGHTNESS.0, 0.0)[0] - lit(2f32.sqrt()).powf(1.0 / 2.2)).abs() < 1e-5);
     }
 
     #[test]
@@ -1084,11 +1092,11 @@ mod tests {
     fn mist_brightens_a_body_on_middling_ground_most() {
         let mean = [0.1; 3];
         let gain = |v: f32| factor([v; 3], mean, 0.5, BRIGHTNESS.0, 0.3)[0] / factor([v; 3], mean, 0.5, BRIGHTNESS.0, 0.0)[0];
-        assert!((gain(0.1) - 1.3f32.powf(1.0 / 2.2)).abs() < 1e-5);
+        assert!((gain(0.1) - lit(1.3).powf(1.0 / 2.2)).abs() < 1e-5);
         assert!(gain(0.01) < 1.001 && gain(0.03) < gain(0.1) && gain(0.3) < gain(0.1));
         // Brighter ground still gives a brighter body.
-        let lit = |v: f32| factor([v; 3], mean, 0.5, BRIGHTNESS.0, 0.3)[0];
-        assert!((1..40).all(|i| lit(0.01 * 1.15f32.powi(i)) >= lit(0.01 * 1.15f32.powi(i - 1))));
+        let body = |v: f32| factor([v; 3], mean, 0.5, BRIGHTNESS.0, 0.3)[0];
+        assert!((1..40).all(|i| body(0.01 * 1.15f32.powi(i)) >= body(0.01 * 1.15f32.powi(i - 1))));
     }
 
     #[test]
