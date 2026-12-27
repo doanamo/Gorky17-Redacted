@@ -136,9 +136,11 @@ pub fn install() {
         battle::unit_action_start::replace(enemy_moves::action_start),
         // An enemy winding up its attack: its waits end by its hit, an enemy aiming ahead holds
         // its animation (aim_ahead.rs).
+        // A dying body that hits the ground blows the mist from under it (mist/falls.rs).
         // A companion on its way to the leader's level goes on once there (party_level.rs).
         bridge::characters::character_update::replace(|this| {
             party_level::character_tick(this);
+            crate::render::mist::falls::character_tick(this);
             aim_ahead::character_update(this)
         }),
         bridge::characters::walk_to_point::replace(|x, y, angle| Flow::Done(party_level::party_walk(x, y, angle))),

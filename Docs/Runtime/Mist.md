@@ -1,7 +1,7 @@
 # The ground mist
 
 Direct3D (Metal) only, not in F1's original look. Modules: `render/mist.rs` (the locations, the painted light, the
-drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift around the scenery), `render/lights.rs`
+drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift around the scenery), `render/mist/falls.rs` (falling bodies), `render/lights.rs`
 (attacks and fire), `render/mist.metal` (`mist_at`),
 `render/renderer/mist.rs` (the passes), `render/ground.rs` (a pixel's place in the location); effect: `Features.md`; cost: `Performance.md`, "Cost of the options".
 
@@ -297,6 +297,23 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   Sullivan"` (or another weapon, with its ammo) fires it in the first battle, `--ground-mist-debug 2` shows the
   patches. Not fired there: the flame thrower and the grenade (the target is out of their reach), a barrel, and the
   enemies' attacks.
+
+## Falling bodies
+- **The death animation's sound tells when the body lands:** most play "upadek.wav" (Polish: a fall), "ha_fall.wav",
+  "gufall.wav" or "st_fall.wav" on that frame (`Tools/Analysis/Scripts/DeathSounds.py` lists them), just as the body's
+  mean height stops dropping. The game itself marks no such moment. A tick plays the sounds of the frame it starts
+  at, so the hook before `character_update` sees the frame as its sound is due.
+- **Ten have no such sound.** Lucy, the Needle and the Sister of Mercy land all the same, and the Incubus drops onto its
+  knees: their frames are in `falls.rs`, measured from the height of their triangles. The Messiah hangs on at the wall,
+  the Cripple sags on its legs and the Judge's children crawl on the ground alive: they move nothing. Nor do the Singing Mutant
+  (its death ends the battle) and the SmokeRider's two men, whose falls are not measured.
+- **Where the body lies, not where it stood:** it falls up to a square past its feet. The triangles gathered for the
+  shadow map give its middle, length and width over the ground, measured from its feet, as a character's depths are a
+  little off the ground's. So a body off the screen, or without soft shadows, moves nothing, as with walkers.
+- **Three gusts along it,** the outer two blown on outward. They reach well past the body's own width: the body hides
+  what is cleared under it, and with a few pixels more nothing of it was seen.
+- **Check:** `--ground-mist-debug 9` prints each fall (`falls to the ground`): `--level 01__port_castlegate --deterministic --input
+  Source/Verify/Inputs/BattlePoisonDeaths.txt` brings down two Garcias in view.
 
 ## The drift around the scenery
 - **The drift goes around what stands in the mist** (`Scenery::drift`): once per map, a drift that keeps its volume and

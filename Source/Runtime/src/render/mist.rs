@@ -14,6 +14,7 @@
 //! **Which locations:** nothing in the game's data says where mist fits, so `MIST` lists them.
 
 mod attacks;
+pub mod falls;
 mod flow;
 
 use std::cell::{Cell, RefCell};
@@ -277,6 +278,7 @@ pub fn background_loaded(name: &[u8]) {
     let water = WATER.iter().any(|n| n.as_bytes().eq_ignore_ascii_case(name));
     STATE.with_borrow_mut(|s| *s = State { misty, water, ..State::default() });
     lights::new_location();
+    falls::new_location();
 }
 
 /// Whether there is mist here at all.
@@ -472,7 +474,7 @@ pub fn pass() {
             params[104] = (i + 1) as f32;
         }
         // What moves the mist at once: the lights that come up strong (a blast the game draws without
-        // an attack), and the attacks' impacts.
+        // an attack), the attacks' impacts, and the bodies that fall.
         let mut gusts: Vec<flow::Gust> = lights::bursts().iter().map(|&(place, strength)| flow::Gust::blast(small(ground.below(found.size, [place[0], place[1]])), strength)).collect();
         let flat = if ground.walk() { ground.pitch.sin() } else { ground.pitch.sin().max(0.3) };
         if state.wake.as_ref().is_none_or(|w| w.key() != found.key) {
@@ -498,6 +500,7 @@ pub fn pass() {
             eprintln!("gorky17: mist: {} lights come up as blasts at {seconds:.2} s", gusts.len());
         }
         gusts.extend(due.iter().flat_map(|c| attacks::gusts(c.attack.kind, c.part, c.places[0], c.places[1], larger, flat)));
+        gusts.extend(falls::gusts(found, view, larger, flat));
         if debug == 9 && seconds.fract() < 0.02 {
             let (fastest, carried, away, moving, flowing) = wake.state();
             if moving > 0 {

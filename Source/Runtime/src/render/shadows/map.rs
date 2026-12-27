@@ -606,6 +606,23 @@ pub fn for_mist() -> Option<(Texture, Vec<u8>)> {
     FOR_MIST.take()
 }
 
+/// The corners of a caster's triangles this frame, in camera space (none when it is not drawn):
+/// where its body is (render/mist/falls.rs).
+pub fn corners_of(object: WorldObject) -> Vec<[f32; 3]> {
+    FRAME.with_borrow(|f| f.triangles.iter().zip(&f.owners).filter(|(_, owner)| **owner == Some(object)).map(|(p, _)| *p).collect())
+}
+
+/// Where a point in camera space is in the picture (game pixels) and its depth as the Z-buffer's,
+/// with the projection of the moment (`screen_to_camera` the other way).
+pub fn to_picture(p: [f32; 3]) -> [f32; 3] {
+    camera_to_screen(p, PROJECTION_WIDTH.get() as f32, PROJECTION_HEIGHT.get() as f32, PERSPECTIVE.get().then(|| PERSPECTIVE_SCALE.get()))
+}
+
+fn camera_to_screen(p: [f32; 3], w: f32, h: f32, perspective: Option<f32>) -> [f32; 3] {
+    let k = perspective.map_or(SCREEN_DEPTH, |k| k * SCREEN_DEPTH / p[2]);
+    [(p[0] * k + 1.0) * 0.5 * w, (1.0 - p[1] * k) * 0.5 * h, -p[2] * SCREEN_DEPTH]
+}
+
 /// A caster's light this frame (render/shadows/penumbra.rs, in camera space) and its feet.
 pub fn note_light(light: [f32; 3], feet: [f32; 3], object: Object) {
     let perspective = PERSPECTIVE.get();
@@ -1847,5 +1864,10 @@ mod tests {
         assert!(o[0] == 0.0 && o[1] == 0.0 && (o[2] + 0.5).abs() < 1e-6, "{o:?}");
         let o = screen_to_camera(640.0, 0.0, 0.5 * SCREEN_DEPTH, 640.0, 480.0, None);
         assert!((o[0] - 1.0 / SCREEN_DEPTH).abs() < 1e-6 && (o[1] - 1.0 / SCREEN_DEPTH).abs() < 1e-6, "{o:?}");
+        // And from there to the picture again.
+        for perspective in [Some(-1.0), None] {
+            let back = camera_to_screen(screen_to_camera(262.24, 334.39, 0.6, 640.0, 480.0, perspective), 640.0, 480.0, perspective);
+            assert!((back[0] - 262.24).abs() < 0.01 && (back[1] - 334.39).abs() < 0.01 && (back[2] - 0.6).abs() < 1e-5, "{back:?}");
+        }
     }
 }

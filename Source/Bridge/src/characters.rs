@@ -336,7 +336,7 @@ pub fn character_queue_draw_state();
 #[game_function(0x0042_52b0, untyped, sure)]
 pub fn character_queue_end_state();
 
-/// A character's death: sets `away`, then queues the animation "death" (kind 0x13), a step
+/// A character's death: sets `away`, then queues the animation "death" (`ACTION_PLAY_THROUGH`), a step
 /// that waits for its end (0x1b), an `ACTION_WAIT` of the tuning variable actor_fade_delay's
 /// ticks and `ACTION_START_FADE`; the party is rebuilt when it is a hero (f_00481ce0).
 #[game_function(0x0042_5340, untyped, sure)]
@@ -634,6 +634,8 @@ pub const ACTION_ATTACK_END: u32 = 6;
 /// script registered, such as "attack_gun", else the idle): `character_play_animation`; done at
 /// once, and the animation plays on.
 pub const ACTION_PLAY: u32 = 0x14;
+/// A queued step that plays an animation by name and lasts until it has ended (a death's).
+pub const ACTION_PLAY_THROUGH: u32 = 0x13;
 /// A queued step that calls a function (at +4) with the character and a value (+8): an attack's
 /// hit is `attack_effect_start`; done at once.
 pub const ACTION_CALL: u32 = 0x1f;

@@ -565,7 +565,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "ground-mist",
         default: "true",
         kind: Kind::Switch,
-        description: "Banks of low mist drift over the ground and around what stands there, most in the open air and least in rooms, and take the light around them and of attacks and fire. Those who walk through it tread paths into it and stir it up, and blasts blow it apart. Off: as the original, clear air.",
+        description: "Banks of low mist drift over the ground and around what stands there, most in the open air and least in rooms, and take the light around them and of attacks and fire. Those who walk through it tread paths into it and stir it up, and blasts and falling bodies blow it apart. Off: as the original, clear air.",
     },
     Setting {
         section: "Lighting",

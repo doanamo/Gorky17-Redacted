@@ -300,6 +300,13 @@ pub struct AnimationSound {
     frame: i32,
 }
 
+impl AnimationSound {
+    /// Its file name (the sound begins with it).
+    pub fn name(self) -> GameStr {
+        GameStr(self.0)
+    }
+}
+
 /// Sets an animation player's animation by name (thiscall on the player: name, loop, at once,
 /// backwards, blend ticks, no sounds): found among the model's set, it starts at its first frame
 /// (its last backwards), blended in from the current pose unless at once; false when the set has

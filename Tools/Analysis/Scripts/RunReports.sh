@@ -556,6 +556,9 @@ expect "battles: size not read"           "$(num $L 'RESULT' 'unknown=[0-9]+' | 
 $P/AttackKinds.py > "$logs/AttackKinds.txt"
 expect "attack kinds: templates and classes"  "$(grep '^RESULT' "$logs/AttackKinds.txt")" "RESULT templates=91 classes=71"
 expect "attack kinds: the shotgun, the grenade, the barrel" "$(grep -cE '^14 cw_shotgun.s$|^11 cw_explosives.s cw_grenade.s$|^17 wp_barrel_explode.ss$' "$logs/AttackKinds.txt" | tr -d ' ')" 3
+# The sounds of the death animations (render/mist/falls.rs: when a body hits the ground).
+$P/DeathSounds.py > "$logs/DeathSounds.txt"
+expect "death sounds: which have a fall's" "$(grep '^RESULT' "$logs/DeathSounds.txt")" "RESULT deaths=44 with-fall=34 silent=@#judgebslave,cripple,incubus,lucy,madsingingmutant,mess2,needle,sister,smokepilot,smokestrzelec"
 # The game's content and what is cut (Datamine.md).
 $P/GameContent.py > "$logs/GameContent.txt"
 L=$logs/GameContent.txt
