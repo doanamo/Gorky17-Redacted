@@ -729,7 +729,7 @@ mod tests {
     fn every_misty_location_has_its_ground() {
         for (i, (name, much, _)) in MIST.iter().enumerate() {
             assert!(MIST[i + 1..].iter().all(|(n, ..)| n != name), "{name} twice");
-            assert!(*much > 0.0 && *much <= FIGHT_SHORE, "{name}");
+            assert!(*much > 0.0 && *much <= SILOS, "{name}");
             ground::background_loaded(name.as_bytes());
             assert_eq!(ground::name(), Some(*name));
         }
