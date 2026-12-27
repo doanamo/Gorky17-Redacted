@@ -482,10 +482,10 @@ kernel void depth_range_y(texture2d<float> across [[texture(0)]], texture2d<floa
 // steps smoothed. Near an edge, the window's game pixels are split into a near and a far side
 // (by the middle of its range) and each votes for its side with a weight for how alike its
 // colour is (the fine colour at its centre, against this pixel's) and how close it is; the side
-// with more weight wins, the game's own side a little ahead (`prior`: where colours tell
-// nothing, the hull stays), among the pixels around (`recut_depths`). The depth: the four nearest
+// with more weight wins, the game's own side ahead (`prior`, `trust`: where colours tell
+// little, the hull stays), among the pixels around (`recut_depths`). The depth: the four nearest
 // on that side, blended, else that of the side's game pixels nearest.
-struct Recut { uint scale; float near; int radius; float colour; float space; float prior; float unused0; float unused1; };
+struct Recut { uint scale; float near; int radius; float colour; float space; float prior; float trust; float along; };
 // The first half: for each fine pixel how much of the votes its near side has (0..1), the depth it
 // has on the near side and on the far one, and the split between them (0: no edge near, one depth).
 kernel void recut_votes(texture2d<float> depths [[texture(0)]], texture2d<float> range [[texture(1)]],
@@ -549,14 +549,24 @@ kernel void recut_votes(texture2d<float> depths [[texture(0)]], texture2d<float>
     }
     // The game's own side's head start, by how much of the four nearest lie on each side: by the
     // pixel's own game pixel alone the edge kept that pixel's corners wherever colours tell nothing.
-    float near_votes = score[0] + hull * p.prior, far_votes = score[1] + (1.0 - hull) * p.prior;
+    // And by a share of all the votes (`trust`): only colours that clearly differ move the edge.
+    float prior = p.prior + p.trust * (score[0] + score[1]);
+    float near_votes = score[0] + hull * prior, far_votes = score[1] + (1.0 - hull) * prior;
     out.write(float4(near_votes / max(near_votes + far_votes, 1e-12), z[0], z[1], split), q);
 }
 
+// How far a pixel settles its side across the edge, and how far around it looks for the way the
+// edge runs (game pixels).
+constant float EDGE_ACROSS = 0.4;
+constant float EDGE_AROUND = 1.5;
+constant int EDGE_SAMPLES = 7;  // each way, half a game pixel apart: two of `EDGE_AROUND`, and one for the slope
+
 // The second half: a pixel's side is the one with more of the votes around it, not of its own
-// alone (a Gaussian `spread` fine pixels wide, among the pixels of the same edge): each pixel
-// voting for itself left the edge frayed, with hairs and islands of a pixel or two on the wrong
-// side. `out`: its depth on that side; `sides`: whether that is the near one, and its depth on the
+// alone (a Gaussian among the pixels of the same edge, `EDGE_ACROSS` wide and up to `along` long
+// where the edge runs straight): each pixel voting for itself left the edge frayed, with hairs and
+// islands of a pixel or two on the wrong side, and a round Gaussian this narrow still left it
+// ragged where colours tell little (a ladder's rungs before a floor as dark as their shaded
+// edges). `out`: its depth on that side; `sides`: whether that is the near one, and its depth on the
 // other side (0: no edge near).
 kernel void recut_depths(texture2d<float> votes [[texture(0)]], texture2d<float, access::write> out [[texture(1)]],
                          texture2d<float, access::write> sides [[texture(2)]],
@@ -569,14 +579,59 @@ kernel void recut_depths(texture2d<float> votes [[texture(0)]], texture2d<float,
         return;
     }
     int2 last = int2(votes.get_width() - 1, votes.get_height() - 1);
-    float spread = 0.4 * float(p.scale);
-    int reach = int(ceil(2.2 * spread));
+    // The near side's share of the votes around, every half game pixel (this pixel's where no edge
+    // is near). All on one side: so is this pixel.
+    float half_pixel = 0.5 * float(p.scale);
+    constexpr int side = 2 * EDGE_SAMPLES + 1;
+    float share[side * side];
+    float least = v.r, most = v.r;
+    for (int y = 0; y < side; y++) {
+        for (int x = 0; x < side; x++) {
+            int2 at = int2(q) + int2(round(float2(x - EDGE_SAMPLES, y - EDGE_SAMPLES) * half_pixel));
+            float4 n = votes.read(uint2(clamp(at, int2(0), last)));
+            float of = n.a == 0.0 ? v.r : n.r;
+            share[y * side + x] = of;
+            least = min(least, of);
+            most = max(most, of);
+        }
+    }
+    if (least >= 0.5 || most < 0.5) {
+        bool near_side = least >= 0.5;
+        out.write(float4(near_side ? v.g : v.b), q);
+        sides.write(float4(near_side ? 1.0 : 0.0, near_side ? v.b : v.g, 0.0, 0.0), q);
+        return;
+    }
+    // The way the edge runs here: across it the votes change the most (their structure tensor).
+    float xx = 0.0, xy = 0.0, yy = 0.0;
+    for (int y = 1; y < side - 1; y++) {
+        for (int x = 1; x < side - 1; x++) {
+            int k = y * side + x;
+            float2 g = float2(share[k + 1] - share[k - 1], share[k + side] - share[k - side]);
+            float2 o = 0.5 * float2(x - EDGE_SAMPLES, y - EDGE_SAMPLES);
+            float weight = exp(-dot(o, o) / (2.0 * EDGE_AROUND * EDGE_AROUND));
+            xx += weight * g.x * g.x;
+            xy += weight * g.x * g.y;
+            yy += weight * g.y * g.y;
+        }
+    }
+    // How much it runs one way (0: a corner, 1: straight), and that way.
+    float apart = sqrt((xx - yy) * (xx - yy) + 4.0 * xy * xy);
+    float straight = apart / max(xx + yy, 1e-6);
+    float angle = 0.5 * atan2(2.0 * xy, xx - yy);
+    float2 across = float2(cos(angle), sin(angle)), along = float2(-across.y, across.x);
+    float spread = EDGE_ACROSS * float(p.scale);
+    float length = mix(EDGE_ACROSS, p.along, straight * straight) * float(p.scale);
+    int reach = int(ceil(2.2 * length));
     float sum = 0.0, total = 0.0;
     for (int dy = -reach; dy <= reach; dy++) {
         for (int dx = -reach; dx <= reach; dx++) {
+            float2 o = float2(dx, dy);
+            float a = dot(o, across) / spread, l = dot(o, along) / length;
+            float far = a * a + l * l;
+            if (far > 4.84) continue;
             float4 n = votes.read(uint2(clamp(int2(q) + int2(dx, dy), int2(0), last)));
             if (n.a == 0.0 || abs(n.a - v.a) > p.near) continue;
-            float weight = exp(-float(dx * dx + dy * dy) / (2.0 * spread * spread));
+            float weight = exp(-0.5 * far);
             sum += weight * n.r;
             total += weight;
         }

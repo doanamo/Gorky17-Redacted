@@ -455,11 +455,16 @@ const PLANE_LIMIT: usize = 8192;
 
 /// `recut_depths`: how far around (game pixels) a fine pixel looks for the scenery's edge, how
 /// alike two colours must be to count (RGB distance, 0..1: about one spread apart counts a third
-/// as much), how close (game pixels), and how much the game's own side counts before any colour.
+/// as much), how close (game pixels), how much the game's own side counts before any colour and by
+/// how much of all the votes (colours that hardly differ, as a rung's shaded edge and the floor
+/// behind it, then leave the edge where the game has it), and how far along a straight edge its
+/// pixels settle their side together (game pixels).
 const RECUT_RADIUS: i32 = 8;
 const RECUT_COLOUR: f32 = 0.08;
 const RECUT_SPACE: f32 = 4.0;
 const RECUT_PRIOR: f32 = 0.5;
+const RECUT_TRUST: f32 = 0.4;
+const RECUT_ALONG: f32 = 2.5;
 
 /// At most this many background sprites' frames are kept upscaled (`plane_sprite`); past it
 /// they are all made again as they are drawn.
@@ -3530,10 +3535,10 @@ impl Renderer {
         // `Recut`: the scale; the depths one surface spans (two of the depth picture's steps on a
         // floor, as the shadow pass's smoothing takes them); the window; the colours' and the
         // place's spread (squared: colour distance in 0..1 RGB, place in game pixels); the game's
-        // own side's head start.
+        // own side's head start, fixed and as a share of the votes; the settling's length.
         #[repr(C)]
         struct Params(u32, f32, i32, f32, f32, f32, f32, f32);
-        let params = Params(scale as u32, 2.0 * 220.0 / 65535.0, radius, RECUT_COLOUR * RECUT_COLOUR, RECUT_SPACE * RECUT_SPACE, RECUT_PRIOR, 0.0, 0.0);
+        let params = Params(scale as u32, 2.0 * 220.0 / 65535.0, radius, RECUT_COLOUR * RECUT_COLOUR, RECUT_SPACE * RECUT_SPACE, RECUT_PRIOR, RECUT_TRUST, RECUT_ALONG);
         let encoder = commands.computeCommandEncoder()?;
         let threads = MTLSize { width: 16, height: 16, depth: 1 };
         // SAFETY: each kernel's textures and buffer 0, as its signature has them.
