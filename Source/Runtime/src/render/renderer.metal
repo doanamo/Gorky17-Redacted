@@ -1176,44 +1176,59 @@ static float2 ray_place(float2 g, float up, constant Clouds &c) {
     return float2(p.x * away, away * (c.pitch_cos - p.y * c.pitch_sin));
 }
 // The moonlight the air before a twin pixel sends to the eye, 0 to `rays`: the gaps between the
-// clouds met on the way from the camera down to what is seen there, up to `RAY_TOP` over the
-// ground, so the light stands over the lit ground between the clouds' shadows and leans toward
-// the moon. That alone is as wide as a gap, so it is split into narrow shafts: streaks of the
-// pattern that run along the moon's light and wander at about the clouds' pace. A shaft thins out
-// toward the ground, and the air shows it in the upper part of the screen only.
-#define RAY_STEPS 8
-#define RAY_TOP 0.9     // in widths of a picture at the ground
-#define RAY_LOW 0.62    // the part of the screen's height, from the top, where they have faded out
+// clouds over the way from the camera down to the ground there, up to `RAY_TOP` over it, so the
+// light stands over the lit ground between the clouds' shadows and leans toward the moon. That
+// alone is as wide as a gap, so it is split into shafts (`ray_shafts`). They end at heights of
+// their own, and the air shows them in the upper part of the screen only.
+#define RAY_STEPS 16
+#define RAY_TOP 0.8     // in widths of a picture at the ground
+#define RAY_LOW 0.62    // the part of the screen's height, from the top, where the longest have faded out
+// How bright the shafts are at a place across them (x) and along them (y), 0 to 1: bundles of thin
+// ones, bright in the middle and soft to both sides. Each lookup goes aslant through the pattern
+// (the share of x in its y), which would otherwise repeat every few shafts, as even as a fence.
+// The clouds' drift is taken off to go their way at about their pace (whole multiples: it wraps at 1).
+static float ray_shafts(float2 at, constant Clouds &c, texture2d<float> pattern) {
+    constexpr sampler repeated(coord::normalized, filter::linear, address::repeat);
+    float bundle = pattern.sample(repeated, float2(at.x * 1.3, at.x * 0.37 + at.y * 0.05) + float2(-3.0 * c.drift_a.x, 0.0)).r;
+    float shaft = pattern.sample(repeated, float2(at.x * 4.7, at.x * 1.13 + at.y * 0.07) + float2(-10.0 * c.drift_a.x, c.drift_b.y)).r;
+    float thin = pattern.sample(repeated, float2(at.x * 10.3, at.x * 2.71 + at.y * 0.10) + float2(-12.0 * c.drift_b.x, c.drift_a.y)).r;
+    float bright = saturate((0.30 * bundle + 0.42 * shaft + 0.28 * thin - 0.42) / 0.30);
+    return bright * bright * (1.5 - 0.5 * bright);
+}
 static float cloud_rays(float2 pixel, float d, constant Clouds &c, constant Fit &f, texture2d<float> pattern) {
     constexpr sampler repeated(coord::normalized, filter::linear, address::repeat);
     if (c.kind == 0.0 || c.rays == 0.0) return 0.0;
     float2 g = game_position(pixel, f);
-    float high = 1.0 - smoothstep(0.0, RAY_LOW, g.y / 480.0);
-    if (high <= 0.0) return 0.0;
-    float2 at, below, place = float2(0.0); float up = 0.0;
-    if (d < 1.0) location_place(g, d, c.camera, c.centre, c.map_size, c.pull, c.kind, c.z0, c.height, c.focal, c.pitch_sin, c.pitch_cos, c.rise, at, below, place, up);
-    // A battle's camera stands over the shafts' top.
-    float top = RAY_TOP / c.per_unit;
-    if (c.kind == 1.0) top = min(top, 0.8 * c.height);
-    float from = clamp(up, 0.0, top);
-    float sum = 0.0;
-    float2 bend = cloud_bend(place, c, pattern);
-    for (int i = 0; i < RAY_STEPS; i++) {
-        float h = mix(from, top, (float(i) + 0.5) / float(RAY_STEPS));
-        sum += (1.0 - smoothstep(0.24, 0.44, cloud_thickness(ray_place(g, h, c), h, bend, c, pattern))) * smoothstep(0.0, 0.4, h / top);
-    }
-    float lit = smoothstep(0.10, 0.70, sum / float(RAY_STEPS) * (top - from) / top);
+    if (g.y >= RAY_LOW * 480.0) return 0.0;
     // Which cloud a point of the way lies under moves this much for each unit it lies higher: a
-    // shaft runs along that on the screen, so the streaks are of the place across it (of the
+    // shaft runs along that on the screen, so the shafts are of the place across it (of the
     // ground behind, whatever stands before it).
     float2 run = normalize(float2(c.moon.x, c.moon.y + c.pitch_cos / c.pitch_sin));
     float2 ground = ray_place(g, 0.0, c) * c.per_unit;
-    // The axis across points left on the screen, so the drift is taken off there for the streaks to
-    // go the clouds' way, at about their pace (whole multiples: the drift wraps at 1).
-    float2 streak = float2(dot(ground, float2(-run.y, run.x)), dot(ground, run));
-    float fine = 0.6 * pattern.sample(repeated, streak * float2(2.0, 0.08) + float2(-5.0 * c.drift_a.x, c.drift_b.y)).r
-               + 0.4 * pattern.sample(repeated, streak * float2(4.3, 0.13) + float2(-6.0 * c.drift_b.x, c.drift_a.y)).r;
-    return (c.debug == 3.0 ? 1.0 : (c.debug == 4.0 ? 0.6 : c.rays)) * high * lit * smoothstep(0.38, 0.62, fine);
+    float2 along = float2(dot(ground, float2(-run.y, run.x)), dot(ground, run));
+    float shafts = ray_shafts(along, c, pattern);
+    float ends = RAY_LOW * mix(0.55, 1.0, pattern.sample(repeated, float2(along.x * 2.3, along.x * 0.71) + float2(-5.0 * c.drift_a.x, 0.0)).r);
+    float high = 1.0 - smoothstep(0.0, ends, g.y / 480.0);
+    if (shafts * high <= 0.0) return 0.0;
+    // A battle's camera stands over the shafts' top.
+    float top = RAY_TOP / c.per_unit;
+    if (c.kind == 1.0) top = min(top, 0.8 * c.height);
+    // The clouds' large shapes only (`cloud_thickness`'s first lookup, not bent), in many steps:
+    // their torn edges and curls stood as blotches in the shafts.
+    // The lower air counts most: it lies under the same gap as the lit ground a shaft comes down on.
+    float sum = 0.0, weights = 0.0;
+    for (int i = 0; i < RAY_STEPS; i++) {
+        float k = (float(i) + 0.5) / float(RAY_STEPS), h = top * k, weight = 1.0 - k;
+        float2 p = (ray_place(g, h, c) - h * c.moon) * c.per_unit;
+        sum += weight * (1.0 - smoothstep(0.12, 0.56, pattern.sample(repeated, p * 0.44 + c.drift_a).g));
+        weights += weight;
+    }
+    // What stands up into the shafts has less lit air before it: not in full, or its outline is
+    // cut into them.
+    float2 at, below, place; float up = 0.0;
+    if (d < 1.0) location_place(g, d, c.camera, c.centre, c.map_size, c.pull, c.kind, c.z0, c.height, c.focal, c.pitch_sin, c.pitch_cos, c.rise, at, below, place, up);
+    float lit = smoothstep(0.0, 0.36, sum / weights) * (1.0 - 0.25 * saturate(up / top));
+    return (c.debug == 3.0 ? 1.0 : (c.debug == 4.0 ? 0.6 : c.rays)) * high * lit * shafts;
 }
 #define SHADOW_INPUTS DEPTH_TEXTURE depth [[texture(0)]], depth2d<float> map [[texture(1)]], \
     const device float *scenery [[buffer(0)]], constant ShadowParams &s [[buffer(1)]], \

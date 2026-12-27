@@ -316,22 +316,27 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
   or with `--no-real-shadows`, the same pass runs for the clouds alone, or they would vanish with the last character.
 - **God rays** (`--no-god-rays`, the shader's `cloud_rays`): the moonlight that the air shows in the gaps, worked out
   in the same pass and added to the twin with the light (the light is the blend's alpha). For each pixel the way from the
-  camera down to what is seen there is walked in steps of height, and each step asks the clouds' pattern whether the
-  moon reaches it, so the light stands over the lit ground between the shadows, leans toward the moon and is cut off by
-  what stands before it. Three things make that read as rays:
-  - **Only the middle of a gap counts.** With the shadows' own edge the lit air was an even haze over half the picture.
-  - **The light is split into streaks.** A gap is as wide as a cloud, so its light alone is a broad patch. Under which
-    cloud a point lies moves evenly with its height, so a shaft runs along one line on the screen: the pattern, sampled
-    stretched along that line at the ground behind the pixel, gives narrow shafts that need no more steps.
-    The streaks have a drift of their own, which must go the clouds' way: the eye follows them, not the gap.
-  - **They fade toward the ground and down the screen**, to nothing a little below the middle: the play is in the
+  camera down to the ground there is walked in steps of height, and each step asks the clouds' pattern whether the
+  moon reaches it, so the light leans toward the moon and is strongest over the lit ground between the shadows. What
+  makes that read as rays:
+  - **Thin shafts in uneven bundles** (`ray_shafts`). A gap is as wide as a cloud, so its light alone is a broad patch.
+    Under which cloud a point lies moves evenly with its height, so a shaft runs along one line on the screen: the
+    pattern, stretched along that line at the ground behind the pixel, splits the light. Three widths together,
+    from a bundle to a thin ray, each bright in the middle and soft to both sides; one width with a flat top reads as a stripe.
+    Each lookup goes aslant through the pattern, which repeats: straight across, the same shafts come back at even distances.
+    The shafts have a drift of their own, which must go the clouds' way: the eye follows them, not the gap.
+  - **Smooth along their length.** Only the clouds' large shapes count, without the second lookup and the bending: torn
+    edges and curls stand in the shafts as blotches. What stands before the air dims them a little only, by its
+    height: in full, fences and walls are cut into them as outlines.
+  - **The lower air counts most,** as it lies under the same gap as the ground the shaft comes down on. All heights
+    alike, the shafts stand over shadows as often as over lit ground; a strict threshold on top leaves the maps bare.
+  - **They end at heights of their own and fade down the screen**, to nothing a little below the middle at most: the play is in the
     lower part, and the dark pictures keep their blacks there.
   The ground mist is laid over the picture after them and would hide them, though they stand in the air above it: it
   adds again what it hides of them (`fragment_apply_mist`).
-  A few steps are enough, as the gaps are soft and wide; steps started at another height in each pixel showed as a hatch
-  after the light's upscale.
+  Steps started at another height in each pixel show as a hatch after the light's upscale.
 - **Check:** `--cloud-shadow-debug 1` dims the picture by the sky's share (black in the dome's room), `2` by the clouds as
   if the sky were the only light, which shows whether they lie on the ground, both with the mist dimmed alike; `3` shows
   the rays alone, at full strength on black (with `--no-ground-mist`), and `4` the clouds as `2` with the rays bright
-  on them, which shows that each ray stands in a gap;
+  on them, which shows where they stand among the gaps;
   `--log-shadow` prints the ground found and the share of points on it. An indoor location gives the same pictures with and without `--no-cloud-shadows`.
