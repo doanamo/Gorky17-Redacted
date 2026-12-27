@@ -832,11 +832,16 @@ pub const VICTORY_MODE: BattleMode = BattleMode(crate::value::fixed(0x0064_fd68)
 /// The game over screen's own fields.
 #[game_struct]
 pub struct GameOverScreen {
+    /// The ticks left before the copy is taken; GAME_OVER_STILL once it is.
+    #[at(0x8)]
+    wait: i32,
     /// Its picture: a 640 x 480 copy of the screen and a header (game_over_start allocates it).
     #[at(0x10)]
     picture: Option<crate::crt::HeapBlock>,
 }
 pub const GAME_OVER_SCREEN: GameOverScreen = GameOverScreen(crate::value::fixed(0x0064_fdc0));
+/// GameOverScreen's wait once the location has faded out and the copy is taken: game_over_draw draws it, the choices are up.
+pub const GAME_OVER_STILL: i32 = -10;
 /// game_over_draw's call of screen_rect_draw (its picture).
 pub const GAME_OVER_PICTURE_DRAW: crate::Caller = crate::Caller(0x0045_46f4);
 

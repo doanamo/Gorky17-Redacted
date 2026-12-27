@@ -277,7 +277,7 @@ fn with_original_state(draw: impl FnOnce()) {
 /// The switches kept as atomics, at the original's (true) for the drawing.
 fn draw_with_atomics(draw: impl FnOnce()) {
     use crate::game::{items, widescreen};
-    let switches: [&AtomicBool; 12] = [
+    let switches: [&AtomicBool; 13] = [
         &items::item_badges::ORIGINAL_ITEM_BADGES,
         &items::item_tooltip::ORIGINAL_TOOLTIP_EDGE,
         &widescreen::wide_menu::ORIGINAL_MENU,
@@ -285,6 +285,7 @@ fn draw_with_atomics(draw: impl FnOnce()) {
         &widescreen::ORIGINAL_BATTLE_SUMMARY,
         &widescreen::ORIGINAL_TILE_PICKING,
         &widescreen::ORIGINAL_VICTORY_TEXT,
+        &widescreen::ORIGINAL_GAME_OVER_CURSOR,
         &widescreen::ORIGINAL_DIALOGUE_BOX,
         &widescreen::ORIGINAL_LEVEL_UP,
         &widescreen::ORIGINAL_TURN_TEXT,

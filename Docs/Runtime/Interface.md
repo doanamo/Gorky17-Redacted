@@ -442,14 +442,14 @@
 ## The interface drawn on the GPU
 - **What** (`render/pictures.rs`, with `upscale-interface`; `--no-gpu-interface` paints the interface pass sharp): the
   location's interface pass (the overlay over the 3D picture, renderer.rs `interface_blind`) and a wide frame's scaled
-  panel are left unread. All the game draws into them is noted instead of written: each sprite (`draw_interface`; a
-  portrait with its look), a sprite's soft shadow, a fill (`canvas_fill_rect`: the cutscene letterbox), the port's own
-  pictures (`draw_own` and `fill`: the unit cards' bars, damage pulse and trail, the item list's stretched background,
-  the heal button's face, the location caption's strip, the game's cursor where it draws it), the pixel fonts' letters
-  (fonts.rs; a font without a replacement, such as the panel's small digits, as white pictures in its colour) and the
-  sprite fonts' (the panel's HP: the letter's sprites handed back, `capture`, its colour read from their pixels). The
-  Lock reads nothing and the Unlock reads, compares and paints nothing; the window draws the notes over the frame in the
-  game's order (`next_order`).
+  panel are left unread (but for the game over screen's still, `Widescreen.md`). All the game draws into them is noted
+  instead of written: each sprite (`draw_interface`; a portrait with its look), a sprite's soft shadow, a fill
+  (`canvas_fill_rect`: the cutscene letterbox), the port's own pictures (`draw_own` and `fill`: the unit cards' bars,
+  damage pulse and trail, the item list's stretched background, the heal button's face, the location caption's strip,
+  the game's cursor where it draws it), the pixel fonts' letters (fonts.rs; a font without a replacement, such as the
+  panel's small digits, as white pictures in its colour) and the sprite fonts' (the panel's HP: the letter's sprites
+  handed back, `capture`, its colour read from their pixels). The Lock reads nothing and the Unlock reads, compares and
+  paints nothing; the window draws the notes over the frame in the game's order (`next_order`).
 - **A picture** is a part of a frame (`draw_sprite_frame`'s part is x, y, width and height within the frame, drawn with
   its corner at the call's x, y: a digit of the panel's 210×30 segment digit sheet, a bar partly filled), where that
   corner lies, its clip and a tint, or a fill's rectangle and colour. Its look (the frame and how its shape is made: a

@@ -927,6 +927,7 @@ fn main() {
     game::widescreen::ORIGINAL_BATTLE_SUMMARY.store(!on("--centred-battle-summary"), Relaxed);
     game::widescreen::ORIGINAL_TILE_PICKING.store(!on("--exact-tile-picking"), Relaxed);
     game::widescreen::ORIGINAL_VICTORY_TEXT.store(!on("--centred-victory-text"), Relaxed);
+    game::widescreen::ORIGINAL_GAME_OVER_CURSOR.store(!on("--game-over-cursor"), Relaxed);
     game::widescreen::ORIGINAL_DIALOGUE_BOX.store(!on("--centred-dialogue-box"), Relaxed);
     game::widescreen::ORIGINAL_LEVEL_UP.store(!on("--centred-level-up"), Relaxed);
     let video_filter = setting("--video-filter", |v| ["metalfx", "metalfx-direct", "bilinear"].contains(&v).then(|| v.to_string()));

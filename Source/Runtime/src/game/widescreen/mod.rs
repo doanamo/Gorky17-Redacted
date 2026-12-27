@@ -37,7 +37,7 @@
 pub mod wide_menu;
 
 use bridge::battle::{
-    BattleMode, BattleSummary, CURRENT_MODE, GAME_OVER_MODE, GAME_OVER_PICTURE_DRAW, GAME_OVER_SCREEN, SUMMARY_CLOSE_RECT, SUMMARY_CLOSE_RECT_UNMOVED,
+    BattleMode, BattleSummary, CURRENT_MODE, GAME_OVER_MODE, GAME_OVER_PICTURE_DRAW, GAME_OVER_SCREEN, GAME_OVER_STILL, SUMMARY_CLOSE_RECT, SUMMARY_CLOSE_RECT_UNMOVED,
     ScreenMessage, VICTORY_MODE,
 };
 use crate::game::motion::camera_return;
@@ -48,6 +48,7 @@ use bridge::canvas::{ScreenPicture, TextCanvas};
 use bridge::dialogue::DialogueMode;
 use bridge::heroes::Hero;
 use bridge::input::{MOUSE_X, MOUSE_Y};
+use bridge::interface::MOUSE_SPRITES;
 use bridge::location::{LOADING_ANIMATION, LOADING_COUNTER, LOADING_FRAMES, LOADING_FRAME_TABLE, LOADING_SPRITES, LOCATION_FRAME_FROM_DRAW_SCREEN, PANORAMA_HEIGHT, PANORAMA_ON};
 use bridge::panel::{PANEL_SPRITES, PANEL_X, PANEL_Y, STATS_OPEN, STATS_PLACES, STATS_POPUP, StatsPopup, WEAPON_SKILLS, WEAPON_SKILLS_OPEN};
 use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION, SCREEN_MENU};
@@ -57,6 +58,7 @@ use bridge::renderer::{
 };
 use bridge::shadows::SHADOW_CELLS;
 use bridge::sound::{SOUND_CENTRE_X, SOUND_DEAD_ZONE, SOUND_NEAR};
+use bridge::sprites::draw_sprite_frame;
 use bridge::world::Point;
 use bridge::{Flow, Var, caller, place};
 use std::sync::Mutex;
@@ -1608,13 +1610,41 @@ fn game_over_place(picture: i32, frame: i32) -> (i32, i32) {
     (x, x.max(0))
 }
 
+/// True while the game over screen shows its picture. The game copies it over the whole frame in
+/// the interface pass and draws the texts over it in 3D, so the pass has to be read then
+/// (render/pictures.rs, `interface_enabled`): a picture the window draws would cover the texts.
+pub fn game_over_still() -> bool {
+    CURRENT_MODE.get() == Some(GAME_OVER_MODE) && GAME_OVER_SCREEN.wait().get() == GAME_OVER_STILL && GAME_OVER_SCREEN.picture().get().is_some()
+}
+
+/// `--no-game-over-cursor`: no cursor on the game over screen, as the original.
+pub static ORIGINAL_GAME_OVER_CURSOR: AtomicBool = AtomicBool::new(false);
+
 /// Replacement hook for `screen_rect_draw`, only for `game_over_draw`'s call: the game over's
-/// picture is taken once, at the frame's width of that moment, and drawn at 0, 0 every frame. When
-/// the width has changed since (full screen entered or left), it is drawn centred in the canvas's
-/// width, and when narrower the columns beside it are made black (they held the location as it was
-/// before the fade). Same width: as is.
+/// picture (`game_over_frame`), then the pointer over it. The game draws no cursor in this mode,
+/// though the mouse picks the choice; the pointer goes where the battle's modes draw theirs.
 pub fn game_over_picture(this: TextCanvas, x: i32, y: i32, picture: ScreenPicture) -> Flow {
-    if caller() != GAME_OVER_PICTURE_DRAW || !enabled() {
+    if caller() != GAME_OVER_PICTURE_DRAW {
+        return Flow::RunOriginal;
+    }
+    if let Flow::RunOriginal = game_over_frame(this, x, y, picture) {
+        bridge::canvas::screen_rect_draw::original(this, x, y, picture);
+    }
+    if let (Some(sprites), false) = (MOUSE_SPRITES.get(), ORIGINAL_GAME_OVER_CURSOR.load(Ordering::Relaxed)) {
+        draw_sprite_frame(sprites, MOUSE_X.get(), MOUSE_Y.get(), POINTER_FRAME, None);
+    }
+    Flow::Done(())
+}
+
+/// The pointer among the cursor's sprites (`MOUSE_SPRITES`), its tip at the frame's corner.
+const POINTER_FRAME: u32 = 0;
+
+/// The game over's picture in a frame of any width: it is taken once, at the frame's width of that
+/// moment, and drawn at 0, 0 every frame. When the width has changed since (full screen entered or
+/// left), it is drawn centred in the canvas's width, and when narrower the columns beside it are
+/// made black (they held the location as it was before the fade). Same width: as is.
+fn game_over_frame(this: TextCanvas, x: i32, y: i32, picture: ScreenPicture) -> Flow {
+    if !enabled() {
         return Flow::RunOriginal;
     }
     let (left, top, right, bottom) = (this.left().get(), this.top().get(), this.right().get(), this.bottom().get());

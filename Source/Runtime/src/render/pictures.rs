@@ -27,10 +27,11 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::platform::mac::cursor::{Frame, guest_frame};
 
-/// On: the upscaled interface, Direct3D on Metal drawing the port's look, not `--no-gpu-interface`.
+/// On: the upscaled interface, Direct3D on Metal drawing the port's look, not `--no-gpu-interface`,
+/// nor while the game over screen paints its still under its texts (`game_over_still`).
 pub(crate) fn interface_enabled() -> bool {
     let s = crate::state();
-    s.upscale_interface && s.gpu_interface && s.direct3d && !crate::render::original_look::live()
+    s.upscale_interface && s.gpu_interface && s.direct3d && !crate::render::original_look::live() && !crate::game::widescreen::game_over_still()
 }
 
 /// Whether the picture drawn into now, the scaled panel's own (`panel`) or the location's

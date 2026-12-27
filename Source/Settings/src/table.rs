@@ -842,6 +842,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "General",
+        name: "game-over-cursor",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Shows the cursor on the game over screen, where the mouse picks the answer. Off: as the original, no cursor there.",
+    },
+    Setting {
+        section: "General",
         name: "smooth-mouse",
         default: "true",
         kind: Kind::Switch,
