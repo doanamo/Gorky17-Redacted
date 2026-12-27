@@ -64,11 +64,11 @@ const ROOMS: &[(&str, [f32; 2], [f32; 2])] = &[("03_museum_observator", [535.0, 
 /// How much of the sky's light a full cloud takes at `cloud-shadow-strength` 1: the shadows are
 /// meant to be seen as dark patches that shape the picture, and anything weaker was lost in the
 /// dark pictures. And the most of it at any strength.
-const STRENGTH: f32 = 0.9;
+const STRENGTH: f32 = 0.93;
 const MOST: f32 = 0.97;
 /// The most the rays add to a pixel at `god-ray-strength` 1, of full white: faint, so that the
 /// dark pictures keep their blacks.
-const RAYS: f32 = 0.24;
+const RAYS: f32 = 0.224;
 /// Toward the moon, per unit of height: right and away from the camera.
 const MOON: [f32; 2] = [0.6, 0.45];
 /// How fast the clouds' two layers drift, in periods of their pattern a second: apart, so the
@@ -79,10 +79,15 @@ const CELL: usize = 8;
 /// A place counts as warm by how far its red is over its blue, against its brightness; a fully
 /// warm one's share of the sky is this much smaller.
 const WARM: f32 = 1.2;
-const WARM_LESS: f32 = 0.3;
+const WARM_LESS: f32 = 0.2;
 /// The least share of the sky in a lit place, before its warmth: by its brightness alone a lit
-/// street had so little that no cloud showed on it, and the shadows are to cross it clearly.
-const LEAST: f32 = 0.75;
+/// street had so little that no cloud showed on it. Only the brightest places come near it:
+const LEAST: f32 = 0.5;
+/// a place up to `REACH` times as bright as the sky's level counts as lit by the sky alone, and
+/// past that the share falls slowly (the power `FALL`), so that the shadows cross dimly lit
+/// scenery nearly whole and only a lamp's bright pool stands out of them.
+const REACH: f32 = 6.0;
+const FALL: f32 = 0.6;
 /// The place in the brightnesses of a map (black left out) taken as lit by the sky alone.
 const SKY_LEVEL: f32 = 0.5;
 const BLACK: f32 = 0.0015;
@@ -235,7 +240,7 @@ fn sky_share(cells: &[[f32; 3]], cols: usize) -> Vec<f32> {
         .map(|c| {
             let l = luminance(c).max(1e-5);
             let warm = ((c[0] - c[2]) / l / WARM).clamp(0.0, 1.0);
-            (LEAST + (1.0 - LEAST) * (sky / l).min(1.0).powf(0.8)) * (1.0 - WARM_LESS * warm)
+            (LEAST + (1.0 - LEAST) * (REACH * sky / l).min(1.0).powf(FALL)) * (1.0 - WARM_LESS * warm)
         })
         .collect()
 }
