@@ -9,6 +9,7 @@ struct Fire {
     float4 step;        // the step, the cells in a metre, the time, how much fuel burns (0 to 1)
     float4 shift;       // how far the box has moved since the last step; w: where the noise starts
     float4 origin;      // the box's first corner in the world, in cells; w: 1 in a new fire
+    float4 head;        // the middle of a person's head from there, in cells, and its radius; w 0: none
 };
 
 constexpr sampler fire_box(coord::normalized, filter::linear, address::clamp_to_zero);
@@ -160,7 +161,9 @@ kernel void fire_burn(texture3d<float> flow [[texture(0)]], texture3d<float> hea
     }
     if (f.origin.w > 0.0) gas = float2(0.0);
     // It cools the faster the hotter it is (it glows), and where cold air is mixed in.
-    gas.r = max(gas.r - dt * (1.9 + 2.4 * gas.r * gas.r), 0.0);
+    // Flames die out before a person's face.
+    float face = f.head.w > 0.0 ? 1.0 - smoothstep(0.8, 1.3, distance(0.5 * p, f.head.xyz) / f.head.w) : 0.0;
+    gas.r = max(gas.r - dt * (1.9 + 2.4 * gas.r * gas.r) * (1.0 + 2.5 * face), 0.0);
     gas.g = gas.r > 0.0 ? saturate(gas.g + dt * 11.0 * (1.0 - gas.g)) : gas.g * exp(-dt * 2.5);
     // The fire on the surface: low all over, higher in patches that wander over it.
     float burning = saturate(float(fuel[(id.z * whole.y + id.y) * whole.x + id.x]) / 1024.0) * f.step.w;

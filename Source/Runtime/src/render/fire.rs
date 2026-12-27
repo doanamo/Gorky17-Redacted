@@ -3,12 +3,14 @@
 //! **The original:** `character_status_draw` lays one animated picture of a blaze over the whole
 //! character (flame.rs).
 //!
-//! **Here:** a small fire on what is uppermost of the body: the head, the shoulders, a bent back. It is a
-//! fluid in three dimensions, worked out on the GPU (fire.metal, renderer/fire.rs): hot gas rises,
-//! draws the air in and curls, and glows as hot soot does. This module says what burns:
+//! **Here:** a small fire on what is uppermost of the body: the shoulders, the arms, a bent back, a
+//! creature's head (not a person's: `HEADS`). It is a fluid in three dimensions, worked out on the
+//! GPU (fire.metal, renderer/fire.rs): hot gas rises, draws the air in and curls, and glows as hot
+//! soot does. This module says what burns:
 //! - each burning body's faces are taken as the game draws them (`note_part`), in the world, all of
 //!   them, also those turned from the camera;
-//! - those that face up and have nothing of the body over them (`burning_points`) feed the fire;
+//! - those that face up and have nothing of the body over them, and the arms (`burning_points`), feed
+//!   the fire;
 //! - the fire's box (`Fire::place`) stands in the world and follows the body in whole cells, so the
 //!   fire trails behind who walks and stays where it is as the camera moves.
 //!
@@ -22,7 +24,7 @@
 use std::cell::RefCell;
 
 use bridge::characters::Character;
-use bridge::models::{MESH_TRANSFORM, MeshFaces, PERSPECTIVE, PERSPECTIVE_SCALE, VIEW_TRANSFORM};
+use bridge::models::{DRAWN_PART, MESH_TRANSFORM, MeshFaces, ModelPart, PERSPECTIVE, PERSPECTIVE_SCALE, VIEW_TRANSFORM};
 use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH};
 
 use crate::render::shadows::map::{SCREEN_DEPTH, point_values, transform_values};
@@ -55,6 +57,25 @@ const WARM_STEPS: u32 = 14;
 const MOST: usize = 6;
 /// The most points of a body that feed its fire.
 const MOST_POINTS: usize = 6000;
+/// The people's models and the bones of their heads, with what they wear on them (Fire.md, "What burns"):
+/// a head on fire would be a death, not a wound. The creatures' heads burn as the rest of them.
+const HEADS: [(&[u8], &[u32]); 13] = [
+    (b"Sulivan", &[15]),
+    (b"owicz", &[15]),
+    (b"Trantin", &[15, 16]),
+    (b"Kozov", &[15]),
+    (b"slavsky", &[15]),
+    (b"bt", &[15]),
+    (b"cpt", &[15]),
+    (b"nato", &[15]),
+    (b"specnaz", &[15]),
+    (b"lamar", &[15]),
+    (b"hutchens", &[24]),
+    (b"mac_fadden", &[26]),
+    (b"girl", &[18, 19, 20, 21, 22]),
+];
+/// The steepest face that burns, by its normal's part up: past upright, so arms that hang down burn too.
+const STEEPEST: f32 = -0.2;
 /// The strength of the fire's light on what is around it.
 const LIGHT: f32 = 320.0;
 
@@ -83,6 +104,8 @@ fn smoothstep(from: f32, to: f32, v: f32) -> f32 {
 struct Face {
     corners: [Vector; 3],
     up: f32,
+    /// How much of it may burn: 0 on a person's head, 1 off it.
+    burns: f32,
 }
 
 /// A character's fire.
@@ -102,6 +125,8 @@ struct Fire {
     faces: Vec<Face>,
     /// The points that feed it, in the fine cells of the world, and how strongly.
     points: Vec<[f32; 4]>,
+    /// The middle and radius of a person's head, in the world.
+    head: Option<(Vector, f32)>,
     /// The flow's cell in the world's units, and the box's first corner in cells; none before the first frame.
     cell: f32,
     corner: Option<[i32; 3]>,
@@ -163,7 +188,7 @@ pub fn draw(who: Character) -> bool {
         }
         s.numbers += 1;
         let in_view = s.seen.get(&who).is_some_and(|&seen| seen + 2 >= frame);
-        s.fires.push(Fire { who, number: s.numbers, asked: frame, burned: now, drawn: false, fading: false, strength: if in_view { 0.0 } else { 1.0 }, faces: Vec::new(), points: Vec::new(), cell: 0.0, corner: None, middle: [0.0; 3], size: 0.0 });
+        s.fires.push(Fire { who, number: s.numbers, asked: frame, burned: now, drawn: false, fading: false, strength: if in_view { 0.0 } else { 1.0 }, faces: Vec::new(), points: Vec::new(), head: None, cell: 0.0, corner: None, middle: [0.0; 3], size: 0.0 });
         Some(s.numbers)
     });
     number.is_some()
@@ -189,6 +214,19 @@ pub fn status_drawn(who: Character) {
     }
 }
 
+/// The bones of a person's head; none for a creature.
+fn head_of(who: Character) -> &'static [u32] {
+    let Some(model) = who.model().get_checked() else { return &[] };
+    HEADS.iter().find(|(name, _)| model.name().eq_ignore_ascii_case(name)).map_or(&[], |(_, bones)| bones)
+}
+
+/// How far the bones of a `head` move a point of `part`, 0 to 1.
+fn head_share(part: ModelPart, point: u32, head: &[u32]) -> f32 {
+    let (Some(ranges), Some(weights)) = (part.ranges().get_checked(), part.weights().get_checked()) else { return 0.0 };
+    let range = ranges.range(point);
+    (range.first().get()..range.end().get()).map(|i| weights.weight(i as u32)).filter(|w| head.contains(&w.bone().get())).map(|w| w.share().get()).sum()
+}
+
 /// From the hook on the mesh faces routines (hooks.rs), after scenery_light.rs has noted the part:
 /// the faces of a burning body, all of them, put in the world.
 pub fn note_part(faces: Option<MeshFaces>, count: i32) {
@@ -201,11 +239,17 @@ pub fn note_part(faces: Option<MeshFaces>, count: i32) {
         // A body fading out is drawn with its status, after the others.
         fire.fading |= crate::render::flame::drawing_status(who);
         let (matrix, translation) = transform_values(MESH_TRANSFORM);
+        let head = head_of(who);
+        let part = DRAWN_PART.get_checked().filter(|_| !head.is_empty());
         for i in 0..count as u32 {
             let face = faces.face(i);
             let mut corners = [[0.0; 3]; 3];
+            let mut burns = 1.0f32;
             for (k, corner) in corners.iter_mut().enumerate() {
-                let Some(at) = face.vertex(k as u32).get_checked().and_then(|v| v.position().get_checked()) else { return };
+                let Some((vertex, at)) = face.vertex(k as u32).get_checked().and_then(|v| Some((v, v.position().get_checked()?))) else { return };
+                if let Some(part) = part {
+                    burns = burns.min(1.0 - head_share(part, vertex.position_index().get(), head));
+                }
                 let p = times(&matrix, point_values(at));
                 *corner = std::array::from_fn(|r| p[r] + translation[r]);
             }
@@ -213,7 +257,7 @@ pub fn note_part(faces: Option<MeshFaces>, count: i32) {
             let n = times(&matrix, point_values(face.normal()));
             let long = length(n);
             if long > 1e-9 && corners.iter().flatten().all(|v| v.is_finite()) {
-                fire.faces.push(Face { corners, up: -n[1] / long });
+                fire.faces.push(Face { corners, up: -n[1] / long, burns: burns.max(0.0) });
             }
         }
     });
@@ -231,9 +275,26 @@ fn size_of([low, high]: [Vector; 2]) -> f32 {
     (high[1] - low[1]).max(wide / 1.5)
 }
 
+/// The middle of the surface of `faces`.
+fn middle_of(faces: &mut dyn Iterator<Item = &Face>) -> Option<Vector> {
+    let (sum, all) = faces.fold(([0.0f32; 3], 0.0f32), |(sum, all), f| {
+        let area = length(cross(sub(f.corners[1], f.corners[0]), sub(f.corners[2], f.corners[0])));
+        (std::array::from_fn(|k| sum[k] + area * f.corners.iter().map(|c| c[k]).sum::<f32>() / 3.0), all + area)
+    });
+    (all > 0.0).then(|| sum.map(|v| v / all))
+}
+
+/// The middle and radius of a person's head, what of `faces` does not burn; none for a creature.
+fn head_ball(faces: &[Face]) -> Option<(Vector, f32)> {
+    let head = || faces.iter().filter(|f| f.burns < 0.5);
+    let middle = middle_of(&mut head())?;
+    let radius = head().flat_map(|f| f.corners).map(|p| length(sub(p, middle))).fold(0.0, f32::max);
+    (radius > 0.0).then_some((middle, radius))
+}
+
 /// The points of a body that feed its fire (in `cell`s, w how strongly): over its faces that face
-/// up, with nothing of the body over them: its outline's upper side, most at the top and none
-/// at the feet.
+/// up, with nothing of the body close over them, and down its arms: its outline's upper side, most at
+/// the top, none at the feet and none on or beside a person's head.
 fn burning_points(faces: &[Face], cell: f32) -> Vec<[f32; 4]> {
     if faces.is_empty() {
         return Vec::new();
@@ -274,18 +335,29 @@ fn burning_points(faces: &[Face], cell: f32) -> Vec<[f32; 4]> {
         }));
     }
     let tall = (high[1] - low[1]).max(1e-6);
-    // Who stands upright burns on the head and shoulders, a body as long as it is high along its back.
+    // Who stands upright burns on the shoulders and arms, a body as long as it is high along its back.
     let upright = smoothstep(0.7, 1.7, tall / (high[0] - low[0]).max(high[2] - low[2]).max(1e-6));
-    let (from, whole) = (0.15 + 0.35 * upright, 0.45 + 0.37 * upright);
+    let (from, whole) = (0.12 + 0.24 * upright, 0.4 + 0.24 * upright);
+    // The steep faces of an upright body burn out on its arms, not on its chest and back: by how far
+    // they are from its middle.
+    let away = |from: Vector, p: Vector| (p[0] - from[0]).hypot(p[2] - from[2]);
+    let middle = middle_of(&mut faces.iter()).unwrap_or(low);
+    // Beside a person's head hardly anything burns: the flames would go up its face.
+    let head = head_ball(faces);
     let mut points = Vec::new();
-    for f in faces.iter().filter(|f| f.up > 0.35) {
-        let facing = smoothstep(0.35, 0.8, f.up);
+    for f in faces.iter().filter(|f| f.up > STEEPEST) {
+        let facing = smoothstep(STEEPEST, 0.4, f.up) * f.burns;
+        // A hanging arm's steep side is under its own shoulder; a flat face under something is hidden.
+        let steep = 1.0 - smoothstep(0.3, 0.7, f.up);
+        let (near, under) = (0.05 + 0.13 * steep, 0.13 + 0.27 * steep);
         spread(f, 0.65 * cell, Box::new(|p| {
-            let open = 1.0 - smoothstep(0.05, 0.13, (tops[place(p)] - p[1]) / size);
+            let open = 1.0 - smoothstep(near, under, (tops[place(p)] - p[1]) / size);
             // The very top less than what is just below it: the flames of the rest meet there.
             let up = (p[1] - low[1]) / tall;
             let high_up = smoothstep(from, whole, up) * (1.0 - 0.3 * smoothstep(0.85, 0.97, up));
-            let strength = facing * open * high_up;
+            let arm = 1.0 - upright * steep * (1.0 - smoothstep(0.09, 0.15, away(middle, p) / size));
+            let beside = head.map_or(1.0, |(head, size)| smoothstep(0.9, 1.4, away(head, p) / size));
+            let strength = facing * open * high_up * arm * beside;
             if strength > 0.02 {
                 points.push([p[0] / cell, p[1] / cell, p[2] / cell, strength]);
             }
@@ -319,6 +391,7 @@ impl Fire {
             self.cell = (self.size / CELLS_TALL).max(1e-6);
         }
         self.points = burning_points(&faces, 0.5 * self.cell);
+        self.head = head_ball(&faces);
         let cell = self.cell;
         self.middle = [0.5 * (low[0] + high[0]), high[1], 0.5 * (low[2] + high[2])];
         // Half the body's height of room over it, the rest of the box around and under its top.
@@ -389,6 +462,8 @@ pub struct Burn {
     pub shift: [i32; 3],
     /// In the fine cells, from the box's corner; w how strongly each burns.
     pub points: Vec<[f32; 4]>,
+    /// The middle of a person's head from the box's corner, and its radius; 0 for none.
+    pub head: [f32; 4],
     cell: f32,
 }
 
@@ -472,6 +547,10 @@ pub fn pass() {
                 origin: corner.map(|v| v as f32),
                 shift: if far { [0; 3] } else { shift },
                 points: f.points.iter().map(|p| [p[0] - 2.0 * corner[0] as f32, p[1] - 2.0 * corner[1] as f32, p[2] - 2.0 * corner[2] as f32, p[3]]).collect(),
+                head: f.head.map_or([0.0; 4], |(p, radius)| {
+                    let at: Vector = std::array::from_fn(|k| p[k] / f.cell - corner[k] as f32);
+                    [at[0], at[1], at[2], radius / f.cell]
+                }),
                 cell: f.cell,
             });
         }
@@ -539,7 +618,7 @@ mod tests {
         // Corner numbers: bit 0 x, bit 1 y, bit 2 z.
         [([2, 3, 6, 7], 1.0), ([0, 1, 4, 5], -1.0), ([0, 1, 2, 3], 0.0), ([4, 5, 6, 7], 0.0), ([0, 2, 4, 6], 0.0), ([1, 3, 5, 7], 0.0)]
             .iter()
-            .flat_map(|&([a, b, c, d], up)| [Face { corners: [p(a), p(b), p(c)], up }, Face { corners: [p(b), p(c), p(d)], up }])
+            .flat_map(|&([a, b, c, d], up)| [Face { corners: [p(a), p(b), p(c)], up, burns: 1.0 }, Face { corners: [p(b), p(c), p(d)], up, burns: 1.0 }])
             .collect()
     }
 
@@ -551,8 +630,25 @@ mod tests {
         body.extend(block([-0.2, 0.0, 0.1], [0.2, 0.1, 0.5]));
         let points = burning_points(&body, 0.02);
         assert!(points.len() > 100);
-        assert!(points.iter().all(|p| (p[1] * 0.02 - 1.6).abs() < 1e-3), "only the shoulders' top");
+        assert!(points.iter().all(|p| p[1] * 0.02 > 0.95), "nothing far below the shoulders, nor the foot");
+        assert!(points.iter().all(|p| (p[1] * 0.02 - 1.6).abs() < 1e-3 || (p[0] * 0.02).abs() > 0.15 || p[3] < 0.3), "the top, and the sides below it, the chest hardly");
         assert!(points.len() <= MOST_POINTS);
+    }
+
+    #[test]
+    fn a_persons_head_does_not_burn_but_hanging_arms_do() {
+        let mut body = block([-0.15, 0.0, -0.1], [0.15, 1.5, 0.1]);
+        for x in [-0.35, 0.25] {
+            body.extend(block([x, 0.8, -0.05], [x + 0.1, 1.45, 0.05]));
+        }
+        let creature = { let mut all = body.clone(); all.extend(block([-0.1, 1.5, -0.1], [0.1, 1.8, 0.1])); all };
+        body.extend(block([-0.1, 1.5, -0.1], [0.1, 1.8, 0.1]).into_iter().map(|f| Face { burns: 0.0, ..f }));
+        let height = |p: &[f32; 4]| p[1] * 0.02;
+        assert!(burning_points(&creature, 0.02).iter().any(|p| height(p) > 1.7), "a creature's does");
+        let points = burning_points(&body, 0.02);
+        assert!(points.iter().all(|p| height(p) < 1.51), "nothing on the head");
+        assert!(points.iter().any(|p| (p[0] * 0.02).abs() > 0.3 && height(p) < 1.3), "down the arm");
+        assert!(points.iter().all(|p| (p[0] * 0.02).abs() > 0.2), "not the chest, nor beside the head");
     }
 
     #[test]
@@ -569,7 +665,7 @@ mod tests {
         let (u, v) = 0.3f32.sin_cos();
         let matrix = [v, 0.0, u, s * u, c, -s * v, -c * u, s, c * v];
         let ways = Ways::new(matrix, [0.1, -0.2, -3.0], -1.7, [640.0, 480.0]).unwrap();
-        let burn = Burn { number: 1, new: false, steps: 1, step: STEP, metre: 25.0, time: 0.0, seed: 0.0, strength: 1.0, origin: [3.0, -8.0, 5.0], shift: [0; 3], points: Vec::new(), cell: 0.02 };
+        let burn = Burn { number: 1, new: false, steps: 1, step: STEP, metre: 25.0, time: 0.0, seed: 0.0, strength: 1.0, origin: [3.0, -8.0, 5.0], shift: [0; 3], points: Vec::new(), head: [0.0; 4], cell: 0.02 };
         let place = [0.3, 0.2, -0.4];
         let [x, y, depth] = ways.screen(place).unwrap();
         let view = burn.view(&ways, [0.0; 2]);

@@ -10,9 +10,17 @@ flame, which it replaces: `Motion.md`, "The flame and the characters in front".
   turned to the camera, and a fire also stands on the far shoulder. A mesh's point in the world is `MESH_TRANSFORM` (p),
   y up; the camera (`VIEW_TRANSFORM`) comes after it, so the fire knows nothing of the camera until it is drawn.
 - **A face's normal points into the body:** the game draws a face when its plane gives at most 0 at the eye.
-- **The upper outline only:** faces that face up and have nothing of the body over them (the body's top over each square
-  of a grid a twentieth of its size), from half of an upright body's height on; a body as long as it is high burns along
-  its back, from lower down. The flames of the shoulders meet over the head, so the very top is fed less.
+- **The upper outline and the arms:** faces that have nothing of the body close over them (the body's top over each square
+  of a grid a twentieth of its size), from the hips of an upright body on; a body as long as it is high burns along its
+  back, from lower down. Arms mostly hang, so faces a little past upright burn too, on an upright body only away from
+  its middle: its chest and back would burn as much as its arms otherwise. Steep faces may be further under the body's
+  top than flat ones: a hanging arm is under its own shoulder, a flat face there is hidden inside the body.
+- **Not a person's head,** nor right beside it: a head on fire reads as a death. The flames cool faster close around
+  it, as those of the shoulders would go up its face. Creatures' heads burn.
+- **The head is told by its bones,** right in every pose: each point of a model's part holds the bones that move it and
+  how far (`ModelPart::weights`). Bones go by number and nothing marks a model as a person's, so `HEADS` lists the
+  people's models, from a look at every fighter's in all locations. Most share one skeleton: neck 14, head 15 (caps go
+  with it), Trantigne's helmet 16. Hutchens (24), MacFadden (26) and the girl (18, her hair 19 to 22) have their own.
 - **Lengths go by the body's size,** its height or two thirds of its length, taken as 1.8 m: a battle's world has no
   scale of its own, and is zoomed differently from battle to battle.
 - **The faces are a frame old:** the pass runs at `shadow_texture_upload`'s hook, before the status draw that asks for

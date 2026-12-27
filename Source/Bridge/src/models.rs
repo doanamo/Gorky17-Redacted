@@ -152,7 +152,48 @@ pub struct ModelParts {
 
 /// A part of a model (a mesh).
 #[game_struct]
-pub struct ModelPart {}
+pub struct ModelPart {
+    /// Per point (`MeshVertex::position_index`), which of `weights` are its.
+    #[at(0x28)]
+    ranges: Option<WeightRanges>,
+    /// The bones that move its points, for all of them (the pose is applied at 0x4c6750, before
+    /// the part is drawn).
+    #[at(0x2c)]
+    weights: Option<BoneWeights>,
+}
+
+/// The part `mesh_part_draw` draws.
+pub const DRAWN_PART: Var<Option<ModelPart>> = Var::at(0x0069_8284);
+
+#[game_struct]
+pub struct WeightRanges {
+    #[at(0x0, stride = 8)]
+    range: [WeightRange],
+}
+
+/// The weights of a point: from `first` up to, not including, `end`.
+#[game_struct]
+pub struct WeightRange {
+    #[at(0x0)]
+    first: u16,
+    #[at(0x2)]
+    end: u16,
+}
+
+#[game_struct]
+pub struct BoneWeights {
+    #[at(0x0, stride = 8)]
+    weight: [BoneWeight],
+}
+
+/// How far a bone (its number in the pose) moves a point: 1 for wholly.
+#[game_struct]
+pub struct BoneWeight {
+    #[at(0x0)]
+    bone: u32,
+    #[at(0x4)]
+    share: f32,
+}
 
 impl ModelPart {
     /// Its name (the part begins with it; e.g. Sullivan's `czapka_brk4`, his cap).

@@ -116,6 +116,9 @@ pub struct Character {
     /// Its body's animation player.
     #[at(0x2_4588, inline)]
     animation: crate::models::AnimationPlayer,
+    /// Its body's model.
+    #[at(0x2_45c4)]
+    model: Option<crate::models::Model>,
     /// Points at its health, an int (the health label over a fighter reads it; console_heal
     /// copies the maximum to it).
     #[at(0x2_48a8)]

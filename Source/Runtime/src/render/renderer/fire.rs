@@ -103,7 +103,7 @@ pub(super) struct Fire {
 }
 
 /// The shader's `Fire`.
-type Params = [[f32; 4]; 3];
+type Params = [[f32; 4]; 4];
 
 fn volume_texture(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, [w, h, d]: [usize; 3], storage: MTLStorageMode) -> Option<Texture> {
     // SAFETY: plain descriptor setters.
@@ -186,6 +186,7 @@ impl Volume {
                 [burn.step, burn.metre, time, burn.strength],
                 [shift[0], shift[1], shift[2], burn.seed],
                 [burn.origin[0], burn.origin[1], burn.origin[2], (new && first) as u8 as f32],
+                burn.head,
             ];
             if first {
                 steps.buffer(&self.fuel, 0);
@@ -314,7 +315,7 @@ impl Renderer {
             });
             let Some((fire, light)) = made else { continue };
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();
-            let params: Params = [[burn.step, burn.metre, burn.time, burn.strength], [0.0, 0.0, 0.0, burn.seed], [burn.origin[0], burn.origin[1], burn.origin[2], 0.0]];
+            let params: Params = [[burn.step, burn.metre, burn.time, burn.strength], [0.0, 0.0, 0.0, burn.seed], [burn.origin[0], burn.origin[1], burn.origin[2], 0.0], burn.head];
             let view = burn.view(ways, first.map(|v| v as f32));
             // SAFETY: attachments 0 and 1 exist and are written whole (one triangle over all);
             // textures and buffers as the shader declares them.
