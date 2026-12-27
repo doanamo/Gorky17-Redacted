@@ -97,8 +97,8 @@ kernel void fire_air(texture3d<float> where [[texture(0)]], device uint *left [[
 kernel void fire_tiles(texture3d<float> where [[texture(0)]], device uint *tiles [[buffer(0)]], device atomic_uint *work [[buffer(1)]],
                        constant int4 &shift [[buffer(2)]], uint id [[thread_position_in_grid]]) {
     int3 first = int3(fire_tile_cell(id, uint3(0))) + 2 * shift.xyz, blocks = FIRE_LOW / 2;
-    // `where` reaches a block further than the gas; with FIRE_REACH cells more no gas is fast enough.
-    int3 low = max((first - FIRE_REACH + 256) / 4 - 64, 0), high = min((first + int3(7, 7, 3) + FIRE_REACH + 256) / 4 - 64, blocks - 1);
+    // `where` reaches a block further than the gas; with 4 cells more no gas is fast enough.
+    int3 low = max((first - 4 + 256) / 4 - 64, 0), high = min((first + int3(7, 7, 3) + 4 + 256) / 4 - 64, blocks - 1);
     bool hot = tiles[id] != 0;
     for (int z = low.z; z <= high.z && !hot; z++) for (int y = low.y; y <= high.y && !hot; y++) for (int x = low.x; x <= high.x && !hot; x++)
         hot = where.read(uint3(x, y, z)).r != 0.0;
@@ -306,19 +306,6 @@ kernel void fire_burn(texture3d<float> flow [[texture(0)]], texture3d<float> hea
     out.write(float4(gas, 0.0, 0.0), id);
 }
 
-// The gas halfway through the step, for the picture between two: each state looked up where the flow
-// had or will have what is here, so that flames move on instead of fading into one another. It goes
-// into the grid the gas was carried in, which is free until the next step.
-kernel void fire_halfway(texture3d<float> flow [[texture(0)]], texture3d<float> old [[texture(1)]], texture3d<float> heat [[texture(2)]],
-                         texture3d<float, access::write> out [[texture(3)]], constant Fire &f [[buffer(0)]], const device uint *work [[buffer(2)]],
-                         uint3 tile [[threadgroup_position_in_grid]], uint3 in_tile [[thread_position_in_threadgroup]]) {
-    uint3 id = fire_tile_cell(work[3 + tile.x], in_tile);
-    float3 size = float3(FIRE_LOW * 2), p = float3(id) + 0.5;
-    float3 half_way = f.step.x * fire_flow(flow, 0.5 * p);               // half a step's, in fine cells
-    float2 before = old.sample(fire_box, (p + 2.0 * f.shift.xyz - half_way) / size).rg, after = heat.sample(fire_box, (p + half_way) / size).rg;
-    out.write(float4(0.5 * (before + after), 0.0, 0.0), id);
-}
-
 // The fire's light: the box in 2 x 3 x 2 parts, each a light at its middle (by how much burns where)
 // as strong as what burns in it. xyz in cells, w the strength; eased, as the eye does not see single
 // steps. First a layer of a part for each thread (behind the lights in their buffer)...
@@ -347,18 +334,14 @@ kernel void fire_light(device float4 *lights [[buffer(0)]], constant Fire &f [[b
     float4 now = float4(sum.xyz / max(sum.w, 1e-4), sum.w / (metre * metre * metre));      // cubic metres
     float4 before = lights[id] - float4(f.shift.xyz, 0.0);
     float share = f.origin.w > 0.0 || before.w <= 1e-7 ? 1.0 : 1.0 - exp(-f.step.x / 0.035);
-    lights[FIRE_LIGHTS + FIRE_LIGHTS * FIRE_LAYERS + id] = f.origin.w > 0.0 || before.w <= 1e-7 ? float4(now.xyz, 0.0) : before;   // for the pictures between
     lights[id] = now.w <= 1e-7 ? float4(before.xyz, before.w * (1.0 - share)) : mix(before, now, share);
 }
 
 // Where there is hot gas, in blocks of 2 cells a side: first the blocks with any in them...
-// (`before`: the box's move with the last step; w 1: also where gas was before it.)
-kernel void fire_find(texture3d<float> heat [[texture(0)]], texture3d<float, access::write> out [[texture(1)]], texture3d<float> old [[texture(2)]],
-                      constant float4 &before [[buffer(0)]], uint3 id [[thread_position_in_grid]]) {
+kernel void fire_find(texture3d<float> heat [[texture(0)]], texture3d<float, access::write> out [[texture(1)]], uint3 id [[thread_position_in_grid]]) {
     float most = 0.0;
     // Between the fine cells, each look the middle of eight of them.
     for (int i = 0; i < 8; i++) most = max(most, heat.sample(fire_box, (float3(id) * 2.0 + 0.5 + float3(i & 1, i >> 1 & 1, i >> 2)) / float3(FIRE_LOW)).r);
-    for (int i = 0; i < 8 && before.w > 0.0 && most <= 0.002; i++) most = max(most, old.sample(fire_box, (float3(id) * 2.0 + 0.5 + float3(i & 1, i >> 1 & 1, i >> 2) + before.xyz) / float3(FIRE_LOW)).r);
     out.write(float4(most > 0.002), id);
 }
 
@@ -428,11 +411,10 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
     float lit = 0.0;
     if (seen < 0.999) {
         for (int i = 0; i < FIRE_LIGHTS; i++) {
-            float4 light = mix(lights[FIRE_LIGHTS + FIRE_LIGHTS * FIRE_LAYERS + i], lights[i], f.shift.z);
-            float3 to = (light.xyz - place) / metre;
+            float3 to = (lights[i].xyz - place) / metre;
             float away = dot(to, to);
             float falls = body && !edge ? saturate((dot(normal, to) / sqrt(away + 1e-4) + 0.35) / 1.35) : 0.45;
-            lit += light.w * falls / (away + 0.035);
+            lit += lights[i].w * falls / (away + 0.035);
         }
     }
     lit *= view.ahead.w;
