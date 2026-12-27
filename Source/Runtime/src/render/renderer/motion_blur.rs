@@ -141,8 +141,9 @@ impl Renderer {
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();
             let c = pass.colorAttachments().objectAtIndexedSubscript(0);
             c.setTexture(Some(&blurred));
-            // Read only inside the scissor (`apply_motion_blur`), where every pixel is written.
-            c.setLoadAction(MTLLoadAction::DontCare);
+            // Not blurred outside the scissor, whose edge `apply_motion_blur` reads past.
+            c.setLoadAction(MTLLoadAction::Clear);
+            c.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 });
             c.setStoreAction(MTLStoreAction::Store);
             let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return };
             encoder.setRenderPipelineState(&blur_pipeline);

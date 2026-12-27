@@ -612,7 +612,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         section: "Motion",
         name: "object-motion-blur-strength",
-        default: "1.2",
+        default: "1.5",
         kind: Kind::Number { min: 0.0, max: 2.0 },
         description: "How long the motion blur is, 0-2: 1 is a film camera's.",
     },

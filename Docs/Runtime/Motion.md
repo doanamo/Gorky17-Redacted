@@ -138,7 +138,7 @@ own pose blending already is. Player view and switches: `Features.md`.
   motion of 0.000 pixels while the camera scrolls. Both places then go through the camera of the frame drawn, so a
   moving camera blurs nothing that stands still.
 - **Length:** the motion per tick times 0.625 ticks, a film camera's 1/48 s, so it does not depend on the frame rate,
-  and times `--object-motion-blur-strength`, by default a little above a film's 1; at most 24 game pixels, as the
+  and times `--object-motion-blur-strength`, by default half as long again as a film's; at most 30 game pixels, as the
   fastest claws would be smeared too faint to be seen hitting.
 - **A followed character:** in a walk the camera moves with the hero, who then stands still on the screen. Blurred by the
   walk he would be smeared while the eye rests on him, so as much of the camera's motion is added to each body's as
@@ -146,11 +146,17 @@ own pose blending already is. Player view and switches: `Features.md`.
 - **When:** after the bodies, the shadows and the mist, before the dust, the fire, the late pass's effects and the
   texts. Damage numbers over a moving body would be smeared with it otherwise. So flying rockets and grenades, which the
   late pass draws, and bodies fading out are not blurred, nor are shadows on the ground.
-- **The blur** reads the twin along the longest motion within reach (by tiles of 12 game pixels) and the pixel's own. A
-  place counts where it lies in front and its motion reaches the pixel, or behind and the pixel's motion reaches it. So
-  scenery in front of a moving body stays sharp, and what a body uncovers is taken from beside it. A pixel at a body's
-  edge has a blend of its samples' colours but the scenery's depth: it takes its neighbour's motion, or a sharp line of
-  the outline stays behind.
+- **The blur** has two parts. A moving pixel first shows its body along its own motion, with what that uncovers taken
+  from beside it. Over that goes what lies in front and crosses the pixel, looked for along the longest motion within
+  reach (by tiles of 15 game pixels), for the share of the time it takes. Kept in one sum, the samples past the pixel's
+  own shorter motion would leave its sharp self, a ghost of the outline inside the blur. Scenery in front of a moving
+  body stays sharp.
+- **Soft ends:** the shutter opens and closes softly, so a blur fades out.
+- **Grain:** each pixel starts at its own part of a step, which hides the steps but shows as hatching once they are more
+  than some 3 pixels apart. Samples lie closer than that up to about 80 pixels, and the mean over 3×3 blurred pixels
+  evens out the rest as the blur is laid over the twin.
+- **Edges:** a pixel at a body's edge has a blend of its samples' colours but the scenery's depth, or that of its nearest
+  sample: it takes its neighbours' motion, or sharp lines and dots of the outline stay behind.
 - **Checking:** `--object-motion-blur-debug 1` shows the motions as colours (grey: still), `2` logs each part's own and
   its camera's motion with the frame's number. The first enemy turn of `--level 01__port_trabant --input
   Source/Verify/Inputs/BattleEndTurns.txt --deterministic` has claw swings at frames 182 to 230.

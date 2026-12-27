@@ -39,7 +39,7 @@ const SHUTTER: f64 = 30.0 / 48.0;
 /// either side, so never past the next tile. The fastest blows would be twice as long: a claw
 /// smeared that far is too faint to see what hits.
 const LONGEST: f32 = 2.0 * TILE;
-pub const TILE: f32 = 12.0;
+pub const TILE: f32 = 15.0;
 /// A part none of whose points is blurred further than this (game pixels) is left sharp.
 const LEAST: f32 = 0.5;
 /// Ticks between two drawings: past the most, what was drawn last says nothing of the motion now;
@@ -420,9 +420,9 @@ mod tests {
         tiles.mark([vertex(100.0, 100.0, [1.0, 0.0]), vertex(101.0, 100.0, [0.0, 6.0]), vertex(100.0, 101.0, [0.0, 0.0])]);
         tiles.mark([vertex(102.0, 100.0, [2.0, 0.0]); 3]);
         let spread = tiles.spread();
-        // Tile 8, 8 and those around it.
+        // Tile 6, 6 and those around it.
         assert_eq!(spread.motions.iter().filter(|m| **m == [0.0, 6.0]).count(), 9);
-        assert_eq!(spread.bounds(), Some([7.0, 7.0, 10.0, 10.0].map(|v| v * TILE)));
+        assert_eq!(spread.bounds(), Some([5.0, 5.0, 8.0, 8.0].map(|v| v * TILE)));
         // Off the screen: kept at its edge.
         tiles.mark([vertex(-50.0, 900.0, [7.0, 0.0]); 3]);
         assert_eq!(tiles.motions[(tiles.rows - 1) * tiles.cols], [7.0, 0.0]);

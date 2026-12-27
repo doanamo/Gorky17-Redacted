@@ -41,11 +41,23 @@ static float3 motion_colour(float2 at, texture2d<float> colour, texture2d<float>
     return c * c;
 }
 
-// The twin blurred along the motions, alpha 1; alpha 0 where nothing near moves. A pixel shows, for
-// the share of the shutter's time it does, what moves across it from either side, and in a moving
-// body what the body uncovers: each place along the longest motion near counts where it lies in
-// front and its own motion reaches this pixel, or lies behind and this pixel's reaches it. What is
-// left of the time shows the pixel itself.
+// How much of the shutter's time a point is seen `x` of half its motion away from its place: the
+// shutter opens and closes softly, so a blur fades out instead of ending in an edge. Its mean over
+// the motion is 1.
+static float motion_shutter(float x) {
+    return (1.0 - smoothstep(0.4, 1.0, x)) / 0.7;
+}
+
+// Samples for a blur of `far` twin pixels: near enough to each other that the grain between them
+// does not show.
+static int motion_steps(float far) {
+    return int(clamp(ceil(far / 2.5), 4.0, 32.0));
+}
+
+// The twin blurred along the motions; alpha: how blurred, 0 where nothing is. First what the
+// pixel itself shows while the shutter is open: itself where it stands still, else its body along
+// its own motion, with what that uncovers behind it. Over that, for the share of the time they
+// take, the points in front whose motion crosses the pixel, looked for along the longest motion near.
 fragment float4 fragment_motion_blur(Plain in [[stage_in]], texture2d<float> colour [[texture(0)]], texture2d<float> light [[texture(1)]],
                                      texture2d<float> mist [[texture(2)]], texture2d<float> motions [[texture(3)]], texture2d<float> tiles [[texture(4)]],
                                      DEPTH_TEXTURE depth [[texture(5)]], constant MotionBlur &b [[buffer(0)]]) {
@@ -62,44 +74,75 @@ fragment float4 fragment_motion_blur(Plain in [[stage_in]], texture2d<float> col
     if (far < 1.0) return float4(0.0);
     float here = DEPTH_READ(uint2(at), 0);
     // A still pixel at a moving body's edge holds some of its colour (the twin's samples resolved): it
-    // moves with it, or a thin line of the outline would stay behind, sharp.
+    // moves with it, or a thin line of the outline would stay behind, sharp. So does a hole of a
+    // pixel in a body, where the nearest of its samples lies in front of the motion drawn there.
     if (all(own == 0.0)) {
+        float2 most = 0.0;
+        int moving = 0;
         for (int i = 0; i < 8; i++) {
             const int2 around[8] = { {-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1} };
             uint2 p = uint2(clamp(int2(at) + around[i], int2(0), int2(last)));
             float2 m = motions.read(p).xy;
             float d = DEPTH_READ(p, 0);
+            moving += any(m != 0.0);
+            if (length(m) > length(most)) most = m;
             if (d < here + 4.0 / 65535.0 && length(m) > length(own)) {
                 own = m;
                 here = d;
             }
         }
+        if (moving >= 6 && all(own == 0.0)) own = most;
     }
-    float reach = length(own) * 0.5;
-    // Along the longest motion near and, by turns, the pixel's own: an arm swings its own way.
-    float2 ways[2] = { longest, reach > 0.5 ? own : longest };
-    int steps = 2 * int(clamp(ceil(far / 4.0), 4.0, 16.0));
+    float3 still = motion_colour(at, colour, light, mist, b), c = still;
+    float along = length(own);
+    if (along > 1.0) {
+        int steps = motion_steps(along);
+        float3 sum = 0.001 * still;
+        float all = 0.001;
+        for (int i = 0; i < steps; i++) {
+            float t = (float(i) + grain) / float(steps) - 0.5;
+            float2 p = clamp(at + own * t, float2(0.5), last + 0.5);
+            // Not what is in front: that is not this body's.
+            float w = motion_shutter(abs(t) * 2.0) * saturate(1.5 + (DEPTH_READ(uint2(p), 0) - here) / MOTION_APART);
+            if (w <= 0.0) continue;
+            sum += w * motion_colour(p, colour, light, mist, b);
+            all += w;
+        }
+        c = sum / all;
+    }
+    int steps = motion_steps(far);
     float3 sum = 0.0;
     float all = 0.0;
     for (int i = 0; i < steps; i++) {
-        float2 way = ways[i & 1] * ((float(i) + grain) / float(steps) - 0.5);
+        float2 way = longest * ((float(i) + grain) / float(steps) - 0.5);
         float2 p = clamp(at + way, float2(0.5), last + 0.5);
-        float off = length(way);
-        float there = DEPTH_READ(uint2(p), 0);
-        float front = saturate(0.5 + (here - there) / MOTION_APART);
-        float crosses = saturate(length(motions.read(uint2(p)).xy) * 0.5 - off + 1.0);
-        float uncovers = saturate(reach - off + 1.0);
-        float w = front * crosses + (1.0 - front) * uncovers;
+        float moves = length(motions.read(uint2(p)).xy);
+        float front = saturate(0.5 + (here - DEPTH_READ(uint2(p), 0)) / MOTION_APART);
+        if (moves < 1.0 || front <= 0.0) continue;
+        // A shorter motion passes fewer samples, each for more of the time.
+        float w = front * motion_shutter(length(way) * 2.0 / moves) * min(far / moves, 4.0);
+        if (w <= 0.0) continue;
         sum += w * motion_colour(p, colour, light, mist, b);
         all += w;
     }
-    float3 c = (sum + (float(steps) - all) * motion_colour(at, colour, light, mist, b)) / float(steps);
-    return float4(sqrt(c), 1.0);
+    float share = min(all / float(steps), 1.0);
+    if (all > 0.0) c = mix(c, sum / all, share);
+    return float4(sqrt(c), saturate(max((along - 1.0) / 3.0, share * 4.0)));
 }
 
 // The blurred picture over the twin, the first draw of its next pass after the light and the mist.
+// Each pixel started at its own part of a step: over 3 x 3 pixels these parts even out, so the mean
+// of the blurred ones has no grain. The less a pixel is blurred, the more it keeps its own colour.
 fragment float4 fragment_apply_motion_blur(Plain in [[stage_in]], texture2d<float> blurred [[texture(0)]]) {
-    float4 c = blurred.read(uint2(in.position.xy));
+    int2 at = int2(in.position.xy), last = int2(blurred.get_width(), blurred.get_height()) - 1;
+    float4 c = blurred.read(uint2(at));
     if (c.a == 0.0) discard_fragment();
-    return c;
+    float4 sum = 0.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            float4 n = blurred.read(uint2(clamp(at + int2(x, y), int2(0), last)));
+            sum += float4(n.rgb, 1.0) * n.a;
+        }
+    }
+    return float4(mix(c.rgb, sum.rgb / max(sum.a, 1e-4), c.a), 1.0);
 }
