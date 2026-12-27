@@ -147,7 +147,8 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.
   space over 3 s and restarted per location. A plain mean: a log mean sank with a picture's dark and black parts and lit
   almost every character brighter than the original (park, hotel entrance and four more locations: on average brighter
   by 8–22% with it, 0.83–1.12 with the plain mean). The ratio to the mean is raised to `scenery-light-strength` (0.5),
-  limited to 0.2–1.6 (a higher floor left a character deep inside a black shadow standing out of it), and applied in
+  its middling darkness held back first (`KNEE`): a few lamps pull the mean far above ordinary ground, and by the plain
+  root a hero on a mid-grey lab floor or in most of the port lost up to half the light. It is limited to 0.2–1.6 (a higher floor left a character deep inside a black shadow standing out of it), and applied in
   gamma 2.2 terms to the draw's colours in the 3D shader.
 - **The ground mist lights who stands in it:** the mist is far paler than the ground it lies on (`Mist.md`, "Light"),
   so a body with the bare ground's light is too dark beside it. That shows on middling ground: there the scenery's
@@ -194,7 +195,8 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.
   no white is mixed in (a pale line in coloured light). Deepening it for coloured light did harm: brown earth (58, 48,
   40 by the truck battle's barrel) drew an orange rim, and nearly black rust (43, 15, 0 by the harbour's forklift),
   which has hardly any green or blue and so looks as pure as a red glow, a strong red one.
-- **The scenery's shadow takes it away**, by two measures: the body's own light, so a character deep in a shadow has
+- **The scenery's shadow takes it away**, by two measures: how dark the place is (`rim_shade`; without the body's light's
+  mercy on middling darkness, which lit the rim nearly everywhere), so a character deep in a shadow has
   hardly any but one in a merely dim place most of it, and at each pixel how much darker the legs are than the body, so
   a leg standing in a hard shadow has none.
 - **It follows the outline of the whole figure**, brightest right at the outline and fading softly inward: a light, not
@@ -250,9 +252,11 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
   `BackgroundDepths.py` prints every pitch and rise, checked against `ground.rs`'s table in `RunReports.sh`.
 - **The place of a pixel** needs no difference between scenery and characters outdoors: the game compares the two depths
   as they are. Only the sky's share of a character is looked up at the ground below it, not at what it stands before.
+  What is a character is told from the upscaled depths, as in the shadow pass: against the game's own, each step of the
+  depth picture on a car's bonnet passed for a character's edge and drew a dashed line.
   What stands over the ground is under the cloud of the ground its height further from the moon, where the light it
-  stops would have landed (its own shadow's side): a character before a shadow that lies behind it stays lit, and a
-  shadow's edge leans toward the moon as it climbs a wall. Taken the other way a character went dark as soon as a
+  stops would have landed (its own shadow's side; a character less, below): a character before a shadow that lies
+  behind it stays lit, and a shadow's edge leans toward the moon as it climbs a wall. Taken the other way a character went dark as soon as a
   shadow lay behind it.
 - **The sky's share of the light:** the painting has all light mixed in. A cloud takes a part of the moon's light only,
   about the same everywhere, so the share is the map's middle brightness (black left out) over the brightness of the
@@ -260,6 +264,17 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
   the shadows are wanted across lit scenery too: a place several times as bright as the middle still counts as lit by
   the sky alone, past that the share falls slowly, and the brightest keep half. So dimly lit scenery goes nearly as dark
   as unlit ground and only a lamp's bright pool stands out of a shadow. **Known gap:** a pool of bright white moonlight passes for a lamp's.
+- **A cloud takes less from who stands there than from the ground** (`BODY`), a second share in the same texture. The
+  ground mist lies over the ground and keeps it pale, never over a body, and the characters' clothes are darker than
+  most ground: with the ground's share they stood black on ground that could still be seen. It is only a little less, as
+  a cloud must be seen to darken who it passes over: at 0.6 the characters looked lit all the time. Where the painting
+  is dark it takes less again (`BODY_DARK`): the scenery's light has darkened the body for that darkness already, and
+  there is no moonlight for a cloud to stop. The shadow's edge is narrower on a body: the ground's is about as wide as
+  a body, which then changed as a whole with no shadow to be seen on it.
+- **A body goes dark and light with the ground at its feet:** only a quarter of the moon's slant counts for its height
+  (`CLOUD_LEAN_BODY`). In full, true for a wall, a head was under the cloud of ground half a body's height aside, so a
+  character stayed dark for seconds on ground that had come out of a shadow, or lit in one. Check: the clouds alone
+  (`--cloud-shadow-debug 2`) over the same frames without clouds, a body's factor against that of the ground beside its feet.
 - **To be seen at all** in such dark pictures, and to shape them as dark patches do, the clouds must be strong (a full
   one leaves dark and dimly lit ground under a third of its brightness, a lamp's bright pool about two thirds) and small: with clouds wider than the view, a battle's still camera could stand in a gap for a long time.
 - **The ground mist takes them too**, in its own pass, with the share of the ground below (`Mist.md`, "Light").

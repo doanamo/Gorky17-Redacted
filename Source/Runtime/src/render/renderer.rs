@@ -2534,7 +2534,7 @@ impl Renderer {
             unsafe { t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, NonNull::new(bytes.as_ptr() as *mut std::ffi::c_void).unwrap(), bytes.len() / h) };
             t
         };
-        let sky = make(MTLPixelFormat::R8Unorm, share.width, share.height, &share.values);
+        let sky = make(MTLPixelFormat::RG8Unorm, share.width, share.height, &share.values);
         let pattern = match self.cloud_maps.take() {
             Some((_, _, pattern)) => pattern,
             None => make(MTLPixelFormat::R16Unorm, PATTERN, PATTERN, &pattern().iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()),

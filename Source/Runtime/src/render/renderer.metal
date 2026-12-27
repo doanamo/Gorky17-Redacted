@@ -203,11 +203,11 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
     if (s.specular != 0) c.rgb += in.specular.rgb;
     c.rgb = s.light.w != 0.0 ? light * 0.5 : c.rgb * light;
     if (s.scale.z != 0.0) {
-        // None where the scenery's shadow lies on the figure (`light`, here linear): a character
-        // deep in one has hardly any, one in a merely dim place most of it; and on the legs by how
-        // much darker than the body they are, as on a leg standing in a hard shadow.
+        // Less on the legs by how much darker than the body they are (`light`, here linear), as on a leg
+        // standing in a hard shadow. For the shadow the whole figure stands in, `rim` is dimmed
+        // already (scenery_light.rs, `Rim::shade`).
         float body = luminance(pow(s.light.rgb, 2.2));
-        float shade = smoothstep(0.1, 0.55, body) * smoothstep(0.15, 1.0, luminance(pow(light, 2.2)) / max(body, 1e-3));
+        float shade = smoothstep(0.15, 1.0, luminance(pow(light, 2.2)) / max(body, 1e-3));
         // Fading out toward the character's root on the ground, none below it: on the boots it drew
         // their outline on the ground.
         float above = s.feet.y - (in.position.y * s.scale.y - 0.5);
@@ -706,6 +706,24 @@ static float2 game_of(float3 p, constant ShadowParams &s) {
 // walkway's floor within 1.5 of its characters' ground, the water beside it 2 to 4 lower.
 constant float FLOOR_GAP = 3.0;
 constant float BELOW = 1.5;
+// Whether what is seen at game position `g` with depth `d` stands before the scenery: a character or
+// an object (its depth is the camera depth).
+static bool before_scenery(float2 g, float d, const device float *scenery, texture2d<float> fine, texture2d<float> low,
+                           constant Plane &plane, constant ShadowParams &s) {
+    uint2 gp = game_pixel(g);
+    float zs = scenery[gp.y * GAME_COLS + gp.x];
+    if (s.fine_scenery != 0) {
+        // The scenery's depth as the depth twin got it from the upscaled map (`fragment_plane_depth`,
+        // edges cut along the colours), unless a background sprite wrote its own here (the
+        // scenery's game-pixel depth is then not the map's).
+        float2 at = map_point(plane, g);
+        if (all(g >= plane.clip_from) && all(g < plane.clip_to) && on_map(plane, at) && abs(zs - low_depth(low, plane, gp)) < 1e-6) {
+            float2 scale = float2(fine.get_width(), fine.get_height()) / plane.map_size;
+            zs = fine.read(min(uint2(max(at, 0.0) * scale), uint2(fine.get_width() - 1, fine.get_height() - 1))).r;
+        }
+    }
+    return d < zs - 0.0002;
+}
 // The light at a twin pixel (`fragment_shadow_light`), or with `--shadow-debug` a colour
 // (`fragment_shadow`): the twin is multiplied by it. `debug` is `--shadow-debug`: a constant 0 in
 // `fragment_shadow_light`, so the compiler drops the debug branches there (with them the shader
@@ -722,20 +740,7 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
     float d = DEPTH_READ(uint2(pixel), 0);
     if (d >= 1.0 || debug == 3) return float4(1.0);
     float2 g = game_position(pixel, f);
-    uint2 gp = game_pixel(g);
-    // In front of the scenery's own depth: a character (its depth is the camera depth).
-    float zs = scenery[gp.y * GAME_COLS + gp.x];
-    if (s.fine_scenery != 0) {
-        // The scenery's depth as the depth twin got it from the upscaled map (`fragment_plane_depth`,
-        // edges cut along the colours), unless a background sprite wrote its own here (the
-        // scenery's game-pixel depth is then not the map's).
-        float2 at = map_point(plane, g);
-        if (all(g >= plane.clip_from) && all(g < plane.clip_to) && on_map(plane, at) && abs(zs - low_depth(low, plane, gp)) < 1e-6) {
-            float2 scale = float2(fine.get_width(), fine.get_height()) / plane.map_size;
-            zs = fine.read(min(uint2(max(at, 0.0) * scale), uint2(fine.get_width() - 1, fine.get_height() - 1))).r;
-        }
-    }
-    bool character = d < zs - 0.0002;
+    bool character = before_scenery(g, d, scenery, fine, low, plane, s);
     // A vertex's screen depth is 0.998 x its camera depth (render/shadows/map.rs, SCREEN_DEPTH).
     float camera_depth = character ? d / 0.998 : scenery_depth(g, s, feet, smooth);
     if (debug == 1) return character ? float4(1.0, 0.3, 0.3, 1.0) : float4(0.3, 1.0, 0.3, 1.0);
@@ -996,29 +1001,38 @@ static float cloud_thickness(float2 place, float up, constant Clouds &c, texture
     // Small and close enough that a view of any battle has both clouds and gaps in it.
     return 0.65 * pattern.sample(repeated, p * 0.65 + c.drift_a).r + 0.35 * pattern.sample(repeated, float2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8) * 1.1 + c.drift_b).r;
 }
-// How much cloud stands on that way, 0 to 1.
-static float cloud_cover(float2 place, float up, constant Clouds &c, texture2d<float> pattern) {
-    return smoothstep(0.40, 0.56, cloud_thickness(place, up, c, pattern));
+// How much cloud stands on that way, 0 to 1, its shadow's edge between the thicknesses `edge`: narrower
+// on a body, about the same middle. The ground's edge is about as wide as a body, which then only
+// changed its brightness as a whole, with no shadow to be seen on it.
+constant float2 CLOUD_EDGE = float2(0.40, 0.56), CLOUD_EDGE_BODY = float2(0.445, 0.515);
+// How much of the moon's slant a body's height counts for. In full, a head was under the cloud of ground
+// half a body's height aside: characters stayed dark on ground that had come out of a shadow, and
+// lit in one. The eye goes by the ground at their feet.
+constant float CLOUD_LEAN_BODY = 0.25;
+static float cloud_cover(float2 place, float up, constant Clouds &c, texture2d<float> pattern, float2 edge) {
+    return smoothstep(edge.x, edge.y, cloud_thickness(place, up, c, pattern));
 }
-// The sky's share of the light at a map point.
-static float cloud_share(float2 map_point, constant Clouds &c, texture2d<float> sky) {
+// The sky's share of the light at a map point: x the ground's, y for who stands there (clouds.rs, `BODY`).
+static float2 cloud_share(float2 map_point, constant Clouds &c, texture2d<float> sky) {
     constexpr sampler near_edge(coord::normalized, filter::linear, address::clamp_to_edge);
-    return sky.sample(near_edge, map_point / (c.cell * float2(sky.get_width(), sky.get_height()))).r;
+    return sky.sample(near_edge, map_point / (c.cell * float2(sky.get_width(), sky.get_height()))).rg;
 }
 // The light the clouds leave at a twin pixel, 0 to 1 (a factor on its gamma-encoded colour): its
 // place in the location from its depth, there the cloud on the way to the moon, as much as the
 // sky's share of the light. A character's share is that of the ground below it, not of what it
 // stands before.
-static float cloud_light(float2 pixel, float d, const device float *scenery, constant Clouds &c, constant Fit &f,
+static float cloud_light(float2 pixel, float d, const device float *scenery, texture2d<float> fine, texture2d<float> low,
+                         constant Plane &plane, constant ShadowParams &s, constant Clouds &c, constant Fit &f,
                          texture2d<float> sky, texture2d<float> pattern) {
     if (c.kind == 0.0 || d >= 1.0) return 1.0;
     float2 g = game_position(pixel, f);
-    uint2 gp = game_pixel(g);
-    bool character = d < scenery[gp.y * GAME_COLS + gp.x] - 0.0005;
+    // By the upscaled depths: by the game's own, every step of a car's bonnet passed for a character's
+    // edge and stood out as a line.
+    bool character = before_scenery(g, d, scenery, fine, low, plane, s);
     float2 at, below, place; float up;
     location_place(g, d, c.camera, c.centre, c.map_size, c.pull, c.kind, c.z0, c.height, c.focal, c.pitch_sin, c.pitch_cos, c.rise, at, below, place, up);
-    float share = cloud_share(character ? below : at, c, sky);
-    float cloud = cloud_cover(place, up, c, pattern);
+    float share = character ? cloud_share(below, c, sky).y : cloud_share(at, c, sky).x;
+    float cloud = cloud_cover(place, character ? up * CLOUD_LEAN_BODY : up, c, pattern, character ? CLOUD_EDGE_BODY : CLOUD_EDGE);
     if (c.debug == 1.0) return share;
     if (c.debug == 2.0 || c.debug == 4.0) return 1.0 - 0.8 * cloud;
     if (c.debug == 3.0) return 0.0;
@@ -1089,7 +1103,7 @@ fragment float4 fragment_shadow(Plain in [[stage_in]], SHADOW_INPUTS) {
 // its next pass (`fragment_apply_light`), which loads and stores the multisampled twin anyway.
 fragment float2 fragment_shadow_light(Plain in [[stage_in]], SHADOW_INPUTS) {
     float d = DEPTH_READ(uint2(in.position.xy), 0);
-    float under = cloud_light(in.position.xy, d, scenery, clouds, f, sky, pattern);
+    float under = cloud_light(in.position.xy, d, scenery, fine, low, plane, s, clouds, f, sky, pattern);
     float rays = cloud_rays(in.position.xy, d, clouds, f, pattern);
     return float2(s.only_clouds != 0 ? under : under * shadow_light(in.position.xy, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, 0).x, rays);
 }
@@ -1099,7 +1113,7 @@ fragment float2 fragment_shadow_light(Plain in [[stage_in]], SHADOW_INPUTS) {
 fragment float4 fragment_shadow_light_low(Plain in [[stage_in]], SHADOW_INPUTS, constant float &scale [[buffer(5)]]) {
     float2 pixel = floor(in.position.xy) * scale + floor(scale * 0.5);
     float d = DEPTH_READ(uint2(pixel), 0);
-    float under = cloud_light(pixel + 0.5, d, scenery, clouds, f, sky, pattern);
+    float under = cloud_light(pixel + 0.5, d, scenery, fine, low, plane, s, clouds, f, sky, pattern);
     float rays = cloud_rays(pixel + 0.5, d, clouds, f, pattern);
     if (s.only_clouds != 0) return float4(under, d, rays, 0.0);
     return float4(under * shadow_light(pixel + 0.5, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, 0).x, d, rays, 0.0);

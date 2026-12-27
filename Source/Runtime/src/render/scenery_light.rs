@@ -67,6 +67,10 @@ const ADAPT_SECONDS: f32 = 3.0;
 const COLOUR: f32 = 0.5;
 const TINT: (f32, f32) = (0.75, 1.3);
 const BRIGHTNESS: (f32, f32) = (0.2, 1.6);
+/// How far below the mean (in the ratio's logarithm) the ground's darkness is held back by half:
+/// a little darker than the mean is ordinary ground, not shadow (a few lamps pull the mean up),
+/// and what is really dark still darkens a body nearly in full.
+const KNEE: f32 = 0.6;
 /// The ground mist's light on who stands in it: how much brighter a body is on ground as bright as
 /// the mean where a location has 1 of mist (mist.rs), and how far from the mean that reaches (in
 /// the ratio's logarithm). The mist is far paler than the ground it lies on, so beside it a body
@@ -136,6 +140,8 @@ const RIM_BESIDE: f32 = 0.007;
 /// says what is a light there, not how bright it is, and in a dark sewer a dim yellow floor gave
 /// the brightest rim of all.
 const RIM_BRIGHT: f32 = 0.028;
+/// The brightness factors of the place a body stands in between which its rim goes from none to all.
+const RIM_SHADE: (f32, f32) = (0.1, 0.55);
 /// How far it reaches into the body (game pixels): faint, and a little wider close to the light.
 const RIM_WIDTH: (f32, f32) = (3.0, 3.6);
 /// How wide a held weapon's is, as a share of its character's: a gun is hardly wider than the
@@ -289,12 +295,14 @@ struct Last {
     pace: f32,
 }
 
-/// The dinghy as last drawn: for which frame, where on the map, its size (game pixels) and light.
+/// The dinghy as last drawn: for which frame, where on the map, its size (game pixels), its light and
+/// how much of a rim light its place leaves (`rim_shade`).
 struct Dinghy {
     frame: u64,
     place: [f32; 2],
     size: [f32; 2],
     light: [f32; 3],
+    shade: f32,
 }
 
 impl Dinghy {
@@ -317,15 +325,18 @@ pub struct Rim {
     pub tall: f32,
     /// It falls on the weapon in the character's hands, which has an outline of its own.
     pub weapon: bool,
+    /// How much of it the scenery's shadow leaves (`rim_shade`).
+    pub shade: f32,
 }
 
 impl Rim {
     /// An object's rim light as it falls on this model of it; a small item has none.
     fn on(self, kind: Kind) -> Rim {
+        let rim = Rim { colour: self.colour.map(|v| v * self.shade), ..self };
         match kind {
-            Kind::Body | Kind::LargeItem => self,
-            Kind::Weapon => Rim { width: self.width * WEAPON_RIM_WIDTH, weapon: true, ..self },
-            Kind::SmallItem => Rim { colour: [0.0; 3], ..self },
+            Kind::Body | Kind::LargeItem => rim,
+            Kind::Weapon => Rim { width: rim.width * WEAPON_RIM_WIDTH, weapon: true, ..rim },
+            Kind::SmallItem => Rim { colour: [0.0; 3], ..rim },
         }
     }
 }
@@ -555,9 +566,11 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
             // Eased from the frame before's; where it stands is already.
             let from = last.map_or(now, |l| l.light.2);
             let ease = |a: f32, b: f32| a + (b - a) * st.follow;
-            lit = Rim { colour: std::array::from_fn(|k| ease(from.colour[k], now.colour[k])), from: now.from, width: ease(from.width, now.width), tall: ease(from.tall, height), weapon: false };
+            lit = Rim { colour: std::array::from_fn(|k| ease(from.colour[k], now.colour[k])), from: now.from, width: ease(from.width, now.width), tall: ease(from.tall, height), weapon: false, shade: 1.0 };
         }
-        let body = shown(cells.gather(place, sigma, mean, &BODY_WINDOW, spread));
+        let gathered = cells.gather(place, sigma, mean, &BODY_WINDOW, spread);
+        lit.shade = rim_shade(luminance(gathered.0) / luminance(mean).max(1e-4), strength, mist);
+        let body = shown(gathered);
         let ground = cells.ground(place);
         let patch = Patch::read(cells.legs_part(place), &cells.shown);
         let legs: [[f32; 3]; LEG_COLUMNS * LEG_ROWS] = std::array::from_fn(|i| {
@@ -569,14 +582,15 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
             std::array::from_fn(|k| body[k] + (own[k] - body[k]) * strength)
         });
         let is_dinghy = object.is_some_and(|o| o.is_named(DINGHY));
-        let aboard = st.dinghy.as_ref().filter(|d| !is_dinghy && d.frame + 1 >= st.frame).map(|d| (d.holds(place), d.light));
-        let (body, legs) = aboard.map_or((body, legs), |(share, light)| {
+        let aboard = st.dinghy.as_ref().filter(|d| !is_dinghy && d.frame + 1 >= st.frame).map(|d| (d.holds(place), d.light, d.shade));
+        let (body, legs) = aboard.map_or((body, legs), |(share, light, shade)| {
+            lit.shade += (shade - lit.shade) * share;
             let toward = |own: [f32; 3]| std::array::from_fn(|k| own[k] + (light[k] - own[k]) * share);
             (toward(body), legs.map(toward))
         });
         if is_dinghy {
             let (top, bottom) = vertices.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v.y), b.max(v.y)));
-            st.dinghy = Some(Dinghy { frame: st.frame, place, size: [(right_end - left_end) / view.zoom, (bottom - top) / view.zoom], light: body });
+            st.dinghy = Some(Dinghy { frame: st.frame, place, size: [(right_end - left_end) / view.zoom, (bottom - top) / view.zoom], light: body, shade: lit.shade });
         }
         let (body, legs) = if s.scenery_light { (body, legs) } else { ([1.0; 3], [[1.0; 3]; LEG_COLUMNS * LEG_ROWS]) };
         if let Some(o) = object {
@@ -990,21 +1004,36 @@ fn rim(around: [[f32; 3]; RIM_WAYS], reach: f32, from: [f32; 2]) -> Rim {
     let faint = RIM_FAINT * smoothstep(RIM_DIM, reach) * (1.0 - (-l / RIM_BESIDE).exp());
     let strength = faint + (RIM_FULL - RIM_FAINT) * near_light * (1.0 - (-(l / RIM_BRIGHT).powi(2)).exp());
     let over = (tint.iter().fold(0.0f32, |a, &v| a.max(v)) / RIM_MOST).max(1.0);
-    Rim { colour: tint.map(|v| strength * v / over), from, width: RIM_WIDTH.0 + (RIM_WIDTH.1 - RIM_WIDTH.0) * near_light, tall: 0.0, weapon: false }
+    Rim { colour: tint.map(|v| strength * v / over), from, width: RIM_WIDTH.0 + (RIM_WIDTH.1 - RIM_WIDTH.0) * near_light, tall: 0.0, weapon: false, shade: 1.0 }
+}
+
+/// How much of the rim light is left on a body on ground `ratio` times as bright as the mean: none deep in
+/// a shadow, most of it in a merely dim place. By the plain darkness of the place, without the body's
+/// light's mercy on middling ground (`bend`), which lit the rim nearly everywhere.
+fn rim_shade(ratio: f32, strength: f32, mist: f32) -> f32 {
+    let f = ratio.max(1e-4).powf(strength).clamp(BRIGHTNESS.0, BRIGHTNESS.1);
+    let far = f.ln() / strength.max(1e-3) / MIST_REACH;
+    smoothstep(RIM_SHADE, f * (1.0 + mist * (-0.5 * far * far).exp()))
+}
+
+/// The logarithm of a brightness ratio with middling darkness held back (`KNEE`).
+fn bend(ratio: f32) -> f32 {
+    if ratio < 0.0 { -ratio * ratio / (KNEE - ratio) } else { ratio }
 }
 
 /// The factor on the game's colours for the light `local` against the mean `mean` (both linear):
-/// the brightness ratio to the power `strength`, limited (`low` to the brightest), times the
+/// the brightness ratio (`bend`) to the power `strength`, limited (`low` to the brightest), times the
 /// local colour's tint, kept by `COLOUR` share and limited; in the game's colours' terms (gamma
 /// 2.2). The tint is the local colour against grey or against the mean's, whichever is less, and
 /// none where they disagree: brown ground in a brown location is nothing special, and grey floor
 /// beside bright cyan water is not red.
 fn factor(local: [f32; 3], mean: [f32; 3], strength: f32, low: f32, mist: f32) -> [f32; 3] {
     let (lr, lm) = (luminance(local).max(1e-4), luminance(mean).max(1e-4));
-    let f = (lr / lm).powf(strength).clamp(low, BRIGHTNESS.1);
+    let ratio = (lr / lm).ln();
+    let f = (strength * bend(ratio)).exp().clamp(low, BRIGHTNESS.1);
     // The mist's light, by the ratio as limited: past the limits it stays as it is there, or a
     // body on brighter ground yet would be darker again.
-    let far = f.ln() / strength.max(1e-3) / MIST_REACH;
+    let far = ratio.min(BRIGHTNESS.1.ln() / strength.max(1e-3)) / MIST_REACH;
     let f = f * (1.0 + mist * (-0.5 * far * far).exp());
     let tint: [f32; 3] = std::array::from_fn(|k| {
         let own = local[k] / lr;
@@ -1034,6 +1063,21 @@ mod tests {
         assert!((factor([10.0; 3], mean, 0.5, BRIGHTNESS.0, 0.0)[0] - high).abs() < 1e-5);
         // Twice the mean's light, softened by the square root.
         assert!((factor([0.2; 3], mean, 0.5, BRIGHTNESS.0, 0.0)[0] - 2f32.sqrt().powf(1.0 / 2.2)).abs() < 1e-5);
+    }
+
+    #[test]
+    fn ground_a_little_darker_than_the_mean_hardly_darkens_a_body() {
+        let mean = [0.1; 3];
+        let body = |v: f32| luminance(factor([v; 3], mean, 0.5, BRIGHTNESS.0, 0.0).map(|f| f.powf(2.2)));
+        // Half the mean's light: far less than its square root takes. Near black: nearly the darkest.
+        assert!(body(0.05) > 0.8 && body(0.002) < 0.3, "{} {}", body(0.05), body(0.002));
+        assert!((1..60).all(|i| body(1e-4 * 1.12f32.powi(i)) >= body(1e-4 * 1.12f32.powi(i - 1))));
+    }
+
+    #[test]
+    fn the_rim_light_goes_by_the_darkness_itself() {
+        let shade = |ratio: f32| rim_shade(ratio, 0.5, 0.0);
+        assert!(shade(1.0) == 1.0 && shade(0.1) < 0.6 && shade(0.02) < 0.15, "{} {}", shade(0.1), shade(0.02));
     }
 
     #[test]
@@ -1181,7 +1225,7 @@ mod tests {
 
     #[test]
     fn the_dinghy_holds_who_stands_in_it_and_lets_go_at_its_edge() {
-        let dinghy = Dinghy { frame: 0, place: [100.0, 100.0], size: [160.0, 100.0], light: [1.0; 3] };
+        let dinghy = Dinghy { frame: 0, place: [100.0, 100.0], size: [160.0, 100.0], light: [1.0; 3], shade: 1.0 };
         assert_eq!([[124.0, 116.0], [180.0, 100.0], [100.0, 160.0]].map(|feet| dinghy.holds(feet)), [1.0, 0.0, 0.0]);
         assert!((0.1..0.9).contains(&dinghy.holds([164.0, 100.0])));
     }

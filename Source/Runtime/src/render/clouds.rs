@@ -10,6 +10,7 @@
 //! - **the sky's share of the light** (`sky_share`): the painting mixes the moon's light with the
 //!   lamps', and a cloud takes only the moon's. The sky gives about the same light everywhere, so
 //!   its share is the smaller the brighter a place is, and smaller still in a lamp's warm colour.
+//!   A second share is for who stands there, from whom a cloud takes less (`BODY`).
 //!
 //! **Rays:** the same pass adds the moonlight that the air shows in the gaps between the clouds
 //! (the shader's `cloud_rays`), faint shafts in the upper part of the screen that stand over the
@@ -88,6 +89,15 @@ const LEAST: f32 = 0.5;
 /// scenery nearly whole and only a lamp's bright pool stands out of them.
 const REACH: f32 = 6.0;
 const FALL: f32 = 0.6;
+/// What a cloud takes from who stands there, as a share of what it takes from the ground: a body
+/// stands up into light from all round, and has no mist lying over it to keep it pale. As dark as
+/// the ground, dark clothes were black in every shadow.
+const BODY: f32 = 0.9;
+/// And less where the painting itself is dark, between these times the sky's level, down to
+/// `BODY_LEAST` of it: no moonlight falls there that a cloud could take, and the light from the
+/// scenery (scenery_light.rs) has darkened the body for it already.
+const BODY_DARK: (f32, f32) = (0.05, 0.4);
+const BODY_LEAST: f32 = 0.6;
 /// The place in the brightnesses of a map (black left out) taken as lit by the sky alone.
 const SKY_LEVEL: f32 = 0.5;
 const BLACK: f32 = 0.0015;
@@ -95,7 +105,8 @@ const BLACK: f32 = 0.0015;
 /// The shader's `Clouds`, in its order.
 pub type Params = [f32; 26];
 
-/// A location's sky share for the GPU: named by the map's key, a byte a cell.
+/// A location's sky share for the GPU: named by the map's key, two bytes a cell, the ground's
+/// share and that of who stands there.
 pub struct Share {
     pub key: u64,
     pub width: usize,
@@ -180,13 +191,13 @@ impl Place {
             for (i, v) in share.iter_mut().enumerate() {
                 let at = [(i % cols * CELL + CELL / 2) as f32, (i / cols * CELL + CELL / 2) as f32];
                 let out = ((at[0] - middle[0]) / half[0]).hypot((at[1] - middle[1]) / half[1]);
-                *v *= ((out - 0.98) / 0.04).clamp(0.0, 1.0);
+                *v = v.map(|v| v * ((out - 0.98) / 0.04).clamp(0.0, 1.0));
             }
         }
         if crate::state().log_shadow {
             eprintln!("gorky17: clouds: {name} the sky's share made in {:.1} ms", started.elapsed().as_secs_f32() * 1000.0);
         }
-        let values = share.iter().map(|v| (v * 255.0).round() as u8).collect();
+        let values = share.iter().flatten().map(|v| (v * 255.0).round() as u8).collect();
         Place { found, share: Share { key, width: cols, height: rows, values } }
     }
 
@@ -212,9 +223,10 @@ fn linear(p: u16) -> [f32; 3] {
     [part(p >> 11, 31.0), part(p >> 5 & 63, 63.0), part(p & 31, 31.0)]
 }
 
-/// How much of each cell's light is the sky's, 0 to 1, from the cells' mean linear colours. The
+/// How much of each cell's light is the sky's, 0 to 1, from the cells' mean linear colours, and
+/// how much a cloud there takes from a body as a share of that same light (`BODY`). The
 /// neighbours are blended in first, so that a material's texture doesn't pass for light.
-fn sky_share(cells: &[[f32; 3]], cols: usize) -> Vec<f32> {
+fn sky_share(cells: &[[f32; 3]], cols: usize) -> Vec<[f32; 2]> {
     let rows = cells.len() / cols.max(1);
     let mut soft = cells.to_vec();
     for (along, across, step, skip) in [(cols, rows, 1, cols), (rows, cols, cols, 1)] {
@@ -232,7 +244,7 @@ fn sky_share(cells: &[[f32; 3]], cols: usize) -> Vec<f32> {
     let luminance = |c: &[f32; 3]| 0.21 * c[0] + 0.72 * c[1] + 0.07 * c[2];
     let mut levels: Vec<f32> = soft.iter().map(luminance).filter(|&l| l > BLACK).collect();
     if levels.is_empty() {
-        return vec![0.0; cells.len()];
+        return vec![[0.0; 2]; cells.len()];
     }
     let at = ((levels.len() - 1) as f32 * SKY_LEVEL) as usize;
     let sky = *levels.select_nth_unstable_by(at, f32::total_cmp).1;
@@ -240,7 +252,9 @@ fn sky_share(cells: &[[f32; 3]], cols: usize) -> Vec<f32> {
         .map(|c| {
             let l = luminance(c).max(1e-5);
             let warm = ((c[0] - c[2]) / l / WARM).clamp(0.0, 1.0);
-            (LEAST + (1.0 - LEAST) * (REACH * sky / l).min(1.0).powf(FALL)) * (1.0 - WARM_LESS * warm)
+            let share = (LEAST + (1.0 - LEAST) * (REACH * sky / l).min(1.0).powf(FALL)) * (1.0 - WARM_LESS * warm);
+            let t = ((l / sky - BODY_DARK.0) / (BODY_DARK.1 - BODY_DARK.0)).clamp(0.0, 1.0);
+            [share, share * BODY * (BODY_LEAST + (1.0 - BODY_LEAST) * t * t * (3.0 - 2.0 * t))]
         })
         .collect()
 }
@@ -290,8 +304,22 @@ mod tests {
             }
         }
         let share = sky_share(&cells, 40);
-        let (dim, white, warm) = (share[25 * 40 + 20], share[10 * 40 + 10], share[10 * 40 + 30]);
+        let (dim, white, warm) = (share[25 * 40 + 20][0], share[10 * 40 + 10][0], share[10 * 40 + 30][0]);
         assert!(dim > 0.9 && white < 0.85 && warm < white && warm > 0.3, "{dim} {white} {warm}");
+    }
+
+    #[test]
+    fn a_cloud_takes_less_from_a_body_and_least_in_painted_darkness() {
+        // Dim ground with a nearly black corner.
+        let mut cells = vec![[0.02f32, 0.02, 0.022]; 40 * 30];
+        for y in 0..12 {
+            for x in 0..12 {
+                cells[y * 40 + x] = [0.0016; 3];
+            }
+        }
+        let share = sky_share(&cells, 40);
+        let ([ground, body], [_, dark]) = (share[25 * 40 + 20], share[4 * 40 + 4]);
+        assert!((body / ground - BODY).abs() < 0.01 && dark < 0.5 * body && dark > 0.2, "{ground} {body} {dark}");
     }
 
     #[test]

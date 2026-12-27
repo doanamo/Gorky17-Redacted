@@ -1157,7 +1157,7 @@ pub fn cloud_pass() {
     let Some((target, Some(z))) = s.ddraw.target_and_depth() else { return };
     let Some(m) = s.ddraw.metal.as_mut() else { return };
     let (scenery, _) = m.scenery_values(z);
-    let params = ShadowParams { slope: 1.0, fine_scenery: 0, only_clouds: 1, ..ShadowParams::default() };
+    let params = ShadowParams { slope: 1.0, fine_scenery: m.fine_scenery() as u32, only_clouds: 1, ..ShadowParams::default() };
     // SAFETY: a plain #[repr(C)] struct of 4-byte fields, read as its bytes.
     let bytes = unsafe { std::slice::from_raw_parts((&params as *const ShadowParams).cast::<u8>(), std::mem::size_of::<ShadowParams>()) };
     GPU.with_borrow_mut(|gpu| {
