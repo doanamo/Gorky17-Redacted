@@ -42,18 +42,27 @@ the options".
 - **Walkers stir a fluid** (`air.rs`): the flow over the floor, seen from above, in cells of 0.07 body heights on a
   grid of 112 × 112 around the walkers. A body moves the air mostly level and much the same from the feet to the
   shoulders, so one layer does for the height; it fades out from there to half a body over the head.
-- **What makes it air:** a body only takes the air at its own place along (0.55 of its pace). That the air ahead gives
+- **What makes it air:** a body only takes the air at its own place along (half its pace). That the air ahead gives
   way to both sides, flows back beside the walker and closes in behind follows from the flow keeping its volume (a
-  staggered grid, 14 rounds of Gauss-Seidel from the last step's pressure). Pushing the specks away from a walker by a
+  staggered grid, 10 rounds of Gauss-Seidel from the last step's pressure). Pushing the specks away from a walker by a
   formula instead looked like a magnet: they went aside and came back the way they had gone.
-- **The wake needs the walker's swing.** With a body going straight on, the wake was a jet as straight as a rule. The
-  shoulders and arms swing to either side with each step, by 0.45 of the pace; with that the flow itself rolls the
-  wake up into whirls that turn left and right by turns, drift apart and die down in some seconds.
+- **Each step sheds a whirl** (`Shed`): from the walker's left and right side by turns, growing over 0.3 s where it was
+  let go, the fastest (1.5 times the pace) 3 cells from its middle, and turning so that the air between the two sides'
+  whirls follows the walker. From there on the flow has it: the whirls carry each other along, merge and die down (to
+  a third in 4 s). It grows only where the way from its middle is open, else a walk along a wall stirred the air
+  behind it. A body going straight on leaves a wake as straight as a rule, and even with its shoulders swinging only
+  one in fifty specks beside its way ever turned full circle.
+- **Whirls are not kept up by pushing them** (vorticity confinement, as the mist's fluid has it): giving them energy
+  fed the flow until all the room's air was churning after two walks through it, and with the energy held level it
+  went into whirls the size of a cell, gone at once.
+- **They lean toward the camera:** what flows away from it rises by 0.6 of that, less the more the camera looks down.
+  Whirls that lie level like a plate are seen from the side in a room with a low camera, and the specks in them went
+  to and fro instead of around. The same at every height, this too keeps the volume.
 - **Carried along by a curve through sixteen values,** not a line between four: the plain way smeared a whirl of a
-  body's width away within half a second. It never goes beyond the four values around it, so the flow can't feed
-  itself, and it always comes to rest.
-- **Eddies smaller than a cell** push each speck at random, by a third of the flow's speed there: without them a whole
-  column of specks turned as one.
+  body's width away within half a second. It never goes beyond the four values around it, so carrying the flow makes
+  it no faster.
+- **Eddies smaller than a cell** push each speck at random, by 0.15 of the flow's speed there: without them a whole
+  column of specks turned as one, and with much more of it the whirls were lost in the jitter.
 - **The scenery stands in it:** a cell with a few of the picture's points between a quarter and nine tenths of a body
   over the floor is solid. Only the sides the picture shows are known, which is enough for a wake to go around a
   pillar. Where someone walks nothing stands, whatever the picture says.

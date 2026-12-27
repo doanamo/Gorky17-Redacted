@@ -29,9 +29,12 @@ const CURRENT_SIZE: f32 = 0.35;
 const WANDERS: f32 = 0.006;
 /// Up to where a walker stirs the air fully and not at all, body heights over the floor.
 const STIRRED: [f32; 2] = [0.85, 1.5];
+/// How much the walkers' whirls lean toward the camera: what flows away from it rises by this share.
+/// Level ones are seen from the side in a room with a low camera, as specks going to and fro.
+const LEANS: f32 = 0.6;
 /// The eddies too small for the grid: their speed as a share of the flow's, and how long one
 /// carries a speck (seconds).
-const EDDIES: f32 = 0.35;
+const EDDIES: f32 = 0.15;
 const EDDY: f32 = 0.35;
 /// How far out of focus what is before the walkers gets (game pixels for a point half as far).
 const BLURS: f32 = 1.3;
@@ -76,6 +79,14 @@ impl Camera {
         let c: [f32; 3] = std::array::from_fn(|r| self.m[3 * r] * p[0] + self.m[3 * r + 1] * p[1] + self.m[3 * r + 2] * p[2] + self.t[r]);
         let k = self.k / c[2];
         ([(c[0] * k + 1.0) * 0.5 * self.size[0], (1.0 - c[1] * k) * 0.5 * self.size[1]], -c[2])
+    }
+
+    /// The way it looks, over the floor: shorter than 1 the more it looks down.
+    fn away(&self) -> [f32; 2] {
+        let (eye, ahead) = (self.room([0.0; 3]), self.room([0.0, 0.0, -1.0]));
+        let way: [f32; 3] = std::array::from_fn(|k| ahead[k] - eye[k]);
+        let length = way.iter().map(|v| v * v).sum::<f32>().sqrt();
+        [way[0] / length, way[2] / length]
     }
 
     /// Game pixels for a length of 1 in the room, seen so deep.
@@ -218,7 +229,7 @@ impl Specks {
     }
 
     fn carry<Who: Copy + Eq + Hash>(&mut self, speck: &mut Speck, seconds: f64, passed: f32, room: &Room, air: &Air<Who>) {
-        let tall = room.tall;
+        let (tall, away) = (room.tall, room.camera.away());
         let t = (seconds % 4096.0) as f32;
         let [_, pace, phase] = speck.own;
         // The room's currents: a flow that keeps its volume in space, its pattern shifting slowly.
@@ -245,7 +256,7 @@ impl Specks {
             }
         }
         speed[0] += flow[0] + speck.eddy[0];
-        speed[1] += speck.eddy[1];
+        speed[1] += LEANS * (flow[0] * away[0] + flow[1] * away[1]) + speck.eddy[1];
         speed[2] += flow[1] + speck.eddy[2];
         (0..3).for_each(|k| speck.at[k] += speed[k] * passed);
     }
