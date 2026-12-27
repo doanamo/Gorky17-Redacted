@@ -149,12 +149,14 @@ struct MistVolume { float4 first; float4 size; };
 #define MIST_LIGHT_STEPS 5
 // The light from all around, which no cloud and no bank keeps off: its share of the painted light, its
 // colour (cool, as the night's sky, of a brightness of about 1) and how much is left of it at the ground.
-#define MIST_SKY 0.27
+#define MIST_SKY 0.20
 #define MIST_SKY_COLOUR float3(0.76, 1.04, 1.24)
 #define MIST_SKY_LOW 0.45
+// All of it but the light of attacks and fire: as bright on the whole as the mist lit for each pixel at once.
+#define MIST_LEVEL 0.58
 // The moon's colour on the mist (paler than the sky's), and how much of its light the mist gives.
 #define MIST_MOON_COLOUR float3(0.88, 1.02, 1.12)
-#define MIST_MOON_GAIN 1.5
+#define MIST_MOON_GAIN 0.9
 // The same for the painted lamps' light, and how much paler than the ground's it is on the mist: of the
 // ground's own colour and brightness its banks could not be told from the floor of a room.
 #define MIST_LAMP_GAIN 1.6
@@ -246,7 +248,7 @@ kernel void mist_light(texture3d<float, access::write> out [[texture(0)]], textu
     float3 lamps = (1.0 - share) * MIST_LAMP_GAIN * mix(painted, float3(bright), MIST_LAMP_PALE);
     float3 around = (m.tone.rgb + MIST_SKY * mix(painted, bright * MIST_SKY_COLOUR, 0.5 + 0.45 * share)) * mix(MIST_SKY_LOW, 1.0, saturate(z / (0.6 * top)));
     float3 c = (moon + lamps) * through * mix(MIST_SHADE, 1.0, open) + around * mix(0.6, 1.0, open);
-    c *= dimmed;
+    c *= MIST_LEVEL * dimmed;
     float3 here = float3(place, z);
     for (int i = 0; i < int(m.more.x); i++) {
         float3 to = m.light_at[i].xyz - here;

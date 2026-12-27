@@ -168,6 +168,10 @@ Off by default, a development switch: it is to become the only way once it has p
   moon stands (`MIST_LEAN`): on the moon's own steep way the mist is too thin a layer for its shadows to show.
 - **Colour:** the sky's and the moon's light are cool and only as strong as the painted light there, so the dark stays dark; lamps keep most
   of their colour. Indoors all of it is the lamps', paler and brighter than on the floor, or the banks can't be told from it.
+- **As bright on the whole as the mist lit for each pixel at once** (`MIST_LEVEL`): the night pictures are to stay gloomy, and light added
+  to make the banks stand out lifts all of them. The clouds stop less of the light here, so where they lie heavily over dark ground (the city
+  crossing) the mist stays a little brighter; matched there, it would be too dark on lit ground. After a change to
+  its light compare the mean brightness of several places over some moments with and without the switch, and against `--no-ground-mist`.
 - **The columns lie fixed on the map,** as the low mist's pixels do ("The passes").
 - **Check:** `--ground-mist-debug 3` shows the grid's light at what each pixel shows.
 
