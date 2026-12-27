@@ -2,7 +2,7 @@
 
 The fire on a burning character, on ground set alight, from a flame thrower, where a Molotov breaks and where something explodes. Direct3D (Metal) only, not in F1's original looks, in battles
 only. Modules: `render/fire.rs` (what burns of a body, the fire's box, the camera), `render/ground_fire.rs` (the burning
-ground), `render/flame_jet.rs` (the flame thrower), `render/fire_burst.rs` (the Molotov and explosions), `render/embers.rs` (what explosions leave), `render/renderer/fire.rs` (the passes), `render/fire.metal` (the fluid and the picture); effect: `Features.md`;
+ground), `render/flame_jet.rs` (the flame thrower), `render/fire_burst.rs` (the Molotov and explosions), `render/blast_fire.rs` and `render/embers.rs` (what explosions leave), `render/renderer/fire.rs` (the passes), `render/fire.metal` (the fluid and the picture); effect: `Features.md`;
 cost: `Performance.md`, "Cost of the options". The game's own flame, which it replaces: `Motion.md`, "The flame and the
 characters in front".
 
@@ -112,10 +112,25 @@ characters in front".
 - **Its wisps are coarser** than flames' and drift slower, so ways take longer strides through smoke alone, and step back where they meet a flame.
 - **The player must see the squares again:** it thins out from 0.9 s on and is gone after 2.9 s.
 
+## What an explosion leaves burning
+- **Original:** nothing. The port's fire does no damage, so it must not be taken for the napalm's: flames that stand apart on bare
+  ground, no low fire that fills the squares.
+- **The squares are the hit's own** (`weapon_hit`, `Item::hit_tiles`), fewer than nine where the shape is cut off. A barrel's hit comes half a second after its
+  explosion, and the shot that sets it off is a hit on the same square: so the squares are looked up as the patches catch, under
+  the explosion's ball, and hits on fewer than four do not count.
+- **A burst whose gobs lie still** (`FIRE_REMAINS`), in a low box with finer cells: a gob that does not fly leaves the air alone, and only burns. One lies on each
+  square, the others against these, so that the patches are uneven. They shrink as they burn down.
+- **Small flames need calm air.** Stirred and folded as a blast is, they roll up into lumps that look like clouds; with
+  less of each they stand up as tongues.
+- **A patch must keep burning at its root:** where the noise may put a small one out altogether, its flames float over the ground.
+- `--log-fire` prints the squares it found.
+
 ## Embers
 - **Original:** an explosion leaves nothing on the ground.
 - **No part of the fluid:** a burst's box is too small for how far they fly and gone after three seconds, so they are squares
   added to the picture. They come with the game's flat explosion too, and have their own switch (`--no-explosion-embers`).
+- **Even sizes, evenly spread, look like confetti.** Most are tiny and soon out, a few large and long-lived; most fly in a few narrow sprays, and
+  the chunks break where they land, so pieces lie in groups.
 - **An ember's way is worked out once,** as it is thrown: a throw slowed by the air has a formula, and a bounce starts another. So the frame
   rate changes nothing, and nothing is stepped. They know the battle's flat floor only, not what stands on it: one that lands inside
   scenery is hidden by its depth.
@@ -203,7 +218,7 @@ characters in front".
   the whole fire some 4 to 7 % less, as two thirds of its time are the pictures.
 - **Memory:** Metal rounds a volume's width and height up (80 × 96 × 80 cells take the room of 128 × 128 × 80), so count
   with `allocatedSize`, not with cells.
-- `--log-fire` prints a line per fire and frame (0 is the ground, numbers from 4294967296 on are flame throwers, from 8589934592 on Molotovs and explosions): what feeds it, its box, its move, its strength and its place on screen.
+- `--log-fire` prints a line per fire and frame (0 is the ground, numbers from 4294967296 on are flame throwers, from 8589934592 on Molotovs and explosions, from 12884901888 on what these leave burning): what feeds it, its box, its move, its strength and its place on screen.
 - A burning hero: `Build/Game --background --deterministic --skip-videos --level 01__port_trabant --repair-items
   "1200;state Sullivan 1" --save-screens DIR --screens-from 1230 --screens-every 10 --quit-after-frames 1290` (with
   `--saves` and `--game-folder`; `Source/Verify/Inputs/BattleStatusScroll.txt` as `--input` scrolls the camera). Other names for

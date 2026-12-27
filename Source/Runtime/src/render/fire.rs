@@ -28,7 +28,7 @@ use bridge::characters::Character;
 use bridge::models::{DRAWN_PART, MESH_TRANSFORM, MeshFaces, ModelPart, PERSPECTIVE, PERSPECTIVE_SCALE, VIEW_TRANSFORM};
 use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH};
 
-use crate::render::{fire_burst, flame_jet, ground_fire};
+use crate::render::{blast_fire, fire_burst, flame_jet, ground_fire};
 use crate::render::shadows::map::{SCREEN_DEPTH, point_values, transform_values};
 
 /// How finely the fires are worked out and drawn (`--fire-quality`): everything goes by the cells,
@@ -89,6 +89,14 @@ impl Quality {
             Quality::High => Grid { low: [64, 72, 64], tall: 20.5, pixel: 1.0, shape: Shape::Blast },
         }
     }
+    /// What an explosion leaves burning: some 3.6 metres each way (blast_fire.rs, `WIDE`) and 1.4 up.
+    pub fn remains(self) -> Grid {
+        match self {
+            Quality::Low => Grid { low: [48, 24, 48], tall: 24.0, pixel: 1.3, shape: Shape::Remains },
+            Quality::Medium => Grid { low: [64, 24, 64], tall: 32.0, pixel: 0.9, shape: Shape::Remains },
+            Quality::High => Grid { low: [80, 32, 80], tall: 40.0, pixel: 0.67, shape: Shape::Remains },
+        }
+    }
 }
 
 /// The kinds of fire (fire.metal).
@@ -103,6 +111,8 @@ pub enum Shape {
     Burst,
     /// An explosion's: a burst that leaves smoke (`FIRE_SMOKE` too).
     Blast,
+    /// What an explosion leaves burning: a burst of patches that lie on the ground (`FIRE_REMAINS` too).
+    Remains,
 }
 
 /// A level's box.
@@ -293,6 +303,7 @@ pub fn new_location() {
     flame_jet::new_location();
     fire_burst::new_location();
     crate::render::embers::new_location();
+    blast_fire::new_location();
     STATE.with_borrow_mut(|s| {
         s.fires.clear();
         s.seen.clear();
@@ -669,7 +680,7 @@ impl Frame {
 /// A fire for the renderer (`Renderer::fire_pass`): its box and what feeds it, lengths in the
 /// flow's cells.
 pub struct Burn {
-    /// A body's from 1 on; the ground's is `ground_fire::NUMBER`, a flame thrower's from `flame_jet::NUMBER` on, a burst's from `fire_burst::NUMBER` on.
+    /// A body's from 1 on; the ground's is `ground_fire::NUMBER`, a flame thrower's from `flame_jet::NUMBER` on, a burst's from `fire_burst::NUMBER` on, what it leaves from `blast_fire::NUMBER` on.
     pub number: u64,
     pub grid: Grid,
     pub new: bool,
@@ -708,7 +719,7 @@ impl Burn {
                 let beyond = match self.grid.shape {
                     Shape::Ground => ground_fire::BEYOND * self.grid.low[0] as f32 / ground_fire::ACROSS as f32,
                     Shape::Jet => flame_jet::BEYOND * self.metre,
-                    Shape::Burst | Shape::Blast => fire_burst::BEYOND * self.metre,
+                    Shape::Burst | Shape::Blast | Shape::Remains => fire_burst::BEYOND * self.metre,
                     Shape::Body => 0.2 * self.grid.low[k] as f32,
                 };
                 match (i >> k & 1 == 0, k) {
@@ -740,7 +751,7 @@ impl Burn {
             [ways.size[0], ways.size[1], SCREEN_DEPTH, self.time],
             with(self.seen[0], match self.grid.shape {
                 Shape::Jet => flame_jet::BEYOND,
-                Shape::Burst | Shape::Blast => fire_burst::BEYOND,
+                Shape::Burst | Shape::Blast | Shape::Remains => fire_burst::BEYOND,
                 Shape::Ground | Shape::Body => ground_fire::BEYOND,
             }),
             with(self.seen[1], 0.0),
@@ -848,6 +859,7 @@ pub fn pass() {
         burns.extend(ground_fire::burn(now, gone, &ways));
         burns.extend(flame_jet::burns(now, gone, &ways));
         burns.extend(fire_burst::burns(now, gone, &ways));
+        burns.extend(blast_fire::burns(now, gone, &ways));
         s.passed = m.fire_pass(target, &burns, &ways).then_some(frame);
         if s.passed.is_none() {
             s.fires.iter_mut().for_each(|f| f.drawn = false);

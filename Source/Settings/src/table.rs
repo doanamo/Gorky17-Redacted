@@ -425,7 +425,14 @@ pub const SETTINGS: &[Setting] = &[
         name: "explosion-embers",
         default: "true",
         kind: Kind::Switch,
-        description: "Explosions scatter small embers that burn on where they land and go out one by one within ten seconds. Off: as the original, explosions leave nothing behind.",
+        description: "Explosions scatter small embers that burn on where they land and go out one by one within ten seconds. Off: as the original, explosions leave no embers.",
+    },
+    Setting {
+        section: "Effects",
+        name: "explosion-fires",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Explosions leave small fires on the ground they hit, which burn down within ten seconds and hurt nobody (needs volumetric-fire). Off: as the original, the ground does not burn.",
     },
     Setting {
         section: "Effects",

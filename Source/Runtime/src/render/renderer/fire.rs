@@ -23,6 +23,7 @@ pub(super) struct Pipelines {
     jet: Kind,
     burst: Kind,
     blast: Kind,
+    remains: Kind,
     /// A picture over the twin.
     over: Pipeline,
 }
@@ -35,6 +36,7 @@ impl Pipelines {
             Shape::Jet => &self.jet,
             Shape::Burst => &self.burst,
             Shape::Blast => &self.blast,
+            Shape::Remains => &self.remains,
         }
     }
 }
@@ -86,7 +88,7 @@ const LIGHT_LAYERS: usize = 12;
 const GROUND_LIGHTS: usize = ground_fire::ACROSS * ground_fire::ACROSS;
 fn light_count(grid: Grid) -> usize {
     match grid.shape {
-        Shape::Body | Shape::Burst | Shape::Blast => LIGHTS,
+        Shape::Body | Shape::Burst | Shape::Blast | Shape::Remains => LIGHTS,
         Shape::Ground | Shape::Jet => GROUND_LIGHTS,
     }
 }
@@ -130,8 +132,9 @@ impl Ahead {
                 values.setConstantValue_type_atIndex(NonNull::from(&looks).cast(), MTLDataType::Int, 2);
                 values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Ground)).cast(), MTLDataType::Bool, 3);
                 values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Jet)).cast(), MTLDataType::Bool, 4);
-                values.setConstantValue_type_atIndex(NonNull::from(&matches!(grid.shape, Shape::Burst | Shape::Blast)).cast(), MTLDataType::Bool, 5);
+                values.setConstantValue_type_atIndex(NonNull::from(&matches!(grid.shape, Shape::Burst | Shape::Blast | Shape::Remains)).cast(), MTLDataType::Bool, 5);
                 values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Blast)).cast(), MTLDataType::Bool, 6);
+                values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Remains)).cast(), MTLDataType::Bool, 7);
             }
             self.library.newFunctionWithName_constantValues_error(&NSString::from_str(name), &values).map_err(|e| format!("no {name}: {e}"))
         };
@@ -167,6 +170,7 @@ impl Ahead {
             jet: kind(quality.jet())?,
             burst: kind(quality.burst())?,
             blast: kind(quality.blast())?,
+            remains: kind(quality.remains())?,
             over: make(function(&self.library, "fragment_fire_over")?, "fragment_fire_over", &[MTLPixelFormat::BGRA8Unorm], true)?,
         })
     }

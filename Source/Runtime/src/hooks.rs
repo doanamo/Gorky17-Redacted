@@ -238,6 +238,7 @@ pub fn install() {
             if let Some(kind) = crate::render::mist::attack_class(weapon) {
                 crate::render::mist::impact(kind, (x, y), (to_x, to_y));
             }
+            render::blast_fire::hit(weapon, (x, y), (to_x, to_y));
             // The Uzi's burst counts each tile of a large enemy it covers (uzi_burst.rs).
             let burst = uzi_burst::begin(weapon, (x, y), (to_x, to_y));
             let flow = double_hit::hit(weapon, attacker, x, y, to_x, to_y, apply);
@@ -419,10 +420,12 @@ pub fn install() {
             let made = bridge::effects::sprite_effect_init::original(this, point, name, size, speed, red, green, blue);
             render::fire_burst::made(this, name);
             render::embers::made(this, name);
+            render::blast_fire::made(this, name);
             bridge::Flow::Done(made)
         }),
         bridge::effects::sprite_particle_draw::replace(|this| {
             render::embers::drawn(this);
+            render::blast_fire::drawn(this);
             render::fire_burst::draw(this)
         }),
         characters::character_draw::replace(|this| {

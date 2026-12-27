@@ -21,20 +21,25 @@ use crate::render::fire_burst::{Dice, FALLS, tall, world};
 
 /// How long the last ember burns, in seconds, and the first that goes out.
 const LASTS: f32 = 10.0;
-const SHORTEST: f32 = 1.5;
-/// How many an explosion throws, and the most explosions whose embers are followed: the oldest make room.
-const EMBERS: usize = 70;
-const MOST: usize = 12;
+const SHORTEST: f32 = 0.7;
+/// What an explosion throws: chunks, which break where they land, and small embers. Most of these fly in a few
+/// sprays, each its own way.
+const CHUNKS: usize = 7;
+const SMALL: usize = 95;
+const SPRAYS: usize = 7;
+/// The most explosions whose embers are followed: the oldest make room.
+const MOST: usize = 8;
 /// How much the air slows an ember (1 / s), and what a bounce leaves of its speed along the ground and upward.
 const SLOWS: f32 = 1.1;
 const BOUNCES: [f32; 2] = [0.4, 0.28];
 /// An ember that comes up from the ground slower than this stays there (metres / s).
 const LIES: f32 = 0.5;
-/// An ember's radius, in metres.
-const WIDE: [f32; 2] = [0.014, 0.034];
+/// An ember's radius in metres, from the many smallest to the few largest, and a chunk's.
+const WIDE: [f32; 2] = [0.009, 0.036];
+const CHUNK: [f32; 2] = [0.04, 0.062];
 /// No ember is drawn with a smaller radius, in game pixels: it would flicker as the camera moves. It is fainter instead.
 const LEAST: f32 = 0.55;
-/// The glow on the ground: how wide in metres, and how bright.
+/// The glow on the ground of an ember of 3 cm: how wide in metres, and how bright.
 const GLOW: f32 = 0.24;
 const GLOWS: f32 = 0.13;
 /// How much nearer to the camera they are taken to be, in metres: the ground's painted depths come in steps.
@@ -102,8 +107,9 @@ struct Ember {
 }
 
 impl Ember {
-    fn new(from: Vector, way: Vector, wide: f32, burns: f32, seed: f32) -> Ember {
-        let mut hops = vec![Hop { start: 0.0, from, way }];
+    /// One that flies off `start` seconds after the blast.
+    fn new(start: f32, from: Vector, way: Vector, wide: f32, burns: f32, seed: f32) -> Ember {
+        let mut hops = vec![Hop { start, from, way }];
         loop {
             let hop = hops[hops.len() - 1];
             let gone = hop.lands();
@@ -124,8 +130,11 @@ impl Ember {
         let hop = self.hops.iter().rev().find(|h| age >= h.start).unwrap_or(&self.hops[0]);
         hop.at(age - hop.start)
     }
-    /// How strongly it burns, 1 at first and 0 from its end on.
+    /// How strongly it burns, 1 at first and 0 from its end on, and before it flies off.
     fn heat(&self, age: f32) -> f32 {
+        if age < self.hops[0].start {
+            return 0.0;
+        }
         let left = (1.0 - age / self.burns).clamp(0.0, 1.0);
         // It dies down all along, and glows out softly.
         left.powf(0.8) * (left / 0.12).min(1.0)
@@ -135,15 +144,47 @@ impl Ember {
 /// The embers of an explosion `high` metres over the ground.
 fn thrown(seed: u32, high: f32) -> Vec<Ember> {
     let mut dice = Dice(seed.wrapping_mul(0x9e37_79b1) ^ 0x2f6b_8d17);
-    (0..EMBERS).map(|i| {
-        let around = (i as f32 + dice.roll()) / EMBERS as f32 * std::f32::consts::TAU;
-        let (up, speed) = (dice.between(0.15, 1.35), dice.between(1.8, 7.5));
-        let way = [speed * up.cos() * around.cos(), speed * up.sin(), speed * up.cos() * around.sin()];
-        // (Evenly spread over the time, in no order around.)
-        let share = ((i * 29 % EMBERS) as f32 + dice.roll()) / EMBERS as f32;
-        let wide = dice.between(WIDE[0], WIDE[1]);
-        Ember::new([0.1 * around.cos(), high, 0.1 * around.sin()], way, wide, SHORTEST + (LASTS - SHORTEST) * share, 40.0 * dice.roll())
-    }).collect()
+    let way = |around: f32, up: f32, speed: f32| [speed * up.cos() * around.cos(), speed * up.sin(), speed * up.cos() * around.sin()];
+    let start = |around: f32| [0.1 * around.cos(), high, 0.1 * around.sin()];
+    // A larger one burns longer; the smallest are out soon.
+    let burns = |dice: &mut Dice, size: f32| SHORTEST + (LASTS - SHORTEST) * (dice.between(0.0, 0.55).powf(1.3) + 0.55 * size).min(1.0);
+    let mut all = Vec::new();
+    let turn = std::f32::consts::TAU;
+    for i in 0..CHUNKS {
+        let around = (i as f32 + dice.between(-0.4, 0.4)) / CHUNKS as f32 * turn;
+        let sent = way(around, dice.between(0.5, 1.2), dice.between(2.2, 5.2));
+        let (wide, seed) = (dice.between(CHUNK[0], CHUNK[1]), 40.0 * dice.roll());
+        let chunk = Ember::new(0.0, start(around), sent, wide, LASTS * dice.between(0.6, 1.0), seed);
+        // Where it first meets the ground, pieces break off, most of them on along its way.
+        let hop = chunk.hops[0];
+        let gone = hop.lands();
+        let (at, on) = hop.at(gone);
+        for _ in 0..(3.0 + 6.0 * dice.roll()) as usize {
+            let (off, speed, size) = (dice.between(0.0, turn), dice.between(0.2, 1.3), dice.roll().powi(3));
+            let mut sent = way(off, dice.between(0.3, 1.2), speed);
+            (sent[0], sent[2]) = (sent[0] + 0.3 * on[0], sent[2] + 0.3 * on[2]);
+            let wide = WIDE[0] + (WIDE[1] - WIDE[0]) * size;
+            let burns = gone + 0.9 * (burns(&mut dice, size) - gone).max(0.5);
+            all.push(Ember::new(gone, [at[0], 0.0, at[2]], sent, wide, burns, 40.0 * dice.roll()));
+        }
+        all.push(chunk);
+    }
+    // Each spray's way around and up, its speed, and how many of ten fall to it.
+    let sprays: [[f32; 3]; SPRAYS] = std::array::from_fn(|_| [dice.between(0.0, turn), dice.between(0.35, 1.1), dice.between(3.0, 7.5)]);
+    for _ in 0..SMALL {
+        let size = dice.roll().powi(4);
+        let (around, up, speed) = if dice.roll() < 0.68 {
+            // (The first sprays are the thickest. Two rolls together: close to its middle.)
+            let [around, up, speed] = sprays[((dice.roll().powf(1.5)) * SPRAYS as f32) as usize % SPRAYS];
+            (around + 0.16 * (dice.roll() - dice.roll()), up + 0.18 * (dice.roll() - dice.roll()), speed * dice.between(0.45, 1.1))
+        } else {
+            (dice.between(0.0, turn), dice.between(0.15, 1.4), 1.2 + 5.5 * dice.roll().powi(2))
+        };
+        let wide = WIDE[0] + (WIDE[1] - WIDE[0]) * size;
+        let burns = burns(&mut dice, size);
+        all.push(Ember::new(0.0, start(around), way(around, up, speed), wide, burns, 40.0 * dice.roll()));
+    }
+    all
 }
 
 /// What an explosion left.
@@ -236,10 +277,12 @@ fn squares(left: &Left, metre: f32, ways: &Ways, all: &mut Vec<Corner>) {
         let t = left.age + e.seed;
         let flicker = 0.8 + 0.2 * (t * 13.0).sin() * (t * 7.3 + 1.0).cos();
         let red = colour(heat);
+        // (As wide as the ember is large.)
+        let glow = GLOW * (e.wide / 0.03).sqrt();
         // The glow lies on the ground, so its corners have their own depths; high up there is none.
-        let near = (1.0 - at[1] / 0.5).max(0.0) * heat * flicker * GLOWS;
+        let near = (1.0 - at[1] / 0.5).max(0.0) * heat * flicker * GLOWS * (e.wide / 0.03).min(1.6);
         let ground = [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]].map(|off: [f32; 2]| {
-            let [x, y, depth] = ways.screen(place([at[0] + off[0] * OUT * GLOW, 0.0, at[2] + off[1] * OUT * GLOW]))?;
+            let [x, y, depth] = ways.screen(place([at[0] + off[0] * OUT * glow, 0.0, at[2] + off[1] * OUT * glow]))?;
             Some(Corner { at: [x, y], depth: depth - NEARER * deep, long: 1.0, off: off.map(|v| v * OUT), hot: 0.0, colour: red.map(|c| c * near) })
         });
         if let (true, [Some(a), Some(b), Some(c), Some(d)]) = (near > 0.004, ground) {
@@ -307,14 +350,15 @@ mod tests {
     fn embers_land_and_lie_still() {
         for seed in 0..30 {
             for e in thrown(seed, 0.6) {
-                assert!(e.lies.0 < 3.0, "lands after {} s", e.lies.0);
+                assert!(e.lies.0 < 3.5, "lands after {} s", e.lies.0);
                 let far = e.lies.1[0].hypot(e.lies.1[2]);
-                assert!(far < 6.0, "{far} m");
+                assert!(far < 7.0, "{far} m");
                 assert_eq!(e.at(e.lies.0 + 1.0).0, e.lies.1);
                 // No jump where a flight ends, and never under the ground.
-                let mut last = e.at(0.0).0;
-                for i in 1..1200 {
-                    let at = e.at(i as f32 / 400.0).0;
+                let start = e.hops[0].start;
+                let mut last = e.at(start).0;
+                for i in 1..1400 {
+                    let at = e.at(start + i as f32 / 400.0).0;
                     assert!(at[1] > -1e-3 && (0..3).all(|k| (at[k] - last[k]).abs() < 0.04), "{last:?} {at:?}");
                     last = at;
                 }
@@ -324,11 +368,19 @@ mod tests {
 
     #[test]
     fn they_go_out_one_by_one() {
-        let all = thrown(3, 0.6);
-        let burning = |age: f32| all.iter().filter(|e| e.heat(age) > 0.0).count();
-        let counts: Vec<usize> = (0..=10).map(|age| burning(age as f32)).collect();
-        assert_eq!((counts[0], counts[1], counts[10]), (EMBERS, EMBERS, 0));
-        assert!(counts[2..].windows(2).all(|c| c[1] < c[0] && c[0] - c[1] < EMBERS / 5), "{counts:?}");
-        assert!(all.iter().all(|e| (0..100).all(|i| e.heat(0.1 * i as f32) >= e.heat(0.1 * (i + 1) as f32))));
+        for seed in 0..30 {
+            let all = thrown(seed, 0.6);
+            let burning = |age: f32| all.iter().filter(|e| e.heat(age) > 0.0).count();
+            let counts: Vec<usize> = (2..=10).map(|age| burning(age as f32)).collect();
+            assert!(counts[0] > all.len() / 2 && counts[6] > 0 && counts[8] == 0, "{counts:?}");
+            assert!(counts.windows(2).all(|c| c[1] <= c[0] && c[0] - c[1] < all.len() / 3), "{counts:?}");
+        }
+    }
+
+    #[test]
+    fn most_are_small_and_a_few_large() {
+        let all = thrown(5, 0.6);
+        let small = all.iter().filter(|e| e.wide < 0.018).count();
+        assert!(small > all.len() / 2 && all.iter().filter(|e| e.wide >= CHUNK[0]).count() == CHUNKS);
     }
 }
