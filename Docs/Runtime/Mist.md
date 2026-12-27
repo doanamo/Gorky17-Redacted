@@ -65,8 +65,19 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   the port's map and the barge's battle) black more than a measure under the ground counts as painted, the mist
   reaches down to it, and it takes a faint light of the night on the water there, as the water gives it none. The
   mist lies at the quay's height over it, not on the water.
-- **A walking map's ground is one depth** (0.5, where its characters stand), so its mist needs no fit; a map with
-  floors at several heights would have mist only on that one (none of the listed maps).
+- **A walking map's ground is the floor under each pixel** (`ground.rs`, `Floors`). Its level ground lies at several
+  depths: most maps' main floor is near 0.5, the museum hall's a storey deeper, a quay has a walkway over it, a terrace a
+  room cut open in it. A wall's depth says how high it is only over its own floor. Nothing in the data gives a floor's
+  height (a walk grid's squares hold flags only), so the floors are the depths the map shows at the grids' open squares.
+  Many squares show something else: a third of the hall's lie behind its arches and under its gallery, a street's behind
+  its houses, and counting every square made floors of roofs. So the squares are gone through from the commonest depth,
+  square to neighbour: one that shows its neighbour's floor or deeper shows its own floor (ground slopes, and steps down
+  at a door), one that shows something nearer is hidden. A pixel lies on the floor nearest in depth, else stands on the
+  first floor below it that the picture has at its foot and still has a few pixels further down: a pillar passes every
+  height on its way down, a floor stays. A character's pixels stand on the floor under its feet, whatever they are seen
+  before. **Limits:** a floor reached only by a step up from the commonest passes for a roof; where nobody can walk
+  there is no floor (the hall's gallery); a floor's last pixels before its rim stand on the one below; a battle on such a
+  picture (`01__port_heavy`) has one depth, 0.5, as no walk grid is its own.
 
 ## Wisps and drift
 - **Two layers of the clouds' pattern**, stretched along the drift into streaks, each going at its own pace and sliding

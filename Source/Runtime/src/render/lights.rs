@@ -185,14 +185,14 @@ fn mean_colour(t: Texels, [x0, y0, x1, y1]: [u32; 4], alpha: bool) -> [f32; 3] {
 /// The lights now, the strongest first, at most `MOST`: what the frame before drew, joined with
 /// those fading out. Called once a frame at the shadow hook by what the lights fall on; from then
 /// on the frame's own glowing draws are gathered for the next.
-pub fn frame(found: Found, view: View, seconds: f64, log: bool) -> Vec<Light> {
+pub fn frame(found: Found, floors: Option<&crate::render::ground::Floors>, view: View, seconds: f64, log: bool) -> Vec<Light> {
     STATE.with_borrow_mut(|s| {
         let step = s.last.map_or(0.0, |last| (seconds - last).clamp(0.0, 1.0)) as f32;
         s.last = Some(seconds);
         s.open = true;
         let keep = (-step / FADE).exp();
         s.lights.iter_mut().for_each(|l| l.colour = l.colour.map(|c| c * keep));
-        let (ground, unit) = (found.ground, found.ground.unit());
+        let unit = found.ground.unit();
         // In the squares' order, so a frame's lights are the same in every run.
         let mut squares: Vec<((i32, i32), Glow)> = s.squares.drain().collect();
         squares.sort_by_key(|s| s.0);
@@ -201,7 +201,8 @@ pub fn frame(found: Found, view: View, seconds: f64, log: bool) -> Vec<Light> {
         s.bursts.clear();
         for (_, g) in squares {
             let at = [g.at[0] / g.area, g.at[1] / g.area];
-            let place = ground.place(view, found.size, at, g.z / g.area);
+            // Over the floor it is seen above, on a map that has several (ground.rs, `Floors`).
+            let place = floors.map_or(found.ground, |f| f.ground(found.ground, view.map_point(at))).place(view, found.size, at, g.z / g.area);
             let most = g.colour.iter().copied().fold(1e-6, f32::max);
             let strength = (most / GLOW).min(FULL);
             let colour = g.colour.map(|c| (c / most).powf(DEEP) * strength);
@@ -255,18 +256,18 @@ mod tests {
         let found = Found { key: 1, size: [640.0, 480.0], ground: Ground { z0: 0.5, rise: 400.0, pitch: 0.5, ..Ground::default() }, step: 1.0 / 256.0 };
         let view = View { camera: [0, 0], centre: [320.0, 240.0], zoom: 1.0 };
         new_location();
-        assert!(frame(found, view, 0.0, false).is_empty() && gathering());
+        assert!(frame(found, None, view, 0.0, false).is_empty() && gathering());
         // An orange flash that adds, a grey veil that blends over (smoke): only the flash is a light.
         note(2, 2, &quad(70.0, 70.0, 50.0, 0xffff8000), None, None);
         note(5, 6, &quad(300.0, 100.0, 60.0, 0xff808080), None, None);
         new_frame();
-        let lit = frame(found, view, 0.016, false);
+        let lit = frame(found, None, view, 0.016, false);
         assert_eq!(lit.len(), 1);
         assert!(lit[0].colour[0] > lit[0].colour[1] && lit[0].colour[2] == 0.0 && lit[0].colour[0] == FULL, "{lit:?}");
         assert!((lit[0].place[0] - 95.0).abs() < 1.0 && lit[0].place[2].abs() < 1e-3, "{lit:?}");
         // Its effect gone, it fades and goes.
-        let later = frame(found, view, 0.016 + FADE as f64, false);
+        let later = frame(found, None, view, 0.016 + FADE as f64, false);
         assert!(later.len() == 1 && later[0].colour[0] < 0.5 * lit[0].colour[0]);
-        assert!(frame(found, view, 3.0, false).is_empty());
+        assert!(frame(found, None, view, 3.0, false).is_empty());
     }
 }

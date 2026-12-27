@@ -24,6 +24,8 @@ pub(super) struct Mist {
     glow: Option<(u64, Texture)>,
     /// How the drift goes around the scenery of the map it is of.
     around: Option<(u64, Texture)>,
+    /// The floors of the walking map it is of.
+    floors: Option<(u64, Texture)>,
     pattern: Option<Texture>,
     /// The lumps' pattern, in space, and a stand-in for the shadow map where there is none.
     detail: Option<Texture>,
@@ -60,7 +62,7 @@ const BLEND_BY_ALPHA: (u32, u32) = (5, 6);
 
 impl Mist {
     pub(super) fn new() -> Mist {
-        Mist { pipelines: None, low: None, full: None, glow: None, around: None, pattern: None, detail: None, no_shadows: None, flows: Reuse::new(), flow: None, pending: None, fresh: false, through: Vec::new(), again: false }
+        Mist { pipelines: None, low: None, full: None, glow: None, around: None, floors: None, pattern: None, detail: None, no_shadows: None, flows: Reuse::new(), flow: None, pending: None, fresh: false, through: Vec::new(), again: false }
     }
 
     /// The twins have another size: the mist's pictures are made anew.
@@ -168,6 +170,13 @@ impl Renderer {
             let a = &frame.around;
             self.mist.around = filled(&device, MTLPixelFormat::R16Snorm, a.width, a.height, &a.values).map(|t| (a.key, t));
         }
+        match frame.floors {
+            Some(f) if self.mist.floors.as_ref().is_none_or(|have| have.0 != f.key) => {
+                self.mist.floors = filled(&device, MTLPixelFormat::R16Unorm, f.width, f.height, &f.depths.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).map(|t| (f.key, t));
+            }
+            None => self.mist.floors = None,
+            _ => {}
+        }
         if self.mist.pattern.is_none() {
             use crate::render::clouds::{PATTERN, pattern};
             self.mist.pattern = filled(&device, MTLPixelFormat::R16Unorm, PATTERN, PATTERN, &pattern().iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
@@ -242,7 +251,10 @@ impl Renderer {
         let fine = self.plane_depth_state.as_ref().zip(self.background_map.as_ref()).and_then(|(p, m)| Some((m.fine_depths.clone()?, m.fine_edges.clone()?, m.depths.as_ref()?.0.clone(), p.params)));
         let has_fine = fine.is_some();
         let (fine_depths, fine_edges, map_depths, plane) = fine.unwrap_or_else(|| (pattern.clone(), pattern.clone(), pattern.clone(), [0.0; 18]));
-        let grid = [scale as f32, has_fine as u8 as f32, off[0], off[1], cell[0], cell[1], 0.0, 0.0];
+        // A walking map's floors; else a stand-in the shader doesn't read.
+        let floors = self.mist.floors.as_ref().map(|f| f.1.clone());
+        let grid = [scale as f32, has_fine as u8 as f32, off[0], off[1], cell[0], cell[1], floors.is_some() as u8 as f32, 0.0];
+        let floors = floors.unwrap_or_else(|| pattern.clone());
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
         // SAFETY: attachments 0 and 1 exist; textures and buffers as the shaders declare them, and
         // every pixel of the targets is written (one triangle over all).
@@ -266,6 +278,7 @@ impl Renderer {
             encoder.setFragmentTexture_atIndex(Some(&detail), 4);
             encoder.setFragmentTexture_atIndex(Some(&shadow_map), 5);
             encoder.setFragmentTexture_atIndex(Some(&around), 6);
+            encoder.setFragmentTexture_atIndex(Some(&floors), 7);
             encoder.setFragmentBytes_length_atIndex(NonNull::new(shadow_params.as_ptr() as *mut std::ffi::c_void).unwrap(), shadow_params.len(), 4);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             encoder.endEncoding();

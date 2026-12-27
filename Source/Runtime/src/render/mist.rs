@@ -205,6 +205,8 @@ pub struct Frame<'a> {
     pub glow: &'a Glow,
     pub around: &'a Around,
     pub flow: Option<&'a Flow>,
+    /// A walking map's floors (ground.rs), where it has any.
+    pub floors: Option<&'a ground::Floors>,
 }
 
 #[derive(Default)]
@@ -395,7 +397,8 @@ pub fn pass() {
         }
         let glow = state.glow.as_ref().expect("made above");
         let view = View::now();
-        let lit = lights::frame(found, view, seconds, debug == 9);
+        let floors = ground::floors();
+        let lit = lights::frame(found, floors.as_deref(), view, seconds, debug == 9);
         let mut params = params(found, view, seconds, (strength * much * STRENGTH).min(MOST), way, debug, &lit);
         params[183] = if state.water { OVER_WATER } else { UNDER };
         // The wake: of the shadow casters' feet (the characters) and of blasts, on the map's ground.
@@ -417,7 +420,8 @@ pub fn pass() {
             state.stands.clear();
         }
         for (i, (&(who, at, depth), &seen)) in standing.iter().zip(&under).take(FEET).enumerate() {
-            let fitted = ground.depth(view, found.size, at);
+            // A walking map's ground there is the floor it stands on.
+            let fitted = floors.as_ref().map_or_else(|| ground.depth(view, found.size, at), |f| f.at(view.map_point(at)));
             let off = ((seen - fitted).abs() / found.step - 1.5) / 1.5;
             // Scenery well before the feet hides them (a wall the character stands behind): that is
             // not what it stands on.
@@ -475,7 +479,7 @@ pub fn pass() {
         let shadows = crate::render::shadows::map::for_mist();
         params[105] = shadows.is_some() as u8 as f32;
         params[106] = flow::CHURNED;
-        m.mist_pass(target, &Frame { params, shadows, depths, glow, around, flow });
+        m.mist_pass(target, &Frame { params, shadows, depths, glow, around, flow, floors: floors.as_deref() });
     });
 }
 
@@ -571,6 +575,7 @@ fn glow(found: Found, water: bool) -> Glow {
     let (cols, rows) = (width.div_ceil(CELL), height.div_ceil(CELL));
     let mut cells = vec![[0.0f32; 3]; cols * rows];
     let mut painted = vec![[0.0f32; 3]; cols * rows];
+    let floors = ground::floors();
     // A strip of cells at a time (a large map's copy is tens of megabytes), every other pixel each way.
     for row in 0..rows {
         let (top, bottom) = (row * CELL, ((row + 1) * CELL).min(height));
@@ -585,7 +590,8 @@ fn glow(found: Found, water: bool) -> Glow {
                 // the night's light on the water.
                 let wet = water && colour == 0 && {
                     let depth = depths[(y - top) * width + x];
-                    depth != u16::MAX && found.ground.place_on_map(found.size, [x as f32, y as f32], depth as f32 / 65535.0)[2] < -found.ground.tall(HEIGHT)
+                    let ground = floors.as_ref().map_or(found.ground, |f| f.ground(found.ground, [x as f32, y as f32]));
+                    depth != u16::MAX && ground.place_on_map(found.size, [x as f32, y as f32], depth as f32 / 65535.0)[2] < -found.ground.tall(HEIGHT)
                 };
                 if wet {
                     (0..3).for_each(|k| cell[k] += ON_WATER[k]);
@@ -613,6 +619,7 @@ fn scenery(found: Found, cell: f32) -> flow::Scenery {
     let (width, height) = (found.size[0] as usize, found.size[1] as usize);
     let (cols, rows) = ((width as f32 / cell).ceil() as usize, (height as f32 / cell).ceil() as usize);
     let out = STANDS_OUT * found.ground.tall(HEIGHT);
+    let floors = ground::floors();
     let mut over = vec![0u8; cols * rows];
     // A strip at a time (a large map's copy is tens of megabytes), every other pixel each way.
     for top in (0..height).step_by(16) {
@@ -624,7 +631,9 @@ fn scenery(found: Found, cell: f32) -> flow::Scenery {
                 if colour == 0 || depth == u16::MAX {
                     continue;
                 }
-                let place = found.ground.place_on_map(found.size, [x as f32, y as f32], depth as f32 / 65535.0);
+                // Over its own floor, on a map that has several.
+                let ground = floors.as_ref().map_or(found.ground, |f| f.ground(found.ground, [x as f32, y as f32]));
+                let place = ground.place_on_map(found.size, [x as f32, y as f32], depth as f32 / 65535.0);
                 if place[2] > out {
                     let below = found.ground.below(found.size, [place[0], place[1]]);
                     if below[0] >= 0.0 && below[1] >= 0.0 && below[0] < width as f32 && below[1] < height as f32 {

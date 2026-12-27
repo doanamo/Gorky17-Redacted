@@ -445,6 +445,11 @@ const WALK_GRID_COUNT: u32 = 2;
 /// The side of a walk grid's square in map pixels.
 pub const WALK_SQUARE: Var<i32> = Var::at(0x006b_4c70);
 
+/// The location's walk grids (a walking location's: a battle leaves the last one's).
+pub fn walk_grids() -> impl Iterator<Item = WalkGrid> {
+    (0..WALK_GRID_COUNT).filter_map(|area| Var::<Option<WalkGrid>>::at(WALK_GRIDS + 4 * area).get())
+}
+
 impl Character {
     /// The walk grid of the area it is in.
     pub fn walk_grid(self) -> Option<WalkGrid> {

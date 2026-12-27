@@ -42,6 +42,9 @@
 // How far from a character's feet its pixels in the mist lie at most (a walking map's game pixels):
 // moved onto its ground in full within the first, not at all beyond the second.
 #define MIST_LEGS float2(40.0, 70.0)
+// How far from its feet a character's pixels still stand on the feet's floor (the same pixels):
+// more than the tallest is high.
+#define MIST_TALL 200.0
 #define MIST_LEE 70.0
 #define MIST_LEE_WIDE float2(9.0, 0.16)
 #define MIST_LEE_SWELL 0.25
@@ -128,7 +131,8 @@ static float4 mist_fluid(float2 below, constant Mist &m, texture2d<float> flow) 
 // the ground and thins out upward, so a pixel has as much of it as the mist above its place: all
 // on the ground, little at a character's knees. Wisps: two layers of the pattern stretched along
 // the drift, each going at its own pace and bent by a third, so they change shape on their way.
-static float4 mist_at(float2 pixel, float d, float start, constant Mist &m, constant Fit &f,
+// `z0`: the depth of the ground it lies on there.
+static float4 mist_at(float2 pixel, float d, float start, float z0, constant Mist &m, constant Fit &f,
                       texture2d<float> pattern, texture2d<float> glow, texture2d<float> flow,
                       texture3d<float> detail, depth2d<float> shadows, constant ShadowParams &sp, texture2d<float> held) {
     if (m.map.w == 0.0 || d >= 1.0) return float4(0.0);
@@ -136,7 +140,7 @@ static float4 mist_at(float2 pixel, float d, float start, constant Mist &m, cons
     constexpr sampler repeated(coord::normalized, filter::linear, address::repeat);
     float2 g = game_position(pixel, f);
     float2 at, below, place; float up;
-    location_place(g, d, m.view.xy, m.view.zw, m.map.xy, m.map.z, m.map.w, m.ground.x, m.ground.y, m.ground.z,
+    location_place(g, d, m.view.xy, m.view.zw, m.map.xy, m.map.z, m.map.w, z0, m.ground.y, m.ground.z,
                    m.pitch.x, m.pitch.y, m.ground.w, at, below, place, up);
     // None beyond the map: the camera goes below its last rows, where the panel lies.
     if (any(at < 0.0) || any(at > m.map.xy)) return float4(0.0);
@@ -252,7 +256,7 @@ static float4 mist_at(float2 pixel, float d, float start, constant Mist &m, cons
             light *= mix(MIST_SIDE, 1.0, exp(-MIST_SIDE_DEPTH * before));
         }
         if (m.standing.y != 0.0) {
-            float seen = m.map.w == 2.0 ? m.ground.x - z * m.pitch.y / m.ground.w : m.ground.x + (m.ground.y - z) / max(across_y, 1e-3);
+            float seen = m.map.w == 2.0 ? z0 - z * m.pitch.y / m.ground.w : m.ground.x + (m.ground.y - z) / max(across_y, 1e-3);
             float4 clip = light_clip(sp, camera_point(g, (seen - sp.offset - bent) / sp.slope, sp));
             float2 uv = map_uv(clip);
             if (clip.w > 0.0 && all(uv > 0.0) && all(uv < 1.0))
@@ -287,9 +291,9 @@ static float4 mist_at(float2 pixel, float d, float start, constant Mist &m, cons
 
 // Whether a pixel lies well above the mist (`mist_at` gives none there): asked before its depth is
 // evened out.
-static bool mist_above(float2 pixel, float d, constant Mist &m, constant Fit &f) {
+static bool mist_above(float2 pixel, float d, float z0, constant Mist &m, constant Fit &f) {
     float2 at, below, place; float up;
-    location_place(game_position(pixel, f), d, m.view.xy, m.view.zw, m.map.xy, m.map.z, m.map.w, m.ground.x, m.ground.y, m.ground.z,
+    location_place(game_position(pixel, f), d, m.view.xy, m.view.zw, m.map.xy, m.map.z, m.map.w, z0, m.ground.y, m.ground.z,
                    m.pitch.x, m.pitch.y, m.ground.w, at, below, place, up);
     return up - m.body.z > 1.3 * MIST_TOP * MIST_RISE * m.body.y && m.body.w != 1.0;
 }
@@ -302,14 +306,15 @@ struct MistLow { float4 mist [[color(0)]]; float depth [[color(1)]]; };
 // back by `off` of them, and `cell` of them away from the map's first (`Renderer::mist_pass`). As
 // the camera goes, a place keeps its pixel and its step's offset: on the screen's own grid the
 // mist at every edge of the scenery changed with each pixel the camera went, and flickered.
-struct MistGrid { float scale; float fine; float2 off; float2 cell; };
+// `floors`: 1 where the map has floors of its own (`fragment_mist_low`).
+struct MistGrid { float scale; float fine; float2 off; float2 cell; float floors; float unused; };
 fragment MistLow fragment_mist_low(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]],
                                    texture2d<float> pattern [[texture(1)]], texture2d<float> glow [[texture(2)]],
                                    texture2d<float> flow [[texture(3)]], constant Mist &m [[buffer(0)]],
                                    constant Fit &f [[buffer(1)]], constant MistGrid &grid [[buffer(2)]],
                                    const device float *scenery [[buffer(3)]], texture3d<float> detail [[texture(4)]],
                                    depth2d<float> shadows [[texture(5)]], constant ShadowParams &sp [[buffer(4)]],
-                                   texture2d<float> held [[texture(6)]]) {
+                                   texture2d<float> held [[texture(6)]], texture2d<float> floors [[texture(7)]]) {
     float scale = grid.scale;
     float2 pixel = clamp(floor(in.position.xy) * scale + floor(scale * 0.5) - grid.off, float2(0.0), f.size - 1.0);
     float d = DEPTH_READ(uint2(pixel), 0);
@@ -323,20 +328,32 @@ fragment MistLow fragment_mist_low(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
     float2 g = game_position(pixel + 0.5, f);
     uint2 gp = game_pixel(g);
     float stand = 0.0;
+    // A walking map's ground is the floor under what the pixel shows (ground.rs, `Floors`): the
+    // map's level ground lies at several depths.
+    bool storeys = grid.floors != 0.0 && m.map.w == 2.0;
+    float z0 = m.ground.x;
+    if (storeys) z0 = floors.read(uint2(clamp(m.view.xy + g + (g - m.view.zw) * m.map.z, float2(0.0), m.map.xy - 1.0))).r;
     if (m.standing.x > 0.0 && d < scenery[gp.y * GAME_COLS + gp.x] - 0.0005) {
         float all = 0.0, nearest = 1e9;
+        float2 whose = float2(0.0);
         for (int i = 0; i < int(m.standing.x); i++) {
             float2 to = m.feet[i].xy - (g - 0.5);
             float w = 1.0 / (dot(to, to) * dot(to, to) + 1.0);
             stand += w * m.feet[i].z;
             all += w;
+            if (dot(to, to) < nearest) whose = m.feet[i].xy;
             nearest = min(nearest, dot(to, to));
+        }
+        // A character stands on its feet's floor, whatever it is seen before: its head before a
+        // gallery is not on the gallery.
+        if (storeys && sqrt(nearest) < MIST_TALL * m.swell.z) {
+            z0 = floors.read(uint2(clamp(m.view.xy + whose + (whose - m.view.zw) * m.map.z, float2(0.0), m.map.xy - 1.0))).r;
         }
         // Only near the feet: what else stands before the scenery (a chest) is no character, and
         // moved by the characters' depths its mist changed as they walked about.
         stand *= (1.0 - smoothstep(MIST_LEGS.x, MIST_LEGS.y, sqrt(nearest) / m.swell.z)) / all;
     }
-    if (mist_above(pixel + 0.5, d + stand, m, f)) return o;
+    if (mist_above(pixel + 0.5, d + stand, z0, m, f)) return o;
     // Mostly up and down the picture, as the steps run across it: up to 5 game pixels, the nearer
     // the more, each only if it is within a step or two of this depth.
     float2 per = f.size / float2(GAME_W, 480.0);
@@ -351,7 +368,7 @@ fragment MistLow fragment_mist_low(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
     const float order[16] = { 0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0 };
     uint2 cell = uint2(int2(in.position.xy) + int2(grid.cell)) & 3;
     float start = (order[cell.y * 4 + cell.x] + 0.5) / 16.0;
-    o.mist = mist_at(pixel + 0.5, sum / count + stand, start, m, f, pattern, glow, flow, detail, shadows, sp, held);
+    o.mist = mist_at(pixel + 0.5, sum / count + stand, start, z0, m, f, pattern, glow, flow, detail, shadows, sp, held);
     return o;
 }
 
