@@ -26,9 +26,8 @@ Then read `Docs/Project.md`: the project's facts, conventions, commands, and whi
    - If the user has you work directly on `main`, ask before committing.
 4. **Merge** only when the user's own message says to merge ("looks good" is not that).
    1. If `main` has moved on, run `git rebase main` in the worktree. If there are more than trivial conflicts, stop and ask.
-   2. If the branch changes game code (`Docs/Testing.md` says what counts), run `Source/Verify/TestRuntime.sh merge` with the groups that cover the change, once, after the rebase. Merge only if it passes. If `main` moves on again, rebase without repeating it.
-   3. If the main checkout has uncommitted changes to `Docs/Todo.md` (the user's), copy them into the branch's `Todo.md` and commit them there. Once the copy matches, restore the file in the main checkout.
-   4. In the main checkout: `git merge --ff-only <branch>`.
+   2. If the main checkout has uncommitted changes to `Docs/Todo.md` (the user's), copy them into the branch's `Todo.md` and commit them there. Once the copy matches, restore the file in the main checkout.
+   3. In the main checkout: `git merge --ff-only <branch>`.
 5. **Clean up, without asking,** once all of the session's changes are on `main`: remove its worktree and branch. If anything is left over, tell the user.
 
 ## Documents
@@ -49,7 +48,7 @@ Save what you learn right away, in one place only. `Project.md` lists what each 
 - **Spare the laptop.** Avoid heavy parallel work: it overheats and drains the battery.
 - **The shell is zsh:** an unquoted `$var` is not split into words, so options in a variable silently go missing. Write the calls out, use arrays, or use `bash -c '…'`. Scripts start with `#!/bin/bash`.
 - **Sandboxed shells:** mutating `git` commands (lockfiles under `.git/`) and anything needing real Metal GPU or CoreAudio access (`TestRuntime.sh`, Metal `--background` runs such as `ReproVideo.sh` or `ReproBattle.sh`) fail or lose GPU access in a restricted sandbox and should run unsandboxed; builds, `CheckBoundary.sh`, `CheckFunctionNames.py` and `--no-metal` background runs work inside one.
-- **Show results early; test at the merge.** While a change is still being worked out, run no tests, not even before a commit: the user decides the direction from what they see. Check your own work with a `--background` run that shows the change works, then end with the command that shows the user the result: that checkout's `RunGame.sh`, full quoted path, in its own `bash` block, with the options the check needs. Add `--skip-videos` and `--skip-dialogues` unless the check is about them, and set up what it needs (e.g. `--repair-items`). For a battle replay, give that checkout's `Source/Verify/Repro/ReplayBattle.sh ... --then play` (after building) so it uses the replay's own `Settings.ini` and isolated saves rather than the player's.
+- **Show results early; run no tests,** not before a commit and not before a merge, unless the user asks (`Docs/Testing.md`): the user decides the direction from what they see. Check your own work with a `--background` run that shows the change works, then end with the command that shows the user the result: that checkout's `RunGame.sh`, full quoted path, in its own `bash` block, with the options the check needs. Add `--skip-videos` and `--skip-dialogues` unless the check is about them, and set up what it needs (e.g. `--repair-items`). For a battle replay, give that checkout's `Source/Verify/Repro/ReplayBattle.sh ... --then play` (after building) so it uses the replay's own `Settings.ini` and isolated saves rather than the player's.
 - **Finish the job in the same change:** its loose ends, the same bug elsewhere, callers, tests and documents it breaks. Don't leave part of it, or a check of it, as a `Todo.md` entry. If related work is too big or needs a decision, ask.
 - **If a big problem blocks you,** stop and tell the user so you can weigh the options together.
 - Don't correct the user's spelling or grammar.

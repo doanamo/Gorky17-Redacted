@@ -9,7 +9,7 @@ Search the large ones (*) for a heading (`grep -n '^#' FILE`), then read that se
 |---|---|
 | look for work, or commit | `Todo.md`: the bugs and tasks |
 | investigate a bug the user saw in a battle | `Replays/` first, and `Testing.md` |
-| run tests or the game, or merge game code | `Testing.md` |
+| run tests or the game | `Testing.md` |
 | change rendering or performance | `Performance.md`*: costs and how to measure them, and `Testing.md`, "Rendering changes" |
 | add, change or remove a feature | `Features.md`*: what the port adds or fixes, with each switch back to the original |
 | add, change or remove a setting or switch | `Settings.md` |
@@ -53,7 +53,7 @@ Source/Build.sh                              # builds the game and the launcher,
 ./RunGame.sh [options]                       # builds when anything changed, then runs Build/Game
 ./RunLauncher.sh                             # the same for Build/Launcher
 Source/Verify/TestRuntime.sh [group|all]     # runtime tests: smoke by default; groups listed in its header
-Source/Verify/TestRuntime.sh merge [group]   # the check before a merge: smoke, the groups named, and what the changes call for
+Source/Verify/TestRuntime.sh merge [group]   # a branch's tests, when asked for: smoke, the groups named, and what the changes call for
 Tools/Recompiler/TestRecompiler.sh           # recompiler tests
 Source/Verify/CheckBoundary.sh               # no raw game addresses, offsets or registers in the runtime (part of smoke)
 Tools/GameFolder.sh                          # prints the game folder chosen in the launcher

@@ -31,15 +31,14 @@
 #   launcher the launcher's own unit tests
 #   all      every group (smoke too), a few side by side (TEST_JOBS=N: how many)
 #            on battery only on the efficiency cores: slower, for far less energy
-#   merge [group ...]  before merging a branch into main: smoke, the groups named (those that cover
+#   merge [group ...]  a branch's tests, when asked for: smoke, the groups named (those that cover
 #                      the change), and what the branch's changes since main call for: build and
 #                      recompiler if they touch what those test, native for Source/Native/, launcher for
 #                      the launcher and the crates it shares with the game. Run like `all`, but always
 #                      on the normal cores
 # No run plays the start-up intro videos (--skip-intro-videos: not important for testing); the
 # new game's cutscene ends after 3 s (--skip-videos-after) and `save` skips its cutscene with Escape.
-# Before a commit, run only the groups that test what changed, if any; `merge` with those groups before
-# merging a change to game code into main. `all` runs daily on main (Docs/Testing.md).
+# Commits and merges need no test run. `all` runs daily on main (Docs/Testing.md).
 # Default output folder: Build/Tests/Runtime (one subfolder per group).
 # Picture hashes are not committed: they change with the game's language and release, not only
 # with our code. Each run records them in <out>/values/<group>.txt; `--baseline Dir` compares
@@ -1181,7 +1180,7 @@ case " ${groups[*]} " in
     *" merge "*)
         added="$(groups_for_changes)"
         selected=" smoke ${groups[*]} $(echo $added) "; suite=merge
-        echo "== Before a merge: smoke, named: $(echo "${groups[*]}" | sed -E 's/(^| )merge( |$)/ /; s/^ *$/none/'), for the changes: ${added:-none}" | tr '\n' ' '; echo ;;
+        echo "== The branch's tests: smoke, named: $(echo "${groups[*]}" | sed -E 's/(^| )merge( |$)/ /; s/^ *$/none/'), for the changes: ${added:-none}" | tr '\n' ' '; echo ;;
 esac
 is_selected() { case "$selected" in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 

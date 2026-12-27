@@ -185,8 +185,8 @@
 - Repro: `ConsoleOpen.txt` with `ReproSave.sh`.
 
 ## Tests and repros
-- **`TestRuntime.sh`:** no argument runs the smoke test; `merge` with the groups that cover a change is the check before
-  a merge (it reads from git whether the fresh build and the recompiler's tests are needed); `all` runs every group and
+- **`TestRuntime.sh`:** no argument runs the smoke test; `merge` with the groups that cover a change tests a
+  branch (it reads from git whether the fresh build and the recompiler's tests are needed); `all` runs every group and
   the recompiler's tests, a few at a time (`TEST_JOBS`), and builds the game from nothing once for both. On battery
   `all` puts itself and all it starts, the builds too, on the efficiency cores (`taskpolicy -b`): the same deterministic
   run takes about a fifth of the energy there and three times as long, compiling the runtime about five times as long,
