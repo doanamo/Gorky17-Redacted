@@ -214,6 +214,10 @@ pub fn view_matrix_pointers();
 #[game_function(0x0044_3750, untyped, guess)]
 pub fn model_matrix_pointers();
 
+/// Where a box of the model being drawn (its min and max, in model space) lies in the view: -1 outside it, 0 across one of its planes, 1 inside. object_draw asks it for the pose's box and mesh_part_draw for the part's; both draw nothing at -1, and at 0 the part's faces are cut at the planes (mesh_faces_b). In the shadow pass object_draw asks too, before it registers a caster.
+#[game_function(0x0044_3790, cdecl, sure, hook = replace)]
+pub fn box_in_view(min: Option<Point>, max: Option<Point>) -> i32;
+
 /// Draws a mesh part's faces that face the camera (eye . normal (+ d with perspective, 0x642674) <= 0; eye at [0x642618]): indices to 0x63e0e8, vertices transformed on demand.
 #[game_function(0x0044_6f20, cdecl, guess, hook = replace)]
 pub fn mesh_faces_a(faces: Option<MeshFaces>, count: i32, vertex_callback: u32);

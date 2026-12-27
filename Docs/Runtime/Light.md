@@ -71,6 +71,12 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
 - **Depth pictures have ~8 bits** of precision (3–4 px steps), hence the edge-preserving smoothing before use.
 - **Second-depth mapping:** only faces turned away from the light go into the map, so bodies don't shade themselves from
   their own far side while heads, shoulders and other characters still cast.
+- **Casters out of the view:** the game draws a model only while its pose's box is in the view (`box_in_view`), but
+  the map takes the casters' faces as they are drawn, so the shadow of who stands just past the frame's edge went out
+  whenever a pose's box left the view and came back with the next: a flicker, most of all in the ground mist, and
+  worst for a flying enemy, whose shadow falls far from its body. So where the shadow falls decides alone (the game's test
+  in `shadow_project_caster`), and such a caster is drawn as if across the edge: the map gets its faces, the picture
+  none. Check: with `--log-shadow`, each object of a `camera obj` line has a `mesh obj … caster true` line in that frame.
 - **Map cracks:** a model's animated pieces leave gaps up to 4 texels; the map is morphologically closed. Pixels outside
   the map count as lit, so the light view is widened by the widest soft edge.
 - **Soft edge:** on the scenery only, growing from the shadow owner's feet with the distance to the power 1.5, to 0.07

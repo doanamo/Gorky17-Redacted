@@ -625,6 +625,8 @@ pub fn install() {
             render::scenery_light::model_drawn();
             Flow::Done(())
         }),
+        // A caster out of the view whose shadow is in it is drawn for the shadow map.
+        models::box_in_view::replace(|min, max| render::shadows::map::keep_caster(models::box_in_view::original(min, max))),
         models::mesh_faces_a::replace(|faces, count, callback| mesh_faces(faces, count, callback, "mesh_faces_a")),
         models::mesh_faces_b::replace(|faces, count, callback| mesh_faces(faces, count, callback, "mesh_faces_b")),
         shadows::shadow_fill_casters::replace(render::shadows::map::skip_game_fill),

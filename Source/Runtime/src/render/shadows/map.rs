@@ -22,7 +22,7 @@
 
 use bridge::location::DRAWING_OBJECT;
 use crate::render::clouds;
-use bridge::models::{MESH_EYE, MESH_EYE_IS_POINT, MESH_TRANSFORM, MeshFaces, PERSPECTIVE, PERSPECTIVE_SCALE, Transform, VIEW_TRANSFORM};
+use bridge::models::{MESH_EYE, MESH_EYE_IS_POINT, MESH_TRANSFORM, MeshFaces, PERSPECTIVE, PERSPECTIVE_SCALE, SHADOW_PASS, Transform, VIEW_TRANSFORM};
 use bridge::program::CURRENT_SCREEN;
 use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH, view_setup_c};
 use bridge::shadows::ShadowCasters;
@@ -684,6 +684,22 @@ pub fn collect(kind: u32, vertices: &[crate::render::renderer::Vertex], indices:
             eprintln!("gorky17: shadow: facing obj {} triangles {} clockwise {cw} counter {ccw} cullmode {:?}", object_hex(object), order.len() / 3, states.get(&22));
         }
     });
+}
+
+/// From the hook on `box_in_view`, which gave `place` for a model or a part of it: the game draws
+/// nothing of what lies outside the view (-1), but its shadow may still fall into it, and the map
+/// takes the casters' faces as they are drawn (`mesh_faces`): the shadow, on the ground and in the
+/// mist, went out at once when a pose drew its caster wholly past the frame's edge, and came back with the next.
+/// So in the shadow pass the game's own test of where the shadow falls decides alone
+/// (`shadow_project_caster`), and what it registered is drawn as if across the edge (0): the
+/// game cuts away all of its faces there.
+pub fn keep_caster(place: i32) -> Flow<i32> {
+    let s = crate::state();
+    let keep = place < 0
+        && s.shadow_maps
+        && s.direct3d
+        && (SHADOW_PASS.get() != 0 || FRAME.with_borrow(|f| f.casters.contains(&DRAWING_OBJECT.get())));
+    Flow::Done(if keep { 0 } else { place })
 }
 
 /// The game culls back faces itself, on the CPU, before Direct3D: of 1 093 354 caster triangles
