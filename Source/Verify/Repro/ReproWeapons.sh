@@ -2,15 +2,16 @@
 # The first battle with every weapon and ammo in Sullivan's bag, for trying the projectiles and
 # effects (effects.rs). Real time, in the window (add --background for none). Sullivan holds the
 # rocket launcher; the rest is in his bag (item list button, then click an item and drop it on
-# the attack box). Weapons and ammo are made at frame GIVE (default 2000: the battle is up by then in real time,
-# not before: items made in the first location lose their ammo in the battle) with --repair-items (save_repair.rs); the new game save is loaded and
-# the walk into the battle played by Source/Verify/Inputs/Battle.txt as ReproBattle.sh does.
+# the attack box). Weapons and ammo are made as the heroes' first turn starts (GIVE=turn; not
+# before the battle: items made in the first location lose their ammo in it) with --repair-items
+# (save_repair.rs). The new game save is loaded directly (--load 1) and BattleWeapons.txt walks
+# into the battle, waiting for the game at each step, not for frames.
 #
 # Usage (from anywhere): Source/Verify/Repro/ReproWeapons.sh [game options]
-#   GIVE=frame  when the items are made (default 2000)
+#   GIVE=frame  when the items are made instead (a frame of the run)
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
-give="${GIVE:-2000}"
+give="${GIVE:-turn}"
 args=("$@")
 actions="$give;equip cw_rocket_launcher.s Sullivan"
 for w in pistol revolver riffle shotgun chaingun dartgun flaregun flame_thrower napalm_launcher nitrogen_thrower ion_rifle blaster energy_beam shocker \
@@ -22,4 +23,4 @@ for a in "rockets 20" "pistolammo 40" "revolverammo 40" "riffleammo 40" "shotgun
     read -r name count <<< "$a"
     actions+=";ammo ca_$name.s Sullivan $count"
 done
-exec Source/Verify/Repro/ReproBattle.sh --repair-items "$actions" ${args[@]+"${args[@]}"}
+INPUT=Source/Verify/Inputs/BattleWeapons.txt exec Source/Verify/Repro/ReproBattle.sh --load 1 --repair-items "$actions" ${args[@]+"${args[@]}"}
