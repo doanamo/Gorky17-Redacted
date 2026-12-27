@@ -1192,7 +1192,7 @@ static float ray_shafts(float2 at, constant Clouds &c, texture2d<float> pattern)
     float bundle = pattern.sample(repeated, float2(at.x * 1.3, at.x * 0.37 + at.y * 0.05) + float2(-3.0 * c.drift_a.x, 0.0)).r;
     float shaft = pattern.sample(repeated, float2(at.x * 4.7, at.x * 1.13 + at.y * 0.07) + float2(-10.0 * c.drift_a.x, c.drift_b.y)).r;
     float thin = pattern.sample(repeated, float2(at.x * 10.3, at.x * 2.71 + at.y * 0.10) + float2(-12.0 * c.drift_b.x, c.drift_a.y)).r;
-    float bright = saturate((0.30 * bundle + 0.42 * shaft + 0.28 * thin - 0.42) / 0.30);
+    float bright = saturate((0.32 * bundle + 0.48 * shaft + 0.20 * thin - 0.41) / 0.36);
     return bright * bright * (1.5 - 0.5 * bright);
 }
 static float cloud_rays(float2 pixel, float d, constant Clouds &c, constant Fit &f, texture2d<float> pattern) {

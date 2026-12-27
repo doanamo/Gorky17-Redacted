@@ -325,6 +325,7 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
     from a bundle to a thin ray, each bright in the middle and soft to both sides; one width with a flat top reads as a stripe.
     Each lookup goes aslant through the pattern, which repeats: straight across, the same shafts come back at even distances.
     The shafts have a drift of their own, which must go the clouds' way: the eye follows them, not the gap.
+  - **Faint and soft, as moonlight** (`RAYS`): bright, or with much of the thinnest width in them, they pass for sunbeams.
   - **Smooth along their length.** Only the clouds' large shapes count, without the second lookup and the bending: torn
     edges and curls stand in the shafts as blotches. What stands before the air dims them a little only, by its
     height: in full, fences and walls are cut into them as outlines.
