@@ -155,6 +155,22 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **It hides what it covers** by 0.85 of its own opacity: scattering alone, with little hidden, left the ground and
   the boots as clear as without it, and the mist looked laid under them.
 
+## Lit in space (`--volumetric-mist`)
+Off by default, a development switch: it is to become the only way once it has proved better, with a fluid in space after it.
+- **A grid fitted to the camera's view** (`mist_light`): columns of 4 × 4 game pixels, 16 levels each by height over the
+  ground up to where the steps through the mist start. By height, not by depth: the mist is a thin layer, and levels of depth would
+  mostly lie outside it. The mist's shape stays each pixel's own; its steps only take their light from the grid.
+- **What it is for:** lit as a whole for each pixel, mist took the ground's colour and one cloud's shadow through its
+  whole depth, so it passed for a stain on the ground, and its gaps and the clouds' shadows were the same soft dark patches.
+- **The clouds stop the moon's light only.** What the sky gives from all around stays, cooler and dimmer, so a cloud's
+  shadow lies on the mist as shade and the ground's darkness shows only in the mist's gaps. Each level asks for the cloud at its own height.
+- **The banks throw shadows on each other:** each cell goes toward the light through the mist, lower than the
+  moon stands (`MIST_LEAN`): on the moon's own steep way the mist is too thin a layer for its shadows to show.
+- **Colour:** the sky's and the moon's light are cool and only as strong as the painted light there, so the dark stays dark; lamps keep most
+  of their colour. Indoors all of it is the lamps', paler and brighter than on the floor, or the banks can't be told from it.
+- **The columns lie fixed on the map,** as the low mist's pixels do ("The passes").
+- **Check:** `--ground-mist-debug 3` shows the grid's light at what each pixel shows.
+
 ## Lights of attacks and fire
 - **The game has no lights, only what it draws.** Every effect that glows (a shot's flash, an explosion, the Ion Rifle's
   beam, lightning, the flamethrower's stream, the game's burning ground and flame over a burning character) is drawn by adding its

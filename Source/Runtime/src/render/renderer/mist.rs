@@ -12,7 +12,15 @@ use crate::render::mist::Frame;
 const SCALE: usize = 3;
 const SMALL: usize = 1200;
 
+/// The grid of the light in the mist (`--volumetric-mist`): game pixels a side of a column, and its
+/// levels by height.
+const COLUMN: usize = 4;
+const LEVELS: usize = 16;
+
 pub(super) struct Mist {
+    /// `mist_light` and the grid it fills; None once the kernel failed.
+    lighting: Option<Option<fire::Kernel>>,
+    lights: Option<Texture>,
     /// `fragment_mist_low`, `fragment_mist_even`, `fragment_mist_upscale` and `fragment_apply_mist`;
     /// None once they failed.
     pipelines: Option<Option<[Pipeline; 4]>>,
@@ -64,7 +72,7 @@ const BLEND_BY_ALPHA: (u32, u32) = (5, 6);
 
 impl Mist {
     pub(super) fn new() -> Mist {
-        Mist { pipelines: None, low: None, full: None, glow: None, around: None, floors: None, pattern: None, detail: None, no_shadows: None, flows: Reuse::new(), flow: None, pending: None, rays: false, fresh: false, through: Vec::new(), again: false }
+        Mist { lighting: None, lights: None, pipelines: None, low: None, full: None, glow: None, around: None, floors: None, pattern: None, detail: None, no_shadows: None, flows: Reuse::new(), flow: None, pending: None, rays: false, fresh: false, through: Vec::new(), again: false }
     }
 
     /// The twins have another size: the mist's pictures are made anew.
@@ -152,6 +160,23 @@ impl Renderer {
             self.mist.pipelines = Some(made.map_err(|e| eprintln!("gorky17: warning: the ground mist: {e}")).ok());
         }
         self.mist.pipelines.clone().flatten()
+    }
+
+    /// The grid for the light in the mist and the kernel that fills it, where the mist is lit in space.
+    fn mist_lights(&mut self) -> Option<(fire::Kernel, Texture)> {
+        if !crate::state().volumetric_mist {
+            return None;
+        }
+        if self.mist.lighting.is_none() {
+            let made = function(&self.library, "mist_light").and_then(|f| self.device.newComputePipelineStateWithFunction_error(&f).map_err(|e| format!("no pipeline mist_light: {e}")));
+            self.mist.lighting = Some(made.map_err(|e| eprintln!("gorky17: warning: the light in the mist: {e}")).ok());
+        }
+        // One column more each way: they lie fixed on the map, up to a column off the screen.
+        let size = [cols().div_ceil(COLUMN) + 1, H.div_ceil(COLUMN) + 1, LEVELS];
+        if self.mist.lights.as_ref().is_none_or(|t| [t.width(), t.height(), t.depth()] != size) {
+            self.mist.lights = fire::volume_texture(&self.device, MTLPixelFormat::RGBA16Float, size, MTLStorageMode::Private);
+        }
+        Some((self.mist.lighting.clone()??, self.mist.lights.clone()?))
     }
 
     /// The mist over `target`'s twin as it is now (render/mist.rs, after the 3D scene's bodies): worked
@@ -260,6 +285,31 @@ impl Renderer {
         let floors = self.mist.floors.as_ref().map(|f| f.1.clone());
         let grid = [scale as f32, has_fine as u8 as f32, off[0], off[1], cell[0], cell[1], floors.is_some() as u8 as f32, 0.0];
         let floors = floors.unwrap_or_else(|| pattern.clone());
+        // The light in the mist, worked out in its grid first; without it a stand-in the shader doesn't
+        // read. The columns lie fixed on the map; heights go up to where the steps through the mist
+        // start (the shader's `MIST_RISE` times `MIST_TOP`).
+        let lights = self.mist_lights();
+        let on_map = [0, 1].map(|i| -frame.params[i].rem_euclid(COLUMN as f32));
+        let cells = lights.as_ref().map_or([0.0; 3], |(_, t)| [t.width() as f32, t.height() as f32, t.depth() as f32]);
+        let volume = [on_map[0], on_map[1], COLUMN as f32, 6.0 * frame.params[25], cells[0], cells[1], cells[2], lights.is_some() as u8 as f32];
+        if let Some((kernel, out)) = &lights {
+            let Some(encoder) = commands.computeCommandEncoder() else { return };
+            encoder.setComputePipelineState(kernel);
+            // SAFETY: textures and buffers as the kernel declares them, live until the commands are done.
+            unsafe {
+                for (i, t) in [out, &pattern, &glow, &flow, &detail, &shadow_map, &around, &floors, &sky].into_iter().enumerate() {
+                    encoder.setTexture_atIndex(Some(t), i);
+                }
+                encoder.setBytes_length_atIndex(NonNull::from(&frame.params).cast(), std::mem::size_of_val(&frame.params), 0);
+                encoder.setBytes_length_atIndex(NonNull::from(&volume).cast(), std::mem::size_of_val(&volume), 1);
+                encoder.setBytes_length_atIndex(NonNull::from(&grid).cast(), std::mem::size_of_val(&grid), 2);
+                encoder.setBytes_length_atIndex(NonNull::new(shadow_params.as_ptr() as *mut std::ffi::c_void).unwrap(), shadow_params.len(), 4);
+                encoder.setBytes_length_atIndex(NonNull::from(&cloud_params).cast(), std::mem::size_of_val(&cloud_params), 5);
+            }
+            encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: out.width(), height: out.height(), depth: out.depth() }, MTLSize { width: 8, height: 8, depth: 4 });
+            encoder.endEncoding();
+        }
+        let lights = lights.map_or_else(|| detail.clone(), |l| l.1);
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
         // SAFETY: attachments 0 and 1 exist; textures and buffers as the shaders declare them, and
         // every pixel of the targets is written (one triangle over all).
@@ -286,6 +336,8 @@ impl Renderer {
             encoder.setFragmentTexture_atIndex(Some(&floors), 7);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&cloud_params).cast(), std::mem::size_of_val(&cloud_params), 5);
             encoder.setFragmentTexture_atIndex(Some(&sky), 8);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&volume).cast(), std::mem::size_of_val(&volume), 6);
+            encoder.setFragmentTexture_atIndex(Some(&lights), 9);
             encoder.setFragmentBytes_length_atIndex(NonNull::new(shadow_params.as_ptr() as *mut std::ffi::c_void).unwrap(), shadow_params.len(), 4);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             encoder.endEncoding();

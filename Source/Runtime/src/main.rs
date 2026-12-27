@@ -664,6 +664,9 @@ pub struct State {
     /// shadows in it, 6: the drift around the scenery (held up bluer, sped on redder), 9: a line per glowing draw
     /// gathered into a light and per attack.
     pub ground_mist_debug: u32,
+    /// `--volumetric-mist`: the ground mist lit in space, in a grid fitted to the camera's view
+    /// (`mist_light`), instead of as a whole for each pixel. For development until it is the only way.
+    pub volumetric_mist: bool,
     /// `--scorch-marks`: explosions leave a mark on the ground that fades (the default; off with
     /// --no-scorch-marks; render/scorch.rs).
     pub scorch_marks: bool,
@@ -1287,6 +1290,7 @@ fn game() {
         ground_mist: on("--ground-mist"),
         ground_mist_strength: setting("--ground-mist-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=2.0).contains(v))),
         ground_mist_debug: value("--ground-mist-debug").and_then(|v| v.parse().ok()).unwrap_or(0),
+        volumetric_mist: flag("--volumetric-mist"),
         scorch_marks: on("--scorch-marks"),
         floating_dust: on("--floating-dust"),
         floating_dust_strength: setting("--floating-dust-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=2.0).contains(v))),

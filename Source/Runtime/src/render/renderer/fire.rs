@@ -7,7 +7,7 @@ use super::*;
 use crate::render::fire::{Burn, Fuel, Grid, LIGHTS, NOISE, PUFFS, Puff, Quality, Shape, Ways};
 use crate::render::ground_fire;
 
-type Kernel = Retained<ProtocolObject<dyn MTLComputePipelineState>>;
+pub(super) type Kernel = Retained<ProtocolObject<dyn MTLComputePipelineState>>;
 
 /// What one kind of fire needs, made for its grid: the kernels in the order of `KERNELS`, then its
 /// picture's pipelines.
@@ -255,7 +255,7 @@ struct Jet {
 /// The shader's `Fire`.
 type Params = [[f32; 4]; 4];
 
-fn volume_texture(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, [w, h, d]: [usize; 3], storage: MTLStorageMode) -> Option<Texture> {
+pub(super) fn volume_texture(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, [w, h, d]: [usize; 3], storage: MTLStorageMode) -> Option<Texture> {
     // SAFETY: plain descriptor setters.
     unsafe {
         let t = MTLTextureDescriptor::new();
