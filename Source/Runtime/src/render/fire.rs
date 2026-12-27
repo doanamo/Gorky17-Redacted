@@ -592,9 +592,16 @@ pub struct Burn {
 impl Burn {
     /// The rectangle on screen its fire and light can reach (game pixels), if any of it is in front of the camera.
     pub fn reach(&self, ways: &Ways) -> Option<[f32; 4]> {
-        let mut rect = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        let rect = self.corners(ways)?.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |r, [x, y]| [r[0].min(*x), r[1].min(*y), r[2].max(*x), r[3].max(*y)]);
+        (rect[2] > 0.0 && rect[3] > 0.0 && rect[0] < ways.size[0] && rect[1] < ways.size[1]).then_some(rect)
+    }
+
+    /// Where the corners of the box its fire and light can reach are on screen (game pixels); none
+    /// with one behind the camera.
+    pub fn corners(&self, ways: &Ways) -> Option<[[f32; 2]; 8]> {
+        let mut corners = [[0.0; 2]; 8];
         let [low, high] = self.seen;
-        for i in 0..8 {
+        for (i, on_screen) in corners.iter_mut().enumerate() {
             let corner: Vector = std::array::from_fn(|k| {
                 // The light goes further than the flames: by a fifth of a body's box, or over the tile beside.
                 let beyond = if self.grid.ground { ground_fire::BEYOND * self.grid.low[0] as f32 / ground_fire::ACROSS as f32 } else { 0.2 * self.grid.low[k] as f32 };
@@ -606,9 +613,9 @@ impl Burn {
                 }
             });
             let [x, y, _] = ways.screen(self.frame.world(corner))?;
-            rect = [rect[0].min(x), rect[1].min(y), rect[2].max(x), rect[3].max(y)];
+            *on_screen = [x, y];
         }
-        (rect[2] > 0.0 && rect[3] > 0.0 && rect[0] < ways.size[0] && rect[1] < ways.size[1]).then_some(rect)
+        Some(corners)
     }
 
     /// The shader's `FireView`; `first`: its picture's first pixel in the twin.
@@ -629,6 +636,32 @@ impl Burn {
             with(self.seen[1], 0.0),
         ]
     }
+}
+
+/// The outline around `points` with `room` on all sides, as the corners of a strip of triangles that fills it.
+pub fn outline(points: &[[f32; 2]], room: f32) -> Vec<[f32; 2]> {
+    let mut all: Vec<[f32; 2]> = points.iter().flat_map(|p| [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]].map(|r| [p[0] + r[0] * room, p[1] + r[1] * room])).collect();
+    all.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    all.dedup();
+    // Along one side of it, then back along the other, each time without the corners that lie inside.
+    let side = |points: &mut dyn Iterator<Item = [f32; 2]>| {
+        let mut kept: Vec<[f32; 2]> = Vec::new();
+        for p in points {
+            while let [.., a, b] = kept[..]
+                && (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) <= 0.0
+            {
+                kept.pop();
+            }
+            kept.push(p);
+        }
+        kept.pop();
+        kept
+    };
+    let mut around = side(&mut all.iter().copied());
+    around.extend(side(&mut all.iter().rev().copied()));
+    // From one corner on, one from each side in turn.
+    let n = around.len();
+    (0..n).map(|i| around[if i % 2 == 0 { (n - i / 2) % n } else { i.div_ceil(2) }]).collect()
 }
 
 /// The frame's fires, after the 3D scene's bodies (render/shadows/penumbra.rs, `upload`): what burns
@@ -733,8 +766,8 @@ pub fn pass() {
     });
 }
 
-/// The noise's texels (4 signed bytes each: three smooth random fields, and one unused), level by
-/// level: they repeat, and hold no detail finer than two texels.
+/// The noise's texels (4 signed bytes each: three smooth random fields, and one twice as fine), level
+/// by level: they repeat.
 pub fn noise() -> Vec<u8> {
     let random = |x: usize, y: usize, z: usize, k: usize| {
         let mut h = (x as u32).wrapping_mul(0x9e37_79b1) ^ (y as u32).wrapping_mul(0x85eb_ca77) ^ (z as u32).wrapping_mul(0x27d4_eb2f) ^ (k as u32 + 1).wrapping_mul(0xc2b2_ae3d);
@@ -743,15 +776,15 @@ pub fn noise() -> Vec<u8> {
         (h ^ h >> 15) as f32 / u32::MAX as f32 * 2.0 - 1.0
     };
     let ease = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-    // A random value every four texels.
-    let every = 4;
-    let points = NOISE / every;
     let mut bytes = Vec::with_capacity(4 * NOISE * NOISE * NOISE);
     for z in 0..NOISE {
         for y in 0..NOISE {
             for x in 0..NOISE {
-                let (c, t) = ([x, y, z].map(|v| v / every), [x, y, z].map(|v| ease((v % every) as f32 / every as f32)));
-                for k in 0..3 {
+                for k in 0..4 {
+                    // A random value every four texels, in the last field every other one.
+                    let every = if k < 3 { 4 } else { 2 };
+                    let points = NOISE / every;
+                    let (c, t) = ([x, y, z].map(|v| v / every), [x, y, z].map(|v| ease((v % every) as f32 / every as f32)));
                     let mut value = 0.0;
                     for i in 0..8usize {
                         let on = [i & 1, i >> 1 & 1, i >> 2];
@@ -760,7 +793,6 @@ pub fn noise() -> Vec<u8> {
                     }
                     bytes.push((value * 127.0).round() as i8 as u8);
                 }
-                bytes.push(0);
             }
         }
     }
@@ -837,6 +869,17 @@ mod tests {
             let found = found[k];
             assert!((found - place[k]).abs() < 1e-3, "{k}: {found} for {}", place[k]);
         }
+    }
+
+    #[test]
+    fn an_outline_covers_its_points_once() {
+        // The corners of a square, a point beside it and two inside.
+        let points = [[0.0, 0.0], [10.0, 0.0], [0.0, 10.0], [10.0, 10.0], [15.0, 5.0], [5.0, 5.0], [3.0, 7.0]];
+        let strip = outline(&points, 0.0);
+        assert_eq!(strip.len(), 5);
+        let area = |s: &[[f32; 2]]| s.windows(3).map(|t| 0.5 * ((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0])).abs()).sum::<f32>();
+        assert_eq!(area(&strip), 125.0);
+        assert_eq!(area(&outline(&points[..4], 1.0)), 144.0);
     }
 
     #[test]

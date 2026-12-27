@@ -220,7 +220,8 @@
     Ovitz takes no damage and the item leaves the hand and the bag (place 0); on a free tile `Distractor1` appears and
     the decoy stands there.
   - **Napalm Launcher** (class 16): after the base hit its method +0xf4 sets each of its 3×3 area tiles burning (tile
-    byte +5 = 3), counted down about once a round from the enemy turn's update; a fighter on a burning tile catches fire
+    byte +5 = 3; `grid_tile_ignite`), counted down about once a round from the enemy turn's update, and makes the one
+    `BurningGround` that draws them (`Fire.md`); a fighter on a burning tile catches fire
     at its turn's start and after an action.
 - **Tile fire from other weapons:** the pistol, rifle, Uzi, shotgun, flame thrower, rocket launcher, grenade and Molotov
   call a method (+0xf8) that lights an area tile only when its fuel byte (+4) is set. Nothing found sets it: the grid's

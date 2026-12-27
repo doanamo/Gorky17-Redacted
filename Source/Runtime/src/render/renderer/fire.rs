@@ -1,5 +1,5 @@
-//! The volumetric fire's passes (render/fire.rs, fire.metal): the burning bodies' fluids stepped by
-//! compute kernels, all of them together, then their fires and the light they throw drawn small into
+//! The volumetric fire's passes (render/fire.rs, render/ground_fire.rs, fire.metal): the fluids of
+//! the burning bodies and the burning ground stepped by compute kernels, all of them together, then their fires and the light they throw drawn small into
 //! one texture from the depth twin and scaled up into a picture each, after the 3D scene's bodies;
 //! and the pictures laid over the twin where the game draws the flame.
 
@@ -122,7 +122,7 @@ impl Ahead {
         };
         let make = |function_made: Retained<ProtocolObject<dyn MTLFunction>>, fragment: &str, formats: &[MTLPixelFormat], twin: bool| -> Result<Pipeline, String> {
             let d = MTLRenderPipelineDescriptor::new();
-            d.setVertexFunction(Some(&*function(&self.library, "vertex_full")?));
+            d.setVertexFunction(Some(&*function(&self.library, "vertex_fire")?));
             d.setFragmentFunction(Some(&*function_made));
             for (i, f) in formats.iter().enumerate() {
                 // SAFETY: indexes below 8 exist.
@@ -184,6 +184,8 @@ struct Volume {
     latest: usize,
     /// Its picture of this frame (its colour; what shows through it and its light), and their first pixel in the twin.
     picture: Option<(Texture, Texture, [usize; 2])>,
+    /// Its box's corners on the twin.
+    corners: [[f32; 2]; 8],
     shown: bool,
     /// What its picture was drawn for.
     drawn: Option<Drawn>,
@@ -243,7 +245,8 @@ impl Volume {
         let blocks = grid.low.map(|n| n / 2);
         let low = |format| volume_texture(device, format, grid.low, MTLStorageMode::Private);
         let half = || volume_texture(device, MTLPixelFormat::R16Float, blocks, MTLStorageMode::Private);
-        let fine = || volume_texture(device, MTLPixelFormat::RG16Float, grid.fine(), MTLStorageMode::Private);
+        // Both lie between 0 and 1: a byte each does, and most of the time goes into fetching them.
+        let fine = || volume_texture(device, MTLPixelFormat::RG8Unorm, grid.fine(), MTLStorageMode::Private);
         let field = || {
             let map = texture(device, MTLPixelFormat::R8Unorm, MAP_SIDE, MAP_SIDE, MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite, MTLStorageMode::Private).ok()?;
             Some(Field { map, spill: volume_texture(device, MTLPixelFormat::RGBA16Float, SPILL_SIZE, MTLStorageMode::Private)?, tiles: None })
@@ -271,6 +274,7 @@ impl Volume {
             grid,
             latest: 0,
             picture: None,
+            corners: [[0.0; 2]; 8],
             shown: false,
             drawn: None,
             unused: true,
@@ -504,6 +508,17 @@ fn reached(tiles: &[u8; ground_fire::TILES]) -> ([usize; 2], [usize; 2]) {
     })
 }
 
+/// Draws the outline of a fire's box (its `corners` on the twin) with `room` around it into a target
+/// that shows `size` of the twin's pixels from `first` on.
+fn draw_outline(encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>, corners: &[[f32; 2]; 8], room: f32, first: [f32; 2], size: [f32; 2]) {
+    let strip: Vec<[f32; 2]> = crate::render::fire::outline(corners, room).into_iter().map(|[x, y]| [2.0 * (x - first[0]) / size[0] - 1.0, 1.0 - 2.0 * (y - first[1]) / size[1]]).collect();
+    // SAFETY: the shader reads a corner for each vertex drawn; copied here (at most 32 corners).
+    unsafe {
+        encoder.setVertexBytes_length_atIndex(NonNull::from(&strip[0]).cast(), std::mem::size_of_val(&strip[..]), 0);
+        encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::TriangleStrip, 0, strip.len());
+    }
+}
+
 /// A pass that writes all of `targets`.
 fn picture_pass(commands: &ProtocolObject<dyn MTLCommandBuffer>, targets: &[&Texture]) -> Option<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>> {
     let pass = MTLRenderPassDescriptor::renderPassDescriptor();
@@ -615,6 +630,8 @@ impl Renderer {
             if x1 <= x0 || y1 <= y0 {
                 continue;
             }
+            let Some(corners) = burn.corners(ways) else { continue };
+            volume.corners = corners.map(|[x, y]| [(x + shift[0]) * w as f32 / cols() as f32, (y + shift[1]) * h as f32 / H as f32]);
             // In steps, as the reach changes with every sway: not a new picture each frame.
             let size = [(x1 - x0).next_multiple_of(128).min(w), (y1 - y0).next_multiple_of(128).min(h)];
             let first = [x0.min(w - size[0]), y0.min(h - size[1])];
@@ -671,8 +688,10 @@ impl Renderer {
                 encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 1);
                 encoder.setFragmentBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of_val(&params), 2);
                 encoder.setFragmentBuffer_offset_atIndex(Some(&volume.lights), 0, 3);
-                encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             }
+            // (Room for the pixels around that the scaling mixes.)
+            let whole = size.map(|n| (n * per(burn.grid)) as f32);
+            draw_outline(&encoder, &volume.corners, 2.0 * per(burn.grid) as f32 + 1.0, first.map(|v| v as f32), whole);
         }
         encoder.endEncoding();
         for (burn, size, top) in &seen {
@@ -690,8 +709,8 @@ impl Renderer {
                 }
                 encoder.setFragmentBytes_length_atIndex(NonNull::from(&view).cast(), std::mem::size_of_val(&view), 0);
                 encoder.setFragmentBytes_length_atIndex(NonNull::from(&from_small).cast(), std::mem::size_of_val(&from_small), 1);
-                encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             }
+            draw_outline(&encoder, &volume.corners, 1.0, first.map(|v| v as f32), [fire.width() as f32, fire.height() as f32]);
             encoder.endEncoding();
             volume.shown = true;
         }
@@ -703,7 +722,7 @@ impl Renderer {
 
     /// The fire `number`'s picture of this frame over `target`'s twin, as one of its draws.
     pub fn fire_over(&mut self, target: Mem, depth: Option<Mem>, number: u64) {
-        let Some((fire, light, first)) = self.fire.volumes.get(&number).filter(|v| v.shown).and_then(|v| v.picture.clone()) else { return };
+        let Some(((fire, light, first), corners)) = self.fire.volumes.get(&number).filter(|v| v.shown).and_then(|v| Some((v.picture.clone()?, v.corners))) else { return };
         self.before_3d(target, depth);
         let encoder = self.encoder(target, depth);
         let Some(pipelines) = self.fire.pipelines.as_ref() else { return };
@@ -721,8 +740,8 @@ impl Renderer {
             encoder.setFragmentTexture_atIndex(Some(&fire), 0);
             encoder.setFragmentTexture_atIndex(Some(&light), 1);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&origin).cast(), std::mem::size_of_val(&origin), 0);
-            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
+        draw_outline(&encoder, &corners, 0.0, [0.0; 2], [self.size.0 as f32, self.size.1 as f32]);
         encoder.setScissorRect(MTLScissorRect { x: 0, y: 0, width: self.size.0 as usize, height: self.size.1 as usize });
         self.mark_newer(target.surface);
         let game = |v: usize, twin: u32, game: usize| v as f32 * game as f32 / twin as f32;

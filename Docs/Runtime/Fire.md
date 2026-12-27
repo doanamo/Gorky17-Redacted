@@ -1,9 +1,10 @@
 # Fire
 
-The fire on a burning character. Direct3D (Metal) only, not in F1's original looks, in battles only. Modules:
-`render/fire.rs` (what burns, the fire's box, the camera), `render/renderer/fire.rs` (the passes), `render/fire.metal`
-(the fluid and the picture); effect: `Features.md`; cost: `Performance.md`, "Cost of the options". The game's own
-flame, which it replaces: `Motion.md`, "The flame and the characters in front".
+The fire on a burning character and on ground set alight. Direct3D (Metal) only, not in F1's original looks, in battles
+only. Modules: `render/fire.rs` (what burns of a body, the fire's box, the camera), `render/ground_fire.rs` (the burning
+ground), `render/renderer/fire.rs` (the passes), `render/fire.metal` (the fluid and the picture); effect: `Features.md`;
+cost: `Performance.md`, "Cost of the options". The game's own flame, which it replaces: `Motion.md`, "The flame and the
+characters in front".
 
 ## What burns
 - **The body's faces are taken from the game's mesh routines,** not from its Direct3D draws: those hold only the faces
@@ -26,6 +27,28 @@ flame, which it replaces: `Motion.md`, "The flame and the characters in front".
 - **The faces are a frame old:** the pass runs at `shadow_texture_upload`'s hook, before the status draw that asks for
   the flame, and a dying body fading out is drawn after it. In the world that is not noticed.
 
+## The burning ground
+- **Original:** the Napalm Launcher sets its 3 × 3 tiles burning for three rounds (`Attacks.md`). One object
+  (`BurningGround`), made with the first tile lit and gone with the last, draws a "flame" sprite as tall as a man on each,
+  which hides who stands there. It stands on the battle's grid alone: `GRID_ORIGIN` and its axes, then `WORLD_TRANSFORM`,
+  give a tile's place in the world the bodies' fires are in.
+- **One fluid for all of it:** a floor that burns all over, three tiles each way, in a box that goes on at its other side
+  (looks and neighbours wrap around, and the noise that drives it repeats a whole number of times). It is laid over all
+  the ground that burns, so its cost does not grow with the tiles; that it repeats every three tiles does not show,
+  as the noise finer than the grid does not.
+- **A map cuts the flames out of it:** how strongly each tile burns, with a ragged edge. Toward the edge the flames get lower, not
+  paler. So a tile catches and goes out by itself without the fluid knowing.
+- **Tongues, not a carpet:** ground that burns evenly boils like a cloud. The fuel lies in patches with bare ground
+  between, where the air comes down and in and draws each patch up into a tongue. A floor differs from a body's box in this
+  too: nothing flows through it, and the pressure under it is that over it.
+- **The same kernels** as a body's, made a second time with the ground's grid worked in (function constants: `Kind`).
+- **Its light** is added up once a step on a coarse grid over the ground (`fire_spill`, a light for each tile of the
+  fluid): a pixel takes one look, however many tiles burn.
+- **The painted ground is up to 0.7 m off the floor** by its depths, in steps of about a tile. What is that near the floor is taken to lie on
+  it, or the steps show in the light and cut the flames' roots.
+- **Laid over the scene right after the pass,** not where the game drew its sprites: that object is gone while the last flames
+  burn down.
+
 ## The fluid
 - **Two grids:** the air's flow and pressure on one, the hot gas (its heat, its soot) on another with twice as many cells
   each way. The flow is smooth, what it carries is not, so the fine cells go to the gas; whirls too small for the flow's
@@ -33,7 +56,10 @@ flame, which it replaces: `Motion.md`, "The flame and the characters in front".
 - **Quality** (`--fire-quality`; `Quality::grid`): high has 48 × 64 × 48 cells for the flow, 46 in a body's height; medium
   40 × 48 × 40 (36), low 32 × 40 × 32 (28.75), both with fewer rounds of pressure. The wisps finer than the grid go by the
   cells (`FIRE_DETAIL`) and the pictures' pixels are larger, so a lower level is the same fire in less detail, not
-  another one. On the larger pixels a wisp seen once in each stride fell into dots: the lower levels look twice.
+  another one. On the larger pixels a wisp seen once in each stride fell into dots: the lower levels look twice, in longer
+  strides. The ground's box is 64 × 32 × 64, 48 × 24 × 48 and 40 × 16 × 40.
+- **The gas takes a byte each** for heat and soot, which both lie between 0 and 1: fetching it is most of a picture's work,
+  and half floats took over a third longer with nothing to be seen for it.
 - **A step** (1/60 s of the game's clock, at most three a frame): the flow carries itself; heat lifts it, whirls are kept
   turning, noise that repeats in space stirs it; pressure makes it keep its volume (rounds of
   Jacobi, most of them on a grid half as fine each way, from the last step's there, and a few on the flow's to finish);
@@ -51,6 +77,7 @@ flame, which it replaces: `Motion.md`, "The flame and the characters in front".
 - **Turns:** every other fire is half a step behind, so at 120 frames a second they don't all step in the same frames.
   What burns is worked out on the CPU and the box moved only for a step. A step is taken up to a quarter early, or
   frames as long as a step would have none and then two.
+- **Off the screen** a fluid rests: a body's starts anew, already burning, as it comes into view, the ground's goes on.
 - **Nothing feeds back into the game,** and none of it uses the game's `rand`.
 
 ## The picture
@@ -61,6 +88,7 @@ flame, which it replaces: `Motion.md`, "The flame and the characters in front".
   otherwise showed as lines across the flames before them.
 - **All fires in one pass,** into one texture: a way is hundreds of looks one after the other, so a pass for each fire
   takes about as long at any size.
+- **Only the outline of the box** is drawn on screen, about two thirds of the rectangle around it.
 - **A picture stands** until its fluid takes a step or it is seen from elsewhere (a scrolling camera): at 120 frames a
   second that is half of the drawing, and bodies move too little in between to show at the edges.
 - **Colour:** a black body's (Wien's law for three wavelengths) at 1150 to 1960 K by the heat, times the soot: gas that
@@ -70,7 +98,7 @@ flame, which it replaces: `Motion.md`, "The flame and the characters in front".
   Cold air is skipped by a coarse map of where there is gas, widened by as far as the noise can move it, always by whole
   strides: ways that start anew at a block's side are all in step there, which shows as a line. Within the map's blocks
   one look at the gas saves the noise's looks where there is none; only the stride must stay short there, or thin fire
-  on a surface is missed.
+  on a surface is missed. What folds the wisps and what frays them are fields of one texture, the second twice as fine: one look for both.
 - **Its light:** the gas is summed into 12 lights on the GPU, so the light flickers with the very flames. They light the body by its
   surface's slope (from the depths) and the scenery evenly, as its painted depths come in steps.
 - **Laid over** the twin where the game would draw its sprite, in linear light; the shader reads the picture under it
@@ -88,16 +116,20 @@ flame, which it replaces: `Motion.md`, "The flame and the characters in front".
 - **What costs what:** `--log-frame-timing` has the fluid and the pictures as buffers of their own, but their times
   overlap with the other passes', and leaving a part out misleads: without the pictures nothing waits for the fluid. To
   time a stage, give it a command buffer of its own and wait for it.
-- **What gained nothing:** the noise's curl from a texture made once (its looks are in the cache anyway), and ways that
+- **A picture alone does not fill the GPU:** it takes as long as its longest ways, whatever else is saved. To compare
+  variants, draw it several times over side by side in one pass and divide.
+- **What gained nothing:** larger pixels than now once the gas is in bytes; the noise's curl from a texture made once (its looks are in the cache anyway), and ways that
   pass the resting air a group at a time. Volumes without Metal's own layout (`allowGPUOptimizedContents`) take the same
   memory; the pictures get cheaper by as much as the fluid gets dearer.
 - **30 steps a second** with a state worked out in between look the same but save little: the fluid takes a quarter less,
   the whole fire some 4 to 7 % less, as two thirds of its time are the pictures.
 - **Memory:** Metal rounds a volume's width and height up (80 × 96 × 80 cells take the room of 128 × 128 × 80), so count
   with `allocatedSize`, not with cells.
-- `--log-fire` prints a line per fire and frame: what feeds it, its box, its move, its strength and its place on screen.
+- `--log-fire` prints a line per fire and frame (0 is the ground): what feeds it, its box, its move, its strength and its place on screen.
 - A burning hero: `Build/Game --background --deterministic --skip-videos --level 01__port_trabant --repair-items
   "1200;state Sullivan 1" --save-screens DIR --screens-from 1230 --screens-every 10 --quit-after-frames 1290` (with
   `--saves` and `--game-folder`; `Source/Verify/Inputs/BattleStatusScroll.txt` as `--input` scrolls the camera). Other names for
   `state`: Ovitz, 01tb_garcia, 01tb_garcia2, 01tb_sfinks, 01tb_sfinks2; the Cutter refuses it.
+- Burning ground: `--repair-items "300;burn 10 14"` in `--level 01__port_park` sets the tiles around 10, 14 alight as the
+  launcher does (more `burn`s for more); with `Source/Verify/Inputs/BattleEndTurns.txt` as `--input` it burns out in the third round.
 - Death: the console's `weaken` and the turn ended while they burn, with `--no-simultaneous-enemies --no-skip-death-wait`.

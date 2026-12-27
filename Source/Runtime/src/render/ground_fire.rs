@@ -38,7 +38,7 @@ const EDGE: f32 = 0.5;
 const TILES_TALL: f32 = 2.0;
 /// How long a tile takes to catch and to go out, in seconds.
 const CATCHES: f32 = 0.5;
-const GOES_OUT: f32 = 1.2;
+const GOES_OUT: f32 = 2.0;
 
 struct State {
     /// How strongly each tile burns, 0 to 1, and which the game has burning.

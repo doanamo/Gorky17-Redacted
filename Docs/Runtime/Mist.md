@@ -148,7 +148,7 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 
 ## Lights of attacks and fire
 - **The game has no lights, only what it draws.** Every effect that glows (a shot's flash, an explosion, the Ion Rifle's
-  beam, lightning, the flamethrower's stream, burning ground, the game's flame over a burning character) is drawn by adding its
+  beam, lightning, the flamethrower's stream, the game's burning ground and flame over a burning character) is drawn by adding its
   colours to the picture (Direct3D's destination factor ONE, the source ONE or SRCALPHA), and smoke, blood and a dying
   body's fade are blended over it instead. The effects are drawn in `location_frame`'s late pass (each object's vtable
   +0x54) and the mode's draw after it, which come after the bodies and `shadow_texture_upload`. So the triangles the

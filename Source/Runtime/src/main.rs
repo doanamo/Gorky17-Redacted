@@ -605,7 +605,8 @@ pub struct State {
     /// front of it (the default; off with --no-flame-behind-characters; render/flame.rs).
     pub flame_behind_characters: bool,
     /// `--volumetric-fire`: a simulated fire on what is uppermost of a burning character instead of
-    /// the game's flame over it (the default; off with --no-volumetric-fire; render/fire.rs).
+    /// the game's flame over it, and low over burning ground (the default; off with
+    /// --no-volumetric-fire; render/fire.rs, render/ground_fire.rs).
     pub volumetric_fire: bool,
     /// `--fire-quality low|medium|high`: how finely it is worked out and drawn.
     pub fire_quality: render::fire::Quality,
