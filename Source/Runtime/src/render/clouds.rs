@@ -74,8 +74,8 @@ const RAYS: f32 = 0.36;
 /// Toward the moon, per unit of height: right and away from the camera.
 const MOON: [f32; 2] = [0.6, 0.45];
 /// How fast the clouds' two layers drift, in widths of a 640-pixel picture a second: apart, so the
-/// clouds change shape on their way. They go the ground mist's way (mist.rs, `WAY`) at about half its
-/// pace: as fast as the mist, the two blend into one.
+/// clouds change shape on their way. They go the ground mist's way (mist.rs, `WAY`) at less than half
+/// its pace in the port: as fast as the mist, the two blend into one.
 const SPEEDS: [f64; 2] = [0.0067, 0.0087];
 /// How fast the second layer slides across that way too, which changes the shapes further.
 const ACROSS: f64 = 0.0023;

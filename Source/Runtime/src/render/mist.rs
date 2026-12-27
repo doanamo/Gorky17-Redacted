@@ -31,7 +31,7 @@ use crate::render::shadows::map::SCREEN_DEPTH;
 use crate::render::zoom::View;
 
 /// The locations with mist (their backgrounds' names, which ground.rs must have): how much of it (a
-/// share of `STRENGTH`), how fast it moves (a share of the port's pace), and where it drifts if not
+/// share of `STRENGTH`), how fast it moves (a multiple of `params`' pace), and where it drifts if not
 /// from right to left: the way on screen in degrees, 0 to the right and 90 away from the camera. The
 /// silos' map has the most, then the damp, steamy sewers, then the open air, by the shore more than
 /// further inland (the museum's grounds, the city), the museum's halls as much as that, a room a trace,
@@ -112,10 +112,10 @@ const FIGHT_SILOS: f32 = 0.5;
 const FIGHT_MUSEUM: f32 = 0.6;
 const FIGHT_INSIDE: f32 = 0.4;
 /// How fast the mist moves, in all it does by itself (its drift, swell, billowing and change of
-/// shape), as a share of the port's pace: the wind from the sea is weaker in the city and on the
-/// museum's grounds, the air of the large interiors (the museum, the sewers, the silos, the
-/// laboratory) moves slowly, and that of a small room hardly at all.
-const IN_PORT: f64 = 1.0;
+/// shape), as a multiple of the pace `params` gives its patterns: the wind from the sea is strongest
+/// in the port, weaker in the city and on the museum's grounds, the air of the large interiors (the
+/// museum, the sewers, the silos, the laboratory) moves slowly, and that of a small room hardly at all.
+const IN_PORT: f64 = 1.2;
 const IN_CITY: f64 = 0.75;
 const IN_HALL: f64 = 0.4;
 const IN_ROOM: f64 = 0.2;
@@ -534,7 +534,7 @@ pub fn pass() {
     });
 }
 
-/// The shader's parameters, its patterns as they are after `seconds` at the port's pace.
+/// The shader's parameters, its patterns as they are after `seconds` at a pace of 1.
 fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug: u32, lit: &[Light]) -> Params {
     let g = &found.ground;
     let (sin, cos) = g.pitch.sin_cos();
