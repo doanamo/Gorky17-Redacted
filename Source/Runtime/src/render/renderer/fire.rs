@@ -4,23 +4,37 @@
 //! and the pictures laid over the twin where the game draws the flame.
 
 use super::*;
-use crate::render::fire::{Burn, Grid, LIGHTS, NOISE, Quality, Ways};
+use crate::render::fire::{Burn, Fuel, Grid, LIGHTS, NOISE, Quality, Ways};
+use crate::render::ground_fire;
 
 type Kernel = Retained<ProtocolObject<dyn MTLComputePipelineState>>;
 
-/// The kernels in the order of `KERNELS`, then the picture's pipeline and the one over the twin.
-pub(super) struct Pipelines {
+/// What one kind of fire needs, made for its grid: the kernels in the order of `KERNELS`, then its
+/// picture's pipelines.
+struct Kind {
     kernels: [Kernel; KERNELS.len()],
     picture: Pipeline,
     upscale: Pipeline,
+}
+
+pub(super) struct Pipelines {
+    body: Kind,
+    ground: Kind,
+    /// A picture over the twin.
     over: Pipeline,
+}
+
+impl Pipelines {
+    fn of(&self, grid: Grid) -> &Kind {
+        if grid.ground { &self.ground } else { &self.body }
+    }
 }
 // SAFETY: Metal's pipeline states may be used from any thread (Apple's documentation).
 unsafe impl Send for Pipelines {}
 
-const KERNELS: [&str; 19] = [
+const KERNELS: [&str; 21] = [
     "fire_new", "fire_fuel", "fire_curl", "fire_move", "fire_spread", "fire_press", "fire_settle", "fire_carry", "fire_burn", "fire_light", "fire_where", "fire_find", "fire_reset",
-    "fire_tiles", "fire_half", "fire_lift", "fire_glow_layers", "fire_air", "fire_finish",
+    "fire_tiles", "fire_half", "fire_lift", "fire_glow_layers", "fire_air", "fire_finish", "fire_map", "fire_spill",
 ];
 const NEW: usize = 0;
 const FUEL: usize = 1;
@@ -41,6 +55,8 @@ const LIFT: usize = 15;
 const LAYERS: usize = 16;
 const AIR: usize = 17;
 const FINISH: usize = 18;
+const MAP: usize = 19;
+const SPILL: usize = 20;
 
 /// The fine grid's tiles (fire.metal, `FIRE_TILES`), and a tile's cells.
 const TILE: [usize; 3] = [8, 8, 4];
@@ -54,8 +70,20 @@ fn group_count(grid: Grid) -> usize {
     (0..3).map(|k| grid.low[k] / TILE[k]).product()
 }
 
-/// The layers each light is summed up in, for all lights (fire.metal, `FIRE_LAYERS`).
-const LIGHT_LAYERS: usize = 12 * LIGHTS;
+/// The layers each light is summed up in (fire.metal, `FIRE_LAYERS`).
+const LIGHT_LAYERS: usize = 12;
+
+/// The ground's lights, one for each tile of its box (fire.metal, `FIRE_PARTS`).
+const GROUND_LIGHTS: usize = ground_fire::ACROSS * ground_fire::ACROSS;
+fn light_count(grid: Grid) -> usize {
+    if grid.ground { GROUND_LIGHTS } else { LIGHTS }
+}
+
+/// The pixels a side of the ground's map (`fire_map`), and the size of the light over it
+/// (`fire_spill`): SPILL_CELLS a tile, two tiles high.
+const MAP_SIDE: usize = 8 * ground_fire::SIDE;
+const SPILL_CELLS: usize = 3;
+const SPILL_SIZE: [usize; 3] = [SPILL_CELLS * ground_fire::SIDE, 2 * SPILL_CELLS, SPILL_CELLS * ground_fire::SIDE];
 
 /// The rounds of pressure a step takes on the grid half as fine, then on the flow's (even: they end
 /// in the texture they started in).
@@ -78,14 +106,24 @@ unsafe impl Send for Ahead {}
 impl Ahead {
     fn compile(self) -> Result<Pipelines, String> {
         let device = &crate::platform::mac::display::metal()?.device;
-        let mut kernels = Vec::with_capacity(KERNELS.len());
-        for name in KERNELS {
-            kernels.push(device.newComputePipelineStateWithFunction_error(&*function(&self.library, name)?).map_err(|e| format!("no pipeline {name}: {e}"))?);
-        }
-        let make = |fragment: &str, formats: &[MTLPixelFormat], twin: bool| -> Result<Pipeline, String> {
+        // The shader's functions for one kind of fire: its grid is worked into them.
+        let of = |grid: Grid, name: &str| {
+            let low: [i32; 4] = std::array::from_fn(|k| grid.low.get(k).map_or(0, |n| *n as i32));
+            let (detail, looks) = grid.detail();
+            let values = MTLFunctionConstantValues::new();
+            // SAFETY: each value is of the type named (an int3 is as large as four ints), and copied.
+            unsafe {
+                values.setConstantValue_type_atIndex(NonNull::from(&low).cast(), MTLDataType::Int3, 0);
+                values.setConstantValue_type_atIndex(NonNull::from(&detail).cast(), MTLDataType::Float, 1);
+                values.setConstantValue_type_atIndex(NonNull::from(&looks).cast(), MTLDataType::Int, 2);
+                values.setConstantValue_type_atIndex(NonNull::from(&grid.ground).cast(), MTLDataType::Bool, 3);
+            }
+            self.library.newFunctionWithName_constantValues_error(&NSString::from_str(name), &values).map_err(|e| format!("no {name}: {e}"))
+        };
+        let make = |function_made: Retained<ProtocolObject<dyn MTLFunction>>, fragment: &str, formats: &[MTLPixelFormat], twin: bool| -> Result<Pipeline, String> {
             let d = MTLRenderPipelineDescriptor::new();
             d.setVertexFunction(Some(&*function(&self.library, "vertex_full")?));
-            d.setFragmentFunction(Some(&*function(&self.library, fragment)?));
+            d.setFragmentFunction(Some(&*function_made));
             for (i, f) in formats.iter().enumerate() {
                 // SAFETY: indexes below 8 exist.
                 unsafe { d.colorAttachments().objectAtIndexedSubscript(i) }.setPixelFormat(*f);
@@ -96,11 +134,22 @@ impl Ahead {
             }
             device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline {fragment}: {e}"))
         };
+        let kind = |grid: Grid| -> Result<Kind, String> {
+            let mut kernels = Vec::with_capacity(KERNELS.len());
+            for name in KERNELS {
+                kernels.push(device.newComputePipelineStateWithFunction_error(&*of(grid, name)?).map_err(|e| format!("no pipeline {name}: {e}"))?);
+            }
+            Ok(Kind {
+                kernels: kernels.try_into().map_err(|_| "kernels missing")?,
+                picture: make(of(grid, "fragment_fire")?, "fragment_fire", &[MTLPixelFormat::RG11B10Float, MTLPixelFormat::RG16Float, MTLPixelFormat::R32Float], false)?,
+                upscale: make(of(grid, "fragment_fire_upscale")?, "fragment_fire_upscale", &[MTLPixelFormat::RG11B10Float, MTLPixelFormat::RG16Float], false)?,
+            })
+        };
+        let quality = crate::state().fire_quality;
         Ok(Pipelines {
-            kernels: kernels.try_into().map_err(|_| "kernels missing")?,
-            picture: make("fragment_fire", &[MTLPixelFormat::RG11B10Float, MTLPixelFormat::RG16Float, MTLPixelFormat::R32Float], false)?,
-            upscale: make("fragment_fire_upscale", &[MTLPixelFormat::RG11B10Float, MTLPixelFormat::RG16Float], false)?,
-            over: make("fragment_fire_over", &[MTLPixelFormat::BGRA8Unorm], true)?,
+            body: kind(quality.grid())?,
+            ground: kind(quality.ground())?,
+            over: make(function(&self.library, "fragment_fire_over")?, "fragment_fire_over", &[MTLPixelFormat::BGRA8Unorm], true)?,
         })
     }
 }
@@ -128,6 +177,9 @@ struct Volume {
     air: Buffer,
     air_work: Buffer,
     lights: Buffer,
+    /// The burning ground's.
+    field: Option<Field>,
+    grid: Grid,
     /// Which of `heat` holds the latest.
     latest: usize,
     /// Its picture of this frame (its colour; what shows through it and its light), and their first pixel in the twin.
@@ -137,6 +189,13 @@ struct Volume {
     drawn: Option<Drawn>,
     /// What its grids hold is another fire's or nothing yet.
     unused: bool,
+}
+
+/// Which ground burns: its map and the light over it, and the tiles they were last made for.
+struct Field {
+    map: Texture,
+    spill: Texture,
+    tiles: Option<Box<[u8; ground_fire::TILES]>>,
 }
 
 #[derive(Default)]
@@ -156,7 +215,7 @@ pub(super) struct Fire {
 #[derive(Clone, Copy, PartialEq)]
 struct Drawn {
     place: [usize; 4],
-    view: [[f32; 4]; 5],
+    view: [[f32; 4]; 7],
     fit: [f32; 6],
     strength: f32,
 }
@@ -185,6 +244,10 @@ impl Volume {
         let low = |format| volume_texture(device, format, grid.low, MTLStorageMode::Private);
         let half = || volume_texture(device, MTLPixelFormat::R16Float, blocks, MTLStorageMode::Private);
         let fine = || volume_texture(device, MTLPixelFormat::RG16Float, grid.fine(), MTLStorageMode::Private);
+        let field = || {
+            let map = texture(device, MTLPixelFormat::R8Unorm, MAP_SIDE, MAP_SIDE, MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite, MTLStorageMode::Private).ok()?;
+            Some(Field { map, spill: volume_texture(device, MTLPixelFormat::RGBA16Float, SPILL_SIZE, MTLStorageMode::Private)?, tiles: None })
+        };
         let private = |bytes| device.newBufferWithLength_options(bytes, MTLResourceOptions::MTLResourceStorageModePrivate);
         Some(Volume {
             flow: [low(MTLPixelFormat::RGBA16Float)?, low(MTLPixelFormat::RGBA16Float)?],
@@ -201,8 +264,11 @@ impl Volume {
             work: private(4 * (3 + tile_count(grid)))?,
             air: private(4 * group_count(grid))?,
             air_work: private(4 * (3 + group_count(grid)))?,
-            fuel: private(4 * grid.fine().iter().product::<usize>())?,
-            lights: private(16 * (LIGHTS + LIGHT_LAYERS))?,
+            // (The ground burns all over: it needs none.)
+            fuel: private(if grid.ground { 4 } else { 4 * grid.fine().iter().product::<usize>() })?,
+            lights: private(16 * LIGHTS * (1 + LIGHT_LAYERS))?,
+            field: if grid.ground { Some(field()?) } else { None },
+            grid,
             latest: 0,
             picture: None,
             shown: false,
@@ -213,31 +279,30 @@ impl Volume {
 }
 
 /// A compute encoder with its dispatches written short.
-struct Steps<'a> {
+struct Steps {
     encoder: Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>,
-    kernels: &'a [Kernel; KERNELS.len()],
 }
 
 fn extent([width, height, depth]: [usize; 3]) -> MTLSize {
     MTLSize { width, height, depth }
 }
 
-impl Steps<'_> {
-    fn set(&self, kernel: usize, textures: &[&Texture]) {
-        self.encoder.setComputePipelineState(&self.kernels[kernel]);
+impl Steps {
+    fn set(&self, kernel: &Kernel, textures: &[&Texture]) {
+        self.encoder.setComputePipelineState(kernel);
         for (i, t) in textures.iter().enumerate() {
             // SAFETY: as the kernel declares them (fire.metal), live until the commands are done.
             unsafe { self.encoder.setTexture_atIndex(Some(t), i) };
         }
     }
     /// The kernel over `size` threads, with its textures from 0 on and its buffers and values as set.
-    fn run(&self, kernel: usize, textures: &[&Texture], size: [usize; 3]) {
+    fn run(&self, kernel: &Kernel, textures: &[&Texture], size: [usize; 3]) {
         self.set(kernel, textures);
-        let group = if size[2] > 1 { [8, 8, 4] } else { [size[0].min(64), 1, 1] };
+        let group = if size[2] > 1 { [8, 8, 4] } else if size[1] > 1 { [8, 8, 1] } else { [size[0].min(64), 1, 1] };
         self.encoder.dispatchThreads_threadsPerThreadgroup(extent(size), extent(group));
     }
     /// The kernel over the tiles listed in `work`, a threadgroup each.
-    fn run_tiles(&self, kernel: usize, textures: &[&Texture], work: &Buffer) {
+    fn run_tiles(&self, kernel: &Kernel, textures: &[&Texture], work: &Buffer) {
         self.set(kernel, textures);
         self.buffer(work, 2);
         // SAFETY: `work` begins with the three counts of threadgroups (`fire_tiles`).
@@ -262,7 +327,9 @@ impl Steps<'_> {
 struct Going<'a> {
     volume: &'a mut Volume,
     burn: &'a Burn,
-    points: Buffer,
+    kernels: &'a [Kernel; KERNELS.len()],
+    /// A body's points, and how many.
+    points: Option<(Buffer, usize)>,
     new: bool,
 }
 
@@ -276,7 +343,7 @@ impl Going<'_> {
             [b.step, b.metre, b.time + n as f32 * b.step, b.strength],
             [shift[0], shift[1], shift[2], b.seed],
             [b.origin[0], b.origin[1], b.origin[2], (self.new && n == 0) as u8 as f32],
-            b.head,
+            if let Fuel::Body { head, .. } = b.fuel { head } else { [0.0; 4] },
         ]
     }
     /// The box's move for step `n`, and `last`.
@@ -288,60 +355,61 @@ impl Going<'_> {
 
 /// Moves the fires' fluids on by their steps. All of them go through each stage together, so the
 /// GPU works on them at once, not on one small grid after another.
-fn step_all(steps: &Steps, grid: Grid, fires: &mut [Going], noise: &Texture) {
-    let (low, blocks) = (grid.low, grid.low.map(|n| n / 2));
+fn step_all(steps: &Steps, fires: &mut [Going], noise: &Texture) {
+    let blocks = |g: &Going| g.burn.grid.low.map(|n| n / 2);
     let [half_rounds, last_rounds] = rounds(crate::state().fire_quality);
     for g in fires.iter().filter(|g| g.new) {
         let v = &g.volume;
         steps.buffer(&v.fuel, 0);
         steps.buffer(&v.tiles, 1);
         steps.buffer(&v.air, 2);
-        steps.run(NEW, &[&v.heat[0], &v.heat[1], &v.carried], grid.fine());
+        steps.run(&g.kernels[NEW], &[&v.heat[0], &v.heat[1], &v.carried], g.burn.grid.fine());
     }
     steps.barrier();
-    for g in fires.iter().filter(|g| !g.burn.points.is_empty()) {
-        steps.buffer(&g.points, 0);
+    for g in fires.iter() {
+        let Some((points, count)) = &g.points else { continue };
+        steps.buffer(points, 0);
         steps.buffer(&g.volume.fuel, 1);
         steps.buffer(&g.volume.tiles, 2);
-        steps.run(FUEL, &[], [g.burn.points.len(), 1, 1]);
+        steps.run(&g.kernels[FUEL], &[], [*count, 1, 1]);
     }
     for n in 0..fires.iter().map(|g| g.burn.steps).max().unwrap_or(0) {
         let going = || fires.iter().filter(move |g| n < g.burn.steps);
         for g in going() {
             steps.buffer(&g.volume.work, 0);
             steps.buffer(&g.volume.air_work, 1);
-            steps.run(RESET, &[], [1, 1, 1]);
+            steps.run(&g.kernels[RESET], &[], [1, 1, 1]);
         }
         steps.barrier();
         for g in going() {
             steps.buffer(&g.volume.air, 0);
             steps.buffer(&g.volume.air_work, 1);
             steps.values(&g.shift(n, false), 2);
-            steps.run(AIR, &[&g.volume.places], [group_count(grid), 1, 1]);
+            steps.run(&g.kernels[AIR], &[&g.volume.places], [group_count(g.burn.grid), 1, 1]);
         }
         steps.barrier();
         for g in going() {
-            steps.run_tiles(CURL, &[&g.volume.flow[0], &g.volume.curl], &g.volume.air_work);
+            steps.run_tiles(&g.kernels[CURL], &[&g.volume.flow[0], &g.volume.curl], &g.volume.air_work);
         }
         steps.barrier();
         for g in going() {
             let v = &g.volume;
             steps.values(&g.params(n), 0);
-            steps.run_tiles(MOVE, &[&v.flow[0], &v.heat[v.latest], &v.curl, noise, &v.flow[1]], &v.air_work);
+            steps.run_tiles(&g.kernels[MOVE], &[&v.flow[0], &v.heat[v.latest], &v.curl, noise, &v.flow[1]], &v.air_work);
             steps.buffer(&v.tiles, 0);
             steps.buffer(&v.work, 1);
             steps.values(&g.shift(n, n + 1 == g.burn.steps), 2);
-            steps.run(TILES, &[&v.places], [tile_count(grid), 1, 1]);
+            steps.run(&g.kernels[TILES], &[&v.places], [tile_count(g.burn.grid), 1, 1]);
         }
         steps.barrier();
         for g in going() {
             let v = &g.volume;
             steps.values(&g.params(n), 0);
-            steps.run_tiles(SPREAD, &[&v.flow[1], &v.heat[v.latest], &v.spread], &v.air_work);
+            steps.run_tiles(&g.kernels[SPREAD], &[&v.flow[1], &v.heat[v.latest], &v.spread], &v.air_work);
         }
         steps.barrier();
         for g in going() {
-            steps.run(HALF, &[&g.volume.spread, &g.volume.half_spread], blocks);
+            steps.run(&g.kernels[HALF], &[&g.volume.spread, &g.volume.half_spread], blocks(g));
         }
         for round in 0..half_rounds {
             steps.barrier();
@@ -349,30 +417,30 @@ fn step_all(steps: &Steps, grid: Grid, fires: &mut [Going], noise: &Texture) {
                 let v = &g.volume;
                 let [x, y, z, new] = if round == 0 { g.shift(n, g.new && n == 0).map(|v| v as f32) } else { [0.0; 4] };
                 steps.values(&[0.5 * x, 0.5 * y, 0.5 * z, new], 0);
-                steps.run(PRESS, &[&v.half_pressure[round % 2], &v.half_spread, &v.half_pressure[1 - round % 2]], blocks);
+                steps.run(&g.kernels[PRESS], &[&v.half_pressure[round % 2], &v.half_spread, &v.half_pressure[1 - round % 2]], blocks(g));
             }
         }
         steps.barrier();
         for g in going() {
-            steps.run(LIFT, &[&g.volume.half_pressure[0], &g.volume.pressure[0], &g.volume.pressure[1]], low);
+            steps.run(&g.kernels[LIFT], &[&g.volume.half_pressure[0], &g.volume.pressure[0], &g.volume.pressure[1]], g.burn.grid.low);
         }
         for round in 0..last_rounds {
             steps.barrier();
             for g in going() {
                 let v = &g.volume;
-                steps.run_tiles(FINISH, &[&v.pressure[round % 2], &v.spread, &v.pressure[1 - round % 2]], &v.air_work);
+                steps.run_tiles(&g.kernels[FINISH], &[&v.pressure[round % 2], &v.spread, &v.pressure[1 - round % 2]], &v.air_work);
             }
         }
         steps.barrier();
         for g in going() {
             let v = &g.volume;
-            steps.run_tiles(SETTLE, &[&v.flow[1], &v.pressure[0], &v.flow[0]], &v.air_work);
+            steps.run_tiles(&g.kernels[SETTLE], &[&v.flow[1], &v.pressure[0], &v.flow[0]], &v.air_work);
         }
         steps.barrier();
         for g in going() {
             let v = &g.volume;
             steps.values(&g.params(n), 0);
-            steps.run_tiles(CARRY, &[&v.flow[0], &v.heat[v.latest], noise, &v.carried], &v.work);
+            steps.run_tiles(&g.kernels[CARRY], &[&v.flow[0], &v.heat[v.latest], noise, &v.carried], &v.work);
         }
         steps.barrier();
         for g in going() {
@@ -380,16 +448,16 @@ fn step_all(steps: &Steps, grid: Grid, fires: &mut [Going], noise: &Texture) {
             steps.values(&g.params(n), 0);
             steps.buffer(&v.fuel, 1);
             steps.values(&g.shift(n, n + 1 == g.burn.steps), 3);
-            steps.run_tiles(BURN, &[&v.flow[0], &v.heat[v.latest], noise, &v.carried, &v.heat[1 - v.latest]], &v.work);
+            steps.run_tiles(&g.kernels[BURN], &[&v.flow[0], &v.heat[v.latest], noise, &v.carried, &v.heat[1 - v.latest]], &v.work);
         }
         steps.barrier();
         for g in fires.iter_mut().filter(|g| n < g.burn.steps) {
             g.volume.latest = 1 - g.volume.latest;
-            steps.run(FIND, &[&g.volume.heat[g.volume.latest], &g.volume.found], blocks);
+            steps.run(&g.kernels[FIND], &[&g.volume.heat[g.volume.latest], &g.volume.found], blocks(g));
         }
         steps.barrier();
         for g in fires.iter().filter(|g| n < g.burn.steps) {
-            steps.run(WHERE, &[&g.volume.found, &g.volume.places], blocks);
+            steps.run(&g.kernels[WHERE], &[&g.volume.found, &g.volume.places], blocks(g));
         }
         steps.barrier();
     }
@@ -398,7 +466,7 @@ fn step_all(steps: &Steps, grid: Grid, fires: &mut [Going], noise: &Texture) {
     for g in lit() {
         let v = &g.volume;
         steps.buffer(&v.lights, 0);
-        steps.run(LAYERS, &[&v.heat[v.latest], &v.places], [LIGHT_LAYERS, 1, 1]);
+        steps.run(&g.kernels[LAYERS], &[&v.heat[v.latest], &v.places], [LIGHT_LAYERS * light_count(g.burn.grid), 1, 1]);
     }
     steps.barrier();
     for g in lit() {
@@ -406,8 +474,34 @@ fn step_all(steps: &Steps, grid: Grid, fires: &mut [Going], noise: &Texture) {
         params[0][0] *= g.burn.steps as f32;
         steps.buffer(&g.volume.lights, 0);
         steps.values(&params, 1);
-        steps.run(LIGHT, &[], [LIGHTS, 1, 1]);
+        steps.run(&g.kernels[LIGHT], &[], [light_count(g.burn.grid), 1, 1]);
     }
+    steps.barrier();
+    // Where the ground burns, as its tiles catch and go out, and the light over it.
+    for g in fires.iter_mut().filter(|g| g.burn.steps > 0) {
+        let params = g.params(0);
+        let (Fuel::Ground(tiles), Some(field)) = (&g.burn.fuel, &mut g.volume.field) else { continue };
+        steps.values(&**tiles, 0);
+        let changed = field.tiles.as_ref() != Some(tiles);
+        if changed {
+            steps.run(&g.kernels[MAP], &[&field.map, noise], [MAP_SIDE, MAP_SIDE, 1]);
+            field.tiles = Some(tiles.clone());
+        }
+        // All of it when that changed, or else where the light reaches: two tiles around.
+        let ([x0, z0], [x1, z1]) = if changed { ([0; 2], [ground_fire::SIDE; 2]) } else { reached(tiles) };
+        steps.buffer(&g.volume.lights, 1);
+        steps.values(&[(SPILL_CELLS * x0) as i32, 0, (SPILL_CELLS * z0) as i32, 0], 2);
+        steps.values(&params, 3);
+        steps.run(&g.kernels[SPILL], &[&field.spill], [SPILL_CELLS * (x1 - x0), SPILL_SIZE[1], SPILL_CELLS * (z1 - z0)]);
+    }
+}
+
+/// The tiles the light of the burning ones reaches, the first and past the last (fire.metal, `fire_spill`).
+fn reached(tiles: &[u8; ground_fire::TILES]) -> ([usize; 2], [usize; 2]) {
+    let side = ground_fire::SIDE;
+    (0..tiles.len()).filter(|&i| tiles[i] > 0).map(|i| [i % side, i / side]).fold(([side; 2], [0; 2]), |(a, b), t| {
+        (std::array::from_fn(|k| a[k].min(t[k].saturating_sub(2))), std::array::from_fn(|k| b[k].max((t[k] + 3).min(side))))
+    })
 }
 
 /// A pass that writes all of `targets`.
@@ -461,7 +555,6 @@ impl Renderer {
         if burns.is_empty() {
             return true;
         }
-        let grid = crate::state().fire_quality.grid();
         let device = self.device.clone();
         if self.fire.noise.is_none() {
             let bytes = crate::render::fire::noise();
@@ -481,10 +574,10 @@ impl Renderer {
         let bodies = self.outlines.clone().unwrap_or_else(|| self.white.clone());
         let Some(pipelines) = self.fire.pipelines.as_ref() else { return false };
         let Some(encoder) = commands.computeCommandEncoderWithDispatchType(MTLDispatchType::Concurrent) else { return false };
-        let steps = Steps { encoder, kernels: &pipelines.kernels };
+        let steps = Steps { encoder };
         for burn in burns {
             if !self.fire.volumes.contains_key(&burn.number) {
-                let Some(volume) = self.fire.spare.pop().or_else(|| Volume::new(&device, grid)) else { continue };
+                let Some(volume) = self.fire.spare.iter().position(|v| v.grid.ground == burn.grid.ground).map(|i| self.fire.spare.swap_remove(i)).or_else(|| Volume::new(&device, burn.grid)) else { continue };
                 self.fire.volumes.insert(burn.number, Volume { unused: true, drawn: None, ..volume });
             }
         }
@@ -495,17 +588,21 @@ impl Renderer {
             volume.unused |= burn.new;
             if burn.steps > 0 {
                 let new = std::mem::take(&mut volume.unused);
-                fires.push(Going { points: buffer(&device, &burn.points), volume, burn, new });
+                let points = match &burn.fuel {
+                    Fuel::Body { points, .. } if !points.is_empty() => Some((buffer(&device, points), points.len())),
+                    _ => None,
+                };
+                fires.push(Going { points, kernels: &pipelines.of(burn.grid).kernels, volume, burn, new });
             }
         }
-        step_all(&steps, grid, &mut fires, &noise);
+        step_all(&steps, &mut fires, &noise);
         steps.encoder.endEncoding();
         // Two command buffers, so that `--log-frame-timing` tells the fluid from the pictures.
         commands.commit();
         let fluid = commands;
         let Some(commands) = command_buffer(&self.queue) else { return false };
         // How many of the twin's pixels a small picture's is wide.
-        let per = ((w as f32 / cols() as f32 * grid.pixel).round() as usize).clamp(1, 6);
+        let per = |grid: Grid| ((w as f32 / cols() as f32 * grid.pixel).round() as usize).clamp(1, 6);
         let mut seen = Vec::with_capacity(burns.len());
         let mut below = [0, 0];
         for burn in burns {
@@ -538,7 +635,7 @@ impl Renderer {
             });
             let Some((fire, light)) = made else { continue };
             volume.picture = Some((fire, light, first));
-            let small = size.map(|n| n.div_ceil(per));
+            let small = size.map(|n| n.div_ceil(per(burn.grid)));
             seen.push((burn, small, below[1]));
             below = [below[0].max(small[0]), below[1] + small[1]];
         }
@@ -553,11 +650,11 @@ impl Renderer {
         }
         let Some(small) = &self.fire.small else { return false };
         let Some(encoder) = picture_pass(&commands, &[&small[0], &small[1], &small[2]]) else { return false };
-        encoder.setRenderPipelineState(&pipelines.picture);
         for (burn, size, top) in &seen {
+            encoder.setRenderPipelineState(&pipelines.of(burn.grid).picture);
             let Some(volume) = self.fire.volumes.get(&burn.number) else { continue };
             let Some((_, _, first)) = &volume.picture else { continue };
-            let params: Params = [[burn.step, burn.metre, burn.time, burn.strength], [per as f32, *top as f32, 0.0, burn.seed], [burn.origin[0], burn.origin[1], burn.origin[2], 0.0], burn.head];
+            let params: Params = [[burn.step, burn.metre, burn.time, burn.strength], [per(burn.grid) as f32, *top as f32, 0.0, burn.seed], [burn.origin[0], burn.origin[1], burn.origin[2], 0.0], [0.0; 4]];
             let view = burn.view(ways, first.map(|v| v as f32));
             encoder.setViewport(MTLViewport { originX: 0.0, originY: *top as f64, width: size[0] as f64, height: size[1] as f64, znear: 0.0, zfar: 1.0 });
             encoder.setScissorRect(MTLScissorRect { x: 0, y: *top, width: size[0], height: size[1] });
@@ -565,6 +662,10 @@ impl Renderer {
             unsafe {
                 for (i, t) in [&self.depth, &volume.heat[volume.latest], &noise, &bodies, &volume.places].into_iter().enumerate() {
                     encoder.setFragmentTexture_atIndex(Some(t), i);
+                }
+                if let Some(field) = &volume.field {
+                    encoder.setFragmentTexture_atIndex(Some(&field.map), 5);
+                    encoder.setFragmentTexture_atIndex(Some(&field.spill), 6);
                 }
                 encoder.setFragmentBytes_length_atIndex(NonNull::from(&view).cast(), std::mem::size_of_val(&view), 0);
                 encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 1);
@@ -579,8 +680,8 @@ impl Renderer {
             let Some((fire, light, first)) = &volume.picture else { continue };
             let Some(encoder) = picture_pass(&commands, &[fire, light]) else { continue };
             let view = burn.view(ways, first.map(|v| v as f32));
-            let from_small = [per as f32, *top as f32, size[0] as f32, size[1] as f32];
-            encoder.setRenderPipelineState(&pipelines.upscale);
+            let from_small = [per(burn.grid) as f32, *top as f32, size[0] as f32, size[1] as f32];
+            encoder.setRenderPipelineState(&pipelines.of(burn.grid).upscale);
             // SAFETY: the picture is written whole (one triangle over all); textures and values as
             // the shader declares them.
             unsafe {

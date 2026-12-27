@@ -412,6 +412,7 @@ pub fn install() {
                 done => done,
             })
         })),
+        bridge::effects::burning_ground_draw::replace(render::ground_fire::draw),
         characters::character_draw::replace(|this| {
             render::enemy_pictures::before_draw(this);
             match claw_lift::draw(this) {

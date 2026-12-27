@@ -32,6 +32,7 @@ pub mod scenery_detail;
 pub mod shadows;
 pub mod scenery_light;
 pub mod ground;
+pub mod ground_fire;
 pub mod clouds;
 pub mod dust;
 pub mod mist;

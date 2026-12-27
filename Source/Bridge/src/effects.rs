@@ -123,6 +123,30 @@ pub struct FadingText {
     second_alpha: f32,
 }
 
+/// The battle's burning ground (class 0x50aedc): one object for all of it, made by the first tile lit.
+#[game_struct]
+pub struct BurningGround {
+    /// Its cells, BURNING_GROUND_SIDE a row as the battle's grid: 0 where nothing burns.
+    #[at(0x2cc)]
+    cell: [u8],
+}
+
+pub const BURNING_GROUND_SIDE: u32 = 32;
+/// Not 0 while there is a burning ground: only one is made.
+pub const BURNING_GROUND_MADE: Var<i32> = Var::at(0x006c_5a68);
+
+impl BurningGround {
+    /// Makes the burning ground and puts it in the location, unless there is one: as the hit that
+    /// lights the first tile does (`grid_tile_ignite`).
+    pub fn make() {
+        if BURNING_GROUND_MADE.get() == 0
+            && let Some(memory) = crate::crt::allocate(0x714)
+        {
+            crate::world::world_object_add(WorldObject(burning_ground_init(BurningGround(memory)).0));
+        }
+    }
+}
+
 /// The energy beam (vtable +0x24 is energy_beam_update).
 #[game_struct]
 pub struct EnergyBeam {
@@ -444,9 +468,17 @@ pub fn incubus_mine_count_down(mine: IncubusMine);
 #[game_function(0x004a_63d0, untyped, sure)]
 pub fn incubus_mine_create();
 
-/// Late draw of class 0x50aedc: a 32x32 grid of burning cells at +0x2cc, sprite frames chosen by the tick count (tick-locked).
-#[game_function(0x004a_6a70, untyped, guess)]
-pub fn burning_ground_draw();
+/// Constructor of the burning ground (its memory, 0x714 bytes): no cell burns yet, its sprite "flame", BURNING_GROUND_MADE set; who lights the first tile makes it.
+#[game_function(0x004a_66a0, fastcall, sure)]
+pub fn burning_ground_init(ground: BurningGround) -> BurningGround;
+
+/// Tick (vtable +0x30) of the burning ground: a cell for each tile of the battle's grid that burns (its byte +5, the rounds left), a random 1 to 31 as it catches; with none left (and past its third tick) the object goes.
+#[game_function(0x004a_6970, untyped, sure)]
+pub fn burning_ground_update();
+
+/// Late draw of the burning ground: a "flame" sprite on each of its cells, moved and its frame chosen by the cell's number and the tick count (tick-locked); hooked (render/ground_fire.rs).
+#[game_function(0x004a_6a70, fastcall, sure, hook = replace)]
+pub fn burning_ground_draw(ground: BurningGround);
 
 /// Tick of the energy beam (class 0x50b06c): angle +0x2e8 += step within one turn, alpha +0x2ec += +0x2f0.
 #[game_function(0x004a_7260, untyped, guess)]

@@ -31,6 +31,8 @@ objc2-metal = { version = "0.2", features = [
     "MTLEvent",
     # The shadow maps' smoothing of the scenery's depths (render/shadows/map.rs, `Gpu::smooth`).
     "MTLComputeCommandEncoder", "MTLComputePipeline",
+    # The fire's two kinds from one shader (render/renderer/fire.rs, `Ahead`).
+    "MTLArgument", "MTLFunctionConstantValues",
     # `--log-pacing`'s count of frames shown and replaced (display.rs, the drawable's presented handler).
     "block2",
 ] }

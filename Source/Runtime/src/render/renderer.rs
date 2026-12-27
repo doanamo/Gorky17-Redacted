@@ -1014,7 +1014,6 @@ impl Shaders {
             .replace("INTERPOLATION", if affine { "[[center_no_perspective]]" } else { "" })
             .replace("DEPTH_TEXTURE", depth_texture_type)
             .replace("SAMPLES", &samples.to_string());
-        let source = crate::state().fire_quality.grid().defines() + &source;
         // The surfaces' width (widescreen.rs): GAME_W game pixels across.
         let source = format!("#define DEPTH_READ(p, s) {depth_read}\n#define GAME_W {w}.0\n#define GAME_HALF_W {}.0\n#define GAME_LAST {}\n#define GAME_COLS {w}\n{source}", w / 2, w - 1);
         let library = device

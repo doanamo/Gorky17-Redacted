@@ -27,6 +27,7 @@ use bridge::characters::Character;
 use bridge::models::{DRAWN_PART, MESH_TRANSFORM, MeshFaces, ModelPart, PERSPECTIVE, PERSPECTIVE_SCALE, VIEW_TRANSFORM};
 use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH};
 
+use crate::render::ground_fire;
 use crate::render::shadows::map::{SCREEN_DEPTH, point_values, transform_values};
 
 /// How finely the fires are worked out and drawn (`--fire-quality`): everything goes by the cells,
@@ -47,11 +48,20 @@ impl Quality {
             _ => None,
         }
     }
+    /// The box of a body's fire.
     pub fn grid(self) -> Grid {
         match self {
-            Quality::Low => Grid { low: [32, 40, 32], tall: 28.75, pixel: 1.3 },
-            Quality::Medium => Grid { low: [40, 48, 40], tall: 36.0, pixel: 0.9 },
-            Quality::High => Grid { low: [48, 64, 48], tall: 46.0, pixel: 0.67 },
+            Quality::Low => Grid { low: [32, 40, 32], tall: 28.75, pixel: 1.3, ground: false },
+            Quality::Medium => Grid { low: [40, 48, 40], tall: 36.0, pixel: 0.9, ground: false },
+            Quality::High => Grid { low: [48, 64, 48], tall: 46.0, pixel: 0.67, ground: false },
+        }
+    }
+    /// The burning ground's: ACROSS tiles each way, about half a body's height each.
+    pub fn ground(self) -> Grid {
+        match self {
+            Quality::Low => Grid { low: [40, 16, 40], tall: 27.0, pixel: 1.3, ground: true },
+            Quality::Medium => Grid { low: [48, 24, 48], tall: 32.0, pixel: 0.9, ground: true },
+            Quality::High => Grid { low: [64, 32, 64], tall: 43.0, pixel: 0.67, ground: true },
         }
     }
 }
@@ -66,6 +76,8 @@ pub struct Grid {
     tall: f32,
     /// How many of the game's pixels one of a fire's picture is wide, before it is scaled up.
     pub pixel: f32,
+    /// The burning ground's, a floor that repeats (fire.metal, `FIRE_GROUND`).
+    pub ground: bool,
 }
 
 impl Grid {
@@ -73,10 +85,9 @@ impl Grid {
     pub fn fine(self) -> [usize; 3] {
         self.low.map(|n| 2 * n)
     }
-    /// What fire.metal needs of it, before the shader's source.
-    pub fn defines(self) -> String {
-        let [x, y, z] = self.low;
-        format!("#define FIRE_LOW int3({x}, {y}, {z})\n#define FIRE_DETAIL {:.4}\n#define FIRE_LOOKS {}\n", self.tall / 46.0, if self.tall < 46.0 { 2 } else { 1 })
+    /// How fine it is next to the finest, and the looks in each stride (fire.metal, `FIRE_DETAIL`, `FIRE_LOOKS`).
+    pub fn detail(self) -> (f32, i32) {
+        (self.tall / 46.0, if self.pixel > 0.7 { 2 } else { 1 })
     }
 }
 /// The lights a fire gives (fire.metal, `FIRE_LIGHTS`) and the noise's texels a side.
@@ -84,10 +95,10 @@ pub const LIGHTS: usize = 12;
 pub const NOISE: usize = 32;
 
 /// The fluid's step in seconds, and the most of them a frame.
-const STEP: f32 = 1.0 / 60.0;
+pub const STEP: f32 = 1.0 / 60.0;
 const MOST_STEPS: u32 = 3;
 /// How tall a body is taken to be, in metres: the flames are as large on every body as on a man.
-const METRES_TALL: f32 = 1.8;
+pub const METRES_TALL: f32 = 1.8;
 /// How long a fire is followed after its body stopped burning, in seconds.
 const AFTER: f64 = 1.6;
 /// How long the fire on a dead body takes to burn down once the body fades out (which takes some
@@ -124,23 +135,46 @@ const STEEPEST: f32 = -0.2;
 /// The strength of the fire's light on what is around it.
 const LIGHT: f32 = 320.0;
 
-type Vector = [f32; 3];
+pub type Vector = [f32; 3];
 
 fn sub(a: Vector, b: Vector) -> Vector {
     std::array::from_fn(|k| a[k] - b[k])
 }
-fn cross(a: Vector, b: Vector) -> Vector {
+pub fn cross(a: Vector, b: Vector) -> Vector {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
-fn length(a: Vector) -> f32 {
+pub fn length(a: Vector) -> f32 {
     a.iter().map(|v| v * v).sum::<f32>().sqrt()
 }
-fn times(m: &[f32; 9], p: Vector) -> Vector {
+pub fn times(m: &[f32; 9], p: Vector) -> Vector {
     std::array::from_fn(|r| m[3 * r] * p[0] + m[3 * r + 1] * p[1] + m[3 * r + 2] * p[2])
 }
 fn smoothstep(from: f32, to: f32, v: f32) -> f32 {
     let t = ((v - from) / (to - from)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+/// Which frames a fire's fluid takes a step in: 60 a second, whatever the frame rate. After a pause
+/// of the picture it goes on from where it was, not faster.
+pub struct Pace {
+    /// The time not stepped yet, in seconds.
+    left: f32,
+}
+
+impl Pace {
+    /// `later`: half a step behind the others. On a screen with twice as many frames as steps they
+    /// take turns.
+    pub fn new(later: bool) -> Pace {
+        Pace { left: if later { 0.5 * STEP } else { 0.0 } }
+    }
+    /// The steps due as `gone` seconds have passed.
+    pub fn steps(&mut self, gone: f32) -> u32 {
+        let due = self.left + gone;
+        // A quarter of a step early rather than none in one frame and two in the next.
+        let steps = ((due / STEP + 0.25) as u32).min(MOST_STEPS);
+        self.left = (due - steps as f32 * STEP).min(STEP);
+        steps
+    }
 }
 
 /// A face of a burning body in the world (y up): its corners, and how far it faces up (the up
@@ -166,8 +200,9 @@ struct Fire {
     fading: bool,
     /// How much of it burns, 0 to 1.
     strength: f32,
-    /// The time not stepped yet, in seconds.
-    left: f32,
+    pace: Pace,
+    /// Its box was off the screen: its fluid rests, and starts anew as it comes into view.
+    unseen: bool,
     /// The body's faces gathered since the last frame.
     faces: Vec<Face>,
     /// Those of the last frame with any.
@@ -201,13 +236,14 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
-fn wanted() -> bool {
+pub fn wanted() -> bool {
     let s = crate::state();
     s.volumetric_fire && s.direct3d && !crate::render::original_look::drawing() && PERSPECTIVE.get()
 }
 
 /// A location was loaded (depth_calibration.rs).
 pub fn new_location() {
+    ground_fire::new_location();
     STATE.with_borrow_mut(|s| {
         s.fires.clear();
         s.seen.clear();
@@ -236,7 +272,7 @@ pub fn draw(who: Character) -> bool {
         }
         s.numbers += 1;
         let in_view = s.seen.get(&who).is_some_and(|&seen| seen + 2 >= frame);
-        s.fires.push(Fire { who, number: s.numbers, asked: frame, burned: now, drawn: false, fading: false, strength: if in_view { 0.0 } else { 1.0 }, left: if s.numbers % 2 == 0 { 0.0 } else { 0.5 * STEP }, faces: Vec::new(), surface: Vec::new(), points: Vec::new(), head: None, cell: 0.0, corner: None, middle: [0.0; 3], size: 0.0 });
+        s.fires.push(Fire { who, number: s.numbers, asked: frame, burned: now, drawn: false, fading: false, strength: if in_view { 0.0 } else { 1.0 }, pace: Pace::new(s.numbers % 2 == 1), unseen: false, faces: Vec::new(), surface: Vec::new(), points: Vec::new(), head: None, cell: 0.0, corner: None, middle: [0.0; 3], size: 0.0 });
         Some(s.numbers)
     });
     number.is_some()
@@ -488,7 +524,7 @@ impl Ways {
     }
 
     /// Where a point of the world is on screen (game pixels) and its depth there; none behind the camera.
-    fn screen(&self, p: Vector) -> Option<[f32; 3]> {
+    pub fn screen(&self, p: Vector) -> Option<[f32; 3]> {
         let c = times(&self.matrix, p);
         let c: Vector = std::array::from_fn(|k| c[k] + self.translation[k]);
         if !(c[2] < -1e-4) {
@@ -499,10 +535,43 @@ impl Ways {
     }
 }
 
+/// What feeds a fire.
+pub enum Fuel {
+    /// A burning body.
+    Body {
+        /// In the fine cells, from the box's corner; w how strongly each burns.
+        points: Vec<[f32; 4]>,
+        /// The middle of a person's head from the box's corner, and its radius; 0 for none.
+        head: [f32; 4],
+    },
+    /// The ground: how strongly each tile of the battle's grid burns (0 to 255), row by row.
+    Ground(Box<[u8; ground_fire::TILES]>),
+}
+
+/// Where a fire's cells lie in the world: the point they are counted from, and a cell's three sides.
+#[derive(Clone, Copy, Debug)]
+pub struct Frame {
+    pub corner: Vector,
+    pub sides: [Vector; 3],
+}
+
+impl Frame {
+    /// A place in cells in the world.
+    pub fn world(&self, p: Vector) -> Vector {
+        std::array::from_fn(|k| self.corner[k] + (0..3).map(|i| p[i] * self.sides[i][k]).sum::<f32>())
+    }
+    /// A way in the world in cells (the sides are square to each other).
+    fn cells(&self, way: Vector) -> Vector {
+        self.sides.map(|s| (0..3).map(|k| s[k] * way[k]).sum::<f32>() / s.iter().map(|v| v * v).sum::<f32>())
+    }
+}
+
 /// A fire for the renderer (`Renderer::fire_pass`): its box and what feeds it, lengths in the
 /// flow's cells.
 pub struct Burn {
+    /// A body's from 1 on; the ground's is `ground_fire::NUMBER`.
     pub number: u64,
+    pub grid: Grid,
     pub new: bool,
     pub steps: u32,
     pub step: f32,
@@ -511,47 +580,53 @@ pub struct Burn {
     pub time: f32,
     pub seed: f32,
     pub strength: f32,
-    /// The box's first corner in the world, and how far it moved since the last frame.
+    /// The box's first corner in the world, for what is fixed there, and how far it moved since the last frame.
     pub origin: Vector,
     pub shift: [i32; 3],
-    /// In the fine cells, from the box's corner; w how strongly each burns.
-    pub points: Vec<[f32; 4]>,
-    /// The middle of a person's head from the box's corner, and its radius; 0 for none.
-    pub head: [f32; 4],
-    /// The box's size in cells.
-    low: [usize; 3],
-    cell: f32,
+    pub fuel: Fuel,
+    pub frame: Frame,
+    /// The corners of what is seen of it: the whole box, or where the ground burns.
+    pub seen: [Vector; 2],
 }
 
 impl Burn {
     /// The rectangle on screen its fire and light can reach (game pixels), if any of it is in front of the camera.
     pub fn reach(&self, ways: &Ways) -> Option<[f32; 4]> {
         let mut rect = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        let [low, high] = self.seen;
         for i in 0..8 {
             let corner: Vector = std::array::from_fn(|k| {
-                let (low, high) = [(-0.2, 1.2), (-0.25, 1.0), (-0.2, 1.2)][k];
-                (self.origin[k] + self.low[k] as f32 * if i >> k & 1 == 0 { low } else { high }) * self.cell
+                // The light goes further than the flames: by a fifth of a body's box, or over the tile beside.
+                let beyond = if self.grid.ground { ground_fire::BEYOND * self.grid.low[0] as f32 / ground_fire::ACROSS as f32 } else { 0.2 * self.grid.low[k] as f32 };
+                match (i >> k & 1 == 0, k) {
+                    (true, 1) => low[1] - if self.grid.ground { 0.0 } else { 0.25 * self.grid.low[1] as f32 },
+                    (false, 1) => high[1],
+                    (true, _) => low[k] - beyond,
+                    (false, _) => high[k] + beyond,
+                }
             });
-            let [x, y, _] = ways.screen(corner)?;
+            let [x, y, _] = ways.screen(self.frame.world(corner))?;
             rect = [rect[0].min(x), rect[1].min(y), rect[2].max(x), rect[3].max(y)];
         }
         (rect[2] > 0.0 && rect[3] > 0.0 && rect[0] < ways.size[0] && rect[1] < ways.size[1]).then_some(rect)
     }
 
     /// The shader's `FireView`; `first`: its picture's first pixel in the twin.
-    pub fn view(&self, ways: &Ways, first: [f32; 2]) -> [[f32; 4]; 5] {
-        let cells = |v: Vector| v.map(|v| v / self.cell);
-        let from = cells(times(&ways.back, ways.translation.map(|v| -v)));
+    pub fn view(&self, ways: &Ways, first: [f32; 2]) -> [[f32; 4]; 7] {
+        let cells = |v: Vector| self.frame.cells(v);
+        let from = cells(sub(times(&ways.back, ways.translation.map(|v| -v)), self.frame.corner));
         let right = cells(times(&ways.back, [-1.0 / ways.scale, 0.0, 0.0]));
         let up = cells(times(&ways.back, [0.0, -1.0 / ways.scale, 0.0]));
         let ahead = cells(times(&ways.back, [0.0, 0.0, -1.0]));
         let with = |v: Vector, w: f32| [v[0], v[1], v[2], w];
         [
-            with(sub(from, self.origin), self.metre),
+            with(from, self.metre),
             with(right, first[0]),
             with(up, first[1]),
             with(ahead, LIGHT),
             [ways.size[0], ways.size[1], SCREEN_DEPTH, self.time],
+            with(self.seen[0], 0.0),
+            with(self.seen[1], 0.0),
         ]
     }
 }
@@ -567,7 +642,7 @@ pub fn pass() {
     let grid = state.fire_quality.grid();
     let now = state.clock.now().as_secs_f64();
     let Some(ways) = Ways::now() else { return };
-    let Some((target, _)) = state.ddraw.target_and_depth() else { return };
+    let Some((target, depth)) = state.ddraw.target_and_depth() else { return };
     let Some(m) = state.ddraw.metal.as_mut() else { return };
     STATE.with_borrow_mut(|s| {
         let gone = s.last.map_or(0.0, |last| (now - last).clamp(0.0, 0.25) as f32);
@@ -578,13 +653,7 @@ pub fn pass() {
         for f in &mut s.fires {
             f.drawn = false;
             let new = f.corner.is_none();
-            // Half the fires are half a step behind the others (`left`): on a screen with twice as
-            // many frames as steps they take turns. After a pause of the picture it goes on from
-            // where it was, not faster.
-            let due = f.left + gone;
-            // (A quarter of a step early rather than none in one frame and two in the next.)
-            let steps = ((due / STEP + 0.25) as u32).min(MOST_STEPS);
-            f.left = (due - steps as f32 * STEP).min(STEP);
+            let steps = f.pace.steps(gone);
             let steps = if new { steps.max(1) } else { steps };
             // The box moves only with a step, which takes the gas along.
             let shift = if steps > 0 { f.place(grid) } else { [0; 3] };
@@ -594,17 +663,12 @@ pub fn pass() {
             let burning = f.asked + 1 >= frame;
             f.strength = if f.fading { (f.strength - gone / FADES).max(0.0) } else if burning { (f.strength + gone / CATCHES).min(1.0) } else { (f.strength - gone / 0.25).max(0.0) };
             let far = (0..3).any(|k| shift[k].unsigned_abs() as usize > grid.low[k] / 2);
-            let steps = if new && f.strength >= 1.0 { WARM_STEPS } else { steps };
-            // What burns is only asked for by a step.
-            if steps > 0 {
-                f.points = burning_points(&f.surface, 0.5 * f.cell);
-                f.head = head_ball(&f.surface);
-            }
-            f.drawn = true;
-            burns.push(Burn {
+            let place = Frame { corner: corner.map(|v| v as f32 * f.cell), sides: std::array::from_fn(|k| std::array::from_fn(|i| if i == k { f.cell } else { 0.0 })) };
+            let mut burn = Burn {
                 number: f.number,
-                new: new || far,
-                steps,
+                grid,
+                new: false,
+                steps: 0,
                 step: STEP,
                 metre: f.size / METRES_TALL / f.cell,
                 time: (now % 600.0) as f32,
@@ -612,22 +676,50 @@ pub fn pass() {
                 strength: f.strength,
                 origin: corner.map(|v| v as f32),
                 shift: if far { [0; 3] } else { shift },
+                fuel: Fuel::Body { points: Vec::new(), head: [0.0; 4] },
+                frame: place,
+                seen: [[0.0; 3], grid.low.map(|n| n as f32)],
+            };
+            // Off the screen the fluid rests.
+            if burn.reach(&ways).is_none() {
+                f.unseen = true;
+                continue;
+            }
+            let new = new || far || std::mem::take(&mut f.unseen);
+            let steps = if new && f.strength >= 1.0 { WARM_STEPS } else if new { steps.max(1) } else { steps };
+            // What burns is only asked for by a step.
+            if steps > 0 {
+                f.points = burning_points(&f.surface, 0.5 * f.cell);
+                f.head = head_ball(&f.surface);
+            }
+            f.drawn = true;
+            burn.fuel = Fuel::Body {
                 points: f.points.iter().map(|p| [p[0] - 2.0 * corner[0] as f32, p[1] - 2.0 * corner[1] as f32, p[2] - 2.0 * corner[2] as f32, p[3]]).collect(),
                 head: f.head.map_or([0.0; 4], |(p, radius)| {
                     let at: Vector = std::array::from_fn(|k| p[k] / f.cell - corner[k] as f32);
                     [at[0], at[1], at[2], radius / f.cell]
                 }),
-                low: grid.low,
-                cell: f.cell,
-            });
+            };
+            burns.push(Burn { new, steps, ..burn });
         }
+        burns.extend(ground_fire::burn(now, gone, &ways));
         s.passed = m.fire_pass(target, &burns, &ways).then_some(frame);
         if s.passed.is_none() {
             s.fires.iter_mut().for_each(|f| f.drawn = false);
         }
+        ground_fire::passed(s.passed.is_some());
+        // The ground's own is laid over the scene at once, also while it burns down with nothing left
+        // of the game's; the bodies' where their status is drawn.
+        if s.passed.is_some() && burns.iter().any(|b| b.number == ground_fire::NUMBER) {
+            m.fire_over(target, depth, ground_fire::NUMBER);
+        }
         if state.log_fire {
             for b in &burns {
-                eprintln!("gorky17: fire {}: {} points, cell {:.6}, box at {:?} moved {:?}, {} steps, strength {:.2}, on screen {:.0?}", b.number, b.points.len(), b.cell, b.origin, b.shift, b.steps, b.strength, b.reach(&ways));
+                let fed = match &b.fuel {
+                    Fuel::Body { points, .. } => format!("{} points", points.len()),
+                    Fuel::Ground(tiles) => format!("{} tiles", tiles.iter().filter(|t| **t > 0).count()),
+                };
+                eprintln!("gorky17: fire {}: {fed}, cell {:.6}, box at {:?} moved {:?}, {} steps, strength {:.2}, on screen {:.0?}", b.number, length(b.frame.sides[0]), b.origin, b.shift, b.steps, b.strength, b.reach(&ways));
             }
         }
         for f in s.fires.iter().filter(|f| f.drawn && f.strength > 0.0) {
@@ -732,14 +824,17 @@ mod tests {
         let (u, v) = 0.3f32.sin_cos();
         let matrix = [v, 0.0, u, s * u, c, -s * v, -c * u, s, c * v];
         let ways = Ways::new(matrix, [0.1, -0.2, -3.0], -1.7, [640.0, 480.0]).unwrap();
-        let burn = Burn { number: 1, new: false, steps: 1, step: STEP, metre: 25.0, time: 0.0, seed: 0.0, strength: 1.0, origin: [3.0, -8.0, 5.0], shift: [0; 3], points: Vec::new(), head: [0.0; 4], low: [48, 64, 48], cell: 0.02 };
+        // Its cells turned about the way up, as the battle's grid may be.
+        let (t, w) = 0.4f32.sin_cos();
+        let frame = Frame { corner: [0.06, -0.16, 0.1], sides: [[0.02 * w, 0.0, 0.02 * t], [0.0, 0.02, 0.0], [-0.02 * t, 0.0, 0.02 * w]] };
+        let burn = Burn { number: 1, grid: Quality::High.grid(), new: false, steps: 1, step: STEP, metre: 25.0, time: 0.0, seed: 0.0, strength: 1.0, origin: [3.0, -8.0, 5.0], shift: [0; 3], fuel: Fuel::Body { points: Vec::new(), head: [0.0; 4] }, frame, seen: [[0.0; 3], [48.0, 64.0, 48.0]] };
         let place = [0.3, 0.2, -0.4];
         let [x, y, depth] = ways.screen(place).unwrap();
         let view = burn.view(&ways, [0.0; 2]);
         let (nx, ny) = (2.0 * x / 640.0 - 1.0, 1.0 - 2.0 * y / 480.0);
+        let found = burn.frame.world(std::array::from_fn(|k| view[0][k] + depth / SCREEN_DEPTH * (view[1][k] * nx + view[2][k] * ny + view[3][k])));
         for k in 0..3 {
-            let way = view[1][k] * nx + view[2][k] * ny + view[3][k];
-            let found = (view[0][k] + depth / SCREEN_DEPTH * way + burn.origin[k]) * burn.cell;
+            let found = found[k];
             assert!((found - place[k]).abs() < 1e-3, "{k}: {found} for {}", place[k]);
         }
     }
@@ -760,6 +855,8 @@ mod tests {
             assert!((0..3).all(|k| grid.low[k] % [8, 8, 4][k] == 0 && grid.low[k] / 2 % 2 == 0), "{quality:?}: {:?}", grid.low);
             // A body has room for its flames above it and beside it.
             assert!(grid.low[1] as f32 > 1.3 * grid.tall && grid.low[0] as f32 > grid.tall, "{quality:?}");
+            let ground = quality.ground();
+            assert!((0..3).all(|k| ground.low[k] % 8 == 0) && ground.low[0] == ground.low[2], "{quality:?}: {:?}", ground.low);
         }
     }
 

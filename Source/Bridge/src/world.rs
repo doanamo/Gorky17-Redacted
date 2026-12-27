@@ -169,8 +169,8 @@ pub fn object_load();
 pub fn find_object_by_name();
 
 /// Puts an object at the head of the list OBJECTS (prev +0x2bc, next +0x2c0), then calls its vtable +0x20 and +0x34; sounds and effects (ground_point_act).
-#[game_function(0x0043_1c10, untyped, guess)]
-pub fn world_object_add();
+#[game_function(0x0043_1c10, cdecl, sure)]
+pub fn world_object_add(object: WorldObject);
 
 /// Unlinks an object from the list OBJECTS (prev +0x2bc, next +0x2c0) and calls its destructor (vtable +0x1c, 1); its two callers (the location tick 0x420397, change_location 0x41f16f) pass only objects with the deleted mark +0x60; hooked (party.rs: a deleted hero's items to the leader).
 #[game_function(0x0043_1ce0, cdecl, sure, hook = replace)]

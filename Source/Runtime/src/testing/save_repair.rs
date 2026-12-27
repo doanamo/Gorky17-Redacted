@@ -37,6 +37,8 @@
 //! - `state NAME KIND`: starts the state KIND on the level's fighter NAME by the game's own
 //!   `fighter_start_state` (`f_004900f0`), as a hit with a weapon that has it does (2 frozen,
 //!   4 flammable, 6 tranquilized; the fighter's resistance can refuse it): ReproFreeze.sh;
+//! - `burn X Y`: sets the 3 × 3 tiles around tile X, Y of the battle's grid burning for three
+//!   rounds, as a hit of the Napalm Launcher does (ground_fire.rs);
 //! - `level HERO LEVEL [HITS]`: sets HERO's level with the weapon in its hand by the game's own
 //!   `hero_set_weapon_level` (`f_0048fe30`), as the heroes' set-up does for their starting
 //!   weapons, and the hits it has landed with it (`WeaponSkill::hits`, unchanged without HITS):
@@ -54,6 +56,8 @@
 //!
 //! Prints `gorky17: repair: ...` lines.
 
+use bridge::battle::{GRID, grid_tile_ignite};
+use bridge::effects::BurningGround;
 use bridge::heroes::{fighter_start_state, hero_level_experience, hero_set_weapon_level, hero_update_held};
 use bridge::items::{PLACE_BAG, PLACE_HAND};
 use bridge::script::{ScriptArgs, script_item_new, script_weapon_new, start_scriptlet};
@@ -74,6 +78,7 @@ pub enum Action {
     Join(String),
     Enable(String),
     State(String, u32),
+    Burn(i32, i32),
     Level(String, i32, Option<i32>),
     Health(String, i32),
     Experience(String, u32),
@@ -108,6 +113,7 @@ pub fn parse(text: &str) -> Option<(When, Vec<Action>)> {
             ["join", hero] => Some(Action::Join(hero.to_string())),
             ["enable", name] => Some(Action::Enable(name.to_string())),
             ["state", name, kind] => Some(Action::State(name.to_string(), kind.parse().ok()?)),
+            ["burn", x, y] => Some(Action::Burn(x.parse().ok()?, y.parse().ok()?)),
             ["level", hero, level] => Some(Action::Level(hero.to_string(), level.parse().ok()?, None)),
             ["health", name, max] => Some(Action::Health(name.to_string(), max.parse().ok()?)),
             ["experience", hero, short] => Some(Action::Experience(hero.to_string(), short.parse().ok()?)),
@@ -188,6 +194,15 @@ pub fn run(actions: &[Action]) {
                     eprintln!("gorky17: repair: {name}: state {kind} {}", if started { "started" } else { "refused" });
                 }
                 None => eprintln!("gorky17: repair: {name}: no such character"),
+            },
+            Action::Burn(x, y) => match GRID.get() {
+                Some(grid) => {
+                    let tiles: Vec<_> = (y - 1..=y + 1).flat_map(|y| (x - 1..=x + 1).map(move |x| (x, y))).filter(|&(x, y)| grid.cell(x, y).is_some()).collect();
+                    tiles.iter().for_each(|&(x, y)| grid_tile_ignite(grid, x, y));
+                    BurningGround::make();
+                    eprintln!("gorky17: repair: {} tiles burn around {x}, {y}", tiles.len());
+                }
+                None => eprintln!("gorky17: repair: no battle to burn {x}, {y} in"),
             },
             Action::Leave(name) | Action::Join(name) => {
                 // The party flag: 0 in the party, 1 not.
@@ -336,6 +351,7 @@ mod tests {
             Some((When::Frame(1000), vec![Action::Equip("cw_rocket_launcher.s".into(), "Sullivan".into()), Action::Ammo("ca_rockets.s".into(), "Sullivan".into(), 5)]))
         );
         assert_eq!(parse("1000;state 01b_sfinks 2"), Some((When::Frame(1000), vec![Action::State("01b_sfinks".into(), 2)])));
+        assert_eq!(parse("1000;burn 5 23"), Some((When::Frame(1000), vec![Action::Burn(5, 23)])));
         assert_eq!(parse("1000;level Sullivan 13"), Some((When::Frame(1000), vec![Action::Level("Sullivan".into(), 13, None)])));
         assert_eq!(parse("1000;level Sullivan 12 44"), Some((When::Frame(1000), vec![Action::Level("Sullivan".into(), 12, Some(44))])));
         assert_eq!(parse("1000;health bt 100"), Some((When::Frame(1000), vec![Action::Health("bt".into(), 100)])));

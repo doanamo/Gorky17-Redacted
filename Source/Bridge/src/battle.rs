@@ -1160,6 +1160,10 @@ pub fn fighter_take_hit(this: Unit, damage: i32, weapon: Option<Item>, attacker:
 #[game_function(0x0049_4f90, thiscall, sure, hook = replace)]
 pub fn threat_at(grid: BattleGrid, x: i32, y: i32) -> i32;
 
+/// Thiscall on the grid, (x, y): sets a tile burning for three rounds (its byte +5) and its fuel (+4) used up, and so on each neighbour that has fuel; it checks no bound of x, y itself.
+#[game_function(0x0049_53c0, thiscall, sure)]
+pub fn grid_tile_ignite(grid: BattleGrid, x: i32, y: i32);
+
 /// The battle grid in the world (set with the grid): a point is origin + x × X axis + y × Y
 /// axis for a grid place x, y (tile x, y spans x to x + 1), as f_00497a80 works it out;
 /// `screen_to_ground` divides a world point's offset from the origin back onto each axis.
