@@ -33,70 +33,75 @@ use crate::render::zoom::View;
 /// (a share of `STRENGTH`), and where it drifts if not from right to left: the way on screen in degrees, 0 to
 /// the right and 90 away from the camera. The open air has the most, by the shore more than
 /// further inland (the museum's grounds, the city), the damp sewers and the silos over them as much
-/// as inland, a room a trace. The hotel's roof, high over the streets, has none, and the small rooms have floating dust
-/// instead (dust.rs).
+/// as inland, a room a trace, and a fight more than the map around it. The hotel's roof, high over
+/// the streets, has none, and the small rooms have floating dust instead (dust.rs).
 const MIST: &[(&str, f32, Option<f32>)] = &[
     ("01_port", SHORE, None),
-    ("01__port_barge", SHORE, None),
-    ("01__port_bulldozer", SHORE, None),
-    ("01__port_bulldozer2", SHORE, None),
-    ("01__port_castlegate", SHORE, None),
-    ("01__port_citadel", SHORE, None),
-    ("01__port_courtyard", SHORE, None),
-    ("01__port_heavy", SHORE, None),
-    ("01__port_park", SHORE, None),
-    ("01__port_trabant", SHORE, None),
-    ("01__port_truck", SHORE, None),
+    ("01__port_barge", FIGHT_SHORE, None),
+    ("01__port_bulldozer", FIGHT_SHORE, None),
+    ("01__port_bulldozer2", FIGHT_SHORE, None),
+    ("01__port_castlegate", FIGHT_SHORE, None),
+    ("01__port_citadel", FIGHT_SHORE, None),
+    ("01__port_courtyard", FIGHT_SHORE, None),
+    ("01__port_heavy", FIGHT_SHORE, None),
+    ("01__port_park", FIGHT_SHORE, None),
+    ("01__port_trabant", FIGHT_SHORE, None),
+    ("01__port_truck", FIGHT_SHORE, None),
     ("03_museum_observator", INLAND, None),
-    ("03__museum_chopper", INLAND, None),
-    ("03__museum_medusa'sdeath", INLAND, None),
-    ("03__museum_redcard", INLAND, None),
-    ("03__museum_stinger", INLAND, None),
+    ("03__museum_chopper", FIGHT_INLAND, None),
+    ("03__museum_medusa'sdeath", FIGHT_INLAND, None),
+    ("03__museum_redcard", FIGHT_INLAND, None),
+    ("03__museum_stinger", FIGHT_INLAND, None),
     ("04_city", INLAND, None),
-    ("04__city_backofvideoshop", INLAND, None),
-    ("04__city_crossing", INLAND, None),
-    ("04__city_factoryentrance", INLAND, None),
-    ("04__city_highway", INLAND, None),
-    ("04__city_hotelentrance", INLAND, None),
-    ("04__city_mfd", INLAND, None),
-    ("04__city_passing", INLAND, None),
-    ("04__city_streentotenenment", INLAND, None),
-    ("04__city_trapatthetruck", INLAND, None),
+    ("04__city_backofvideoshop", FIGHT_INLAND, None),
+    ("04__city_crossing", FIGHT_INLAND, None),
+    ("04__city_factoryentrance", FIGHT_INLAND, None),
+    ("04__city_highway", FIGHT_INLAND, None),
+    ("04__city_hotelentrance", FIGHT_INLAND, None),
+    ("04__city_mfd", FIGHT_INLAND, None),
+    ("04__city_passing", FIGHT_INLAND, None),
+    ("04__city_streentotenenment", FIGHT_INLAND, None),
+    ("04__city_trapatthetruck", FIGHT_INLAND, None),
     ("02_serwers", SEWERS, None),
-    ("02__sewers_shogoth", SEWERS, None),
-    ("01__port_silos", SEWERS, None),
+    ("02__sewers_shogoth", FIGHT_SEWERS, None),
+    ("01__port_silos", FIGHT_SEWERS, None),
     ("01_port_silos", SEWERS, None),
-    ("01__port_store", INSIDE, None),
+    ("01__port_store", FIGHT_INSIDE, None),
     ("01_port_chief", INSIDE, None),
     ("03_museum", INSIDE, None),
     ("03_museum_forgotten", INSIDE, None),
     ("03_museum_oldship", INSIDE, None),
-    ("03__museum_child", INSIDE, None),
-    ("03__museum_corner", INSIDE, None),
-    ("03__museum_fatman", INSIDE, None),
-    ("03__museum_guard", INSIDE, None),
-    ("03__museum_lumber", INSIDE, None),
-    ("03__museum_monitor", INSIDE, None),
-    ("03__museum_monuments", INSIDE, None),
-    ("03__museum_orangecard", INSIDE, None),
-    ("03__museum_osdn", INSIDE, None),
-    ("03__museum_stairs", INSIDE, None),
-    ("04__elevator_messiah", INSIDE, None),
+    ("03__museum_child", FIGHT_INSIDE, None),
+    ("03__museum_corner", FIGHT_INSIDE, None),
+    ("03__museum_fatman", FIGHT_INSIDE, None),
+    ("03__museum_guard", FIGHT_INSIDE, None),
+    ("03__museum_lumber", FIGHT_INSIDE, None),
+    ("03__museum_monitor", FIGHT_INSIDE, None),
+    ("03__museum_monuments", FIGHT_INSIDE, None),
+    ("03__museum_orangecard", FIGHT_INSIDE, None),
+    ("03__museum_osdn", FIGHT_INSIDE, None),
+    ("03__museum_stairs", FIGHT_INSIDE, None),
+    ("04__elevator_messiah", FIGHT_INSIDE, None),
     ("05_laboratory", INSIDE, None),
     ("05_laboratory_duty", INSIDE, None),
     ("05_laboratory_reactor", INSIDE, None),
-    ("05__lab_generatorentrance", INSIDE, None),
-    ("05__lab_group3", INSIDE, None),
-    ("05__lab_incubus", INSIDE, None),
-    ("05__lab_lamare", INSIDE, None),
-    ("05__lab_rightlowercorner", INSIDE, None),
-    ("05__lab_thelastbattle", INSIDE, None),
+    ("05__lab_generatorentrance", FIGHT_INSIDE, None),
+    ("05__lab_group3", FIGHT_INSIDE, None),
+    ("05__lab_incubus", FIGHT_INSIDE, None),
+    ("05__lab_lamare", FIGHT_INSIDE, None),
+    ("05__lab_rightlowercorner", FIGHT_INSIDE, None),
+    ("05__lab_thelastbattle", FIGHT_INSIDE, None),
 ];
 /// How much mist the open air has by the shore and inland, the sewers (and silos) and a room.
 const SHORE: f32 = 0.5;
 const INLAND: f32 = 0.4;
 const SEWERS: f32 = 0.4;
 const INSIDE: f32 = 0.2;
+/// The same in a fight, seen from nearer: more, a room most of all, as a trace hardly shows there.
+const FIGHT_SHORE: f32 = 0.625;
+const FIGHT_INLAND: f32 = 0.5;
+const FIGHT_SEWERS: f32 = 0.5;
+const FIGHT_INSIDE: f32 = 0.4;
 
 /// The locations whose black under the ground is water (the sea at night, painted as nothing):
 /// elsewhere black is the void around the scenery, which has no mist.
@@ -109,7 +114,7 @@ const ON_WATER: [f32; 3] = [0.0030, 0.0036, 0.0045];
 const UNDER: f32 = 6.0;
 const OVER_WATER: f32 = 60.0;
 /// How dense the mist is at `ground-mist-strength` 1 where a location has 1 of it, twice what the
-/// open air has (as an
+/// port's map has (as an
 /// optical depth for each of its measures of height at its foot: a crest then hides most of lit
 /// ground, a gap between two wisps little), and the most at any strength.
 const STRENGTH: f32 = 1.3;
