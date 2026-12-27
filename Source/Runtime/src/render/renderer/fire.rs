@@ -81,7 +81,7 @@ fn light_count(grid: Grid) -> usize {
 
 /// The pixels a side of the ground's map (`fire_map`), and the size of the light over it
 /// (`fire_spill`): SPILL_CELLS a tile, two tiles high.
-const MAP_SIDE: usize = 8 * ground_fire::SIDE;
+const MAP_SIDE: usize = 16 * ground_fire::SIDE;
 const SPILL_CELLS: usize = 3;
 const SPILL_SIZE: [usize; 3] = [SPILL_CELLS * ground_fire::SIDE, 2 * SPILL_CELLS, SPILL_CELLS * ground_fire::SIDE];
 
@@ -488,7 +488,7 @@ fn step_all(steps: &Steps, fires: &mut [Going], noise: &Texture) {
         steps.values(&**tiles, 0);
         let changed = field.tiles.as_ref() != Some(tiles);
         if changed {
-            steps.run(&g.kernels[MAP], &[&field.map], [MAP_SIDE, MAP_SIDE, 1]);
+            steps.run(&g.kernels[MAP], &[&field.map, noise], [MAP_SIDE, MAP_SIDE, 1]);
             field.tiles = Some(tiles.clone());
         }
         // All of it when that changed, or else where the light reaches: two tiles around.

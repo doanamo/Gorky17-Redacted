@@ -43,11 +43,13 @@ characters in front".
 - **The low fire must move slowly.** Gas at the floor hardly rises yet. Folds that move at the speed of the tall flames pass through the floor
   crosswise, and the low fire boils: they change slowly there and rise only above it.
 - **The player must see which squares burn,** which comes before looking real: a low fire covers the burning squares evenly and
-  fades out softly just inside the area's straight sides, which stay free, or the line of the grid's cursor is lost in the fire
+  fades out softly just inside the area's sides, which stay free, or the line of the grid's cursor is lost in the fire
   on the outer squares; only further inside may flames stand tall, as they would hide the side. Real tongues with bare ground between them did not show the area. The mist beside takes little of the glow for the same reason.
 - **A map cuts that out of the fluid** (`fire_map`): for each place how much of the low fire burns there, and whether flames may be tall.
   So a tile catches and goes out by itself without the fluid knowing. Heat must be taken to nothing at the map's end, or
-  the flames are cut off along it. The ground glows by itself under the flames, so no square has a gap.
+  the flames are cut off along it. How far from the side the fade begins differs along it, by noise (standing still, like the edge of a puddle of
+  fuel), and the noise in the flames frays it as they move: at the same distance everywhere it shows as a line, however soft it is. Only inward,
+  and by less than a quarter of a tile, or the squares are no longer clear. The ground glows by itself under the flames, so no square has a gap.
 - **Tall flames in a low fire:** ground that burns evenly boils like a cloud. In patches the fuel burns hotter than in the low fire around them,
   where the air comes down and in and draws each patch up into a tongue. A floor differs from a body's box in this
   too: nothing flows through it, and the pressure under it is that over it.
