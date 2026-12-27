@@ -78,7 +78,11 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   Many squares show something else: a third of the hall's lie behind its arches and under its gallery, a street's behind
   its houses, and counting every square made floors of roofs. So the squares are gone through from the commonest depth,
   square to neighbour: one that shows its neighbour's floor or deeper shows its own floor (ground slopes, and steps down
-  at a door), one that shows something nearer is hidden. A pixel lies on the floor nearest in depth, else stands on the
+  at a door), one that shows something nearer is hidden. A pixel lies on the floor nearest in depth, up to 4.5 depth
+  steps over it and 2.5 under it: a yard a few steps higher than the street has too few squares at its own depths to
+  be a floor (the port's, by the pipes, 3 and 4 of 8,603 where a floor needs a hundredth), and standing on none it
+  took the map's lowest, far under it, and reached only the mist's top; ground that far under a floor lies between
+  two and stands on the lower. Else it stands on the
   first floor below it that the picture has at its foot and still has a few pixels further down: a pillar passes every
   height on its way down, a floor stays. A character's pixels stand on the floor under its feet, whatever they are seen
   before. **Limits:** a floor reached only by a step up from the commonest passes for a roof; where nobody can walk
