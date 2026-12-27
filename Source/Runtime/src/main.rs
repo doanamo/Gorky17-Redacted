@@ -623,7 +623,8 @@ pub struct State {
     /// `--god-ray-strength F`: how bright they are, 0-2 (default 1).
     pub god_ray_strength: f32,
     /// `--cloud-shadow-debug N`: the picture dimmed by 1: the sky's share of the light, 2: the
-    /// clouds as if the sky were the only light; 3: undimmed, with the rays six times as bright.
+    /// clouds as if the sky were the only light; 3: the rays alone on black, at full
+    /// strength; 4: as 2, with the rays bright on it.
     pub cloud_shadow_debug: u32,
     /// `--ground-mist`: low mist drifting over the damp locations' ground (the default; off with
     /// --no-ground-mist; render/mist.rs).

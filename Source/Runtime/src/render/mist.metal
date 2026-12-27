@@ -175,7 +175,7 @@ static float4 mist_at(float2 pixel, float d, float start, float z0, constant Mis
     // factor on the encoded colour, here on the light).
     if (clouds.kind != 0.0) {
         float cloud = cloud_cover(place, here.z, clouds, pattern), share = cloud_share(below, clouds, sky);
-        c *= clouds.debug == 1.0 ? pow(share, 2.2) : (clouds.debug == 2.0 ? pow(1.0 - 0.8 * cloud, 2.2) : 1.0 - clouds.strength * cloud * share);
+        c *= clouds.debug == 1.0 ? pow(share, 2.2) : (clouds.debug == 2.0 || clouds.debug == 4.0 ? pow(1.0 - 0.8 * cloud, 2.2) : 1.0 - clouds.strength * cloud * share);
     }
     for (int i = 0; i < int(m.more.x); i++) {
         float3 to = m.light_at[i].xyz - here;

@@ -274,5 +274,6 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
   after the light's upscale.
 - **Check:** `--cloud-shadow-debug 1` dims the picture by the sky's share (black in the dome's room), `2` by the clouds as
   if the sky were the only light, which shows whether they lie on the ground, both with the mist dimmed alike; `3` shows
-  the rays alone, at full strength on black (with `--no-ground-mist`);
+  the rays alone, at full strength on black (with `--no-ground-mist`), and `4` the clouds as `2` with the rays bright
+  on them, which shows that each ray stands in a gap;
   `--log-shadow` prints the ground found and the share of points on it. An indoor location gives the same pictures with and without `--no-cloud-shadows`.

@@ -1018,7 +1018,7 @@ static float cloud_light(float2 pixel, float d, const device float *scenery, con
     float share = cloud_share(character ? below : at, c, sky);
     float cloud = cloud_cover(place, up, c, pattern);
     if (c.debug == 1.0) return share;
-    if (c.debug == 2.0) return 1.0 - 0.8 * cloud;
+    if (c.debug == 2.0 || c.debug == 4.0) return 1.0 - 0.8 * cloud;
     if (c.debug == 3.0) return 0.0;
     return pow(1.0 - c.strength * cloud * share, 1.0 / 2.2);
 }
@@ -1066,7 +1066,7 @@ static float cloud_rays(float2 pixel, float d, constant Clouds &c, constant Fit 
     float2 streak = float2(dot(ground, float2(-run.y, run.x)), dot(ground, run));
     float fine = 0.6 * pattern.sample(repeated, streak * float2(2.0, 0.08) + float2(3.0 * c.drift_a.x, c.drift_b.y)).r
                + 0.4 * pattern.sample(repeated, streak * float2(4.3, 0.13) + float2(2.0 * c.drift_b.x, c.drift_a.y)).r;
-    return (c.debug == 3.0 ? 1.0 : c.rays) * high * lit * smoothstep(0.38, 0.62, fine);
+    return (c.debug == 3.0 ? 1.0 : (c.debug == 4.0 ? 0.6 : c.rays)) * high * lit * smoothstep(0.38, 0.62, fine);
 }
 #define SHADOW_INPUTS DEPTH_TEXTURE depth [[texture(0)]], depth2d<float> map [[texture(1)]], \
     const device float *scenery [[buffer(0)]], constant ShadowParams &s [[buffer(1)]], \
