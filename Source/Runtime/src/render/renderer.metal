@@ -447,6 +447,50 @@ fragment Depth fragment_plane_depth(Plain in [[stage_in]], constant Plane &p [[b
     return o;
 }
 
+// Drawn after it with multisampling and upscaled depths: near an edge the samples that lie on its
+// other side than their pixel get the depth there, by the edge's soft form (`edges`,
+// `recut_edges`: the near side's share, a half on the edge), so what stands behind scenery ends
+// along a smooth edge as its own outline does. Sample 0 keeps the pixel's one depth: the passes
+// over the picture read that one and compare it with the map's (`before_scenery`,
+// `fragment_mist_upscale`).
+struct EdgeDepth { float depth [[depth(any)]]; uint samples [[sample_mask]]; };
+fragment EdgeDepth fragment_plane_depth_edges(Plain in [[stage_in]], constant Plane &p [[buffer(1)]],
+                                              texture2d<float> depths [[texture(0)]], texture2d<float> edges [[texture(1)]]) {
+    float2 to_game = float2(GAME_W, 480.0) / p.size;
+    float2 game = in.position.xy * to_game - p.shift;
+    float2 at = map_point(p, game);
+    if (any(game < p.clip_from) || any(game >= p.clip_to) || !on_map(p, at)) discard_fragment();
+    float2 scale = float2(depths.get_width(), depths.get_height()) / p.map_size;
+    int2 last = int2(depths.get_width() - 1, depths.get_height() - 1);
+    uint2 q = uint2(min(int2(max(at, 0.0) * scale), last));
+    float2 edge = edges.read(q).rg;
+    EdgeDepth o;
+    o.depth = edge.g;
+    o.samples = 0;
+    // No edge near, or a pixel wholly on one side.
+    if (edge.g == 0.0 || edge.r < 0.02 || edge.r > 0.98) {
+        discard_fragment();
+        return o;
+    }
+    bool near_side = depths.read(q).r < edge.g;
+    float2 corner = floor(in.position.xy);
+    for (uint n = 1; n < SAMPLES; n++) {
+        float2 t = map_point(p, (corner + get_sample_position(n)) * to_game - p.shift) * scale - 0.5;
+        int2 i = int2(floor(t));
+        float2 f = t - floor(t);
+        float share = 0.0;
+        for (int k = 0; k < 4; k++) {
+            int2 c = int2(k & 1, k >> 1);
+            float2 e = edges.read(uint2(clamp(i + c, int2(0), last))).rg;
+            // Beyond the edge's window: as this pixel.
+            share += (c.x == 0 ? 1.0 - f.x : f.x) * (c.y == 0 ? 1.0 - f.y : f.y) * (e.g == 0.0 ? edge.r : e.r);
+        }
+        if ((share >= 0.5) != near_side) o.samples |= 1u << n;
+    }
+    if (o.samples == 0) discard_fragment();
+    return o;
+}
+
 // The depth picture's lowest and highest depth within `radius` game pixels across (x), then down
 // (y): where `recut_depths` must look for an edge.
 kernel void depth_range_x(texture2d<float> depths [[texture(0)]], texture2d<float, access::write> out [[texture(1)]],
@@ -559,7 +603,7 @@ kernel void recut_votes(texture2d<float> depths [[texture(0)]], texture2d<float>
 // edge runs (game pixels).
 constant float EDGE_ACROSS = 0.4;
 constant float EDGE_AROUND = 1.5;
-constant int EDGE_SAMPLES = 7;  // each way, half a game pixel apart: two of `EDGE_AROUND`, and one for the slope
+constant int EDGE_STEPS = 7;  // each way, half a game pixel apart: two of `EDGE_AROUND`, and one for the slope
 
 // The second half: a pixel's side is the one with more of the votes around it, not of its own
 // alone (a Gaussian among the pixels of the same edge, `EDGE_ACROSS` wide and up to `along` long
@@ -582,12 +626,12 @@ kernel void recut_depths(texture2d<float> votes [[texture(0)]], texture2d<float,
     // The near side's share of the votes around, every half game pixel (this pixel's where no edge
     // is near). All on one side: so is this pixel.
     float half_pixel = 0.5 * float(p.scale);
-    constexpr int side = 2 * EDGE_SAMPLES + 1;
+    constexpr int side = 2 * EDGE_STEPS + 1;
     float share[side * side];
     float least = v.r, most = v.r;
     for (int y = 0; y < side; y++) {
         for (int x = 0; x < side; x++) {
-            int2 at = int2(q) + int2(round(float2(x - EDGE_SAMPLES, y - EDGE_SAMPLES) * half_pixel));
+            int2 at = int2(q) + int2(round(float2(x - EDGE_STEPS, y - EDGE_STEPS) * half_pixel));
             float4 n = votes.read(uint2(clamp(at, int2(0), last)));
             float of = n.a == 0.0 ? v.r : n.r;
             share[y * side + x] = of;
@@ -607,7 +651,7 @@ kernel void recut_depths(texture2d<float> votes [[texture(0)]], texture2d<float,
         for (int x = 1; x < side - 1; x++) {
             int k = y * side + x;
             float2 g = float2(share[k + 1] - share[k - 1], share[k + side] - share[k - side]);
-            float2 o = 0.5 * float2(x - EDGE_SAMPLES, y - EDGE_SAMPLES);
+            float2 o = 0.5 * float2(x - EDGE_STEPS, y - EDGE_STEPS);
             float weight = exp(-dot(o, o) / (2.0 * EDGE_AROUND * EDGE_AROUND));
             xx += weight * g.x * g.x;
             xy += weight * g.x * g.y;

@@ -655,6 +655,8 @@ pub struct Renderer {
     /// and its depths.
     plane: Pipeline,
     plane_depth: Pipeline,
+    /// After `plane_depth`: each sample on its own side of the scenery's edges. With multisampling only.
+    plane_depth_edges: Option<Pipeline>,
     /// The background sprites over the plane (`plane_sprite`), and their frames upscaled as the
     /// map, by look and scale (colours, shape).
     plane_sprite: Pipeline,
@@ -988,6 +990,8 @@ pub struct Shaders {
     paint_upscaled: Pipeline,
     plane: Pipeline,
     plane_depth: Pipeline,
+    /// After `plane_depth`: each sample on its own side of the scenery's edges. With multisampling only.
+    plane_depth_edges: Option<Pipeline>,
     plane_sprite: Pipeline,
     /// A scorch mark over the plane (renderer/scorch.rs).
     scorch: Pipeline,
@@ -1063,6 +1067,7 @@ impl Shaders {
         let paint_upscaled = pipeline("vertex_full", "fragment_paint_upscaled", &bgra, true, MTLColorWriteMask::All)?;
         let plane = pipeline("vertex_full", "fragment_background_plane", &bgra, true, MTLColorWriteMask::All)?;
         let plane_depth = pipeline("vertex_full", "fragment_plane_depth", &bgra, true, MTLColorWriteMask::None)?;
+        let plane_depth_edges = if samples > 1 { Some(pipeline("vertex_full", "fragment_plane_depth_edges", &bgra, true, MTLColorWriteMask::None)?) } else { None };
         // What lies over the plane, premultiplied: a background sprite (its colours blended by its
         // upscaled shape, two frames crossfaded) and a scorch mark.
         let over_plane = |fragment: &str| -> Result<Pipeline, String> {
@@ -1187,7 +1192,7 @@ impl Shaders {
                 pipelines.insert(key, blend_pipeline(device, &library, samples, plain, key)?);
             }
         }
-        Ok(Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_sprite, scorch, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light })
+        Ok(Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_depth_edges, plane_sprite, scorch, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light })
     }
 }
 
@@ -1217,7 +1222,7 @@ impl Renderer {
     /// `asked`: whether affine, the multisampling and the filter (`Renderer::asked`).
     fn make(asked: (bool, u32, Filter), fixed_scale: Option<f32>, plain: bool, shaders: Shaders) -> Result<Renderer, String> {
         let (affine, _, filter) = asked;
-        let Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_sprite, scorch, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light } = shaders;
+        let Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_depth_edges, plane_sprite, scorch, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light } = shaders;
         let metal = crate::platform::mac::display::metal()?;
         let (device, queue) = (metal.device.clone(), metal.queue.clone());
         let size = match fixed_scale {
@@ -1247,6 +1252,7 @@ impl Renderer {
             paint_upscaled,
             plane,
             plane_depth,
+            plane_depth_edges,
             plane_sprite,
             scorch,
             plane_sprite_looks: HashMap::new(),
@@ -3375,6 +3381,11 @@ impl Renderer {
         self.plane_depth_state = Some(PlaneDepths { view, clip, locked: locked.then_some(depth.surface), objects: None, version: self.plane_versions, params });
         let encoder = self.encoder(target, Some(depth));
         self.encode_plane(&encoder, &self.plane_depth, &map, &params, self.depth_state(8, true));
+        if let (Some(pipeline), Some(edges)) = (&self.plane_depth_edges, self.background_map.as_ref().and_then(|m| m.fine_edges.as_ref())) {
+            // SAFETY: texture 1 is the shader's edges, the size of its depths.
+            unsafe { encoder.setFragmentTexture_atIndex(Some(edges), 1) };
+            self.encode_plane(&encoder, pipeline, &map, &params, self.depth_state(8, true));
+        }
         true
     }
 

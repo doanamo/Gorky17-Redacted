@@ -154,7 +154,11 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   the near side (the settled sides, blurred over half a game pixel: a half on the edge itself, 0 and 1 a game pixel
   off it) and the pixel's depth on the other side. A depth is one side or the other, but what must meet the scenery
   softly (the ground mist) blends the two sides by it. The votes' own share is no such measure: it is far from 0 or 1
-  well off an edge. The cut of a character behind scenery then follows
+  well off an edge. With multisampling it also cuts within a pixel (`fragment_plane_depth_edges`, a second pass over the
+  plane's depths): the samples across the edge get the other side's depth, so what stands behind scenery is antialiased
+  there as at its own outline. Upscaling the depths by MetalFX could not do this: a blend of two depths is a surface
+  between them, not a softer edge. Sample 0 always keeps the pixel's own depth, as the later passes (shadows, mist, fire,
+  motion blur) read that one for the pixel and compare it with the map's. The cut of a character behind scenery then follows
   the edge MetalFX drew (the observatory's telescope at frame 1200 of `--level 03_museum_observator`; the Trabant
   battle's boulders, and a battle tile beside a pipe ends along its own edge instead of the pipe's steps). The shadow
   pass tells characters from scenery by the same fine depths (`fine_scenery`: the fine map where the plane drew, the
