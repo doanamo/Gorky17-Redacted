@@ -30,82 +30,95 @@ use crate::render::renderer::Mem;
 use crate::render::shadows::map::SCREEN_DEPTH;
 use crate::render::zoom::View;
 
-/// The locations with mist (their backgrounds' names, which ground.rs must have): how much of it
-/// (a share of `STRENGTH`), and where it drifts if not from right to left: the way on screen in degrees, 0 to
-/// the right and 90 away from the camera. The silos' map has the most, then the open air, by the shore more
-/// than further inland (the museum's grounds, the city), the damp sewers as much as inland, a room a
-/// trace, and a fight more than the map around it (but in the city and the silos). The hotel's roof, high over
+/// The locations with mist (their backgrounds' names, which ground.rs must have): how much of it (a
+/// share of `STRENGTH`), how fast it moves (a share of the port's pace), and where it drifts if not
+/// from right to left: the way on screen in degrees, 0 to the right and 90 away from the camera. The
+/// silos' map has the most, then the damp, steamy sewers, then the open air, by the shore more than
+/// further inland (the museum's grounds, the city), the museum's halls as much as that, a room a trace,
+/// and a fight more than the map around it (but in the city and the silos). The hotel's roof, high over
 /// the streets, has none, and the small rooms have floating dust instead (dust.rs).
-const MIST: &[(&str, f32, Option<f32>)] = &[
-    ("01_port", SHORE, None),
-    ("01__port_barge", FIGHT_SHORE, None),
-    ("01__port_bulldozer", FIGHT_SHORE, None),
-    ("01__port_bulldozer2", FIGHT_SHORE, None),
-    ("01__port_castlegate", FIGHT_SHORE, None),
-    ("01__port_citadel", FIGHT_SHORE, None),
-    ("01__port_courtyard", FIGHT_SHORE, None),
-    ("01__port_heavy", FIGHT_SHORE, None),
-    ("01__port_park", FIGHT_SHORE, None),
-    ("01__port_trabant", FIGHT_SHORE, None),
-    ("01__port_truck", FIGHT_SHORE, None),
-    ("03_museum_observator", INLAND, None),
-    ("03__museum_chopper", FIGHT_INLAND, None),
-    ("03__museum_medusa'sdeath", FIGHT_INLAND, None),
-    ("03__museum_redcard", FIGHT_INLAND, None),
-    ("03__museum_stinger", FIGHT_INLAND, None),
-    ("04_city", INLAND, None),
-    ("04__city_backofvideoshop", INLAND, None),
-    ("04__city_crossing", INLAND, None),
-    ("04__city_factoryentrance", INLAND, None),
-    ("04__city_highway", INLAND, None),
-    ("04__city_hotelentrance", INLAND, None),
-    ("04__city_mfd", INLAND, None),
-    ("04__city_passing", INLAND, None),
-    ("04__city_streentotenenment", INLAND, None),
-    ("04__city_trapatthetruck", INLAND, None),
-    ("02_serwers", SEWERS, None),
-    ("02__sewers_shogoth", FIGHT_SEWERS, None),
-    ("01__port_silos", FIGHT_SEWERS, None),
-    ("01_port_silos", SILOS, None),
-    ("01__port_store", FIGHT_INSIDE, None),
-    ("01_port_chief", INSIDE, None),
-    ("03_museum", INSIDE, None),
-    ("03_museum_forgotten", INSIDE, None),
-    ("03_museum_oldship", INSIDE, None),
-    ("03__museum_child", FIGHT_INSIDE, None),
-    ("03__museum_corner", FIGHT_INSIDE, None),
-    ("03__museum_fatman", FIGHT_INSIDE, None),
-    ("03__museum_guard", FIGHT_INSIDE, None),
-    ("03__museum_lumber", FIGHT_INSIDE, None),
-    ("03__museum_monitor", FIGHT_INSIDE, None),
-    ("03__museum_monuments", FIGHT_INSIDE, None),
-    ("03__museum_orangecard", FIGHT_INSIDE, None),
-    ("03__museum_osdn", FIGHT_INSIDE, None),
-    ("03__museum_stairs", FIGHT_INSIDE, None),
-    ("04__elevator_messiah", FIGHT_INSIDE, None),
-    ("05_laboratory", INSIDE, None),
-    ("05_laboratory_duty", INSIDE, None),
-    ("05_laboratory_reactor", INSIDE, None),
-    ("05__lab_generatorentrance", FIGHT_INSIDE, None),
-    ("05__lab_group3", FIGHT_INSIDE, None),
-    ("05__lab_incubus", FIGHT_INSIDE, None),
-    ("05__lab_lamare", FIGHT_INSIDE, None),
-    ("05__lab_rightlowercorner", FIGHT_INSIDE, None),
-    ("05__lab_thelastbattle", FIGHT_INSIDE, None),
+const MIST: &[(&str, f32, f64, Option<f32>)] = &[
+    ("01_port", SHORE, IN_PORT, None),
+    ("01__port_barge", FIGHT_SHORE, IN_PORT, None),
+    ("01__port_bulldozer", FIGHT_SHORE, IN_PORT, None),
+    ("01__port_bulldozer2", FIGHT_SHORE, IN_PORT, None),
+    ("01__port_castlegate", FIGHT_SHORE, IN_PORT, None),
+    ("01__port_citadel", FIGHT_SHORE, IN_PORT, None),
+    ("01__port_courtyard", FIGHT_SHORE, IN_PORT, None),
+    ("01__port_heavy", FIGHT_SHORE, IN_PORT, None),
+    ("01__port_park", FIGHT_SHORE, IN_PORT, None),
+    ("01__port_trabant", FIGHT_SHORE, IN_PORT, None),
+    ("01__port_truck", FIGHT_SHORE, IN_PORT, None),
+    ("03_museum_observator", INLAND, IN_CITY, None),
+    ("03__museum_chopper", FIGHT_INLAND, IN_CITY, None),
+    ("03__museum_medusa'sdeath", FIGHT_INLAND, IN_CITY, None),
+    ("03__museum_redcard", FIGHT_INLAND, IN_CITY, None),
+    ("03__museum_stinger", FIGHT_INLAND, IN_CITY, None),
+    ("04_city", INLAND, IN_CITY, None),
+    ("04__city_backofvideoshop", INLAND, IN_CITY, None),
+    ("04__city_crossing", INLAND, IN_CITY, None),
+    ("04__city_factoryentrance", INLAND, IN_CITY, None),
+    ("04__city_highway", INLAND, IN_CITY, None),
+    ("04__city_hotelentrance", INLAND, IN_CITY, None),
+    ("04__city_mfd", INLAND, IN_CITY, None),
+    ("04__city_passing", INLAND, IN_CITY, None),
+    ("04__city_streentotenenment", INLAND, IN_CITY, None),
+    ("04__city_trapatthetruck", INLAND, IN_CITY, None),
+    ("02_serwers", SEWERS, IN_HALL, None),
+    ("02__sewers_shogoth", FIGHT_SEWERS, IN_HALL, None),
+    ("01__port_silos", FIGHT_SILOS, IN_HALL, None),
+    ("01_port_silos", SILOS, IN_HALL, None),
+    ("01__port_store", FIGHT_INSIDE, IN_ROOM, None),
+    ("01_port_chief", INSIDE, IN_ROOM, None),
+    ("03_museum", MUSEUM, IN_HALL, None),
+    ("03_museum_forgotten", MUSEUM, IN_HALL, None),
+    ("03_museum_oldship", MUSEUM, IN_HALL, None),
+    ("03__museum_child", FIGHT_MUSEUM, IN_HALL, None),
+    ("03__museum_corner", FIGHT_MUSEUM, IN_HALL, None),
+    ("03__museum_fatman", FIGHT_MUSEUM, IN_HALL, None),
+    ("03__museum_guard", FIGHT_MUSEUM, IN_HALL, None),
+    ("03__museum_lumber", FIGHT_MUSEUM, IN_HALL, None),
+    ("03__museum_monitor", FIGHT_MUSEUM, IN_HALL, None),
+    ("03__museum_monuments", FIGHT_MUSEUM, IN_HALL, None),
+    ("03__museum_orangecard", FIGHT_MUSEUM, IN_HALL, None),
+    ("03__museum_osdn", FIGHT_MUSEUM, IN_HALL, None),
+    ("03__museum_stairs", FIGHT_MUSEUM, IN_HALL, None),
+    ("04__elevator_messiah", FIGHT_INSIDE, IN_ROOM, None),
+    ("05_laboratory", INSIDE, IN_HALL, None),
+    ("05_laboratory_duty", INSIDE, IN_ROOM, None),
+    ("05_laboratory_reactor", INSIDE, IN_HALL, None),
+    ("05__lab_generatorentrance", FIGHT_INSIDE, IN_HALL, None),
+    ("05__lab_group3", FIGHT_INSIDE, IN_HALL, None),
+    ("05__lab_incubus", FIGHT_INSIDE, IN_HALL, None),
+    ("05__lab_lamare", FIGHT_INSIDE, IN_HALL, None),
+    ("05__lab_rightlowercorner", FIGHT_INSIDE, IN_HALL, None),
+    ("05__lab_thelastbattle", FIGHT_INSIDE, IN_HALL, None),
 ];
-/// How much mist the open air has by the shore and inland, the sewers, the silos and a room.
+/// How much mist the open air has by the shore and inland, the sewers, the silos, the museum's
+/// halls and a room.
 const SHORE: f32 = 0.5;
 const INLAND: f32 = 0.4;
-const SEWERS: f32 = 0.4;
+const SEWERS: f32 = 0.8;
 const SILOS: f32 = 1.0;
+const MUSEUM: f32 = 0.4;
 const INSIDE: f32 = 0.2;
 /// The same in a fight, seen from nearer: more, a room most of all, as a trace hardly shows there.
 /// The city's fights have no more than its map: their pale, open streets show the mist most. The
-/// silos' fight has what the sewers' have, less than its map.
+/// silos' fight has less than its map.
 const FIGHT_SHORE: f32 = 0.625;
 const FIGHT_INLAND: f32 = 0.5;
-const FIGHT_SEWERS: f32 = 0.5;
+const FIGHT_SEWERS: f32 = 1.0;
+const FIGHT_SILOS: f32 = 0.5;
+const FIGHT_MUSEUM: f32 = 0.6;
 const FIGHT_INSIDE: f32 = 0.4;
+/// How fast the mist moves, in all it does by itself (its drift, swell, billowing and change of
+/// shape), as a share of the port's pace: the wind from the sea is weaker in the city and on the
+/// museum's grounds, the air of the large interiors (the museum, the sewers, the silos, the
+/// laboratory) moves slowly, and that of a small room hardly at all.
+const IN_PORT: f64 = 1.0;
+const IN_CITY: f64 = 0.75;
+const IN_HALL: f64 = 0.4;
+const IN_ROOM: f64 = 0.2;
 
 /// The locations whose black under the ground is water (the sea at night, painted as nothing):
 /// elsewhere black is the void around the scenery, which has no mist.
@@ -228,8 +241,8 @@ pub struct Frame<'a> {
 
 #[derive(Default)]
 struct State {
-    /// The background loaded now, if it has mist: how much, and where it drifts.
-    misty: Option<(f32, f32)>,
+    /// The background loaded now, if it has mist: how much, how fast it moves, and where it drifts.
+    misty: Option<(f32, f64, f32)>,
     /// Whether its black under the ground is water (`WATER`).
     water: bool,
     glow: Option<Glow>,
@@ -272,7 +285,7 @@ pub fn layer() -> Layer {
 
 /// A location's background was loaded (background_plane.rs).
 pub fn background_loaded(name: &[u8]) {
-    let misty = MIST.iter().find(|(n, ..)| n.as_bytes().eq_ignore_ascii_case(name)).map(|&(_, much, way)| (much, way.unwrap_or(WAY)));
+    let misty = MIST.iter().find(|(n, ..)| n.as_bytes().eq_ignore_ascii_case(name)).map(|&(_, much, pace, way)| (much, pace, way.unwrap_or(WAY)));
     let water = WATER.iter().any(|n| n.as_bytes().eq_ignore_ascii_case(name));
     STATE.with_borrow_mut(|s| *s = State { misty, water, ..State::default() });
     lights::new_location();
@@ -291,7 +304,7 @@ pub fn amount() -> f32 {
     if !here() {
         return 0.0;
     }
-    STATE.with_borrow(|s| s.misty.map_or(0.0, |(much, _)| (much * crate::state().ground_mist_strength).clamp(0.0, 1.0)))
+    STATE.with_borrow(|s| s.misty.map_or(0.0, |(much, ..)| (much * crate::state().ground_mist_strength).clamp(0.0, 1.0)))
 }
 
 /// An attack whose effect has started: the weapon's class, the attacker's and the target's
@@ -417,7 +430,7 @@ pub fn pass() {
     }).collect();
     let Some(m) = s.ddraw.metal.as_mut() else { return };
     STATE.with_borrow_mut(|state| {
-        let Some((much, way)) = state.misty else { return };
+        let Some((much, pace, way)) = state.misty else { return };
         if state.glow.as_ref().is_none_or(|g| g.key != found.key) {
             state.glow = Some(glow(found, state.water));
         }
@@ -425,7 +438,7 @@ pub fn pass() {
         let view = View::now();
         let floors = ground::floors();
         let lit = lights::frame(found, floors.as_deref(), view, seconds, debug == 9);
-        let mut params = params(found, view, seconds, (strength * much * STRENGTH).min(MOST), way, debug, &lit);
+        let mut params = params(found, view, seconds * pace, (strength * much * STRENGTH).min(MOST), way, debug, &lit);
         params[183] = if state.water { OVER_WATER } else { UNDER };
         // The wake: of the shadow casters' feet (the characters) and of blasts, on the map's ground.
         let ground = found.ground;
@@ -521,6 +534,7 @@ pub fn pass() {
     });
 }
 
+/// The shader's parameters, its patterns as they are after `seconds` at the port's pace.
 fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug: u32, lit: &[Light]) -> Params {
     let g = &found.ground;
     let (sin, cos) = g.pitch.sin_cos();
@@ -734,9 +748,10 @@ mod tests {
 
     #[test]
     fn every_misty_location_has_its_ground() {
-        for (i, (name, much, _)) in MIST.iter().enumerate() {
+        for (i, (name, much, pace, _)) in MIST.iter().enumerate() {
             assert!(MIST[i + 1..].iter().all(|(n, ..)| n != name), "{name} twice");
             assert!(*much > 0.0 && *much <= SILOS, "{name}");
+            assert!(*pace > 0.0 && *pace <= IN_PORT, "{name}");
             ground::background_loaded(name.as_bytes());
             assert_eq!(ground::name(), Some(*name));
         }

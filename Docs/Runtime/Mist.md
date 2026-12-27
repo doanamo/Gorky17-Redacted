@@ -7,11 +7,13 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 
 ## Where it lies
 - **Which locations have mist** nothing in the data says: `mist.rs` lists them with how much each has: the silos' walking map the most
-  (its floor is dark and lies in the middle of a black picture, where less hardly shows), then the open air, by the
-  shore (the port) more than inland (the museum's grounds, the city), the damp sewers as much as
-  inland, a room half of that, the hotel's roof none. A fight has a quarter more than its kind of place has on a
-  walking map (but in the city, whose pale, open streets show the mist most, and in the silos, whose fight has as much
-  as the sewers'), and one in a room twice as much: a room's trace hardly shows on a battle's floor.
+  (its floor is dark and lies in the middle of a black picture, where less hardly shows), then the damp, steamy
+  sewers (as dark: twice what the city has only just veils their floor), then the open air, by the shore (the port)
+  more than inland (the museum's grounds, the city), the museum's halls as much as inland, a room half of that, the
+  hotel's roof none. A fight has a quarter more than its kind of place has on a walking map (but in the city, whose
+  pale, open streets show the mist most, and in the silos, whose fight has half of what their map has), one in the
+  museum's halls half more (with twice as much the floor's tiles fade), and one in a room twice as much: a room's
+  trace hardly shows on a battle's floor.
   `ground-mist-strength` multiplies them all.
 - **It is a volume, marched through:** from half again over the highest crest (where piled-up and churned mist
   rises) down to what a pixel shows, ten steps go along the way to the camera, each with the mist of the place that way passes over at that height (a walking map is seen from one
@@ -120,6 +122,10 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **The drift** goes from right to left on screen, a little toward the camera, unless the location's entry gives
   another way; its pace swells and ebbs (two slow sines summed into the way gone, so it never turns back). All from the
   game's clock, so a deterministic run draws the same mist.
+- **Its pace is the location's** (`mist.rs`, `IN_PORT` and the others): the port's is the fastest, the city's and the
+  museum's grounds' a little calmer, that of the large interiors (the scrolling ones with their fights, the silos, the
+  reactor) slow, and that of the small rooms slower still. It scales the clock of all the patterns, so swell,
+  billowing and change of shape slow down with the drift; what walkers, attacks and falls do to the mist keeps its speed.
 
 ## Light
 - **The painted light:** the map's colours in linear light, in 8-pixel cells blurred over about 20 pixels each way,
