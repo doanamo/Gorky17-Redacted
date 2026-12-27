@@ -56,7 +56,7 @@ const WARM_STEPS: u32 = 14;
 /// The most fires at once; the others keep the game's sprite.
 const MOST: usize = 6;
 /// The most points of a body that feed its fire.
-const MOST_POINTS: usize = 6000;
+const MOST_POINTS: usize = 4000;
 /// The people's models and the bones of their heads, with what they wear on them (Fire.md, "What burns"):
 /// a head on fire would be a death, not a wound. The creatures' heads burn as the rest of them.
 const HEADS: [(&[u8], &[u32]); 13] = [
@@ -121,8 +121,12 @@ struct Fire {
     fading: bool,
     /// How much of it burns, 0 to 1.
     strength: f32,
+    /// The time not stepped yet, in seconds.
+    left: f32,
     /// The body's faces gathered since the last frame.
     faces: Vec<Face>,
+    /// Those of the last frame with any.
+    surface: Vec<Face>,
     /// The points that feed it, in the fine cells of the world, and how strongly.
     points: Vec<[f32; 4]>,
     /// The middle and radius of a person's head, in the world.
@@ -140,9 +144,8 @@ struct State {
     fires: Vec<Fire>,
     frame: u64,
     numbers: u64,
-    /// The last frame's time, and what of it is not stepped yet.
+    /// The last frame's time.
     last: Option<f64>,
-    left: f32,
     /// The frame of the last pass the renderer did.
     passed: Option<u64>,
     /// The frame each character's status was last drawn in: who came into view, and who only caught fire.
@@ -188,7 +191,7 @@ pub fn draw(who: Character) -> bool {
         }
         s.numbers += 1;
         let in_view = s.seen.get(&who).is_some_and(|&seen| seen + 2 >= frame);
-        s.fires.push(Fire { who, number: s.numbers, asked: frame, burned: now, drawn: false, fading: false, strength: if in_view { 0.0 } else { 1.0 }, faces: Vec::new(), points: Vec::new(), head: None, cell: 0.0, corner: None, middle: [0.0; 3], size: 0.0 });
+        s.fires.push(Fire { who, number: s.numbers, asked: frame, burned: now, drawn: false, fading: false, strength: if in_view { 0.0 } else { 1.0 }, left: if s.numbers % 2 == 0 { 0.0 } else { 0.5 * STEP }, faces: Vec::new(), surface: Vec::new(), points: Vec::new(), head: None, cell: 0.0, corner: None, middle: [0.0; 3], size: 0.0 });
         Some(s.numbers)
     });
     number.is_some()
@@ -292,6 +295,24 @@ fn head_ball(faces: &[Face]) -> Option<(Vector, f32)> {
     (radius > 0.0).then_some((middle, radius))
 }
 
+/// Gives `each` points spread evenly over a face, about one for each `apart`².
+fn spread(f: &Face, apart: f32, mut each: impl FnMut(Vector)) {
+    let [a, b, c] = f.corners;
+    let (ab, ac) = (sub(b, a), sub(c, a));
+    let area = 0.5 * length(cross(ab, ac));
+    let n = ((area / (apart * apart)).ceil() as usize).clamp(1, 400);
+    // The plastic number's sequence, folded into the triangle.
+    let (mut s, mut t) = (0.5f32, 0.5f32);
+    for _ in 0..n {
+        let (u, v) = if s + t > 1.0 { (1.0 - s, 1.0 - t) } else { (s, t) };
+        each([a[0] + u * ab[0] + v * ac[0], a[1] + u * ab[1] + v * ac[1], a[2] + u * ab[2] + v * ac[2]]);
+        s += 0.754_877_7;
+        t += 0.569_840_3;
+        s -= (s >= 1.0) as u8 as f32;
+        t -= (t >= 1.0) as u8 as f32;
+    }
+}
+
 /// The points of a body that feed its fire (in `cell`s, w how strongly): over its faces that face
 /// up, with nothing of the body close over them, and down its arms: its outline's upper side, most at
 /// the top, none at the feet and none on or beside a person's head.
@@ -313,26 +334,12 @@ fn burning_points(faces: &[Face], cell: f32) -> Vec<[f32; 4]> {
         let [x, z] = across(p);
         z.min(columns[1] - 1) * columns[0] + x.min(columns[0] - 1)
     };
-    // Points spread evenly over a face, about one for each `apart`².
-    let spread = |f: &Face, apart: f32, mut each: Box<dyn FnMut(Vector) + '_>| {
-        let [a, b, c] = f.corners;
-        let area = 0.5 * length(cross(sub(b, a), sub(c, a)));
-        let n = ((area / (apart * apart)).ceil() as usize).clamp(1, 400);
-        for i in 0..n {
-            // The plastic number's sequence, folded into the triangle.
-            let (mut u, mut v) = ((0.5 + i as f32 * 0.754_877_7).fract(), (0.5 + i as f32 * 0.569_840_3).fract());
-            if u + v > 1.0 {
-                (u, v) = (1.0 - u, 1.0 - v);
-            }
-            each(std::array::from_fn(|k| a[k] + u * (b[k] - a[k]) + v * (c[k] - a[k])));
-        }
-    };
     for f in faces {
         // Twice as many as there are squares each way: none under the face is missed.
-        spread(f, 0.5 * square, Box::new(|p| {
+        spread(f, 0.5 * square, |p| {
             let i = place(p);
             tops[i] = tops[i].max(p[1]);
-        }));
+        });
     }
     let tall = (high[1] - low[1]).max(1e-6);
     // Who stands upright burns on the shoulders and arms, a body as long as it is high along its back.
@@ -350,7 +357,11 @@ fn burning_points(faces: &[Face], cell: f32) -> Vec<[f32; 4]> {
         // A hanging arm's steep side is under its own shoulder; a flat face under something is hidden.
         let steep = 1.0 - smoothstep(0.3, 0.7, f.up);
         let (near, under) = (0.05 + 0.13 * steep, 0.13 + 0.27 * steep);
-        spread(f, 0.65 * cell, Box::new(|p| {
+        // Nothing of it burns below where the fire starts.
+        if facing <= 0.02 || f.corners.iter().all(|p| p[1] - low[1] < from * tall) {
+            continue;
+        }
+        spread(f, 0.9 * cell, |p| {
             let open = 1.0 - smoothstep(near, under, (tops[place(p)] - p[1]) / size);
             // The very top less than what is just below it: the flames of the rest meet there.
             let up = (p[1] - low[1]) / tall;
@@ -361,7 +372,7 @@ fn burning_points(faces: &[Face], cell: f32) -> Vec<[f32; 4]> {
             if strength > 0.02 {
                 points.push([p[0] / cell, p[1] / cell, p[2] / cell, strength]);
             }
-        }));
+        });
     }
     // Too many: evenly fewer.
     let every = points.len().div_ceil(MOST_POINTS).max(1);
@@ -378,7 +389,7 @@ fn follow(before: Option<[i32; 3]>, wanted: Vector) -> [i32; 3] {
 }
 
 impl Fire {
-    /// What the frame's faces change: the points that feed it and where its box stands. How far
+    /// What the frame's faces change: where its box stands. How far
     /// the box moved, in cells.
     fn place(&mut self) -> [i32; 3] {
         let faces = std::mem::take(&mut self.faces);
@@ -390,8 +401,7 @@ impl Fire {
             self.size = size_of([low, high]);
             self.cell = (self.size / CELLS_TALL).max(1e-6);
         }
-        self.points = burning_points(&faces, 0.5 * self.cell);
-        self.head = head_ball(&faces);
+        self.surface = faces;
         let cell = self.cell;
         self.middle = [0.5 * (low[0] + high[0]), high[1], 0.5 * (low[2] + high[2])];
         // Half the body's height of room over it, the rest of the box around and under its top.
@@ -515,16 +525,18 @@ pub fn pass() {
     STATE.with_borrow_mut(|s| {
         let gone = s.last.map_or(0.0, |last| (now - last).clamp(0.0, 0.25) as f32);
         s.last = Some(now);
-        let due = s.left + gone;
-        // After a pause of the picture it goes on from where it was, not faster.
-        let steps = ((due / STEP) as u32).min(MOST_STEPS);
-        s.left = (due - steps as f32 * STEP).min(STEP);
         s.fires.retain(|f| now - f.burned < AFTER && now >= f.burned);
         let frame = s.frame;
         let mut burns = Vec::new();
         for f in &mut s.fires {
             f.drawn = false;
             let new = f.corner.is_none();
+            // Half the fires are half a step behind the others (`left`): on a screen with twice as
+            // many frames as steps they take turns. After a pause of the picture it goes on from
+            // where it was, not faster.
+            let due = f.left + gone;
+            let steps = ((due / STEP) as u32).min(MOST_STEPS);
+            f.left = (due - steps as f32 * STEP).min(STEP);
             let shift = f.place();
             let Some(corner) = f.corner else { continue };
             // Its flame is asked for in every frame it burns, after this pass.
@@ -534,6 +546,11 @@ pub fn pass() {
             let steps = if new && f.strength >= 1.0 { WARM_STEPS } else { steps };
             // The box's move must be taken by a step.
             let steps = if shift != [0; 3] { steps.max(1) } else { steps };
+            // What burns is only asked for by a step.
+            if steps > 0 {
+                f.points = burning_points(&f.surface, 0.5 * f.cell);
+                f.head = head_ball(&f.surface);
+            }
             f.drawn = true;
             burns.push(Burn {
                 number: f.number,

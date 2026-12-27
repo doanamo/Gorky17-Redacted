@@ -31,24 +31,37 @@ flame, which it replaces: `Motion.md`, "The flame and the characters in front".
   soot) on twice as many each way. The flow is smooth, what it carries is not, so the fine cells go to the gas; whirls
   too small for the flow's grid are added to it where the gas is hot.
 - **A step** (1/60 s of the game's clock, at most three a frame): the flow carries itself; heat lifts it, whirls are kept
-  turning, noise that repeats in space stirs it; 18 rounds of Jacobi from the last pressure make it keep its volume;
-  it carries the gas (MacCormack, held within the values it came from: plain carrying smears the flames to fog).
+  turning, noise that repeats in space stirs it; pressure makes it keep its volume (rounds of Jacobi, most of them on a grid half as fine each way, from the last
+  step's there, and four on the flow's to finish); it carries the gas (MacCormack, held within the values it came from: plain carrying smears the flames to fog).
 - **Flames end by cooling:** heat falls by a constant and by its square, so a flame's length is its speed times how long
   it stays hot. This is what makes it small; less fuel only makes it sparser.
 - **The box stands in the world** and follows the body in whole flow cells, taken up by the next step's look-up: nothing
   is resampled, a walking body leaves its flames behind, and the camera moves nothing.
+- **Only where there is fire:** the gas is worked out in tiles of 8 × 8 × 4 fine cells that have fuel or are so near hot
+  gas that a step can carry it in, about a fifth of them. A tile left goes on for two steps, or old gas would stay in
+  the other of the two grids and come back.
+- **All fires go through each stage together** (one concurrent encoder, a barrier after each stage): one fire's stages are
+  too small to fill the GPU, and one after the other they mostly waited.
+- **Turns:** every other fire is half a step behind, so at 120 frames a second they don't all step in the same frames.
+  What burns is worked out on the CPU, only for a step.
 - **Nothing feeds back into the game,** and none of it uses the game's `rand`.
 
 ## The picture
-- **Against the depth twin,** in a command buffer of its own after the bodies: a way through the box for each twin pixel
-  ends at what is seen there. So limbs, other characters and scenery before the fire hide it, and it needs none of the
-  flame's soft depth.
+- **Against the depth twin,** in a command buffer of its own after the bodies: a way through the box ends at what is seen
+  there. So limbs, other characters and scenery before the fire hide it, and it needs none of the flame's soft depth.
+- **Small, then scaled up by depth:** a way for each 1.5 of the game's pixels or so (2 × 2 of the twin's at 3×, 3 × 3 at
+  4.5×). All depths behind the fire's box count as one when scaling: the scenery's painted depths come in steps, which
+  otherwise showed as lines across the flames before them.
+- **All fires in one pass,** into one texture: a way is hundreds of looks one after the other, so a pass for each fire
+  takes about as long at any size.
 - **Colour:** a black body's (Wien's law for three wavelengths) at 1150 to 1960 K by the heat, times the soot: gas that
   has just caught fire is almost clear, as at a real flame's root.
 - **Strides must be a third of the finest detail.** The wisps finer than the grid are folded in from noise as the picture is
   made; with strides longer than that they showed as rings around the body, or as dots with the strides' start jittered.
-  Cold air is skipped by a coarse map of where there is gas, widened by as far as the noise can move it; skipping by the
-  gas found on the way itself missed thin fire on a surface.
+  Cold air is skipped by a coarse map of where there is gas, widened by as far as the noise can move it, always by whole
+  strides: ways that start anew at a block's side are all in step there, which shows as a line. Within the map's blocks
+  one look at the gas saves the noise's looks where there is none; only the stride must stay short there, or thin fire
+  on a surface is missed.
 - **Its light:** the gas is summed into 12 lights on the GPU, so the light flickers with the very flames. They light the body by its
   surface's slope (from the depths) and the scenery evenly, as its painted depths come in steps.
 - **Laid over** the twin where the game would draw its sprite, in linear light; the shader reads the picture under it
@@ -63,6 +76,9 @@ flame, which it replaces: `Motion.md`, "The flame and the characters in front".
 - **Limit:** a body is no obstacle to the gas, only to the eye.
 
 ## Checking
+- **What costs what:** `--log-frame-timing` has the fluid and the pictures as buffers of their own, but their times
+  overlap with the other passes', and leaving a part out misleads: without the pictures nothing waits for the fluid. To
+  time a stage, give it a command buffer of its own and wait for it.
 - `--log-fire` prints a line per fire and frame: what feeds it, its box, its move, its strength and its place on screen.
 - A burning hero: `Build/Game --background --deterministic --skip-videos --level 01__port_trabant --repair-items
   "1200;state Sullivan 1" --save-screens DIR --screens-from 1230 --screens-every 10 --quit-after-frames 1290` (with
