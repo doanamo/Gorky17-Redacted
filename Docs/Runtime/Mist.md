@@ -173,6 +173,15 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   itself and all the rest along (each cell takes the values from where its mist was a step ago). The grid smears whirls
   out as it carries them, so each is pushed around its own middle a little, but only those turning faster than 0.6 a
   second: with all of them the faintest kept each other going and the fluid never came to rest.
+- **Nothing in the step makes the flow faster.** The push that keeps a whirl turning grows with how fast it turns,
+  while the smearing it makes up for is none where the flow is the same all along its way: a jet along a wall or
+  through a gap one cell wide. There the push outran the calming, the jet fed itself, and among scattered scenery (a
+  yard's rubble, a fence's posts) a walk past was enough to set the whole grid whirling at thousands of pixels a
+  second, never to rest. So the push turns a cell's flow but makes it no faster than the fastest of the flows it was
+  mixed from a step ago (what the smearing took), and after the step no cell flows faster than the fastest did before
+  it: the volume is kept only roughly (few rounds, an old pressure, cells the scenery cuts apart), which among such
+  scenery can feed a jet too. Over open ground neither changes anything to speak of.
+  `it_comes_to_rest_among_scattered_scenery` walks four through rubble.
 - **The wisps go with the flow:** the shader looks the mist's pattern up as far back as the mist was carried (to 48
   pixels; it returns in 5 s), so the wisps curl with the whirls.
 - **What is trodden away is apart from what flows.** A flow that keeps its volume closes in behind whatever moves

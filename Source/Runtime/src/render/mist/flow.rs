@@ -238,6 +238,9 @@ pub struct Wake<Who> {
     /// and the shares of the four cells around it and of the cell itself (for those in the scenery).
     came: Vec<(u32, [f32; 5])>,
     whole: Vec<f32>,
+    /// Per cell stepped, the fastest (squared) of the flows its own was mixed from at the last
+    /// step: how fast it was before the grid smeared it.
+    unsmeared: Vec<f32>,
     spare: Vec<f32>,
     pressure: Vec<f32>,
     piling: Vec<f32>,
@@ -278,6 +281,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             ways: std::array::from_fn(|_| vec![0.0; cells]),
             came: Vec::new(),
             whole: vec![0.0; cells],
+            unsmeared: vec![0.0; cells],
             spare: vec![0.0; cells],
             pressure: vec![0.0; cells],
             piling: vec![0.0; cells],
@@ -381,6 +385,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
                 self.cleared.fill(0.0);
                 self.blown.fill(0.0);
                 self.pressure.fill(0.0);
+                self.unsmeared.fill(0.0);
                 self.picture.bytes.clear();
                 return false;
             }
@@ -435,7 +440,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         self.stand();
         self.picture.bytes.clear();
         let Some(moving) = self.moving else { return };
-        for field in self.fields.iter_mut().chain([&mut self.pressure, &mut self.cleared, &mut self.blown]) {
+        for field in self.fields.iter_mut().chain([&mut self.pressure, &mut self.cleared, &mut self.blown, &mut self.unsmeared]) {
             self.spare.fill(0.0);
             for y in 0..DOWN as i32 {
                 let from_y = y + by[1];
@@ -603,6 +608,14 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             self.settle(hx, hy);
         }
         let Some([x0, y0, x1, y1]) = self.flowing else { return };
+        // The fastest flow now (squared), with all that moves the mist in it: nothing below may
+        // make any cell faster than that.
+        let mut fastest = 0.0f32;
+        for y in y0..=y1 {
+            for i in y * ACROSS + x0..=y * ACROSS + x1 {
+                fastest = fastest.max(self.fields[U][i] * self.fields[U][i] + self.fields[V][i] * self.fields[V][i]);
+            }
+        }
         self.whirl([x0, y0, x1, y1], hx, hy);
         self.level([x0, y0, x1, y1], hx, hy);
         // All goes where the flow takes it: each cell's values come from where its mist was a step
@@ -626,6 +639,10 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
                         shares[k] = 0.0;
                     }
                 }
+                // The fastest of the flows the cell's own is mixed from: what the whirls may be
+                // kept turning up to.
+                let fast = |n: usize| if self.solid[n] { 0.0 } else { u[n] * u[n] + v[n] * v[n] };
+                self.unsmeared[i] = fast(j).max(fast(j + 1)).max(fast(j + ACROSS)).max(fast(j + ACROSS + 1)).max(fast(i));
                 self.came.push((j as u32, shares));
             }
         }
@@ -644,8 +661,13 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
                 field[row.clone()].copy_from_slice(&self.spare[row]);
             }
         }
-        // The flow carries the mist along, calms and lets what it churned up settle.
         let (calm, settle) = ((-STEP / CALMS).exp(), (-STEP / SETTLES).exp());
+        let calm_squared = calm * calm;
+        // The flow carries the mist along, calms and lets what it churned up settle. No cell flows
+        // faster than the fastest did before the step: keeping the flow's volume is done roughly
+        // (a few rounds, from a pressure a step old, between cells the scenery cuts apart), and
+        // among scattered scenery it could otherwise feed a jet that never dies down.
+        let most = fastest * calm_squared;
         let [u, v, carried_x, carried_y, _, lift] = &mut self.fields;
         for y in y0..=y1 {
             for x in x0..=x1 {
@@ -654,6 +676,12 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
                 carried_y[i] = (carried_y[i] + v[i] * STEP).clamp(-REACH, REACH);
                 u[i] *= calm;
                 v[i] *= calm;
+                let now = u[i] * u[i] + v[i] * v[i];
+                if now > most {
+                    let less = (most / now).sqrt();
+                    u[i] *= less;
+                    v[i] *= less;
+                }
                 lift[i] = (lift[i] * settle).clamp(0.0, CHURNED);
             }
         }
@@ -689,7 +717,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
                 self.blown[i] = (self.blown[i] * back_in * edge).clamp(0.0, 1.0 - LEAST);
                 if x < flowing[0] || x > flowing[2] || y < flowing[1] || y > flowing[3] {
                     // No longer among the cells that flow.
-                    (u[i], v[i]) = (0.0, 0.0);
+                    (u[i], v[i], self.unsmeared[i]) = (0.0, 0.0, 0.0);
                     lift[i] *= settle;
                 } else if edge < 1.0 {
                     (u[i], v[i], lift[i]) = (u[i] * edge, v[i] * edge, lift[i] * edge);
@@ -708,8 +736,9 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
     }
 
     /// The whirls kept turning: the grid smears them out as it carries them, so each is pushed
-    /// around its own middle a little, the more the faster it turns.
+    /// around its own middle a little, the more the faster it turns, up to what the smearing took.
     fn whirl(&mut self, [x0, y0, x1, y1]: [usize; 4], hx: f32, hy: f32) {
+        let calmed = (-2.0 * STEP / CALMS).exp();
         let [u, v, ..] = &mut self.fields;
         let turning = &mut self.piling;
         let (xa, ya, xb, yb) = (x0.saturating_sub(1).max(1), y0.saturating_sub(1).max(1), (x1 + 1).min(ACROSS - 2), (y1 + 1).min(DOWN - 2));
@@ -731,8 +760,19 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
                 let turns = ((turning[i].abs() - 0.6) / 2.4).clamp(0.0, 1.0);
                 if length > 1e-5 && turns > 0.0 {
                     let push = WHIRLS * turns * hx * turning[i] * STEP / length;
+                    let before = u[i] * u[i] + v[i] * v[i];
                     u[i] += toward[1] * push;
                     v[i] -= toward[0] * push;
+                    // It gives back what the smearing took and no more: a cell is turned, but
+                    // made no faster than the fastest of the flows its own was mixed from. Where
+                    // nothing is smeared (a jet along a wall or through a gap, the same all along
+                    // its way) the push would else outrun the calming and feed the jet for good.
+                    let (now, most) = (u[i] * u[i] + v[i] * v[i], before.max(self.unsmeared[i] * calmed));
+                    if now > most {
+                        let less = (most / now).sqrt();
+                        u[i] *= less;
+                        v[i] *= less;
+                    }
                 }
             }
         }
@@ -1155,6 +1195,43 @@ mod tests {
                 }
             }
             assert!(rests.is_some_and(|s| s < 70.0), "flat {flat} at {rate}: {rests:?}");
+        }
+    }
+
+    #[test]
+    fn it_comes_to_rest_among_scattered_scenery() {
+        // Rubble: scattered solid cells with ways one cell wide between them, where a jet along a
+        // wall or through a gap is carried on unsmeared. Whoever walks there must leave no flow
+        // that feeds itself: none faster than what moved it, and all at rest soon after.
+        for seed in [0u32, 4, 7] {
+            let (cols, rows) = (ACROSS, DOWN);
+            let mut scenery = Scenery { cols, rows, solid: vec![false; cols * rows] };
+            for y in 20..70 {
+                for x in 40..130 {
+                    let hash = (x as u32 * 73856093) ^ (y as u32 * 19349663) ^ (seed * 83492791);
+                    scenery.solid[y * cols + x] = (hash >> 7) % 100 < 22 + 3 * seed;
+                }
+            }
+            let mut wake = Wake::<u32>::new(1, scenery);
+            let middle = [528.0, 336.0];
+            // Four walkers going to and fro through it at 60 map pixels a second, for 20 s.
+            let at = |who: u32, time: f32| {
+                let a = (seed * 7 + who * 13) as f32;
+                let (cx, cy) = (500.0 + 90.0 * (a * 1.3).sin(), 260.0 + 50.0 * (a * 2.1).cos());
+                let along = 150.0 - (time * 60.0 % 600.0 - 300.0).abs();
+                [cx + (a * 0.9).cos() * along, cy + 0.5 * (a * 0.9).sin() * along]
+            };
+            let (mut fastest, mut rests) = (0.0f32, None);
+            for i in 0..=80 * 60 {
+                let time = i as f32 / 60.0;
+                let feet: Vec<(u32, [f32; 2], f32)> = (0..4).map(|who| (who, at(who, time.min(20.0)), 1.0)).collect();
+                let moving = wake.frame(middle, time as f64, &feet, &[], 0.5);
+                fastest = fastest.max(wake.state().0);
+                if time > 20.0 && !moving && rests.is_none() {
+                    rests = Some(time - 20.0);
+                }
+            }
+            assert!(fastest < 400.0 && rests.is_some_and(|s| s < 60.0), "rubble {seed}: fastest {fastest}, rests {rests:?}");
         }
     }
 
