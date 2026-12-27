@@ -31,9 +31,9 @@ use crate::render::zoom::View;
 
 /// The locations with mist (their backgrounds' names, which ground.rs must have): how much of it
 /// (a share of `STRENGTH`), and where it drifts if not from right to left: the way on screen in degrees, 0 to
-/// the right and 90 away from the camera. The open air has the most, by the shore more than
-/// further inland (the museum's grounds, the city), the damp sewers and the silos over them as much
-/// as inland, a room a trace, and a fight more than the map around it (but in the city). The hotel's roof, high over
+/// the right and 90 away from the camera. The silos' map has the most, then the open air, by the shore more
+/// than further inland (the museum's grounds, the city), the damp sewers as much as inland, a room a
+/// trace, and a fight more than the map around it (but in the city and the silos). The hotel's roof, high over
 /// the streets, has none, and the small rooms have floating dust instead (dust.rs).
 const MIST: &[(&str, f32, Option<f32>)] = &[
     ("01_port", SHORE, None),
@@ -65,7 +65,7 @@ const MIST: &[(&str, f32, Option<f32>)] = &[
     ("02_serwers", SEWERS, None),
     ("02__sewers_shogoth", FIGHT_SEWERS, None),
     ("01__port_silos", FIGHT_SEWERS, None),
-    ("01_port_silos", SEWERS, None),
+    ("01_port_silos", SILOS, None),
     ("01__port_store", FIGHT_INSIDE, None),
     ("01_port_chief", INSIDE, None),
     ("03_museum", INSIDE, None),
@@ -92,13 +92,15 @@ const MIST: &[(&str, f32, Option<f32>)] = &[
     ("05__lab_rightlowercorner", FIGHT_INSIDE, None),
     ("05__lab_thelastbattle", FIGHT_INSIDE, None),
 ];
-/// How much mist the open air has by the shore and inland, the sewers (and silos) and a room.
+/// How much mist the open air has by the shore and inland, the sewers, the silos and a room.
 const SHORE: f32 = 0.5;
 const INLAND: f32 = 0.4;
 const SEWERS: f32 = 0.4;
+const SILOS: f32 = 1.0;
 const INSIDE: f32 = 0.2;
 /// The same in a fight, seen from nearer: more, a room most of all, as a trace hardly shows there.
-/// The city's fights have no more than its map: their pale, open streets show the mist most.
+/// The city's fights have no more than its map: their pale, open streets show the mist most. The
+/// silos' fight has what the sewers' have, less than its map.
 const FIGHT_SHORE: f32 = 0.625;
 const FIGHT_INLAND: f32 = 0.5;
 const FIGHT_SEWERS: f32 = 0.5;

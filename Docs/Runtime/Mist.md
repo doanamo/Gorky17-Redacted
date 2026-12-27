@@ -6,11 +6,12 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 `render/renderer/mist.rs` (the passes), `render/ground.rs` (a pixel's place in the location); effect: `Features.md`; cost: `Performance.md`, "Cost of the options".
 
 ## Where it lies
-- **Which locations have mist** nothing in the data says: `mist.rs` lists them with how much each has: the open air the most, by the
-  shore (the port) more than inland (the museum's grounds, the city), the damp sewers and the silos that lead to them as much as
+- **Which locations have mist** nothing in the data says: `mist.rs` lists them with how much each has: the silos' walking map the most
+  (its floor is dark and lies in the middle of a black picture, where less hardly shows), then the open air, by the
+  shore (the port) more than inland (the museum's grounds, the city), the damp sewers as much as
   inland, a room half of that, the hotel's roof none. A fight has a quarter more than its kind of place has on a
-  walking map (but in the city, whose pale,
-  open streets show the mist most), and one in a room twice as much: a room's trace hardly shows on a battle's floor.
+  walking map (but in the city, whose pale, open streets show the mist most, and in the silos, whose fight has as much
+  as the sewers'), and one in a room twice as much: a room's trace hardly shows on a battle's floor.
   `ground-mist-strength` multiplies them all.
 - **It is a volume, marched through:** from half again over the highest crest (where piled-up and churned mist
   rises) down to what a pixel shows, ten steps go along the way to the camera, each with the mist of the place that way passes over at that height (a walking map is seen from one
