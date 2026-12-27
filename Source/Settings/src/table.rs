@@ -535,7 +535,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         section: "Lighting",
         name: "god-ray-strength",
-        default: "1",
+        default: "1.4",
         kind: Kind::Number { min: 0.0, max: 2.0 },
         description: "How bright the shafts of moonlight are, 0-2.",
     },

@@ -627,7 +627,7 @@ pub struct State {
     /// `--god-rays`: faint shafts of moonlight between the clouds' shadows (the default; off with
     /// --no-god-rays; they need cloud-shadows).
     pub god_rays: bool,
-    /// `--god-ray-strength F`: how bright they are, 0-2 (default 1).
+    /// `--god-ray-strength F`: how bright they are, 0-2 (default 1.4).
     pub god_ray_strength: f32,
     /// `--cloud-shadow-debug N`: the picture dimmed by 1: the sky's share of the light, 2: the
     /// clouds as if the sky were the only light; 3: the rays alone on black, at full
