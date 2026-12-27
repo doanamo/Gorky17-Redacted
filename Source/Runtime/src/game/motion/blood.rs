@@ -163,7 +163,7 @@ pub fn tick(this: Particles) -> Flow<u32> {
 /// sprite batch, where it would be drawn over the next object.
 pub fn draw(this: Particles) -> Flow<u32> {
     // The drops lie on the ground, under the ground mist, though they are drawn after it.
-    crate::render::mist::in_layer(crate::render::mist::Layer::Under, || {
+    let flow = crate::render::mist::in_layer(crate::render::mist::Layer::Under, || {
         let flow = tick_or_draw(this, |p| {
             DRAWING.with(|d| d.set(true));
             let result = particles_draw::original(p);
@@ -174,7 +174,11 @@ pub fn draw(this: Particles) -> Flow<u32> {
             sprite_batch_flush();
         }
         flow
-    })
+    });
+    if matches!(flow, Flow::Done(_)) {
+        crate::render::fire::blood_drawn(Some(this));
+    }
+    flow
 }
 
 /// The frame a hit's drop is drawn with (from the hook on `sprite_draw_world`). The game draws a

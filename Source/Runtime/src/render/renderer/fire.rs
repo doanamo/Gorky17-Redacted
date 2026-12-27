@@ -1,5 +1,5 @@
-//! The volumetric fire's passes (render/fire.rs, render/ground_fire.rs, render/flame_jet.rs, fire.metal): the fluids of
-//! the burning bodies, the burning ground and the flame throwers' flames stepped by compute kernels, all of them together, then their fires and the light they throw drawn small into
+//! The volumetric fire's passes (render/fire.rs, render/ground_fire.rs, render/flame_jet.rs, render/fire_burst.rs, fire.metal): the fluids of
+//! the burning bodies, the burning ground, the flame throwers' flames and the Molotovs' bursts stepped by compute kernels, all of them together, then their fires and the light they throw drawn small into
 //! one texture from the depth twin and scaled up into a picture each, after the 3D scene's bodies;
 //! and the pictures laid over the twin where the game draws the flame.
 
@@ -21,6 +21,7 @@ pub(super) struct Pipelines {
     body: Kind,
     ground: Kind,
     jet: Kind,
+    burst: Kind,
     /// A picture over the twin.
     over: Pipeline,
 }
@@ -31,6 +32,7 @@ impl Pipelines {
             Shape::Body => &self.body,
             Shape::Ground => &self.ground,
             Shape::Jet => &self.jet,
+            Shape::Burst => &self.burst,
         }
     }
 }
@@ -81,7 +83,10 @@ const LIGHT_LAYERS: usize = 12;
 /// The ground's lights, one for each tile of its box, and as many of a flame thrower's (fire.metal, `FIRE_PARTS`).
 const GROUND_LIGHTS: usize = ground_fire::ACROSS * ground_fire::ACROSS;
 fn light_count(grid: Grid) -> usize {
-    if grid.shape == Shape::Body { LIGHTS } else { GROUND_LIGHTS }
+    match grid.shape {
+        Shape::Body | Shape::Burst => LIGHTS,
+        Shape::Ground | Shape::Jet => GROUND_LIGHTS,
+    }
 }
 
 /// The pixels a side of the ground's map (`fire_map`), and the size of the light over it
@@ -123,6 +128,7 @@ impl Ahead {
                 values.setConstantValue_type_atIndex(NonNull::from(&looks).cast(), MTLDataType::Int, 2);
                 values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Ground)).cast(), MTLDataType::Bool, 3);
                 values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Jet)).cast(), MTLDataType::Bool, 4);
+                values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Burst)).cast(), MTLDataType::Bool, 5);
             }
             self.library.newFunctionWithName_constantValues_error(&NSString::from_str(name), &values).map_err(|e| format!("no {name}: {e}"))
         };
@@ -156,6 +162,7 @@ impl Ahead {
             body: kind(quality.grid())?,
             ground: kind(quality.ground())?,
             jet: kind(quality.jet())?,
+            burst: kind(quality.burst())?,
             over: make(function(&self.library, "fragment_fire_over")?, "fragment_fire_over", &[MTLPixelFormat::BGRA8Unorm], true)?,
         })
     }
@@ -232,7 +239,7 @@ struct Drawn {
 /// The shader's `FireJet`.
 #[repr(C)]
 struct Jet {
-    /// How many, and how long each flies in seconds.
+    /// How many; how long each of a flame thrower's flies in seconds, or a burst's pool (`Fuel::Burst`).
     count: [f32; 4],
     puffs: [Puff; PUFFS],
 }
@@ -282,7 +289,7 @@ impl Volume {
             work: private(4 * (3 + tile_count(grid)))?,
             air: private(4 * group_count(grid))?,
             air_work: private(4 * (3 + group_count(grid)))?,
-            // (The ground burns all over, and a flame thrower's puffs tell by themselves: they need none.)
+            // (The ground burns all over, and puffs tell by themselves: they need none.)
             fuel: private(if grid.shape == Shape::Body { 4 * grid.fine().iter().product::<usize>() } else { 4 })?,
             lights: private(16 * LIGHTS * (1 + LIGHT_LAYERS))?,
             field: if grid.shape == Shape::Ground { Some(field()?) } else { None },
@@ -347,7 +354,7 @@ struct Going<'a> {
     volume: &'a mut Volume,
     burn: &'a Burn,
     kernels: &'a [Kernel; KERNELS.len()],
-    /// A body's points, or where a flame thrower's puffs are, and how many.
+    /// A body's points, or where puffs are, and how many.
     points: Option<(Buffer, usize)>,
     new: bool,
 }
@@ -365,13 +372,16 @@ impl Going<'_> {
             b.fuel.place(),
         ]
     }
-    /// A flame thrower's puffs (fire.metal, `FireJet`) as buffer `index`.
+    /// A flame thrower's or a burst's puffs (fire.metal, `FireJet`) as buffer `index`.
     fn puffs(&self, steps: &Steps, index: usize) {
-        if let Fuel::Jet { puffs, life, .. } = &self.burn.fuel {
-            let mut jet = Jet { count: [puffs.len().min(PUFFS) as f32, *life, 0.0, 0.0], puffs: [Puff { at: [0.0; 4], way: [0.0; 4] }; PUFFS] };
-            jet.puffs.iter_mut().zip(puffs).for_each(|(to, p)| *to = *p);
-            steps.values(&jet, index);
-        }
+        let (puffs, [a, b]) = match &self.burn.fuel {
+            Fuel::Jet { puffs, life, .. } => (puffs, [*life, 0.0]),
+            Fuel::Burst { puffs, pool, .. } => (puffs, *pool),
+            Fuel::Body { .. } | Fuel::Ground(_) => return,
+        };
+        let mut jet = Jet { count: [puffs.len().min(PUFFS) as f32, a, b, 0.0], puffs: [Puff { at: [0.0; 4], way: [0.0; 4] }; PUFFS] };
+        jet.puffs.iter_mut().zip(puffs).for_each(|(to, p)| *to = *p);
+        steps.values(&jet, index);
     }
     /// The box's move for step `n`, and `last`.
     fn shift(&self, n: u32, last: bool) -> [i32; 4] {
@@ -634,6 +644,21 @@ impl Renderer {
                         // In the fine cells, and between them too: they are further apart than a tile.
                         let along: Vec<[f32; 4]> = puffs.windows(2).flat_map(|p| [0.0, 0.5].map(|t| std::array::from_fn(|k| 2.0 * (p[0].at[k] + t * (p[1].at[k] - p[0].at[k]))))).collect();
                         Some((buffer(&device, &along), along.len()))
+                    }
+                    Fuel::Burst { puffs, middle, pool: [radius, dried], .. } if *dried < 1.0 => {
+                        // All through each, and over the pool: `fire_fuel` tells the tiles 5 fine cells around a point.
+                        let n = (2.0 * radius / 9.0).ceil() as i32;
+                        let pool = (0..(2 * n + 1).pow(2)).map(|i| [i % (2 * n + 1) - n, i / (2 * n + 1) - n].map(|v| 9.0 * v as f32));
+                        let mut within: Vec<[f32; 4]> = puffs.iter().flat_map(|p| {
+                            let n = (2.0 * p.at[3] / 9.0).ceil() as i32;
+                            (0..(2 * n + 1).pow(3)).map(move |i| {
+                                let side = 2 * n + 1;
+                                let step = [i % side - n, i / side % side - n, i / (side * side) - n];
+                                std::array::from_fn(|k| if k < 3 { 2.0 * p.at[k] + 9.0 * step[k] as f32 } else { 0.0 })
+                            })
+                        }).collect();
+                        within.extend(pool.map(|[x, z]| [2.0 * middle[0] + x, 1.0, 2.0 * middle[2] + z, 0.0]));
+                        Some((buffer(&device, &within), within.len()))
                     }
                     _ => None,
                 };

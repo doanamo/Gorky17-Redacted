@@ -24,10 +24,11 @@
 use std::cell::RefCell;
 
 use bridge::characters::Character;
+use bridge::effects::Particles;
 use bridge::models::{DRAWN_PART, MESH_TRANSFORM, MeshFaces, ModelPart, PERSPECTIVE, PERSPECTIVE_SCALE, VIEW_TRANSFORM};
 use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH};
 
-use crate::render::{flame_jet, ground_fire};
+use crate::render::{fire_burst, flame_jet, ground_fire};
 use crate::render::shadows::map::{SCREEN_DEPTH, point_values, transform_values};
 
 /// How finely the fires are worked out and drawn (`--fire-quality`): everything goes by the cells,
@@ -72,6 +73,14 @@ impl Quality {
             Quality::High => Grid { low: [72, 48, 72], tall: 41.0, pixel: 0.67, shape: Shape::Jet },
         }
     }
+    /// A Molotov's burst: some 4.6 metres each way and 5 up.
+    pub fn burst(self) -> Grid {
+        match self {
+            Quality::Low => Grid { low: [40, 48, 40], tall: 16.0, pixel: 1.5, shape: Shape::Burst },
+            Quality::Medium => Grid { low: [56, 64, 56], tall: 22.0, pixel: 1.2, shape: Shape::Burst },
+            Quality::High => Grid { low: [64, 72, 64], tall: 25.0, pixel: 1.0, shape: Shape::Burst },
+        }
+    }
 }
 
 /// The kinds of fire (fire.metal).
@@ -82,6 +91,8 @@ pub enum Shape {
     Ground,
     /// A flame thrower's (`FIRE_JET`).
     Jet,
+    /// Where a Molotov breaks (`FIRE_BURST`).
+    Burst,
 }
 
 /// A level's box.
@@ -104,8 +115,10 @@ impl Grid {
     }
     /// How fine it is next to the finest, and the looks in each stride (fire.metal, `FIRE_DETAIL`, `FIRE_LOOKS`).
     pub fn detail(self) -> (f32, i32) {
-        // (Finer wisps than these make the low fire on the ground grainy.)
-        ((self.tall / 46.0).min(if self.shape == Shape::Ground { 0.7 } else { 1.0 }), if self.pixel > 0.7 { 2 } else { 1 })
+        // (Finer wisps than these make the low fire on the ground grainy. A burst's cells are so large that
+        // wisps of their size would look like wool.)
+        let finer = if self.shape == Shape::Burst { 1.25 } else { 1.0 };
+        ((finer * self.tall / 46.0).min(if self.shape == Shape::Ground { 0.7 } else { 1.0 }), if self.pixel > 0.7 { 2 } else { 1 })
     }
 }
 /// The lights a fire gives (fire.metal, `FIRE_LIGHTS`) and the noise's texels a side.
@@ -129,6 +142,8 @@ const CATCHES: f32 = 0.4;
 const WARM_STEPS: u32 = 14;
 /// The most fires at once; the others keep the game's sprite.
 const MOST: usize = 9;
+/// More hits than a location ever holds the blood of (`pass`).
+const MOST_HITS: usize = 10_000;
 /// The most points of a body that feed its fire.
 const MOST_POINTS: usize = 4000;
 /// The people's models and the bones of their heads, with what they wear on them (Fire.md, "What burns"):
@@ -246,6 +261,9 @@ struct State {
     last: Option<f64>,
     /// The frame of the last pass the renderer did.
     passed: Option<u64>,
+    /// The fires to be laid over the scene once the blood of the hit `after` is drawn (`blood_drawn`).
+    over: Vec<u64>,
+    after: Option<Particles>,
     /// The frame each character's status was last drawn in: who came into view, and who only caught fire.
     seen: std::collections::HashMap<Character, u64>,
 }
@@ -263,6 +281,7 @@ pub fn wanted() -> bool {
 pub fn new_location() {
     ground_fire::new_location();
     flame_jet::new_location();
+    fire_burst::new_location();
     STATE.with_borrow_mut(|s| {
         s.fires.clear();
         s.seen.clear();
@@ -302,6 +321,7 @@ pub fn status_drawn(who: Character) {
     if !wanted() {
         return;
     }
+    blood_drawn(None);
     let number = STATE.with_borrow_mut(|s| {
         if s.seen.len() > 256 {
             s.seen.clear();
@@ -314,6 +334,18 @@ pub fn status_drawn(who: Character) {
         if let Some(m) = state.ddraw.metal.as_mut() {
             m.fire_over(target, depth, number);
         }
+    }
+}
+
+/// After a hit's blood was drawn, or (`None`) by when all of it must have been: the fires that waited for the last.
+pub fn blood_drawn(hit: Option<Particles>) {
+    let over = STATE.with_borrow_mut(|s| if hit.is_none() || s.after == hit { std::mem::take(&mut s.over) } else { Vec::new() });
+    if over.is_empty() {
+        return;
+    }
+    let state = crate::state();
+    if let (Some((target, depth)), Some(m)) = (state.ddraw.target_and_depth(), state.ddraw.metal.as_mut()) {
+        over.into_iter().for_each(|n| m.fire_over(target, depth, n));
     }
 }
 
@@ -554,16 +586,16 @@ impl Ways {
     }
 }
 
-/// The most puffs of a flame thrower's flame (fire.metal, `FIRE_PUFFS`).
+/// The most puffs of a flame thrower's flame, or gobs of a burst's fuel (fire.metal, `FIRE_PUFFS`).
 pub const PUFFS: usize = 32;
 
-/// A puff of a flame thrower's flame (fire.metal, `FirePuff`).
+/// A puff of a flame thrower's flame, or a gob of a burst's fuel (fire.metal, `FirePuff`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 pub struct Puff {
     /// Its middle, and w how wide it is by now.
     pub at: [f32; 4],
-    /// Where it flies (cells a second); w: the share of its life that is over.
+    /// Where it flies (cells a second); w: the share of its life that is over, or how hard a gob burns.
     pub way: [f32; 4],
 }
 
@@ -581,15 +613,19 @@ pub enum Fuel {
     /// A flame thrower's: the puffs of its flame from the muzzle on, in the flow's cells from the box's corner,
     /// how long each flies (seconds), and the muzzle.
     Jet { puffs: Vec<Puff>, life: f32, muzzle: Vector },
+    /// A burst's: its gobs of fuel, in the same cells, where on the ground it is, how much the gas still swells (1 at first), and
+    /// its pool's radius and how much of that has dried up.
+    Burst { puffs: Vec<Puff>, middle: Vector, swells: f32, pool: [f32; 2] },
 }
 
 impl Fuel {
-    /// The shader's `Fire::head`: a person's head, or a flame thrower's muzzle.
+    /// The shader's `Fire::head`: a person's head, a flame thrower's muzzle, or a burst's middle and its swelling.
     pub fn place(&self) -> [f32; 4] {
         match self {
             Fuel::Body { head, .. } => *head,
             Fuel::Ground(_) => [0.0; 4],
             Fuel::Jet { muzzle, .. } => [muzzle[0], muzzle[1], muzzle[2], 0.0],
+            Fuel::Burst { middle, swells, .. } => [middle[0], middle[1], middle[2], *swells],
         }
     }
 }
@@ -615,7 +651,7 @@ impl Frame {
 /// A fire for the renderer (`Renderer::fire_pass`): its box and what feeds it, lengths in the
 /// flow's cells.
 pub struct Burn {
-    /// A body's from 1 on; the ground's is `ground_fire::NUMBER`, a flame thrower's from `flame_jet::NUMBER` on.
+    /// A body's from 1 on; the ground's is `ground_fire::NUMBER`, a flame thrower's from `flame_jet::NUMBER` on, a burst's from `fire_burst::NUMBER` on.
     pub number: u64,
     pub grid: Grid,
     pub new: bool,
@@ -654,6 +690,7 @@ impl Burn {
                 let beyond = match self.grid.shape {
                     Shape::Ground => ground_fire::BEYOND * self.grid.low[0] as f32 / ground_fire::ACROSS as f32,
                     Shape::Jet => flame_jet::BEYOND * self.metre,
+                    Shape::Burst => fire_burst::BEYOND * self.metre,
                     Shape::Body => 0.2 * self.grid.low[k] as f32,
                 };
                 match (i >> k & 1 == 0, k) {
@@ -683,7 +720,11 @@ impl Burn {
             with(up, first[1]),
             with(ahead, LIGHT),
             [ways.size[0], ways.size[1], SCREEN_DEPTH, self.time],
-            with(self.seen[0], if self.grid.shape == Shape::Jet { flame_jet::BEYOND } else { ground_fire::BEYOND }),
+            with(self.seen[0], match self.grid.shape {
+                Shape::Jet => flame_jet::BEYOND,
+                Shape::Burst => fire_burst::BEYOND,
+                Shape::Ground | Shape::Body => ground_fire::BEYOND,
+            }),
             with(self.seen[1], 0.0),
         ]
     }
@@ -788,22 +829,27 @@ pub fn pass() {
         }
         burns.extend(ground_fire::burn(now, gone, &ways));
         burns.extend(flame_jet::burns(now, gone, &ways));
+        burns.extend(fire_burst::burns(now, gone, &ways));
         s.passed = m.fire_pass(target, &burns, &ways).then_some(frame);
         if s.passed.is_none() {
             s.fires.iter_mut().for_each(|f| f.drawn = false);
         }
         ground_fire::passed(s.passed.is_some());
         flame_jet::passed(s.passed.is_some());
-        // The ground's and the flame throwers' are laid over the scene at once, also while they burn down with
-        // nothing left of the game's; the bodies' where their status is drawn.
-        if s.passed.is_some() {
-            burns.iter().filter(|b| b.grid.shape != Shape::Body).for_each(|b| m.fire_over(target, depth, b.number));
+        fire_burst::passed(s.passed.is_some());
+        // The ground's, the flame throwers' and the bursts' are laid over the scene at once, also while they burn down with
+        // nothing left of the game's; the bodies' where their status is drawn. But the blood, which the late
+        // pass draws first (blood.rs), lies under them.
+        s.over = burns.iter().filter(|b| b.grid.shape != Shape::Body && s.passed.is_some()).map(|b| b.number).collect();
+        s.after = if state.original_blood || s.over.is_empty() { None } else { bridge::world::objects(MOST_HITS).map_while(|o| o.as_particle_hit()).last() };
+        if s.after.is_none() {
+            s.over.drain(..).for_each(|n| m.fire_over(target, depth, n));
         }
         if state.log_fire {
             for b in &burns {
                 let fed = match &b.fuel {
                     Fuel::Body { points, .. } => format!("{} points", points.len()),
-                    Fuel::Jet { puffs, .. } => format!("{} puffs", puffs.len()),
+                    Fuel::Jet { puffs, .. } | Fuel::Burst { puffs, .. } => format!("{} puffs", puffs.len()),
                     Fuel::Ground(tiles) => format!("{} tiles", tiles.iter().filter(|t| **t > 0).count()),
                 };
                 eprintln!("gorky17: fire {}: {fed}, cell {:.6}, box at {:?} moved {:?}, {} steps, strength {:.2}, on screen {:.0?}", b.number, length(b.frame.sides[0]), b.origin, b.shift, b.steps, b.strength, b.reach(&ways));

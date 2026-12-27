@@ -2,20 +2,25 @@
 // --- Volumetric fire (render/fire.rs, render/renderer/fire.rs; Runtime/Fire.md) ---
 // A fire is a fluid in a box that stands in the world: the air's flow and pressure on a grid of
 // FIRE_LOW cells, the hot gas on one twice as fine each way. All lengths below are the flow's cells
-// unless said otherwise, all times seconds. There are three kinds, each with pipelines of its own:
+// unless said otherwise, all times seconds. There are four kinds, each with pipelines of its own:
 // - a burning body's, whose box is open on all sides and follows it;
 // - the burning ground's (FIRE_GROUND): a floor that burns all over, in a box of FIRE_ACROSS tiles
 //   each way that goes on at its other side. One stands for all the ground that burns, repeated over
 //   it, and a map of the burning tiles cuts the flames out of it as they are drawn (`fire_map`);
 // - a flame thrower's (FIRE_JET), in a box as a body's: puffs of fuel fly through it, push the air
-//   along and burn on their way (`FireJet`).
+//   along and burn on their way (`FireJet`);
+// - a burst's, where a Molotov breaks (FIRE_BURST), in a box that stands on the ground: gobs of fuel
+//   fly out over the floor, take the air along and burn, and at first all hot gas swells.
 
 constant int3 FIRE_LOW [[function_constant(0)]];
 constant float FIRE_DETAIL [[function_constant(1)]];    // how fine the grid is next to the finest: the wisps finer than it go by the cells
 constant int FIRE_LOOKS [[function_constant(2)]];       // fragment_fire
 constant bool FIRE_GROUND [[function_constant(3)]];
 constant bool FIRE_JET [[function_constant(4)]];
-constant bool FIRE_BODY = !FIRE_GROUND && !FIRE_JET;
+constant bool FIRE_BURST [[function_constant(5)]];
+constant bool FIRE_BODY = !FIRE_GROUND && !FIRE_JET && !FIRE_BURST;
+constant bool FIRE_FLOOR = FIRE_GROUND || FIRE_BURST;    // its box stands on the ground, which nothing flows through
+constant bool FIRE_PUFFED = FIRE_JET || FIRE_BURST;      // fed by puffs that fly (`FireJet`)
 #define FIRE_ACROSS 3
 #define FIRE_FIELD 32       // the tiles a side of the ground's map (the battle's grid)
 
@@ -23,17 +28,19 @@ struct Fire {
     float4 step;        // the step, the cells in a metre, the time, how much fuel burns (0 to 1)
     float4 shift;       // how far the box has moved since the last step; w: where the noise starts
     float4 origin;      // the box's first corner in the world, in cells; w: 1 in a new fire
-    float4 head;        // the middle of a person's head from there, in cells, and its radius; w 0: none. A flame thrower's: its muzzle
+    float4 head;        // the middle of a person's head from there, in cells, and its radius; w 0: none. A flame thrower's: its muzzle.
+                        // A burst's: its middle on the ground, w how much its gas still swells (0 to 1)
 };
 
-// The puffs of a flame thrower's flame (`FIRE_JET`), one after another from the muzzle on.
+// The puffs of a flame thrower's flame (`FIRE_JET`), one after another from the muzzle on, or the
+// gobs of a burst's fuel, each by itself.
 #define FIRE_PUFFS 32
 struct FirePuff {
     float4 at;          // its middle, w how wide it is by now
-    float4 way;         // where it flies, a second; w the share of its life that is over
+    float4 way;         // where it flies, a second; w the share of its life that is over, or how hard a gob burns
 };
 struct FireJet {
-    float4 count;       // how many; how long they live
+    float4 count;       // how many; how long they live, or the radius of a burst's pool and how much of it has dried up
     FirePuff puffs[FIRE_PUFFS];
 };
 // The flame at a place: how far from its middle line (1 at its side), and the puff there; far off
@@ -58,6 +65,21 @@ static float3 fire_aboard(FireStream s, constant FireJet &jet, constant Fire &f,
     return (s.beside / f.step.y + left * length(s.way) / f.step.y * float3(0.48, 0.6, 0.64)) * often + f.shift.w;
 }
 
+// The gob of a burst's fuel that burns hardest at a place: how hard, where it flies, and where in it that is
+// (in metres, for each gob elsewhere in the noise).
+struct FireGob { float burns; float3 way; float3 within; };
+static FireGob fire_gob(constant FireJet &jet, float3 p, float metre) {
+    FireGob o = { 0.0, float3(0.0), float3(0.0) };
+    for (int i = 0; i < int(jet.count.x); i++) {
+        float4 at = jet.puffs[i].at, way = jet.puffs[i].way;
+        float3 from = p - at.xyz;
+        float wide = max(at.w, 1.0);                                    // (not lost between the cells)
+        float burns = way.w * (1.0 - smoothstep(0.35, 1.0, length(from) / wide));
+        if (burns > o.burns) o = { burns, way.xyz, from / metre + float(i) * float3(0.37, 0.71, 0.53) };
+    }
+    return o;
+}
+
 constexpr sampler fire_box(coord::normalized, filter::linear, address::clamp_to_zero);
 constexpr sampler fire_tile(coord::normalized, filter::linear, address::repeat);
 
@@ -66,11 +88,13 @@ constexpr sampler fire_tile(coord::normalized, filter::linear, address::repeat);
 #define FIRE_RISE 9.0
 #define FIRE_CURL 5.5
 #define FIRE_STIR 7.0
+#define FIRE_SWELL 26.0      // how fast a burst's hot gas swells at first (its volume, a second)
 
 // A look into a grid (`at` from 0 to 1): nothing is outside a body's box; the ground's goes on at its other side.
 static float4 fire_look(texture3d<float> grid, float3 at) {
     constexpr sampler round(coord::normalized, filter::linear, s_address::repeat, t_address::clamp_to_edge, r_address::repeat);
-    return FIRE_GROUND ? grid.sample(round, at) : grid.sample(fire_box, at);
+    constexpr sampler on_floor(coord::normalized, filter::linear, s_address::clamp_to_zero, t_address::clamp_to_edge, r_address::clamp_to_zero);
+    return FIRE_GROUND ? grid.sample(round, at) : FIRE_BURST ? grid.sample(on_floor, at) : grid.sample(fire_box, at);
 }
 // The cell of a grid of `size` cells for one that may lie beside it.
 static uint3 fire_near(int3 p, int3 size) {
@@ -185,10 +209,10 @@ kernel void fire_fuel(const device float4 *points [[buffer(0)]], device atomic_u
     float4 p = points[id];
     int3 size = FIRE_LOW * 2, near = int3(floor(p.xyz));
     for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
-        // (A flame thrower's puffs only tell the tiles around them: `fire_burn` finds the fuel by itself.)
-        int3 c = near + int3(x, y, z) * (FIRE_JET ? 5 : 1);
+        // (Puffs only tell the tiles around them: `fire_burn` finds the fuel by itself.)
+        int3 c = near + int3(x, y, z) * (FIRE_PUFFED ? 5 : 1);
         if (any(c < 0) || any(c >= size)) continue;
-        if (FIRE_JET) { atomic_store_explicit(&tiles[fire_tile_of(c)], 1, memory_order_relaxed); continue; }
+        if (FIRE_PUFFED) { atomic_store_explicit(&tiles[fire_tile_of(c)], 1, memory_order_relaxed); continue; }
         float w = p.w * saturate(1.5 - length(float3(c) + 0.5 - p.xyz));
         if (w <= 0.0) continue;
         atomic_fetch_add_explicit(&fuel[(c.z * size.y + c.y) * size.x + c.x], uint(w * 1340.0), memory_order_relaxed);
@@ -211,7 +235,7 @@ kernel void fire_curl(texture3d<float> flow [[texture(0)]], texture3d<float, acc
 // the air is never quite still.
 kernel void fire_move(texture3d<float> flow [[texture(0)]], texture3d<float> heat [[texture(1)]], texture3d<float> curl [[texture(2)]],
                       texture3d<float> noise [[texture(3)]], texture3d<float, access::write> out [[texture(4)]],
-                      constant Fire &f [[buffer(0)]], const device uint *work [[buffer(2)]], constant FireJet &jet [[buffer(3), function_constant(FIRE_JET)]],
+                      constant Fire &f [[buffer(0)]], const device uint *work [[buffer(2)]], constant FireJet &jet [[buffer(3), function_constant(FIRE_PUFFED)]],
                       uint3 tile [[threadgroup_position_in_grid]], uint3 in_tile [[thread_position_in_threadgroup]]) {
     FireAir air = fire_air_cell(work[3 + tile.x], in_tile);
     uint3 id = air.id;
@@ -220,7 +244,7 @@ kernel void fire_move(texture3d<float> flow [[texture(0)]], texture3d<float> hea
     float3 size = float3(FIRE_LOW), p = float3(id) + 0.5, q = p + f.shift.xyz;
     float3 v = fire_flow(flow, q - dt * fire_flow(flow, q));
     float hot = fire_look(heat, q / size).r;
-    v.y += dt * (FIRE_GROUND ? 2.0 : 1.0) * FIRE_RISE * metre * hot;
+    v.y += dt * (FIRE_GROUND ? 2.0 : FIRE_BURST ? 1.7 : 1.0) * FIRE_RISE * metre * hot;
     float4 turning = fire_look(curl, q / size);
     if (turning.w > 0.4) {
         float3 e = float3(1.0, 0.0, 0.0);
@@ -246,9 +270,16 @@ kernel void fire_move(texture3d<float> flow [[texture(0)]], texture3d<float> hea
         float3 sent = s.way * (1.0 - 0.25 * s.age) + torn * length(s.way) * 1.6 * smoothstep(0.0, 0.7, s.age);
         v = mix(v, sent, 1.0 - exp(-dt * pull));
     }
+    if (FIRE_BURST) {
+        // What flies takes the air along; what lies on the ground leaves it alone.
+        FireGob g = fire_gob(jet, p, metre);
+        float fast = length(g.way), pull = 34.0 * smoothstep(0.0, 0.5, g.burns) * smoothstep(0.4, 1.6, fast / metre);
+        float3 torn = pull > 0.0 ? fire_noise_flow(noise, g.within * 19.0 + f.shift.w) + 0.5 * fire_noise_flow(noise, g.within * 43.0 + f.shift.w) : float3(0.0);
+        v = mix(v, g.way + 0.9 * torn * fast, 1.0 - exp(-dt * pull));
+    }
     // Calm at the box's sides, so nothing is thrown back from them; the ground's has only a top.
     float3 side = min(p, size - p);
-    v *= FIRE_GROUND ? smoothstep(0.0, 4.0, size.y - p.y) : smoothstep(0.0, 4.0, min(side.x, side.z)) * smoothstep(0.0, 3.0, side.y);
+    v *= FIRE_GROUND ? smoothstep(0.0, 4.0, size.y - p.y) : smoothstep(0.0, 4.0, min(side.x, side.z)) * smoothstep(0.0, 3.0, FIRE_BURST ? size.y - p.y : side.y);
     v = clamp(v, -8.0 * metre, 8.0 * metre);
     out.write(float4(v, 0.0), id);
 }
@@ -261,12 +292,14 @@ kernel void fire_spread(texture3d<float> flow [[texture(0)]], texture3d<float> h
     if (air.rests) { out.write(float4(0.0), id); return; }
     int3 p = int3(id);
     // (Nothing flows through a floor: under it the flow is taken to come up as it goes down over it.)
-    float under = flow.read(fire_near(p - int3(0, 1, 0), FIRE_LOW)).y * (FIRE_GROUND && p.y == 0 ? -1.0 : 1.0);
+    float under = flow.read(fire_near(p - int3(0, 1, 0), FIRE_LOW)).y * (FIRE_FLOOR && p.y == 0 ? -1.0 : 1.0);
     float d = 0.5 * (flow.read(fire_near(p + int3(1, 0, 0), FIRE_LOW)).x - flow.read(fire_near(p - int3(1, 0, 0), FIRE_LOW)).x
                    + flow.read(fire_near(p + int3(0, 1, 0), FIRE_LOW)).y - under
                    + flow.read(fire_near(p + int3(0, 0, 1), FIRE_LOW)).z - flow.read(fire_near(p - int3(0, 0, 1), FIRE_LOW)).z);
     float2 hot = fire_look(heat, (float3(id) + 0.5 + f.shift.xyz) / float3(FIRE_LOW)).rg;
-    out.write(float4(d - 2.5 * smoothstep(0.5, 1.0, hot.r) * (1.0 - hot.g)), id);
+    float swells = 2.5 * smoothstep(0.5, 1.0, hot.r) * (1.0 - hot.g);
+    if (FIRE_BURST) swells += FIRE_SWELL * f.head.w * smoothstep(0.2, 0.8, hot.r);
+    out.write(float4(d - swells), id);
 }
 
 // The pressure that makes the flow keep its volume is found on a grid half as fine each way, which
@@ -294,7 +327,7 @@ kernel void fire_press(texture3d<float> pressure [[texture(0)]], texture3d<float
     for (int i = 0; i < 6 && move.w == 0.0; i++) {
         int3 n = p + around[i];
         if (moved) sum += fire_look(pressure, (float3(n) + 0.5 + move.xyz) / float3(size)).r;
-        else if (FIRE_GROUND ? n.y < size.y : all(n >= 0) && all(n < size)) sum += pressure.read(fire_near(n, size)).r;
+        else if (FIRE_GROUND ? n.y < size.y : all(n >= (FIRE_BURST ? int3(0, -1, 0) : int3(0))) && all(n < size)) sum += pressure.read(fire_near(n, size)).r;
     }
     out.write(float4((sum - spread.read(id).r) / 6.0), id);
 }
@@ -316,6 +349,7 @@ kernel void fire_finish(texture3d<float> pressure [[texture(0)]], texture3d<floa
     if (id.x > 0) sum += pressure.read(id - uint3(1, 0, 0)).r;
     if (id.y + 1 < uint(FIRE_LOW.y)) sum += pressure.read(id + uint3(0, 1, 0)).r;
     if (id.y > 0) sum += pressure.read(id - uint3(0, 1, 0)).r;
+    else if (FIRE_BURST) sum += pressure.read(id).r;
     if (id.z + 1 < uint(FIRE_LOW.z)) sum += pressure.read(id + uint3(0, 0, 1)).r;
     if (id.z > 0) sum += pressure.read(id - uint3(0, 0, 1)).r;
     out.write(float4((sum - spread.read(id).r) / 6.0), id);
@@ -358,7 +392,7 @@ kernel void fire_carry(texture3d<float> flow [[texture(0)]], texture3d<float> he
 kernel void fire_burn(texture3d<float> flow [[texture(0)]], texture3d<float> heat [[texture(1)]], texture3d<float> noise [[texture(2)]],
                       texture3d<float> carried [[texture(3)]], texture3d<float, access::write> out [[texture(4)]],
                       constant Fire &f [[buffer(0)]], device uint *fuel [[buffer(1)]], const device uint *work [[buffer(2)]],
-                      constant int4 &shift [[buffer(3)]], constant FireJet &jet [[buffer(4), function_constant(FIRE_JET)]], uint3 tile [[threadgroup_position_in_grid]], uint3 in_tile [[thread_position_in_threadgroup]]) {
+                      constant int4 &shift [[buffer(3)]], constant FireJet &jet [[buffer(4), function_constant(FIRE_PUFFED)]], uint3 tile [[threadgroup_position_in_grid]], uint3 in_tile [[thread_position_in_threadgroup]]) {
     uint3 id = fire_tile_cell(work[3 + tile.x], in_tile);
     float dt = f.step.x;
     int3 whole = FIRE_LOW * 2;
@@ -381,7 +415,7 @@ kernel void fire_burn(texture3d<float> flow [[texture(0)]], texture3d<float> hea
     // It cools the faster the hotter it is (it glows), and where cold air is mixed in.
     // Flames die out before a person's face.
     float face = FIRE_BODY && f.head.w > 0.0 ? 1.0 - smoothstep(0.8, 1.3, distance(0.5 * p, f.head.xyz) / f.head.w) : 0.0;
-    gas.r = max(gas.r - dt * (1.9 + 2.4 * gas.r * gas.r) * (FIRE_GROUND ? 0.45 : FIRE_JET ? 0.6 : 1.0 + 2.5 * face), 0.0);
+    gas.r = max(gas.r - dt * (1.9 + 2.4 * gas.r * gas.r) * (FIRE_GROUND ? 0.45 : FIRE_JET ? 0.6 : FIRE_BURST ? 0.5 : 1.0 + 2.5 * face), 0.0);
     gas.g = gas.r > 0.0 ? saturate(gas.g + dt * 11.0 * (1.0 - gas.g)) : gas.g * exp(-dt * 2.5);
     // The fire on the surface: low all over, higher in patches that wander over it.
     float burning = saturate(1.75 - 0.5 * p.y);                         // the ground: its two lowest cells and a bit
@@ -392,6 +426,23 @@ kernel void fire_burn(texture3d<float> flow [[texture(0)]], texture3d<float> hea
         s = fire_stream(jet, 0.5 * p);
         burning = (1.0 - smoothstep(0.1, 0.95, s.off * s.wide / max(s.wide, 0.9))) * (1.0 - smoothstep(0.7, 1.0, s.age));
         young = 1.0 - smoothstep(0.0, 0.3, s.age);
+    }
+    FireGob g;
+    float pool = 0.0;
+    if (FIRE_BURST) {
+        g = fire_gob(jet, 0.5 * p, f.step.y);
+        burning = smoothstep(0.0, 0.45, g.burns);
+        young = 0.35;                                                   // it burns among its own soot from the start
+        // The pool on the ground, ragged at its side, drying up in patches from there inward.
+        float3 at = 0.5 * p - f.head.xyz;
+        float off = length(at.xz) / max(jet.count.y, 0.1);
+        if (p.y < 4.0 && off < 1.0) {
+            float3 slant = FIRE_SLANT * (at / f.step.y);
+            float ragged = noise.sample(fire_tile, (slant * 9.0 + f.shift.w) / 32.0).x + 0.6 * noise.sample(fire_tile, (slant * 13.0 + f.shift.w) / 32.0).w;
+            float left = 1.0 - smoothstep(0.55, 0.95, off + 0.3 * ragged);
+            pool = left * saturate(2.0 - 0.6 * p.y) * smoothstep(0.0, 0.3, 1.25 - 0.45 * off + 0.35 * ragged - 1.6 * jet.count.z);
+        }
+        burning = max(burning, pool);
     }
     if (FIRE_BODY) {
         uint cell = (id.z * whole.y + id.y) * whole.x + id.x;
@@ -417,10 +468,16 @@ kernel void fire_burn(texture3d<float> flow [[texture(0)]], texture3d<float> hea
             float torn = noise.sample(fire_tile, fire_aboard(s, jet, f, 30.0) / 32.0).x + 0.6 * noise.sample(fire_tile, fire_aboard(s, jet, f, 34.0) / 32.0).w;
             patches = mix(1.0, 0.15 + 0.85 * smoothstep(-0.4, 0.3, torn), smoothstep(0.03, 0.5, s.age));
         }
+        if (FIRE_BURST) {
+            float torn = noise.sample(fire_tile, (g.within * 24.0 + f.shift.w) / 32.0).x + 0.6 * noise.sample(fire_tile, (g.within * 30.0 + float3(0.0, -7.0 * f.step.z, 0.0) + f.shift.w) / 32.0).w;
+            // (The pool in tongues, as the ground's.)
+            patches = pool >= burning ? max(0.3 + 0.3 * quick, smoothstep(0.0, 0.35, slow + 0.35 * quick)) : 0.1 + 0.9 * smoothstep(-0.3, 0.6, torn);
+        }
         float lit = burning * patches;
         // (Fuel that has flown a while burns among its own soot.)
         gas.g = mix(gas.g, 0.0, saturate(lit * 1.4) * young);
-        gas.r = max(gas.r, saturate(lit * 1.1));
+        // (A burst's ball is hottest in its middle, where the fuel is.)
+        gas.r = max(gas.r, saturate(lit * (FIRE_BURST && pool < burning ? 0.62 + 0.5 * smoothstep(0.2, 0.9, g.burns) : 1.1)));
     }
     out.write(float4(gas, 0.0, 0.0), id);
 }
@@ -428,7 +485,7 @@ kernel void fire_burn(texture3d<float> flow [[texture(0)]], texture3d<float> hea
 // The fire's light: the box in FIRE_PARTS (the ground's: a tile each), each a light at its middle (by how much burns where)
 // as strong as what burns in it. xyz in cells, w the strength; eased, as the eye does not see single
 // steps. First a layer of a part for each thread (behind the lights in their buffer)...
-constant int3 FIRE_PARTS = FIRE_BODY ? int3(2, 3, 2) : int3(FIRE_ACROSS, 1, FIRE_ACROSS);
+constant int3 FIRE_PARTS = FIRE_BODY || FIRE_BURST ? int3(2, 3, 2) : int3(FIRE_ACROSS, 1, FIRE_ACROSS);
 constant int FIRE_LIGHTS = FIRE_PARTS.x * FIRE_PARTS.y * FIRE_PARTS.z;
 #define FIRE_LAYERS 12
 kernel void fire_glow_layers(texture3d<float> heat [[texture(0)]], texture3d<float> where [[texture(1)]], device float4 *lights [[buffer(0)]],
@@ -535,7 +592,7 @@ struct FireView {
     float4 up;          // w: the same (down)
     float4 ahead;       // w: how strong the fire's light on what is around it is
     float4 screen;      // the game's projection's size, a depth on screen for one of the camera's, the time
-    float4 low, high;   // the corners of what is seen of it: the whole box, or where the ground burns; low.w: how much further its light goes, in tiles or, a flame thrower's, in metres
+    float4 low, high;   // the corners of what is seen of it: the whole box, or where the ground burns; low.w: how much further its light goes, in tiles or, a flame thrower's and a burst's, in metres
 };
 
 // What hot soot glows: a black body's red, green and blue (linear) at `heat` (0 to 1), 1 for the
@@ -549,7 +606,8 @@ static float3 fire_glow(float heat) {
 static float fire_grain(float2 p) { return fract(52.9829189 * fract(dot(p, float2(0.06711056, 0.00583715)))); }
 
 #define FIRE_REACH 2.3       // how far a flame thrower's light reaches, in metres
-#define FIRE_ABOARD 0.16     // how long a set of wisps flies with the gas of a flame thrower
+#define FIRE_BURST_REACH 3.4 // the same of a burst's
+#define FIRE_ABOARD 0.16     // how long a set of wisps flies with the gas of a flame thrower or a burst
 
 // The way through a twin's pixel in cells, for each of the camera's depths.
 static float3 fire_way(float2 pixel, constant FireView &view, constant Fit &fit) {
@@ -583,7 +641,7 @@ static float fire_side(float burns, float frays) { return saturate(burns + 2.4 *
 fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]], texture3d<float> heat [[texture(1)]],
                                    texture3d<float> noise [[texture(2)]], texture2d<uint> bodies [[texture(3)]], texture3d<float> where [[texture(4)]],
                                    texture2d<float> map [[texture(5), function_constant(FIRE_GROUND)]], texture3d<float> spill [[texture(6), function_constant(FIRE_GROUND)]],
-                                   texture3d<float> flow [[texture(7), function_constant(FIRE_JET)]],
+                                   texture3d<float> flow [[texture(7), function_constant(FIRE_PUFFED)]],
                                    constant FireView &view [[buffer(0)]], constant Fit &fit [[buffer(1)]], constant Fire &f [[buffer(2)]],
                                    const device float4 *lights [[buffer(3)]]) {
     float per = f.shift.x;
@@ -616,21 +674,21 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
             float falls = body && !edge ? saturate((dot(normal, to) / sqrt(away + 1e-4) + 0.35) / 1.35) : 0.45;
             // (A flame thrower's is so strong that the coarse slopes would show in it as steps. It reaches
             // far, and ends within the room its picture has.)
-            if (FIRE_JET) falls = 0.14 + 0.65 * falls;
-            float ends = FIRE_JET ? saturate(1.0 - away / (FIRE_REACH * FIRE_REACH)) : 1.0;
-            lit += lights[i].w * falls * ends * ends / (away + (FIRE_JET ? 0.12 : 0.035));
+            if (FIRE_PUFFED) falls = 0.14 + 0.65 * falls;
+            float reach = FIRE_BURST ? FIRE_BURST_REACH : FIRE_REACH, ends = FIRE_PUFFED ? saturate(1.0 - away / (reach * reach)) : 1.0;
+            lit += lights[i].w * falls * ends * ends / (away + (FIRE_BURST ? 0.4 : FIRE_JET ? 0.12 : 0.035));
         }
     }
     // Only what the box's room for the light covers on screen is drawn (`Burn::corners`): the light goes
     // to nothing with the way through that, or its end shows as a line.
-    float3 room = FIRE_GROUND ? float3(view.low.w * tile, 0.0, view.low.w * tile) : FIRE_JET ? float3(view.low.w * metre, 0.25 * size.y, view.low.w * metre) : size * float3(0.2, 0.25, 0.2);
+    float3 room = FIRE_GROUND ? float3(view.low.w * tile, 0.0, view.low.w * tile) : FIRE_PUFFED ? float3(view.low.w * metre, 0.25 * size.y, view.low.w * metre) : size * float3(0.2, 0.25, 0.2);
     float3 u = (view.low.xyz - room - view.from.xyz) / way, v = (view.high.xyz + float3(room.x, 0.0, room.z) - view.from.xyz) / way;
     float3 into = min(u, v), out_of = max(u, v);
     lit *= smoothstep(0.0, 0.3 * size.y, (min3(out_of.x, out_of.y, out_of.z) - max3(into.x, into.y, into.z)) * length(way));
-    lit *= view.ahead.w * (FIRE_JET ? 7.0 : 1.0);
+    lit *= view.ahead.w * (FIRE_JET ? 7.0 : FIRE_BURST ? 0.9 : 1.0);
     // Close to the fire no whiter than cloth in it; the ground's falls on the mist over the ground
     // too, which is bright by itself.
-    lit /= 1.0 + (FIRE_GROUND ? 0.75 : FIRE_JET ? 0.45 : 0.22) * lit;
+    lit /= 1.0 + (FIRE_GROUND ? 0.75 : FIRE_PUFFED ? 0.45 : 0.22) * lit;
     o.rest = float2(1.0, lit);
 
     // Through the box, as far as what is seen here.
@@ -639,12 +697,12 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
     float start = max(max(low.x, low.y), max(low.z, 0.0)), end = min(min(high.x, high.y), min(high.z, seen));
     o.fire = float4(0.0);
     if (end <= start) return o;
-    float along = length(way), stride = FIRE_LOOKS > 1 ? 0.3 : 0.22;                           // cells: a third of the finest wisps
+    float along = length(way), stride = FIRE_BURST ? 0.34 : FIRE_LOOKS > 1 ? 0.3 : 0.22;    // cells: a third of the finest wisps (a burst is thick, and seen from far)
     float t = start + stride / along * fire_grain(small + 17.0 * fract(view.screen.w * 7.13));
     float left = 1.0;
     float3 sum = float3(0.0);
     float3 rise = float3(0.0, view.screen.w, 0.0);
-    for (int i = 0; i < 400 && t < end && left > (FIRE_GROUND ? 0.06 : 0.02); i++) {
+    for (int i = 0; i < 400 && t < end && left > (FIRE_GROUND || FIRE_BURST ? 0.06 : 0.02); i++) {
         float3 p = view.from.xyz + t * way;
         float3 block = clamp(floor(0.5 * p), 0.5 * view.low.xyz, 0.5 * view.high.xyz - 1.0);
         float2 burns = FIRE_GROUND ? map.sample(over, p.xz / (tile * FIRE_FIELD)).rg : float2(1.0);
@@ -681,14 +739,14 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
                 float rises = smoothstep(2.0, 3.0, p.y);      // (short: two looks within)
                 folds = rises < 1.0 ? noise.sample(fire_tile, (FIRE_SLANT * (FIRE_DETAIL * (still - 8.0 * rise)) + f.shift.w) / 32.0) : float4(0.0);
                 if (rises > 0.0) folds = mix(folds, noise.sample(fire_tile, (FIRE_SLANT * (FIRE_DETAIL * (still - 48.0 * rise)) + f.shift.w) / 32.0), rises);
-            } else if (FIRE_JET) {
+            } else if (FIRE_PUFFED) {
                 // Carried along with the gas, which flies too fast for wisps that stand in the air: for
                 // a moment each, one set coming as the other goes.
                 float3 flies = fire_flow(flow, p) / metre;
                 float turn = fract(view.screen.w / FIRE_ABOARD), other = fract(turn + 0.5);
                 // Drawn out along its way, as what flies fast is (seen from the muzzle, where all of it comes from).
                 float3 ahead = flies / (length(flies) + 0.3), here = (p - f.head.xyz) / metre;
-                here -= 0.62 * ahead * dot(ahead, here);
+                here -= (FIRE_BURST ? 0.35 : 0.62) * ahead * dot(ahead, here);
                 float3 one = (here - 0.38 * flies * (turn - 0.5) * FIRE_ABOARD) * 78.0, two = (here - 0.38 * flies * (other - 0.5) * FIRE_ABOARD) * 78.0 + 11.0;
                 folds = mix(noise.sample(fire_tile, (FIRE_DETAIL * one + f.shift.w) / 32.0), noise.sample(fire_tile, (FIRE_DETAIL * two + f.shift.w) / 32.0), abs(2.0 * turn - 1.0));
                 folds *= 1.25;                                      // (two mixed are weaker than one)
@@ -698,13 +756,13 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
             if (FIRE_GROUND) gas.r = max(gas.r - (1.0 - burns.x) * 0.5 - (1.0 - burns.y) * 0.25 * max(p.y - 1.5, 0.0), 0.0);
             if (gas.r <= 0.02) continue;
             float side = FIRE_GROUND ? fire_side(burns.x, folds.w) : 1.0;
-            float h = saturate(gas.r + (FIRE_JET ? 0.36 : 0.24) * folds.w * (1.0 - 0.6 * gas.r) * smoothstep(0.0, 0.12, gas.r));
+            float h = saturate(gas.r + (FIRE_BURST ? 0.46 : FIRE_JET ? 0.36 : 0.24) * folds.w * (1.0 - 0.6 * gas.r) * smoothstep(0.0, 0.12, gas.r));
             // The end of the way into a surface fades in, so nothing is cut off along a line.
             float soft = saturate((end - where_in) * along / 1.2);
             float flame = smoothstep(0.10, 0.42, h) * soft * side;
             // Young flame is thin and clear; soot makes it glow. A trace of blue at its root.
-            float3 glow = fire_glow(smoothstep(FIRE_GROUND ? 0.0 : 0.10, FIRE_GROUND ? 0.72 : 0.82, h)) * flame * (0.05 + 0.95 * gas.g) * (FIRE_JET ? 60.0 : 54.0);
-            glow += float3(0.05, 0.16, 0.5) * flame * (1.0 - gas.g) * (FIRE_GROUND ? 0.1 : 0.4);
+            float3 glow = fire_glow(smoothstep(FIRE_GROUND ? 0.0 : 0.10, FIRE_GROUND ? 0.72 : 0.82, h)) * flame * (0.05 + 0.95 * gas.g) * (FIRE_JET ? 60.0 : FIRE_BURST ? 12.0 + 52.0 * h * h : 54.0);
+            glow += float3(0.05, 0.16, 0.5) * flame * (1.0 - gas.g) * (FIRE_GROUND || FIRE_BURST ? 0.1 : 0.4);
             float dim = flame * gas.g * (FIRE_GROUND ? 4.0 : 8.0) + smoothstep(0.0, 0.10, h) * (1.0 - smoothstep(0.10, 0.3, h)) * gas.g * 1.1 * soft;
             sum += left * glow * metres;
             left *= exp(-dim * metres);

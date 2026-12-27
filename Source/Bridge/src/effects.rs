@@ -1,7 +1,7 @@
 //! The effects of battles and the world: projectiles, attack effects, particles, smoke, sparks.
 
 use bridge_macros::{game_function, game_struct};
-use crate::Var;
+use crate::{GameStr, Var};
 use crate::value::fixed;
 use crate::world::{Point, WorldObject};
 
@@ -145,6 +145,13 @@ impl BurningGround {
             crate::world::world_object_add(WorldObject(burning_ground_init(BurningGround(memory)).0));
         }
     }
+}
+
+/// A sprite that stands or drifts in the location (vtable +0x24 is sprite_particle_update).
+#[game_struct]
+pub struct SpriteEffect {
+    #[at(0x2d0, inline)]
+    position: Point,
 }
 
 /// The energy beam (vtable +0x24 is energy_beam_update).
@@ -538,13 +545,17 @@ pub fn ground_disc_draw(point: u32, turn: u32, size: f32, texture: i32, flag: u3
 #[game_function(0x004c_8120, thiscall, guess, hook = replace)]
 pub fn walk_target_draw(this: u32);
 
+/// Constructor of a sprite effect (class 0x508f4c): `name`'s sprite set at `point`, its size, how many of its frames go by in a tick, its colour; where a Molotov breaks (f_0049d7d0) one of "molotov" is made, 18 frames at 0.5; hooked (render/fire_burst.rs).
+#[game_function(0x004c_b600, thiscall, sure, hook = replace)]
+pub fn sprite_effect_init(this: SpriteEffect, point: Point, name: GameStr, size: f32, speed: f32, red: f32, green: f32, blue: f32) -> u32;
+
 /// Tick of a sprite particle (smoke and other sprites: BitmapEffect 0x508f4c, P2PBitmapEffect 0x5090d4): x, y, z +0x2d0 += velocity +0x2dc, frame from +0x2f8, alpha +0x304 fades, size +0x2f0 grows.
 #[game_function(0x004c_b800, untyped, guess)]
 pub fn sprite_particle_update();
 
-/// Late draw of a sprite particle: sprite_draw_world at +0x2d0 with frame +0x300, size +0x2f0 x +0x2ec, alpha +0x304.
-#[game_function(0x004c_b8b0, untyped, guess)]
-pub fn sprite_particle_draw();
+/// Late draw of a sprite particle: sprite_draw_world at +0x2d0 with frame +0x300, size +0x2f0 x +0x2ec, alpha +0x304; hooked (render/fire_burst.rs).
+#[game_function(0x004c_b8b0, fastcall, sure, hook = replace)]
+pub fn sprite_particle_draw(this: SpriteEffect);
 
 /// Tick of class 0x509010: alpha +0x304 fades in then out, size +0x2ec = +0x320 x alpha.
 #[game_function(0x004c_b9d0, untyped, guess)]

@@ -13,7 +13,7 @@ One file per topic, in `Docs/Runtime/`. Find a section with `grep -n '^#' Docs/R
 | `Light.md` | Shadow maps, the game's own shadows, the scenery's light on characters, and the clouds' shadows. |
 | `Mist.md` | The ground mist: where it lies, its wisps and drift, its light, the fluid that walkers, blasts and the scenery move. |
 | `Dust.md` | The floating dust: which rooms have it, the room behind the picture, the specks, the fluid that walkers stir, and the light. |
-| `Fire.md` | The simulated fire on burning characters and ground and from flame throwers: what burns, the fluid, its picture and light. |
+| `Fire.md` | The simulated fire on burning characters and ground, from flame throwers and Molotovs: what burns, the fluid, its picture and light. |
 | `Models.md` | Smooth models, effect passes over them, and see-through models. |
 | `Motion.md` | Motion between the game's 30 ticks a second: camera, characters, projectiles, popups and zoom. |
 | `FramePacing.md` | The display link, Low Power Mode, background runs and the fps overlay. |

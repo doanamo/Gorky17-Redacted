@@ -201,7 +201,7 @@ The game's own flame: drawn with `--no-volumetric-fire`, in walks and past nine 
   burning one is added to the outlines then, where it is nearer than the bodies there, so its flame keeps to the same
   rules as before the fade; no other flame does so with it, which would leave a hole as it vanishes.
 - **Limits:** another's flame meets a body fading out as in the original, and so do bodies past the
-  frame's first 64 and all with the walk's flattened camera. The late pass's other fire (explosions, the game's own flame thrower's stream and burning ground) is drawn
+  frame's first 64 and all with the walk's flattened camera. The late pass's other fire (explosions, the game's own flame thrower's stream, Molotov and burning ground) is drawn
   apart and unchanged.
 - **Checking:** a replay turn with a hero beside a burning enemy, with `--deterministic --save-screens`, once with
   `--no-volumetric-fire --flame-behind-characters` and once with the `--no-` form of the second. Name the switches: a
