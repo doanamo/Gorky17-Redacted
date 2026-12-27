@@ -207,6 +207,8 @@ pub struct Frame<'a> {
     pub flow: Option<&'a Flow>,
     /// A walking map's floors (ground.rs), where it has any.
     pub floors: Option<&'a ground::Floors>,
+    /// The clouds over it (clouds.rs), where there are any: the mist takes their shadows too.
+    pub clouds: Option<(&'a crate::render::clouds::Params, &'a crate::render::clouds::Share)>,
 }
 
 #[derive(Default)]
@@ -488,7 +490,7 @@ pub fn pass() {
         let shadows = crate::render::shadows::map::for_mist();
         params[105] = shadows.is_some() as u8 as f32;
         params[106] = flow::CHURNED;
-        m.mist_pass(target, &Frame { params, shadows, depths, glow, around, flow, floors: floors.as_deref() });
+        crate::render::clouds::with_clouds(|clouds| m.mist_pass(target, &Frame { params, shadows, depths, glow, around, flow, floors: floors.as_deref(), clouds }));
     });
 }
 

@@ -224,6 +224,9 @@ impl Renderer {
         // Without a wake a stand-in the shader doesn't read.
         let flow = self.mist.flow.as_ref().filter(|_| frame.flow.is_some()).map_or_else(|| pattern.clone(), |f| f.1.clone());
         let (scenery, _) = self.scenery_values(frame.depths);
+        // The clouds over the mist; without them (their `kind` 0) a stand-in the shader doesn't read.
+        let sky = frame.clouds.map_or_else(|| pattern.clone(), |(_, share)| self.cloud_maps(share).0);
+        let cloud_params = frame.clouds.map_or([0.0; 24], |(p, _)| *p);
         // The pass ends: the shader reads the depth twin. A light waiting for the twin's next pass
         // goes on waiting, and the mist joins it.
         self.end_pass();
@@ -279,6 +282,8 @@ impl Renderer {
             encoder.setFragmentTexture_atIndex(Some(&shadow_map), 5);
             encoder.setFragmentTexture_atIndex(Some(&around), 6);
             encoder.setFragmentTexture_atIndex(Some(&floors), 7);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&cloud_params).cast(), std::mem::size_of_val(&cloud_params), 5);
+            encoder.setFragmentTexture_atIndex(Some(&sky), 8);
             encoder.setFragmentBytes_length_atIndex(NonNull::new(shadow_params.as_ptr() as *mut std::ffi::c_void).unwrap(), shadow_params.len(), 4);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             encoder.endEncoding();

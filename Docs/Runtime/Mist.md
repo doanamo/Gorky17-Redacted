@@ -118,6 +118,10 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   `--no-real-shadows`, anchored them better than no shadow at all. A step's place in the shadows' camera space comes
   from the scenery depth the ground's fit gives it, through the location's line bent to each caster's feet as the
   shadow pass bends it (`Light.md`, "Shadow maps"), or the shadows start a dozen pixels off.
+- **The clouds' shadows fall on it:** under a cloud all its light but that of attacks and fire is less, by the sky's
+  share of the light on the ground below (`Light.md`, "Cloud shadows"), as for that ground and who stands on it. The
+  mist hides most of the ground, so left pale it hid the cloud too, and only the characters went dark: on dark ground,
+  where the sky's share is largest, they stood nearly black in pale mist (`01_port`, by the helicopter, as the old man leaves).
 - **It lights who stands in it:** the characters' light from the scenery is raised by the location's amount of mist
   (`Light.md`, "Light from the scenery").
 - **It hides what it covers** by 0.85 of its own opacity: scattering alone, with little hidden, left the ground and

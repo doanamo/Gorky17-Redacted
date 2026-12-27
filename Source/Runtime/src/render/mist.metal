@@ -134,7 +134,8 @@ static float4 mist_fluid(float2 below, constant Mist &m, texture2d<float> flow) 
 // `z0`: the depth of the ground it lies on there.
 static float4 mist_at(float2 pixel, float d, float start, float z0, constant Mist &m, constant Fit &f,
                       texture2d<float> pattern, texture2d<float> glow, texture2d<float> flow,
-                      texture3d<float> detail, depth2d<float> shadows, constant ShadowParams &sp, texture2d<float> held) {
+                      texture3d<float> detail, depth2d<float> shadows, constant ShadowParams &sp, texture2d<float> held,
+                      constant Clouds &clouds, texture2d<float> sky) {
     if (m.map.w == 0.0 || d >= 1.0) return float4(0.0);
     constexpr sampler near_edge(coord::normalized, filter::linear, address::clamp_to_edge);
     constexpr sampler repeated(coord::normalized, filter::linear, address::repeat);
@@ -167,6 +168,10 @@ static float4 mist_at(float2 pixel, float d, float start, float z0, constant Mis
     // The light it is in: the night's, the painted light's and the lights of attacks and fire.
     float3 c = m.tone.rgb + m.tone.w * painted.rgb * painted.rgb;
     float3 here = float3(place, clamp(up, 0.0, m.body.y));
+    // Less of both under a cloud, by the sky's share of the light on the ground below: as the
+    // ground it hides and who stands in it are darkened (`cloud_light`), or they would stand
+    // black in pale mist.
+    if (clouds.kind != 0.0) c *= 1.0 - clouds.strength * cloud_cover(place, here.z, clouds, pattern) * cloud_share(below, clouds, sky);
     for (int i = 0; i < int(m.more.x); i++) {
         float3 to = m.light_at[i].xyz - here;
         float far = 1.0 + dot(to, to) * m.light_at[i].w;
@@ -314,7 +319,8 @@ fragment MistLow fragment_mist_low(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
                                    constant Fit &f [[buffer(1)]], constant MistGrid &grid [[buffer(2)]],
                                    const device float *scenery [[buffer(3)]], texture3d<float> detail [[texture(4)]],
                                    depth2d<float> shadows [[texture(5)]], constant ShadowParams &sp [[buffer(4)]],
-                                   texture2d<float> held [[texture(6)]], texture2d<float> floors [[texture(7)]]) {
+                                   texture2d<float> held [[texture(6)]], texture2d<float> floors [[texture(7)]],
+                                   constant Clouds &clouds [[buffer(5)]], texture2d<float> sky [[texture(8)]]) {
     float scale = grid.scale;
     float2 pixel = clamp(floor(in.position.xy) * scale + floor(scale * 0.5) - grid.off, float2(0.0), f.size - 1.0);
     float d = DEPTH_READ(uint2(pixel), 0);
@@ -368,7 +374,7 @@ fragment MistLow fragment_mist_low(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
     const float order[16] = { 0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0 };
     uint2 cell = uint2(int2(in.position.xy) + int2(grid.cell)) & 3;
     float start = (order[cell.y * 4 + cell.x] + 0.5) / 16.0;
-    o.mist = mist_at(pixel + 0.5, sum / count + stand, start, z0, m, f, pattern, glow, flow, detail, shadows, sp, held);
+    o.mist = mist_at(pixel + 0.5, sum / count + stand, start, z0, m, f, pattern, glow, flow, detail, shadows, sp, held, clouds, sky);
     return o;
 }
 

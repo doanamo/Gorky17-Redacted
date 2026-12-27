@@ -985,6 +985,20 @@ static void location_place(float2 g, float z, float2 camera, float2 centre, floa
         below = float2(place.x * (pitch_sin + y * pitch_cos) / height, y) * focal + 0.5 * map_size;
     }
 }
+// How much cloud stands on the way to the moon from a point of the location (`location_place`'s
+// `place` and `up`), 0 to 1.
+static float cloud_cover(float2 place, float up, constant Clouds &c, texture2d<float> pattern) {
+    constexpr sampler repeated(coord::normalized, filter::linear, address::repeat);
+    float2 p = (place + up * c.moon) * c.per_unit;
+    // Small and close enough that a view of any battle has both clouds and gaps in it.
+    float n = 0.65 * pattern.sample(repeated, p * 0.65 + c.drift_a).r + 0.35 * pattern.sample(repeated, float2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8) * 1.1 + c.drift_b).r;
+    return smoothstep(0.40, 0.56, n);
+}
+// The sky's share of the light at a map point.
+static float cloud_share(float2 map_point, constant Clouds &c, texture2d<float> sky) {
+    constexpr sampler near_edge(coord::normalized, filter::linear, address::clamp_to_edge);
+    return sky.sample(near_edge, map_point / (c.cell * float2(sky.get_width(), sky.get_height()))).r;
+}
 // The light the clouds leave at a twin pixel, 0 to 1 (a factor on its gamma-encoded colour): its
 // place in the location from its depth, there the cloud on the way to the moon, as much as the
 // sky's share of the light. A character's share is that of the ground below it, not of what it
@@ -992,18 +1006,13 @@ static void location_place(float2 g, float z, float2 camera, float2 centre, floa
 static float cloud_light(float2 pixel, float d, const device float *scenery, constant Clouds &c, constant Fit &f,
                          texture2d<float> sky, texture2d<float> pattern) {
     if (c.kind == 0.0 || d >= 1.0) return 1.0;
-    constexpr sampler near_edge(coord::normalized, filter::linear, address::clamp_to_edge);
-    constexpr sampler repeated(coord::normalized, filter::linear, address::repeat);
     float2 g = game_position(pixel, f);
     uint2 gp = game_pixel(g);
     bool character = d < scenery[gp.y * GAME_COLS + gp.x] - 0.0005;
     float2 at, below, place; float up;
     location_place(g, d, c.camera, c.centre, c.map_size, c.pull, c.kind, c.z0, c.height, c.focal, c.pitch_sin, c.pitch_cos, c.rise, at, below, place, up);
-    float share = sky.sample(near_edge, (character ? below : at) / (c.cell * float2(sky.get_width(), sky.get_height()))).r;
-    float2 p = (place + up * c.moon) * c.per_unit;
-    // Small and close enough that a view of any battle has both clouds and gaps in it.
-    float n = 0.65 * pattern.sample(repeated, p * 0.65 + c.drift_a).r + 0.35 * pattern.sample(repeated, float2(p.x * 0.8 - p.y * 0.6, p.x * 0.6 + p.y * 0.8) * 1.1 + c.drift_b).r;
-    float cloud = smoothstep(0.40, 0.56, n);
+    float share = cloud_share(character ? below : at, c, sky);
+    float cloud = cloud_cover(place, up, c, pattern);
     if (c.debug == 1.0) return share;
     if (c.debug == 2.0) return 1.0 - 0.8 * cloud;
     return pow(1.0 - c.strength * cloud * share, 1.0 / 2.2);

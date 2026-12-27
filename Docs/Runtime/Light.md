@@ -256,6 +256,7 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
   place keeps at least about half. **Known gap:** a pool of bright white moonlight passes for a lamp's.
 - **To be seen at all** in such dark pictures the clouds must be strong (a full one darkens dark ground by about half)
   and small: with clouds wider than the view, a battle's still camera could stand in a gap for a long time.
+- **The ground mist takes them too**, in its own pass, with the share of the ground below (`Mist.md`, "Light").
 - **With the shadow pass:** the clouds multiply the light it works out, at its half resolution. Without a caster in view,
   or with `--no-real-shadows`, the same pass runs for the clouds alone, or they would vanish with the last character.
 - **Check:** `--cloud-shadow-debug 1` dims the picture by the sky's share (black in the dome's room), `2` by the clouds as
