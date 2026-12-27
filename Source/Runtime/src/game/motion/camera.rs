@@ -707,6 +707,10 @@ pub fn before_draw() {
     if !s.frame_shake {
         crate::game::motion::screen_shake::before_draw(tick, fraction, location);
     }
+    // With the camera in its place for the drawing.
+    if location {
+        crate::render::motion_blur::before_draw(tick, fraction, shift);
+    }
     TRACK.with(|c| c.set(t));
 }
 

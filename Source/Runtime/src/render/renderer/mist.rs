@@ -79,7 +79,7 @@ pub(super) fn filled(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFor
     Some(t)
 }
 
-fn fill(t: &Texture, w: usize, h: usize, bytes: &[u8]) {
+pub(super) fn fill(t: &Texture, w: usize, h: usize, bytes: &[u8]) {
     assert!(w * h > 0 && bytes.len() % (w * h) == 0);
     let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
     // SAFETY: `bytes` holds h rows of w texels, and no command buffer still reads the texture (new, or

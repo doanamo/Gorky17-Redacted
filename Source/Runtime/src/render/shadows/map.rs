@@ -917,7 +917,7 @@ fn mul3(a: &[f32; 9], b: &[f32; 9]) -> [f32; 9] {
     std::array::from_fn(|i| (0..3).map(|k| a[3 * (i / 3) + k] * b[3 * k + i % 3]).sum())
 }
 
-fn inverse3(m: &[f32; 9]) -> Option<([f32; 9], f32)> {
+pub(crate) fn inverse3(m: &[f32; 9]) -> Option<([f32; 9], f32)> {
     let [a, b, c, d, e, f, g, h, i] = m.map(|x| x as f64);
     let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
     if det.abs() < 1e-30 {

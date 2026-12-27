@@ -583,6 +583,20 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Motion",
+        name: "object-motion-blur",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Characters, their weapons and moving objects blur along their motion, as a film camera records them. The scenery, the interface and whoever stands still stay sharp. Off: as the original, always sharp.",
+    },
+    Setting {
+        section: "Motion",
+        name: "object-motion-blur-strength",
+        default: "1",
+        kind: Kind::Number { min: 0.0, max: 2.0 },
+        description: "How long the motion blur is, 0-2: 1 is a film camera's.",
+    },
+    Setting {
+        section: "Motion",
         name: "smooth-projectiles",
         default: "true",
         kind: Kind::Switch,

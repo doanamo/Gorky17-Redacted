@@ -150,6 +150,13 @@ struct Part {
     pieces: &'static [PieceRule],
 }
 
+/// Where a vertex of a smoothed part comes from: a face of the part and the weights of its corners.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Source {
+    pub face: u32,
+    pub weights: [f32; 3],
+}
+
 /// The part last refined and the draw it was refined at (`same_draw`): the effect pass over a
 /// model (frozen, electrified; Runtime/Models.md, "Effect passes over a model") draws the same
 /// triangles again straight after, with another texture and coordinate set, and must be curved
@@ -203,7 +210,7 @@ pub fn wireframe_draw(kind: u32, indices: Option<&[u16]>, index_at: u32) -> bool
 /// `characters::BODY_DRAW`), and whose, or an item's on the ground. The weapon in a character's
 /// hands is drawn from elsewhere and left alone (weapons, mostly right angles, come out inflated).
 pub fn note_model(model: Model) {
-    if on() {
+    if on() || crate::render::motion_blur::wanted() {
         let from = caller();
         MODEL.set(Some(model));
         BODY.set(from == BODY_DRAW);
@@ -247,23 +254,35 @@ fn model_name(model: Option<Model>) -> String {
 /// part's draw: eleven other routines (enemy attack effects, the facing arrows) call them for
 /// their own meshes, never smoothed, whatever model or object was drawn before them.
 pub fn note_part(faces: Option<MeshFaces>, count: i32) {
-    if !on() {
+    // The motion blur (render/motion_blur.rs) needs every part, smoothed or not.
+    let moving = crate::render::motion_blur::wanted();
+    if !on() && !moving {
         return;
     }
     if crate::state().log_smooth {
         log_object(count);
     }
     REPEAT.set(None);
+    PART.set(None);
+    crate::render::motion_blur::forget_part();
     if !is_mesh_part_draw(caller()) {
-        PART.set(None);
         return;
     }
     let object = drawn_object();
     // A character's (or named actor's) own model, not the weapon in its hands; of the items only
     // the models named.
     let named = named_model();
-    let smoothed = named.is_some() || BODY.get() && smoothed_object(object);
-    PART.set(if smoothed { read_part(faces, count).map(|p| Rc::new(Part { crease: named.and_then(|x| x.crease), ring: named.and_then(|x| x.ring), keep: named.and_then(|x| x.keep), weld: named.and_then(|x| x.weld), corner: named.and_then(|x| x.corner), spike: named.and_then(|x| x.spike), pieces: named.map_or(&[], |x| x.pieces), ..p })) } else { None });
+    let smoothed = on() && (named.is_some() || BODY.get() && smoothed_object(object));
+    if !smoothed && !moving {
+        return;
+    }
+    let Some(part) = read_part(faces, count) else { return };
+    if moving {
+        crate::render::motion_blur::note_part(object, part.list, &part.faces, &part.transform);
+    }
+    if smoothed {
+        PART.set(Some(Rc::new(Part { crease: named.and_then(|x| x.crease), ring: named.and_then(|x| x.ring), keep: named.and_then(|x| x.keep), weld: named.and_then(|x| x.weld), corner: named.and_then(|x| x.corner), spike: named.and_then(|x| x.spike), pieces: named.map_or(&[], |x| x.pieces), ..part })));
+    }
 }
 
 /// Whether the part noted (`note_part`), at the screen's edge, is to be drawn uncut: the game would
@@ -574,7 +593,8 @@ fn log_layout(layout: &Layout) {
 /// At each Direct3D draw (ddraw.rs): the smoothed triangles in place of a mesh part's, or None to
 /// draw as given. Only the first draw after a part, from the game's index list, with one triangle
 /// per visible face, and a draw straight after it of the same triangles (an effect pass, `Repeat`).
-pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at: u32) -> Option<(Vec<Vertex>, Vec<u16>)> {
+/// `sources`, if wanted, gets each new vertex's `Source`.
+pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at: u32, sources: Option<&mut Vec<Source>>) -> Option<(Vec<Vertex>, Vec<u16>)> {
     if !on() {
         return None;
     }
@@ -663,7 +683,7 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
                 loop_subdivision::follow_texture(&mut layout, faces, keep);
                 layouts.insert(part.list, layout);
             }
-            loop_subdivision::smooth(faces, &drawn, vertices, &part.transform, part.perspective, &layouts[&part.list], settings.shading, keep)
+            loop_subdivision::smooth(faces, &drawn, vertices, &part.transform, part.perspective, &layouts[&part.list], settings.shading, keep, sources)
         })
     } else if settings.round > 0.0 {
         // The part's layout, worked out at its first drawing and kept.
@@ -678,10 +698,10 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
                 }
                 layouts.insert(part.list, layout);
             }
-            smooth(faces, &drawn, vertices, &part.transform, part.perspective, settings, layouts.get(&part.list))
+            smooth(faces, &drawn, vertices, &part.transform, part.perspective, settings, layouts.get(&part.list), sources)
         })
     } else {
-        smooth(faces, &drawn, vertices, &part.transform, part.perspective, settings, None)
+        smooth(faces, &drawn, vertices, &part.transform, part.perspective, settings, None, sources)
     };
     let Some(out) = out else {
         count(2, 1);
@@ -900,7 +920,7 @@ fn same_draw(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>) -> u64 {
 /// The game's vertex cache of the draw in progress (filled by the mesh routines' vertex
 /// callback during their draw): where the draw put vertex `v` (a corner's vertex index), an
 /// index among its `vertex_count` vertices, or None if it has not drawn it.
-fn vertex_cache(vertex_count: usize) -> impl Fn(u32) -> Option<u16> {
+pub(crate) fn vertex_cache(vertex_count: usize) -> impl Fn(u32) -> Option<u16> {
     let stamp = DRAW_NUMBER.get();
     move |v: u32| {
         if v > VERTEX_CACHE_SIZE {
@@ -2003,7 +2023,9 @@ fn layout_for_draw(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], tran
 /// The part's drawn triangles (`drawn[t]` is visible face t's corners) smoothed: new vertices and
 /// indices, or None to draw as given.
 /// `layout`: the part's rounded layout when one is kept (`refine`), else it is worked out here.
-pub fn smooth(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform: &Transform, perspective: bool, settings: Settings, layout: Option<&Layout>) -> Option<(Vec<Vertex>, Vec<u16>)> {
+/// `sources`: as `refine`'s.
+#[allow(clippy::too_many_arguments)]
+pub fn smooth(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform: &Transform, perspective: bool, settings: Settings, layout: Option<&Layout>, mut sources: Option<&mut Vec<Source>>) -> Option<(Vec<Vertex>, Vec<u16>)> {
     let level = settings.level.clamp(1, 8);
     let visible: Vec<usize> = (0..faces.len()).filter(|&i| faces[i].visible).collect();
     if visible.len() != drawn.len() || (level == 1 && settings.round <= 0.0) {
@@ -2067,6 +2089,11 @@ pub fn smooth(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform
             v.u = (0..3).map(|k| corners[k].u * b[k]).sum();
             v.v = (0..3).map(|k| corners[k].v * b[k]).sum();
         };
+        let mut from = |weights: [f32; 3]| {
+            if let Some(sources) = sources.as_deref_mut() {
+                sources.push(Source { face: f as u32, weights });
+            }
+        };
         for &s in &children[first[f] as usize..first[f + 1] as usize] {
             let s = s as usize;
             let face = &refined.faces[s];
@@ -2075,6 +2102,7 @@ pub fn smooth(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform
             if !rounded && (crease[s] == [true; 3] || level == 1) {
                 let base = out_v.len();
                 out_v.extend(corners);
+                [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].into_iter().for_each(&mut from);
                 out_i.extend([base, base + 1, base + 2].map(|x| x as u16));
                 continue;
             }
@@ -2119,6 +2147,7 @@ pub fn smooth(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform
                     attributes(&mut v, in_parent(w));
                     let at = out_v.len();
                     out_v.push(v);
+                    from(in_parent(w));
                     made.push((k, at));
                     grid.push(at);
                 }
@@ -2147,6 +2176,7 @@ pub fn smooth(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform
                 let mut v = projection.apply(transform.apply(at))?;
                 attributes(&mut v, w);
                 out_v.push(v);
+                from(w);
             }
             out_i.extend(refined.extra_t[t0 as usize..t1 as usize].iter().flatten().map(|&i| (base + i) as u16));
         }
@@ -2252,13 +2282,13 @@ mod tests {
             drawn.push([base, base + 1, base + 2]);
         }
         let s = Settings { level: 3, crease_cos: 120f32.to_radians().cos(), round: 0.0, corner: 1.0, band_step: 0.0, detail: 0.0, fill: 0.0, shading: false };
-        let (v, i) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, s, None).expect("smoothed");
+        let (v, i) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, s, None, None).expect("smoothed");
         assert_eq!(i.len(), 3 * 9 * faces.len());
         assert_eq!(v.len(), 10 * faces.len());
         assert!(v.iter().all(|x| x.diffuse == 0xff80_4020));
         // Sharp at 60°: every face is a box-like face, drawn as it was.
         let s = Settings { level: 3, crease_cos: 60f32.to_radians().cos(), round: 0.0, corner: 1.0, band_step: 0.0, detail: 0.0, fill: 0.0, shading: false };
-        let (v, i) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, s, None).expect("drawn");
+        let (v, i) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, s, None, None).expect("drawn");
         assert_eq!((v.len(), i.len()), (24, 24));
     }
 
@@ -2321,7 +2351,7 @@ mod tests {
                 let layout = layout_for_draw(&faces, &drawn, &vertices, &Transform::IDENTITY, false, &s, 5);
                 assert!(layout.piece_steps.iter().any(|n| n.iter().min() != n.iter().max()), "{:?}", layout.piece_steps);
             }
-            let (v, i) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, s, None).expect("smoothed");
+            let (v, i) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, s, None, None).expect("smoothed");
             // Every edge of every triangle, by its ends' exact bits, is shared by exactly two.
             let bits = |x: &Vertex| [x.x.to_bits(), x.y.to_bits(), x.z.to_bits()];
             let mut edges: std::collections::HashMap<([u32; 3], [u32; 3]), u32> = std::collections::HashMap::new();
@@ -2346,7 +2376,7 @@ mod tests {
     fn a_rounded_cube_stays_flat_in_the_middle_of_its_sides() {
         let (faces, vertices, drawn) = cube_draw();
         let s = Settings { level: 3, crease_cos: 60f32.to_radians().cos(), round: 0.2, corner: 1.0, band_step: 0.0, detail: 0.0, fill: 0.0, shading: false };
-        let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, s, None).expect("smoothed");
+        let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, s, None, None).expect("smoothed");
         // Inside the cube (screen 200..400, depth 1..3), with points still on the sides' planes.
         assert!(v.iter().all(|x| x.x >= 200.0 - 1e-3 && x.x <= 400.0 + 1e-3 && x.z >= 1.0 - 1e-5 && x.z <= 3.0 + 1e-5));
         assert!(v.iter().filter(|x| (x.x - 400.0).abs() < 1e-3).count() > 10);
@@ -2361,7 +2391,7 @@ mod tests {
         let (faces, vertices, drawn) = cube_draw();
         let reach = |fill: f32| -> f32 {
             let s = Settings { level: 4, crease_cos: 60f32.to_radians().cos(), round: 0.2, corner: 0.0, band_step: 0.0, detail: 0.0, fill, shading: false };
-            let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, s, None).expect("smoothed");
+            let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, s, None, None).expect("smoothed");
             // Model x and y from the draw's vertices (x = 100·p + 300, z = p + 2): the farthest
             // point along (1, 1) near the middle of the edge from (1, 1, -1) to (1, 1, 1).
             v.iter().filter(|p| (p.z - 2.0).abs() < 0.2).map(|p| ((p.x - 300.0) / 100.0 + (p.y - 300.0) / 100.0) / 2.0).fold(f32::MIN, f32::max)
@@ -2379,7 +2409,7 @@ mod tests {
         // Another pose: the top four corners pushed sideways and up (same faces, same ids).
         let posed: Vec<Face> = faces.iter().map(|f| Face { at: f.at.map(|p| if p[1] > 0.0 { [p[0] + 0.3, p[1] + 0.2, p[2]] } else { p }), ..*f }).collect();
         let vertices: Vec<Vertex> = drawn.iter().zip(&posed).flat_map(|(_, f)| f.at.map(|p| Vertex { x: 100.0 * p[0] + 300.0, y: 100.0 * p[1] + 300.0, z: p[2] + 2.0, ..vertices[0] })).collect();
-        let (v, i) = smooth(&posed, &drawn, &vertices, &Transform::IDENTITY, false, s, Some(&layout)).expect("smoothed");
+        let (v, i) = smooth(&posed, &drawn, &vertices, &Transform::IDENTITY, false, s, Some(&layout), None).expect("smoothed");
         let bits = |x: &Vertex| [x.x.to_bits(), x.y.to_bits(), x.z.to_bits()];
         let mut edges: std::collections::HashMap<([u32; 3], [u32; 3]), u32> = std::collections::HashMap::new();
         for t in i.chunks_exact(3) {
@@ -2392,7 +2422,7 @@ mod tests {
         }
         assert_eq!(edges.values().filter(|&&n| n != 2).count(), 0);
         // And the same as a layout worked out for this pose (the cube's edges stay sharp).
-        let (w, j) = smooth(&posed, &drawn, &vertices, &Transform::IDENTITY, false, s, None).expect("smoothed");
+        let (w, j) = smooth(&posed, &drawn, &vertices, &Transform::IDENTITY, false, s, None, None).expect("smoothed");
         assert_eq!(v.len(), w.len());
         assert_eq!(i, j);
     }
@@ -2409,7 +2439,7 @@ mod tests {
         }
         for level in [2, 3, 5] {
             let s = Settings { level, crease_cos: 60f32.to_radians().cos(), round: 0.2, corner: 1.0, band_step: 30.0, detail: 0.0, fill: 1.0, shading: true };
-            let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, s, None).expect("smoothed");
+            let (v, _) = smooth(&faces, &drawn, &vertices, &Transform::IDENTITY, false, s, None, None).expect("smoothed");
             // Vertices in the same place (two faces' halves of a band meeting, fans) have the same
             // colour, within rounding.
             let mut at: std::collections::HashMap<[u32; 3], u32> = std::collections::HashMap::new();

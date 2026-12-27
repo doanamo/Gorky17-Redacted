@@ -411,6 +411,7 @@ pub fn upload() -> Flow {
     if crate::state().shadow_maps && crate::state().direct3d {
         let done = crate::render::shadows::map::shadow_pass_instead();
         crate::render::mist::pass();
+        crate::render::motion_blur::pass();
         crate::render::dust::pass();
         crate::render::fire::pass();
         return done;
@@ -418,6 +419,7 @@ pub fn upload() -> Flow {
     // The clouds alone, under the game's own shadows, and the ground mist.
     crate::render::shadows::map::cloud_pass();
     crate::render::mist::pass();
+    crate::render::motion_blur::pass();
     crate::render::dust::pass();
     crate::render::fire::pass();
     let factor = crate::state().shadow_penumbra;

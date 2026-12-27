@@ -53,6 +53,7 @@ mod apart;
 mod dust;
 mod fire;
 mod mist;
+mod motion_blur;
 pub use apart::{Apart, ApartDraw, ApartLight};
 
 const H: usize = HEIGHT;
@@ -472,7 +473,7 @@ const PLANE_FILL: u16 = 0xf81f ^ MARK;
 pub const PLANE_DEPTH_FILL: u16 = 0xfffe;
 
 
-const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("dust.metal"), include_str!("fire.metal"));
+const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("dust.metal"), include_str!("fire.metal"));
 
 /// How the game's own 640×480 picture is scaled into the twins (`--filter`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -728,6 +729,8 @@ pub struct Renderer {
     pending_light: Option<Mem>,
     /// The ground mist's pictures (renderer/mist.rs).
     mist: mist::Mist,
+    /// The motion blur's pictures (renderer/motion_blur.rs).
+    motion_blur: motion_blur::MotionBlur,
     /// The floating dust's pipeline and light (renderer/dust.rs).
     dust: dust::Dust,
     /// The volumetric fires (`fire_pass`).
@@ -1272,6 +1275,7 @@ impl Renderer {
             cloud_maps: None,
             pending_light: None,
             mist: mist::Mist::new(),
+            motion_blur: motion_blur::MotionBlur::new(),
             dust: dust::Dust::new(),
             fire: fire::Fire::default(),
             pass: None,
@@ -1432,6 +1436,9 @@ impl Renderer {
         if self.mist.pending.is_some_and(|m| m.surface == target.surface) {
             self.mist.pending = None;
             self.apply_mist(&encoder);
+        }
+        if let Some((_, scissor)) = self.motion_blur.pending.take_if(|p| p.0.surface == target.surface) {
+            self.apply_motion_blur(&encoder, scissor);
         }
         if new {
             let all = read_surface(target.pixels, target.pitch);
@@ -2551,9 +2558,9 @@ impl Renderer {
 
     /// A light still waiting for its twin's next pass is applied now (that pass opened), before
     /// the twin is read (a Flip, a shrink, a saved picture) or another shadow pass; the ground
-    /// mist too.
+    /// mist and the motion blur too.
     fn settle_light(&mut self) {
-        if let Some(m) = self.pending_light.or(self.mist.pending) {
+        if let Some(m) = self.pending_light.or(self.mist.pending).or(self.motion_blur.pending.map(|p| p.0)) {
             let _ = self.encoder(m, None);
         }
     }
@@ -4477,6 +4484,7 @@ impl Renderer {
         self.light = None;
         self.light_low = None;
         self.mist.resized();
+        self.motion_blur.resized();
         self.targets.clear();
         self.size = wanted;
         crate::render::fonts::drop_drawn();

@@ -129,6 +129,31 @@ own pose blending already is. Player view and switches: `Features.md`.
     the last offset (kept per unit of weight) is drawn shrinking to nothing. Check: `--log-camera` prints `hold weight`
     lines.
 
+## The motion blur
+`render/motion_blur.rs`, `render/renderer/motion_blur.rs`, `motion_blur.metal`; off with `--no-object-motion-blur`.
+
+- **The motion comes from the mesh, not the frame before's picture:** `mesh_part_draw` gets each part's points already
+  posed, so a point kept from the last drawing gives walk, turn and pose at once. `MESH_TRANSFORM` undone by
+  `WORLD_TRANSFORM` gives its place in the world, with the walk's camera and the battle's: what stands still has a
+  motion of 0.000 pixels while the camera scrolls. Both places then go through the camera of the frame drawn, so a
+  moving camera blurs nothing that stands still.
+- **Length:** the motion per tick times 0.625 ticks, a film camera's 1/48 s, so it does not depend on the frame rate;
+  at most 24 game pixels, as the fastest claws would be smeared too faint to be seen hitting.
+- **A followed character:** in a walk the camera moves with the hero, who then stands still on the screen. Blurred by the
+  walk he would be smeared while the eye rests on him, so as much of the camera's motion is added to each body's as
+  brings it nearest to standing still on the screen: only his swinging limbs blur.
+- **When:** after the bodies, the shadows and the mist, before the dust, the fire, the late pass's effects and the
+  texts. Damage numbers over a moving body would be smeared with it otherwise. So flying rockets and grenades, which the
+  late pass draws, and bodies fading out are not blurred, nor are shadows on the ground.
+- **The blur** reads the twin along the longest motion within reach (by tiles of 12 game pixels) and the pixel's own. A
+  place counts where it lies in front and its motion reaches the pixel, or behind and the pixel's motion reaches it. So
+  scenery in front of a moving body stays sharp, and what a body uncovers is taken from beside it. A pixel at a body's
+  edge has a blend of its samples' colours but the scenery's depth: it takes its neighbour's motion, or a sharp line of
+  the outline stays behind.
+- **Checking:** `--object-motion-blur-debug 1` shows the motions as colours (grey: still), `2` logs each part's own and
+  its camera's motion with the frame's number. The first enemy turn of `--level 01__port_trabant --input
+  Source/Verify/Inputs/BattleEndTurns.txt --deterministic` has claw swings at frames 182 to 230.
+
 ## The brackets and the status over characters
 - **Original:** a character's screen rectangle and nearest depth are worked out only on a tick (`character_screen_rect`,
   vtable +0x5c, called per object by the location's tick) from the tick's position and camera. Two draws place screen

@@ -36,6 +36,7 @@ pub mod ground_fire;
 pub mod clouds;
 pub mod dust;
 pub mod mist;
+pub mod motion_blur;
 pub mod lights;
 pub mod flame;
 pub mod fire;

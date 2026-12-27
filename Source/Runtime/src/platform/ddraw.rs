@@ -1395,7 +1395,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                     // A character drawn for its picture (enemy_pictures.rs): recorded, not drawn.
                     (Some(v), _) if crate::render::enemy_pictures::recording() => {
                         if let (4, Some(own)) = (kind, indices) {
-                            let (v, i) = crate::render::models::refine(kind, &v, Some(&own), c.arg(5)).unwrap_or((v, own));
+                            let (v, i) = crate::render::models::refine(kind, &v, Some(&own), c.arg(5), None).unwrap_or((v, own));
                             crate::render::enemy_pictures::record(v, i, &dd.render_states, texture);
                         }
                     }
@@ -1422,7 +1422,12 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                         let light = crate::render::scenery_light::light(kind, c.arg(5), &v);
                         let solid = dd.render_states.get(&D3DRENDERSTATE_ALPHABLENDENABLE).copied().unwrap_or(0) == 0;
                         let light = light.map(|l| if solid { l } else { l.see_through() });
-                        let smoothed = crate::render::models::refine(kind, &v, indices.as_deref(), c.arg(5));
+                        let mut sources = crate::render::motion_blur::wanted().then(Vec::new);
+                        let smoothed = crate::render::models::refine(kind, &v, indices.as_deref(), c.arg(5), sources.as_mut());
+                        if sources.is_some() {
+                            let (drawn, order) = smoothed.as_ref().map_or((&v, indices.as_deref()), |(v, i)| (v, Some(i)));
+                            crate::render::motion_blur::note_draw(kind, drawn, order, c.arg(5), sources.as_deref().filter(|_| smoothed.is_some()), &dd.render_states);
+                        }
                         let mut states = dd.render_states.clone();
                         if wireframe {
                             states.insert(D3DRENDERSTATE_FILLMODE, D3DFILL_WIREFRAME);
