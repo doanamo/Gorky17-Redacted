@@ -52,6 +52,10 @@ static float3 fire_often(float3 often, constant Fire &f) {
     return float3(max(round(often.x * wide), 1.0) / wide, often.y, max(round(often.z * wide), 1.0) / wide);
 }
 
+// The noise repeats along its own axes, several times within the burning ground, where the eye finds it
+// at once. Cut at a slant the floor hardly meets the same place in it twice.
+constant float3x3 FIRE_SLANT = float3x3(float3(0.36, -0.8, 0.48), float3(0.48, 0.6, 0.64), float3(-0.8, 0.0, 0.6));
+
 // A flow without sources or sinks: the curl of a smooth random field that repeats (`at` in its own
 // texels, 32 a side).
 static float3 fire_noise_flow(texture3d<float> noise, float3 at) {
@@ -340,7 +344,14 @@ kernel void fire_burn(texture3d<float> flow [[texture(0)]], texture3d<float> hea
     if (burning > 0.0) {
         float3 world = (0.5 * p + f.origin.xyz) / f.step.y;
         float slow = noise.sample(fire_tile, (world * fire_often(13.0, f) + float3(0.0, -2.2 * f.step.z, 0.7 * f.step.z) + f.shift.w) / 32.0).x;
-        float quick = noise.sample(fire_tile, (world * fire_often(37.0, f) + float3(1.1 * f.step.z, -9.0 * f.step.z, 0.0) + f.shift.w) / 32.0).y;
+        float3 at = world * 37.0 + float3(1.1 * f.step.z, -9.0 * f.step.z, 0.0);
+        if (FIRE_GROUND) {
+            // At a slant that fits the box, which repeats too: whole numbers each way across it, and
+            // chosen so that no two places within it meet the same noise. Time goes across both.
+            float3 of_box = 32.0 * world * f.step.y / float(FIRE_LOW.x);
+            at = of_box.x * float3(3.0, 1.0, 0.0) + of_box.z * float3(-1.0, 1.0, 3.0) + (world.y * 37.0 - 9.0 * f.step.z) * float3(0.29, -0.87, 0.39);
+        }
+        float quick = noise.sample(fire_tile, (at + f.shift.w) / 32.0).y;
         float patches = mix(0.42 + 0.3 * quick, 1.0, smoothstep(-0.12, 0.36, slow + 0.4 * quick));
         // The ground's stand apart in a low fire that burns all over: the air between them comes down
         // and in, and draws each into tongues.
@@ -588,7 +599,15 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
             // Finer than the grid: the gas folded and frayed by whirls that rise with it.
             float3 world = (p + f.origin.xyz) / metre;
             // (One look for both: the noise's last field is twice as fine as the others.)
-            float4 folds = noise.sample(fire_tile, (FIRE_DETAIL * (world * (FIRE_GROUND ? float3(62.0, 24.0, 62.0) : float3(80.0, 48.0, 80.0)) - rise * (FIRE_GROUND ? 48.0 : 72.0)) + f.shift.w) / 32.0);
+            float4 folds;
+            if (FIRE_GROUND) {
+                // At the floor the gas hardly rises yet: there the folds only change slowly, or the
+                // low fire boils.
+                float3 still = world * float3(62.0, 24.0, 62.0);
+                float rises = smoothstep(2.0, 3.0, p.y);      // (short: two looks within)
+                folds = rises < 1.0 ? noise.sample(fire_tile, (FIRE_SLANT * (FIRE_DETAIL * (still - 8.0 * rise)) + f.shift.w) / 32.0) : float4(0.0);
+                if (rises > 0.0) folds = mix(folds, noise.sample(fire_tile, (FIRE_SLANT * (FIRE_DETAIL * (still - 48.0 * rise)) + f.shift.w) / 32.0), rises);
+            } else folds = noise.sample(fire_tile, (FIRE_DETAIL * (world * float3(80.0, 48.0, 80.0) - 72.0 * rise) + f.shift.w) / 32.0);
             float2 gas = fire_look(heat, (p + 1.1 * folds.xyz) / size).rg;
             // Toward the sides of the burning ground the flames get lower, and at them thinner, to nothing.
             if (FIRE_GROUND) gas.r = max(gas.r - (1.0 - burns.x) * 0.5 - (1.0 - burns.y) * 0.25 * max(p.y - 1.5, 0.0), 0.0);
@@ -610,7 +629,7 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
         float film = map.sample(over, place.xz / (tile * FIRE_FIELD)).r;
         if (film > 0.0) {
             float3 world = place / metre;
-            float flicker = noise.sample(fire_tile, (world * 34.0 - rise * float3(0.0, 14.0, 0.0)) / 32.0).x + 0.6 * noise.sample(fire_tile, (world * 90.0 - rise * float3(0.0, 40.0, 0.0)) / 32.0).w;
+            float flicker = noise.sample(fire_tile, FIRE_SLANT * (world * 23.0 - 4.0 * rise) / 32.0).x + 0.6 * noise.sample(fire_tile, FIRE_SLANT * (world * 57.0 - 7.0 * rise) / 32.0).w;
             sum += left * film * fire_glow(0.62 + 0.28 * flicker) * 2.2;
             left *= 1.0 - 0.45 * film;
         }

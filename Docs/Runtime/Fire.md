@@ -35,7 +35,13 @@ characters in front".
 - **One fluid for all of it:** a floor that burns all over, three tiles each way, in a box that goes on at its other side
   (looks and neighbours wrap around, and the noise that drives it repeats a whole number of times). It is laid over all
   the ground that burns, so its cost does not grow with the tiles; that it repeats every three tiles does not show,
-  as the noise finer than the grid does not.
+  as the finer noise over it does not repeat with it.
+- **Noise on a floor is cut at a slant.** The noise's texture repeats along its axes, more than once within a tile at the
+  sizes needed, and on an even floor the eye finds the rows at once (among a body's flames it does not). A floor at a slant to the
+  axes hardly meets the same place twice. In the fluid's box, which must repeat, the slant is of whole numbers without a
+  common repeat within it.
+- **The low fire must move slowly.** Gas at the floor hardly rises yet. Folds that move at the speed of the tall flames pass through the floor
+  crosswise, and the low fire boils: they change slowly there and rise only above it.
 - **The player must see which squares burn,** which comes before looking real: a low fire covers the burning squares evenly and
   fades out softly just inside the area's straight sides, which stay free, or the line of the grid's cursor is lost in the fire
   on the outer squares; only further inside may flames stand tall, as they would hide the side. Real tongues with bare ground between them did not show the area. The mist beside takes little of the glow for the same reason.
