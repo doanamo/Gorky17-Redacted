@@ -34,10 +34,17 @@
 //! character and drawing: the tick's values and the ones shown, and one per hold.
 
 use bridge::Var;
+use bridge::battle::BATTLE_RUNNING;
 use bridge::characters::{Character, DRAW_HOLDING, DRAW_RELEASING};
+use bridge::heroes::{ACTIVE_HERO, Hero};
 use bridge::world::{Point, WorldObject, objects};
 use std::cell::RefCell;
 use std::collections::HashMap;
+
+/// Whom the player walks with: the active hero, out of battle.
+pub fn walker() -> Option<WorldObject> {
+    ACTIVE_HERO.get().filter(|_| BATTLE_RUNNING.get() == 0).map(Hero::object)
+}
 
 /// A larger move in one tick is a jump, not walking (walking moves about 5 units a tick).
 const JUMP: f32 = 64.0;

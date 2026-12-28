@@ -146,7 +146,10 @@ own pose blending already is. Player view and switches: `Features.md`.
   fastest claws would be smeared too faint to be seen hitting.
 - **A followed character:** in a walk the camera moves with the hero, who then stands still on the screen. Blurred by the
   walk he would be smeared while the eye rests on him, so as much of the camera's motion is added to each body's as
-  brings it nearest to standing still on the screen: only his swinging limbs blur.
+  brings it nearest to standing still on the screen: only his swinging limbs blur. That is not enough for the active hero:
+  the camera sets off, turns and stops up to half a second after the hero, who moves on the screen meanwhile, by up to
+  some 4 game pixels of blur, and a turn on the spot smears the head. So while the player walks with a hero, the hero's
+  way and turn are taken off whole, and the pose's motion alone is left.
 - **When:** after the bodies, the shadows and the mist, before the dust, the fire, the late pass's effects and the
   texts. Damage numbers over a moving body would be smeared with it otherwise. So flying rockets and grenades, which the
   late pass draws, and bodies fading out are not blurred, nor are shadows on the ground.

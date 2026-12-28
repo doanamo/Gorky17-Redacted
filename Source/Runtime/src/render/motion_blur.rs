@@ -13,7 +13,9 @@
 //! too while the camera moves. But a character the camera follows stands still on the screen, and
 //! blurring it by its walk would smear what the eye rests on. So of the camera's motion as much is
 //! added as brings the body nearest to standing still (`toward_still`): all of it for the followed
-//! one, whose swinging legs are still blurred, none for one that stands.
+//! one, whose swinging legs are still blurred, none for one that stands. The camera sets off, turns and
+//! stops later than whom the player walks with, though, and the eye stays on that one all the same: its
+//! whole way and turn are taken off, which leaves its pose's motion (`carried`).
 //!
 //! **The draws:** at the part's draw (`note_draw`) every vertex, those the smoothing made too
 //! (`models::Source`), gets its motion. They are gathered, with the longest motion near each tile of the
@@ -21,11 +23,13 @@
 //! the motions and blurs the twin along them (renderer/motion_blur.rs, motion_blur.metal). What
 //! the game draws later (texts, effects, the interface) is not blurred.
 
+use crate::game::motion::characters;
 use crate::render::models::{Face, QuickMap, SmoothModel, Source, Transform, vertex_cache};
 use crate::render::renderer::Vertex;
 use crate::render::shadows::map::{SCREEN_DEPTH, inverse3, transform_values};
 use crate::render::zoom::View;
 use bridge::Place;
+use bridge::battle::PANEL_SHOWN;
 use bridge::models::{PERSPECTIVE, PERSPECTIVE_SCALE, WORLD_TRANSFORM, is_mesh_index_list};
 use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH};
 use bridge::windows::directx::D3DRENDERSTATE_ALPHABLENDENABLE;
@@ -59,10 +63,11 @@ struct Moment {
     shift: [f32; 2],
 }
 
-/// A part's points in the world as last drawn, by their position index, and its model's origin.
+/// A part's points in the world as last drawn, by their position index, and its model's turn and origin.
 struct Kept {
     frame: u64,
     places: Vec<[f32; 3]>,
+    turn: [f32; 9],
     origin: [f32; 3],
 }
 
@@ -226,6 +231,14 @@ fn toward_still(own: [f32; 2], camera: [f32; 2]) -> f32 {
     if square < 1e-4 { 0.0 } else { (-(own[0] * camera[0] + own[1] * camera[1]) / square).clamp(0.0, 1.0) }
 }
 
+/// Where a point at `from` in the world, of a body placed by `before` (model to world: turn and origin), would be
+/// had the body stood as `now` places it already, in the same pose. None for a body flattened to nothing.
+fn carried(before: (&[f32; 9], [f32; 3]), now: (&[f32; 9], [f32; 3])) -> Option<impl Fn([f32; 3]) -> [f32; 3]> {
+    let turn = multiplied(now.0, &inverse3(before.0)?.0);
+    let (was, is) = (before.1, now.1);
+    Some(move |from: [f32; 3]| apply(&turn, is, std::array::from_fn(|k| from[k] - was[k])))
+}
+
 /// A motion as long as the blur may be at most.
 fn shortened(m: [f32; 2]) -> [f32; 2] {
     let long = length(m);
@@ -267,7 +280,7 @@ pub fn note_part(object: Option<WorldObject>, list: Place, faces: &[Face], trans
         let time = s.times.entry((object, list)).or_default();
         *time += 1;
         let key = (object, list, *time);
-        let before = s.kept.insert(key, Kept { frame: s.frame, places, origin });
+        let before = s.kept.insert(key, Kept { frame: s.frame, places, turn: to_world, origin });
         let kept = &s.kept[&key];
         let (Some(now), Some(last)) = (s.now, s.before) else { return };
         let Some(before) = before.filter(|b| b.frame + 1 == s.frame && b.places.len() == count) else { return };
@@ -290,7 +303,9 @@ pub fn note_part(object: Option<WorldObject>, list: Place, faces: &[Face], trans
             [x + last.shift[0], y + last.shift[1]]
         };
         let camera = Some(between(was, at)).filter(|c| length(*c) <= far).unwrap_or_default();
-        let share = toward_still(own, camera);
+        let followed = object.is_some() && object == characters::walker() && PANEL_SHOWN.get();
+        let carry = if followed { carried((&before.turn, before.origin), (&kept.turn, kept.origin)) } else { None };
+        let share = if carry.is_some() { 0.0 } else { toward_still(own, camera) };
         let open = (SHUTTER / ticks) as f32 * crate::state().object_motion_blur_strength;
         let mut most = 0.0f32;
         let motions: Vec<[f32; 2]> = kept
@@ -298,6 +313,7 @@ pub fn note_part(object: Option<WorldObject>, list: Place, faces: &[Face], trans
             .iter()
             .zip(&before.places)
             .map(|(&to, &from)| {
+                let from = carry.as_ref().map_or(from, |carry| carry(from));
                 let m = between(screen.at(from), screen.at(to));
                 let m = shortened([(m[0] + share * camera[0]) * open, (m[1] + share * camera[1]) * open]);
                 most = most.max(length(m));
@@ -305,7 +321,7 @@ pub fn note_part(object: Option<WorldObject>, list: Place, faces: &[Face], trans
             })
             .collect();
         if crate::state().object_motion_blur_debug >= 2 {
-            eprintln!("gorky17: motion blur: frame {} object {} part {list:#x} at {:.1},{:.1} ticks {ticks:.3} own {:.3},{:.3} camera {:.3},{:.3} share {share:.2} longest {most:.2}", crate::state().ddraw.frames, crate::render::shadows::map::object_hex(object), at[0], at[1], own[0], own[1], camera[0], camera[1]);
+            eprintln!("gorky17: motion blur: frame {} object {} part {list:#x} at {:.1},{:.1} ticks {ticks:.3} own {:.3},{:.3} camera {:.3},{:.3} share {share:.2} followed {followed} longest {most:.2}", crate::state().ddraw.frames, crate::render::shadows::map::object_hex(object), at[0], at[1], own[0], own[1], camera[0], camera[1]);
         }
         if most > LEAST {
             s.part = Some(Moving { faces: faces.iter().map(|f| (f.vertex, f.position.map(|i| motions[i as usize]))).collect(), motions });
@@ -496,6 +512,19 @@ mod tests {
         // The other way: never more blur than its own motion gives.
         assert_eq!(toward_still([5.0, 0.0], [5.0, 0.0]), 0.0);
         assert_eq!(toward_still([5.0, 0.0], [0.0, 0.0]), 0.0);
+    }
+
+    #[test]
+    fn whom_the_player_walks_with_blurs_by_its_pose_alone() {
+        // A quarter turn about z and a step, while a hand goes up by 1.
+        let (still, turned) = ([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], [0.0, -1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+        let (was, is) = ([10.0, 0.0, 0.0], [14.0, 3.0, 0.0]);
+        let carry = carried((&still, was), (&turned, is)).unwrap();
+        let from = apply(&still, was, [2.0, 0.0, 5.0]);
+        let to = apply(&turned, is, [2.0, 0.0, 6.0]);
+        let from = carry(from);
+        assert_eq!([0, 1, 2].map(|k| to[k] - from[k]), [0.0, 0.0, 1.0]);
+        assert!(carried((&[0.0; 9], was), (&turned, is)).is_none());
     }
 
     #[test]

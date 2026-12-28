@@ -13,7 +13,8 @@
 //! mouse passes.
 //!
 //! **Without perspective** (`Way::walk`) the picture's rows alone are the distance, and what is higher or lower than
-//! the characters blurs by that apart (`Zone::heights`).
+//! the characters blurs by that apart (`Zone::heights`). The hero the player walks with is always sharp
+//! (`Focus::keep`).
 //!
 //! **The frame's edges** blur too: the sides of a fight are as far off as its middle, so distance alone would leave
 //! them sharp. It is a band along them (`Focus::middle`), which spares those in an attack.
@@ -39,6 +40,7 @@ use bridge::world::WorldObject;
 
 use crate::game::battle::attack_focus::{self, Fight};
 use crate::game::battle::unit_cards::grid_on_map;
+use crate::game::motion::characters;
 use crate::render::background_plane::{map_for_light, map_part};
 use crate::render::ground;
 use crate::render::shadows::map::{screen_to_camera, to_picture};
@@ -97,6 +99,8 @@ const FROM: f32 = 3000.0;
 
 /// How much of what a height brings nearer to the camera counts on such a map (`Way::rise`).
 const RISES: f32 = 0.7;
+/// How far under a character's feet the painted ground may lie to count as what it stands on, as a share of its height.
+const UNDER: f32 = 0.75;
 /// The height, as a distance on such a map, of what is as tall in the picture as a step of the ground
 /// away from the camera: the tangent over the cosine of its pitch, 30 degrees (render/ground.rs).
 const WALK_TALL: f32 = 2.0 / 3.0;
@@ -329,9 +333,19 @@ impl<W: Copy + Eq + std::hash::Hash> Focus<W> {
             let (first, last) = (at - tall, at + tall);
             [near + if first < near { first - near } else { (LEAN * (first - near)).min(most) }, far + if last > far { last - far } else { (LEAN * (last - far)).max(-most) }]
         };
-        // Everyone stands on the ground: only pointing at something higher or lower moves the heights.
-        let heights = self.look.map_or(zone.heights, |(l, heed)| ends(zone.heights, Some((l.height, heed)), 0.5 * (zone.heights[1] - zone.heights[0])));
+        // Everyone stands on the ground: only pointing at something higher or lower than all of them moves the heights.
+        let [low, high] = zone.heights;
+        let heights = self.look.map_or(zone.heights, |(l, heed)| {
+            let (under, over) = ((l.height - low).min(0.0) * heed, (l.height - high).max(0.0) * heed);
+            [low + under + (LEAN * over).min(most), high + over + (LEAN * under).max(-most)]
+        });
         Zone { span: ends(zone.span, self.look.map(|(l, heed)| (l.distance, heed)), tall), heights, ..zone }
+    }
+
+    /// `zone` with all of `place` in it.
+    fn keep(zone: Zone, place: Place) -> Zone {
+        let all = Place { span: zone.span.map(f32::exp), heights: zone.heights, frame: zone.frame }.and(place);
+        Zone { span: all.span.map(f32::ln), heights: all.heights, frame: all.frame, ..zone }
     }
 
     /// The part of the frame (`width` wide) that stays clear of the blur toward its edges: all but a band
@@ -390,6 +404,13 @@ fn square_place(way: Way, view: View, plane: [f32; 4], (x, y): (i32, i32)) -> Op
     let [_, y, z] = to_picture(std::array::from_fn(|i| ends[0][i] + (ends[1][i] - ends[0][i]) * t));
     let d = way.of(y, z);
     ((0.0..1.0).contains(&z)).then_some(Place { span: [d, d], heights: [way.high(z); 2], frame: [sx, sy, sx, sy] })
+}
+
+/// The lowest height of a character's (`heights`) with the ground painted under its `feet` (on the screen) taken in:
+/// in some rooms that lies lower than the feet, by half a body. No further down, where it stands before a pit.
+fn down_to_ground(scenery: &Scenery, way: Way, view: View, heights: Span, feet: [f32; 2]) -> f32 {
+    let ground = scenery.at(view.map_point(feet)).map_or(heights[0], |z| way.high(z));
+    ground.clamp(heights[0] - UNDER * (heights[1] - heights[0]), heights[0])
 }
 
 /// The depths of the map the game holds now, read once per map.
@@ -455,7 +476,7 @@ pub fn pass() {
     let plane = penumbra::grounds().first().copied();
     let width = 2.0 * view.centre[0];
     let axes = VIEW_TRANSFORM.matrix().values();
-    let bodies: Vec<_> = penumbra::bodies()
+    let mut bodies: Vec<_> = penumbra::bodies()
         .into_iter()
         .map(|(who, body)| {
             let [feet, head] = body.map(to_picture);
@@ -470,8 +491,16 @@ pub fn pass() {
             (who, Place { span: room(ends, tall), heights: [heights[0].min(heights[1]), heights[0].max(heights[1])], frame }, shown)
         })
         .collect();
+    let walker = characters::walker();
     let params = FOCUS.with_borrow_mut(|focus| {
-        let shown = reach(scenery(focus)?.shown(way, view));
+        let painted = scenery(focus)?;
+        let shown = reach(painted.shown(way, view));
+        if way.down != 0.0 {
+            for (_, place, _) in &mut bodies {
+                let [left, _, right, feet] = place.frame;
+                place.heights[0] = down_to_ground(painted, way, view, place.heights, [0.5 * (left + right), feet]);
+            }
+        }
         let fights: Vec<_> = fights
             .into_iter()
             .map(|fight| {
@@ -501,6 +530,8 @@ pub fn pass() {
             Some(goal) if fights.is_empty() => {
                 let tall = bodies.iter().map(|b| (b.1.span[1] / b.1.span[0]).ln()).fold(0.0, f32::max) * 0.5;
                 let goal = focus.lean(goal, tall, gain * goal.open);
+                // Whom the player walks with is what they look at, wherever the mouse and the frame's edges are.
+                let goal = bodies.iter().find(|b| b.2 && Some(b.0) == walker).map_or(goal, |b| Focus::<WorldObject>::keep(goal, b.1));
                 focus.follow(goal, seconds as f32)
             }
             Some(goal) => focus.follow(goal, seconds as f32),
@@ -584,6 +615,25 @@ mod tests {
             focus.look(None, 1.0 / 60.0);
         }
         assert_eq!(focus.lean(zone, 0.01, gain), alone);
+    }
+
+    #[test]
+    fn pointing_at_the_ground_leaves_the_heads_sharp() {
+        let zone = Zone { span: [-0.6, -0.4], heights: [0.0, 0.04], frame: [0.0; 4], open: CALM };
+        let pointed = |height: f32| Focus::<u32> { look: Some((Pointed { distance: -0.5, height, at: [0.0; 2] }, 1.0)), ..Focus::default() }.lean(zone, 0.01, 20.0).heights;
+        assert_eq!(pointed(0.0), zone.heights);
+        // At a tower's top: up to it, and the ground gets soft.
+        let up = pointed(0.2);
+        assert!((up[1] - 0.2).abs() < 1e-6 && up[0] > 0.04, "{up:?}");
+    }
+
+    #[test]
+    fn whom_the_player_walks_with_stays_sharp() {
+        let zone = Zone { span: [-0.5, -0.4], heights: [0.1, 0.2], frame: [100.0, 60.0, 500.0, 350.0], open: CALM };
+        let place = Place { span: [0.5, 0.55], heights: [0.0, 0.04], frame: [40.0, 200.0, 70.0, 280.0] };
+        let kept = Focus::<u32>::keep(zone, place);
+        assert!(kept.span[0] <= 0.5f32.ln() + 1e-6 && (kept.span[1] + 0.4).abs() < 1e-6, "{kept:?}");
+        assert_eq!((kept.heights, kept.frame), ([0.0, 0.2], [40.0, 60.0, 500.0, 350.0]));
     }
 
     #[test]

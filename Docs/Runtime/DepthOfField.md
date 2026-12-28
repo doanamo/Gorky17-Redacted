@@ -36,7 +36,12 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
   picture's other end and blurred when the ground beside it was pointed at.
 - **Heights count apart there:** what rises above the characters, or lies below their ground, blurs the more the further
   it does, so a tower is clear at its foot and soft at its top. Pointing at something high takes the focus up to it, and
-  the ground gets soft.
+  the ground gets soft. Only what is higher or lower than all the characters does that: pointing at the ground
+  beside them must not take the sharp heights down from their heads.
+- **The painted ground may lie lower than the feet** on it, in `03_museum` by half a body. A character's heights
+  therefore start from the ground painted under it, but not from the bottom of a pit it stands before.
+- **The active hero is always sharp** on a walk, wherever the mouse points and also near the frame's edges, where the map's
+  end keeps the view from following: it is whom the player looks at.
 - **As such a map scrolls** the distances, which count from the view's middle, change: what is sharp is moved along with
   the map, or it would trail behind the party.
 - **On those walking maps the lens is weaker,** as the player looks for ways and things all over them, but the blur of
