@@ -1038,7 +1038,7 @@ group_direct3d() {
     # its frame 1200 is flipped as with the Software Renderer (no full-size GPU
     # picture saved with it, as in the look switch below), with no switch made.
     use_new_game_save "$d/BattleStartOriginal"; mkdir -p "$d/StartOriginalScreens"
-    run "$d/start_original.txt" --trace-game --deterministic --skip-intro-videos --metal --metal-scale 2 --start-look original --load 1 --input Source/Verify/Inputs/BattleStartOriginal.txt --quit-after-frames 1200 --save-screens "$d/StartOriginalScreens" --screens-every 1200 --saves "$d/BattleStartOriginal"
+    run "$d/start_original.txt" --trace-game --deterministic --skip-intro-videos --metal --metal-scale 2 --start-look original --original-look software --load 1 --input Source/Verify/Inputs/BattleStartOriginal.txt --quit-after-frames 1200 --save-screens "$d/StartOriginalScreens" --screens-every 1200 --saves "$d/BattleStartOriginal"
     expect "start in the original's look: frames saved" "$(ls "$d/StartOriginalScreens" | paste -sd, -) $(grep -c 'the window switches' "$d/start_original.txt")" "frame_001200.png 0"
     # The same in the original hardware look (`_hardware`), its 3D at the resolution asked for.
     use_new_game_save "$d/BattleStartHardware"; mkdir -p "$d/StartHardwareScreens"
@@ -1067,7 +1067,7 @@ group_direct3d() {
     # end; back in the port's look the message shows 20 frames on (most of its place differs from
     # the frame before any F1), not painted over by the inventory's unlock.
     use_new_game_save "$d/InventoryLookSwitch"; mkdir -p "$d/InventoryLookScreens"
-    run "$d/inventory_look_switch.txt" --deterministic --skip-intro-videos --metal --metal-scale 2 --load 1 --input Source/Verify/Inputs/InventoryLookSwitch.txt --quit-after-frames 520 --save-screens "$d/InventoryLookScreens" --screens-from 280 --screens-every 40 --saves "$d/InventoryLookSwitch"
+    run "$d/inventory_look_switch.txt" --deterministic --skip-intro-videos --metal --metal-scale 2 --load 1 --original-look software --input Source/Verify/Inputs/InventoryLookSwitch.txt --quit-after-frames 520 --save-screens "$d/InventoryLookScreens" --screens-from 280 --screens-every 40 --saves "$d/InventoryLookSwitch"
     expect "look switch in the inventory: to the end" "$code $(grep -oE "the window switches to the [a-z]+ look|fatal" "$d/inventory_look_switch.txt" | awk '{ print /fatal/ ? $0 : $6 }' | paste -sd, -)" "4 software,improved"
     expect "look switch in the inventory: message shown" "$(python3 -I Tools/Analysis/Scripts/SameRegion.py "$d/InventoryLookScreens/frame_000280_full.png" "$d/InventoryLookScreens/frame_000520_full.png" 34 13 408 40 2>&1 | awk '/RESULT/ { split($4, s, "="); print (s[2] < 0.8 ? "yes" : "no (" $4 ")") }')" "yes"
     use_new_game_save "$d/BattleLoad1"

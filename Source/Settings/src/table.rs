@@ -1193,9 +1193,9 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         section: "Input",
         name: "original-look",
-        default: "software",
-        kind: Kind::Choice(&["software", "hardware"]),
-        description: "The original look F1 switches to: the game as its own software renderer draws it (software) or as a graphics card of the time did (hardware).",
+        default: "hardware",
+        kind: Kind::Choice(&["hardware", "software"]),
+        description: "The original look F1 switches to: the game as a graphics card of the time drew it (hardware) or as its own software renderer does (software).",
     },
     Setting {
         section: "Input",

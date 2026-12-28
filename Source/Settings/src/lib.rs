@@ -75,12 +75,13 @@ pub const RENAMED: &[(&str, &str)] = &[
 
 /// Values an old name (`RENAMED`) gave that its new one says otherwise: (old name, value, new value).
 const RENAMED_VALUES: &[(&str, &str, &str)] = &[
-    ("start-in-original-look", "true", "original"),
+    ("start-in-original-look", "true", "software"),
     ("start-in-original-look", "false", "improved"),
 ];
 
 /// Values of a setting that are now a value of it and one of a second setting: (name, value, new
-/// value, second setting, its value). The second setting's own value wins when a file gives it.
+/// value, second setting, its value), also for a value `RENAMED_VALUES` gives. The second
+/// setting's own value wins when a file gives it.
 const SPLIT_VALUES: &[(&str, &str, &str, &str, &str)] = &[
     ("start-look", "software", "original", "original-look", "software"),
     ("start-look", "hardware", "original", "original-look", "hardware"),
@@ -403,7 +404,7 @@ mod tests {
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(settings, [("high-quality-soundtrack", "false"), ("weaker-decoy", "true")], "the new name wins when both are given");
         assert!(switches("soundtrack = true\n").0.iter().all(|s| s != "--no-high-quality-soundtrack"), "a replay's old name keeps its feature");
-        assert_eq!(parse("start-in-original-look = true\n").0, [("start-look", "original")], "the old name's value as the new one says it");
+        assert_eq!(parse("start-in-original-look = true\n").0, [("start-look", "original"), ("original-look", "software")], "the old name's value as the new one says it");
         assert_eq!(parse("start-look = hardware\n").0, [("start-look", "original"), ("original-look", "hardware")], "an old value as the two settings say it");
         assert_eq!(parse("start-look = hardware\noriginal-look = software\n").0, [("start-look", "original"), ("original-look", "software")], "the second setting's own value wins");
     }

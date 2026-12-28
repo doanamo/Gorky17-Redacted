@@ -1,5 +1,5 @@
-# F1 in the inventory screen (TestRuntime.sh, direct3d group): run with --load 1 from the new game
-# save. Opens the inventory with the backpack button, switches the window to the original software look
+# F1 in the inventory screen (TestRuntime.sh, direct3d group): run with --load 1
+# --original-look software from the new game save. Opens the inventory with the backpack button, switches the window to the original software look
 # (comparison_shots.rs), which draws with the Software Renderer from about 25 frames on, and
 # back.
 # The look's message (quick_save.rs' toast) is drawn on a screen that draws with the render target
