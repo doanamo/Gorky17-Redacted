@@ -961,6 +961,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "General",
+        name: "loading-fade",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Fades each location in smoothly from black, with its interface, after the loading screen. Off: as the original, a location appears at once, and only a loaded save fades in, in ten steps.",
+    },
+    Setting {
+        section: "General",
         name: "fixed-texts",
         default: "true",
         kind: Kind::Switch,

@@ -89,7 +89,7 @@ pub fn stop_loading_animation();
 #[game_function(0x0041_dca0, cdecl, sure, hook = replace)]
 pub fn location_data_load(pack: u32, cache_name: Option<GameStr>, sprite_path: Option<GameStr>, a: u32, b: u32, c: u32) -> u32;
 
-/// (name, 0, 0): leaves the location for the folder `name` of dat/ (none: the start of a new game, new_game_start) (a squeeze transition with a spinning sprite, a fade), shows the loading screen while the next one loads, fades it in. Entering a battle (a name of more than 5 characters with "__" at its third, `NN__name`) from a loaded location outside battle first saves the game as `SaveGame\battle.sav`, titled with the battle's name; hooked (battle_replay).
+/// (name, transition in, 0 or 1): leaves the location for the folder `name` of dat/ (none: the start of a new game, new_game_start) (a squeeze transition with a spinning sprite, a fade), shows the loading screen while the next one loads, then shows it at once (transition 0, every caller's) or cross-faded in (1, 2). Entering a battle (a name of more than 5 characters with "__" at its third, `NN__name`) from a loaded location outside battle first saves the game as `SaveGame\battle.sav`, titled with the battle's name; hooked (battle_replay).
 #[game_function(0x0041_f090, cdecl, sure, hook = replace)]
 pub fn change_location(name: Option<GameStr>, a: u32, b: u32);
 

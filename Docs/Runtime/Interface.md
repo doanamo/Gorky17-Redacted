@@ -34,6 +34,21 @@
 - **The game drops the spinner as soon as loading ends**, so on a fast Mac it only flashes; the port holds it for two
   full turns (`loading.rs`, capped at 10 s). Checked by the `newgame` group.
 
+## The fade in after loading
+- **The original fades in only a loaded save:** the load slot's click sets the fade's level to 1, and `load_game`
+  (`f_00472400`) ends with `fade_to(0, -0.1)`, ten steps at 30 a second. After any other loading screen the location is
+  at full brightness from its first frame: every caller of `change_location` passes 0 for its second argument, which
+  would choose a cross-fade in.
+- **The game's fade is a quad in the frame**, so what the window draws over it (the panel, portraits, letters, brackets)
+  is not darkened by it.
+- **Port** (`loading_fade.rs`): the window darkens the finished frame instead (`display::set_dark`), eased, on every
+  drawn frame. The game's own fade runs on undrawn, as scripts and replays wait for its level. The original's looks keep
+  the game's fade. The Mac's cursor is not part of the frame and stays bright.
+- **Check:** `Build/Game --background --deterministic --skip-videos --load N --metal-scale 1.5 --widescreen-width 854
+  --save-screens DIR --screens-from 24 --screens-every 3 --quit-after-frames 72` (with `--saves` and `--game-folder`),
+  then `PrintBrightness.py` on the `_shown` pictures: an even rise from 0. The plain and `_full` pictures are without
+  the darkening. `--trace-game` logs each frame's share.
+
 ## Quick save and quick load
 - **The game has a debug quick save** (`game1.sav`) only behind the debug flag; not used (`quick_save.rs` adds slot 31).
 - **The save thumbnail exists only while the menu is up**, and so does the menu font; quick save captures/creates them

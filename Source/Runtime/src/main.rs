@@ -421,6 +421,9 @@ pub struct State {
     pub click_cancels_aim: bool,
     /// The loading spinner shows at least two full turns (loading.rs).
     pub full_loading_spinner: bool,
+    /// The location fades in smoothly after every loading screen (loading_fade.rs;
+    /// `--no-loading-fade`: only after loading a save, in ten steps, as in the original).
+    pub loading_fade: bool,
     /// Item tooltips show the damage, the armour's let-through and the healing (item_tooltip.rs;
     /// `--no-item-stats`: the original's one line).
     pub item_stats: bool,
@@ -1212,6 +1215,7 @@ fn game() {
         original_party_items: !on("--items-to-leader"),
         click_cancels_aim: on("--click-cancels-aim"),
         full_loading_spinner: on("--full-loading-spinner"),
+        loading_fade: on("--loading-fade"),
         item_stats: on("--item-stats"),
         turn_marks: on("--turn-marks"),
         continue_entry: on("--continue-entry"),

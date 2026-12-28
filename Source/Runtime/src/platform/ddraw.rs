@@ -1292,7 +1292,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 if (front.width, front.height) != (crate::game::widescreen::width(), crate::platform::mac::display::HEIGHT as u32) {
                     // Not a screen frame (a video's, a menu's of another size): the next one.
                     *PICTURE_WANTED.lock().unwrap() = Some(path);
-                } else if bridge::fades::FADE_LEVEL.get() > 0.0 {
+                } else if crate::game::menus::loading_fade::game_level() > 0.0 {
                     // The location still fading in (a battle entered from a save starts during
                     // it, the frame a third as bright in a window): the first frame after it.
                     *PICTURE_WANTED.lock().unwrap() = Some(path);

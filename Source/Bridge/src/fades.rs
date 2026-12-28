@@ -10,7 +10,7 @@ pub const MMX_ON: Var<bool> = Var::at(0x0065_9114);
 #[game_function(0x0041_ef60, untyped, guess)]
 pub fn fade_out_location();
 
-/// Starts the location's fade from FADE_LEVEL toward `target` (0 the picture, 1 black) by `step` a tick; the load slot's click sets the level to 1 and fades in to 0 by -0.05, so the loaded location appears out of black.
+/// Starts the location's fade from FADE_LEVEL toward `target` (0 the picture, 1 black) by `step` a tick; the load slot's click sets the level to 1 and fades in to 0 by -0.05, which load_game then makes -0.1, so the loaded location appears out of black in ten ticks.
 #[game_function(0x0042_00b0, cdecl, guess)]
 pub fn fade_to(target: f32, step: f32);
 

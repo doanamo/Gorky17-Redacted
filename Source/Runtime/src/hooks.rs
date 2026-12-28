@@ -12,7 +12,7 @@
 use crate::render::{self, depth_calibration, empty_locks, fonts, text_edges};
 use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, grandma_turn, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_resistance, stun_turns, turn_speed, unit_cards, uzi_burst, weapon_levels};
 use crate::game::items::{bag_rows, chest_take, dynamic_loot, empty_chests, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
-use crate::game::menus::{console, continue_game, loading, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
+use crate::game::menus::{console, continue_game, loading, loading_fade, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
 use crate::game::motion::{area_markers, blood, camera, camera_return, claw_lift, effects, facing_arrows, popup_slide, screen_rects, shock_fade, square_marks, ui_mouse};
 use crate::game::{party_level, span_patch, texts, walk_corners};
 use crate::game::widescreen::{self, wide_menu};
@@ -353,9 +353,11 @@ pub fn install() {
             loading::start()
         }),
         location::location_frame_thunk::replace(widescreen::location_frame_outside),
-        // A location has loaded: the panel hidden with Space comes back (hud_restore.rs).
+        // A location has loaded: the panel hidden with Space comes back (hud_restore.rs), and the
+        // location fades in (loading_fade.rs).
         location::stop_loading_animation::replace(|| {
             hud_restore::restore("location loaded");
+            loading_fade::loaded();
             loading::stop()
         }),
         // The item list's update (item_list.rs) with the mouse in the panel's place (widescreen.rs).
@@ -586,11 +588,17 @@ pub fn install() {
             quick_save::frame()
         }),
         // A battle or cutscene starting or ending shows the hidden panel (hud_restore.rs); the
-        // blood is drawn under what came after it (blood.rs).
+        // blood is drawn under what came after it (blood.rs). The fade in after loading
+        // (loading_fade.rs).
         program::draw_screen::replace(|| {
             hud_restore::frame();
             blood::draw_order();
-            ui_mouse::draw_screen()
+            loading_fade::before_draw();
+            if let Flow::RunOriginal = ui_mouse::draw_screen() {
+                program::draw_screen::original();
+            }
+            loading_fade::after_draw();
+            Flow::Done(())
         }),
         bridge::camera::camera_load_background::replace(crate::render::background_plane::load),
         bridge::camera::camera_draw_depths::replace(crate::render::background_plane::draw_depths),

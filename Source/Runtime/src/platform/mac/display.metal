@@ -64,6 +64,10 @@ fragment float4 fragment_fade(Corner c [[stage_in]], texture2d<float> picture [[
     float2 at = min(floor(texel) + f, size - 0.5);
     return float4(picture.sample(smooth, at / full).rgb, p.alpha);
 }
+// The whole frame darkened (display.rs, `set_dark`).
+fragment float4 fragment_dark(Corner c [[stage_in]], constant float &dark [[buffer(0)]]) {
+    return float4(0.0, 0.0, 0.0, dark);
+}
 fragment float4 fragment_layer(Corner c [[stage_in]], texture2d<float> panel [[texture(0)]],
                                constant LayerParams &p [[buffer(0)]]) {
     float last = p.width - 1.0;
