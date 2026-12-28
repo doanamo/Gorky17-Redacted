@@ -2,7 +2,7 @@
 
 The fire on a burning character, on ground set alight, from a flame thrower, where a Molotov breaks and where something explodes. Direct3D (Metal) only, not in F1's original looks, in battles
 only. Modules: `render/fire.rs` (what burns of a body, the fire's box, the camera), `render/ground_fire.rs` (the burning
-ground), `render/flame_jet.rs` (the flame thrower), `render/fire_burst.rs` (the Molotov and explosions), `render/blast_fire.rs` and `render/embers.rs` (what explosions leave), `render/renderer/fire.rs` (the passes), `render/fire.metal` (the fluid and the picture); effect: `Features.md`;
+ground), `render/flame_jet.rs` (the flame thrower), `render/fire_burst.rs` (the Molotov and explosions), `render/blast_fire.rs` and `render/embers.rs` (what explosions and flame throwers leave), `render/renderer/fire.rs` (the passes), `render/fire.metal` (the fluid and the picture); effect: `Features.md`;
 cost: `Performance.md`, "Cost of the options". The game's own flame, which it replaces: `Motion.md`, "The flame and the
 characters in front".
 
@@ -112,7 +112,7 @@ characters in front".
 - **Its wisps are coarser** than flames' and drift slower, so ways take longer strides through smoke alone, and step back where they meet a flame.
 - **The player must see the squares again:** it thins out from 0.9 s on and is gone after 2.9 s.
 
-## What an explosion leaves burning
+## What an explosion or a flame thrower leaves burning
 - **Original:** nothing. The port's fire does no damage, so it must not be taken for the napalm's: flames that stand apart on bare
   ground, no low fire that fills the squares.
 - **The squares are the hit's own** (`weapon_hit`, `Item::hit_tiles`), fewer than nine where the shape is cut off. A barrel's hit comes half a second after its
@@ -123,17 +123,22 @@ characters in front".
 - **Small flames need calm air.** Stirred and folded as a blast is, they roll up into lumps that look like clouds; with
   less of each they stand up as tongues.
 - **A patch must keep burning at its root:** where the noise may put a small one out altogether, its flames float over the ground.
+- **A flame thrower's squares** are asked for as its effect starts (`attack_effect_start`), as its hit comes only halfway through the
+  swing. Each patch catches as the stream's particles pass over it, so the fire follows the flame across the squares. Fewer patches than an
+  explosion's, for fewer squares: all of them on one to three squares would be a single blaze.
 - `--log-fire` prints the squares it found.
 
 ## Embers
-- **Original:** an explosion leaves nothing on the ground.
+- **Original:** none, from explosions, flames or napalm.
 - **No part of the fluid:** a burst's box is too small for how far they fly and gone after three seconds, so they are squares
-  added to the picture. They come with the game's flat explosion too, and have their own switch (`--no-explosion-embers`).
+  added to the picture. They come with the game's flat explosion too, and have their own switches (`--no-explosion-embers`, and `--no-fire-embers` for a flame thrower's and napalm's).
 - **Even sizes, evenly spread, look like confetti.** Most are tiny and soon out, a few large and long-lived; most fly in a few narrow sprays, and
   the chunks break where they land, so pieces lie in groups.
 - **An ember's way is worked out once,** as it is thrown: a throw slowed by the air has a formula, and a bounce starts another. So the frame
   rate changes nothing, and nothing is stepped. They know the battle's flat floor only, not what stands on it: one that lands inside
   scenery is hidden by its depth.
+- **A flame thrower's flame sheds them** from the game's own particles, each on along its particle's way, as many a second as the flame is full, by the
+  clock and not by the frame. Napalm throws a smaller, slower lot than an explosion as its hit lands (`weapon_hit`).
 - **The painted floor's depths come in steps,** so an ember at the floor's own depth would be cut in places: they are drawn a little nearer to the camera.
 - **They are drawn before the bursts' fire is laid over the scene,** so the smoke hides those behind it, and also those in front of it.
 - **Checking:** the grenade below ("Checking"), with `--quit-after-frames 2100`: they fly from frame 1480 on.
@@ -242,6 +247,6 @@ Module: `render/scorch.rs`, `scorch.metal`; the original leaves none. They need 
 - Burning ground: `--repair-items "300;burn 10 14"` in `--level 01__port_park` sets the tiles around 10, 14 alight as the
   launcher does (more `burn`s for more); with `Source/Verify/Inputs/BattleEndTurns.txt` as `--input` it burns out in the third round.
 - A flame thrower: `Source/Verify/Repro/ReproBattle.sh --repair-items "1000;equip cw_flame_thrower.s Sullivan;ammo ca_napalm.s Sullivan 9"`
-  with `Source/Verify/Inputs/BattleFlameThrower.txt` as `INPUT` burns the spider from frame 1395 to 1580. With `1000;equip cw_molotov.s Sullivan` it is a Molotov, from frame 1450, with `cw_grenade.s` an explosion. The Reverend Insect's
+  with `Source/Verify/Inputs/BattleFlameThrower.txt` as `INPUT` burns the spider from frame 1395 to 1580. With `cw_napalm_launcher.s` and the same ammo it is napalm, which hits shortly before frame 1480. With `1000;equip cw_molotov.s Sullivan` it is a Molotov, from frame 1450, with `cw_grenade.s` an explosion. The Reverend Insect's
   breath: `--level 04__city_hotelroof` with `BattleSqueaker.txt`, from frame 1190.
 - Death: the console's `weaken` and the turn ended while they burn, with `--no-simultaneous-enemies --no-skip-death-wait`.

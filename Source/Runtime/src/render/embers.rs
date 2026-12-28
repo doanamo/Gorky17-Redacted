@@ -1,5 +1,6 @@
-//! embers.rs: specks of fire that an explosion throws about, and that burn on where they land until the last has
-//! gone out (Direct3D on Metal only, in battles only). The original's explosions leave nothing.
+//! embers.rs: specks of fire that an explosion throws about, that a flame thrower's flame sheds and napalm splashes as
+//! it hits, and that burn on where they land until the last has gone out (Direct3D on Metal only, in battles only).
+//! The original has none.
 //!
 //! **How** (`Runtime/Fire.md`, "Embers"): where a sprite with the explosion's pictures is first drawn, embers fly out
 //! of it. Each one's whole way is worked out then (`Hop`: a throw slowed by the air, then a bounce or two), so where it
@@ -7,28 +8,49 @@
 //! trails behind it in flight and stands up as a little flame where it lies, over a faint glow on the ground.
 //! They burn for different times, none longer than `LASTS`, so they go out one by one.
 //!
+//! A flame sheds them bit by bit (`shed`) from the particles of the game's stream (flame_jet.rs), each on along
+//! the flame's way; napalm throws its own as its hit lands (`napalm`).
+//!
 //! They do not need the volumetric fire (fire_burst.rs): the game's own explosion leaves them too.
+//! `--no-explosion-embers` turns off the explosions', `--no-fire-embers` the flames' and napalm's.
 
 use std::cell::RefCell;
 
-use bridge::GameStr;
+use bridge::{GameStr, Place};
 use bridge::battle::GRID_ORIGIN;
 use bridge::effects::SpriteEffect;
 use bridge::models::PERSPECTIVE;
 
+use crate::render::blast_fire::{Square, squares_in_world};
 use crate::render::fire::{METRES_TALL, Vector, Ways};
+use crate::render::flame_jet::Flying;
 use crate::render::fire_burst::{Dice, FALLS, tall, world};
 
 /// How long the last ember burns, in seconds, and the first that goes out.
 const LASTS: f32 = 10.0;
 const SHORTEST: f32 = 0.7;
-/// What an explosion throws: chunks, which break where they land, and small embers. Most of these fly in a few
+/// What is thrown: chunks, which break where they land, and small embers. Most of these fly in a few
 /// sprays, each its own way.
-const CHUNKS: usize = 7;
-const SMALL: usize = 95;
+#[derive(Clone, Copy)]
+struct Throw {
+    chunks: usize,
+    small: usize,
+    /// How fast they fly and how long they burn, next to an explosion's.
+    speed: f32,
+    lasts: f32,
+}
+const BLAST: Throw = Throw { chunks: 7, small: 95, speed: 1.0, lasts: 1.0 };
+const NAPALM: Throw = Throw { chunks: 6, small: 80, speed: 0.85, lasts: 0.7 };
 const SPRAYS: usize = 7;
-/// The most explosions whose embers are followed: the oldest make room.
-const MOST: usize = 8;
+/// How high over the ground napalm splashes, in metres.
+const NAPALM_HIGH: f32 = 0.25;
+/// The most embers that are followed: the oldest make room.
+const MOST: usize = 1200;
+/// How many embers a whole flame sheds in a second, and how long the longest of them burns.
+const SHEDS: f32 = 75.0;
+const SHED_LASTS: f32 = 5.0;
+/// No ember of a flame starts lower than this, in metres.
+const SHED_LOWEST: f32 = 0.05;
 /// How much the air slows an ember (1 / s), and what a bounce leaves of its speed along the ground and upward.
 const SLOWS: f32 = 1.1;
 const BOUNCES: [f32; 2] = [0.4, 0.28];
@@ -141,20 +163,21 @@ impl Ember {
     }
 }
 
-/// The embers of an explosion `high` metres over the ground.
-fn thrown(seed: u32, high: f32) -> Vec<Ember> {
+/// The embers `throw` sends off `high` metres over the ground.
+fn thrown(throw: Throw, seed: u32, high: f32) -> Vec<Ember> {
+    let lasts = LASTS * throw.lasts;
     let mut dice = Dice(seed.wrapping_mul(0x9e37_79b1) ^ 0x2f6b_8d17);
     let way = |around: f32, up: f32, speed: f32| [speed * up.cos() * around.cos(), speed * up.sin(), speed * up.cos() * around.sin()];
     let start = |around: f32| [0.1 * around.cos(), high, 0.1 * around.sin()];
     // A larger one burns longer; the smallest are out soon.
-    let burns = |dice: &mut Dice, size: f32| SHORTEST + (LASTS - SHORTEST) * (dice.between(0.0, 0.55).powf(1.3) + 0.55 * size).min(1.0);
+    let burns = |dice: &mut Dice, size: f32| SHORTEST + (lasts - SHORTEST) * (dice.between(0.0, 0.55).powf(1.3) + 0.55 * size).min(1.0);
     let mut all = Vec::new();
     let turn = std::f32::consts::TAU;
-    for i in 0..CHUNKS {
-        let around = (i as f32 + dice.between(-0.4, 0.4)) / CHUNKS as f32 * turn;
-        let sent = way(around, dice.between(0.5, 1.2), dice.between(2.2, 5.2));
+    for i in 0..throw.chunks {
+        let around = (i as f32 + dice.between(-0.4, 0.4)) / throw.chunks as f32 * turn;
+        let sent = way(around, dice.between(0.5, 1.2), throw.speed * dice.between(2.2, 5.2));
         let (wide, seed) = (dice.between(CHUNK[0], CHUNK[1]), 40.0 * dice.roll());
-        let chunk = Ember::new(0.0, start(around), sent, wide, LASTS * dice.between(0.6, 1.0), seed);
+        let chunk = Ember::new(0.0, start(around), sent, wide, lasts * dice.between(0.6, 1.0), seed);
         // Where it first meets the ground, pieces break off, most of them on along its way.
         let hop = chunk.hops[0];
         let gone = hop.lands();
@@ -171,7 +194,7 @@ fn thrown(seed: u32, high: f32) -> Vec<Ember> {
     }
     // Each spray's way around and up, its speed, and how many of ten fall to it.
     let sprays: [[f32; 3]; SPRAYS] = std::array::from_fn(|_| [dice.between(0.0, turn), dice.between(0.35, 1.1), dice.between(3.0, 7.5)]);
-    for _ in 0..SMALL {
+    for _ in 0..throw.small {
         let size = dice.roll().powi(4);
         let (around, up, speed) = if dice.roll() < 0.68 {
             // (The first sprays are the thickest. Two rolls together: close to its middle.)
@@ -182,12 +205,22 @@ fn thrown(seed: u32, high: f32) -> Vec<Ember> {
         };
         let wide = WIDE[0] + (WIDE[1] - WIDE[0]) * size;
         let burns = burns(&mut dice, size);
-        all.push(Ember::new(0.0, start(around), way(around, up, speed), wide, burns, 40.0 * dice.roll()));
+        all.push(Ember::new(0.0, start(around), way(around, up, throw.speed * speed), wide, burns, 40.0 * dice.roll()));
     }
     all
 }
 
-/// What an explosion left.
+/// An ember that a flame sheds from its particle at `from` (metres), which flies `way` (metres / s): on along with it,
+/// a little aside and up.
+fn shed_from(dice: &mut Dice, from: Vector, way: Vector, start: f32) -> Ember {
+    let (along, around, aside) = (dice.between(0.35, 1.05), dice.between(0.0, std::f32::consts::TAU), 1.3 * dice.roll().powf(1.5));
+    let sent = [along * way[0] + aside * around.cos(), along * way[1] + dice.between(-0.2, 2.4), along * way[2] + aside * around.sin()];
+    let size = dice.roll().powi(4);
+    let burns = start + 0.35 + (SHED_LASTS - 0.35) * (0.55 * dice.roll().powi(3) + 0.45 * size);
+    Ember::new(start, [from[0], from[1].max(SHED_LOWEST), from[2]], sent, WIDE[0] + (WIDE[1] - WIDE[0]) * size, burns, 40.0 * dice.roll())
+}
+
+/// What an explosion, a splash of napalm or a moment of a flame left.
 struct Left {
     age: f32,
     /// Where on the ground, in the world.
@@ -200,6 +233,10 @@ struct State {
     /// The explosions' sprites that were made but not drawn yet.
     made: Vec<SpriteEffect>,
     left: Vec<Left>,
+    /// The squares napalm has hit since the last frame.
+    napalm: Vec<Square>,
+    /// The flame's stream that sheds embers: which, when it last did, and the part of an ember still due.
+    flames: Vec<(Place, f64, f32)>,
     numbers: u32,
     /// The last frame's time.
     last: Option<f64>,
@@ -209,9 +246,23 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
+impl State {
+    /// Embers thrown at `at` in the world, from now on.
+    fn leave(&mut self, at: Vector, embers: Vec<Ember>) {
+        self.left.push(Left { age: 0.0, at, embers });
+        while self.left.len() > 1 && self.left.iter().map(|l| l.embers.len()).sum::<usize>() > MOST {
+            self.left.remove(0);
+        }
+    }
+    fn seed(&mut self) -> u32 {
+        self.numbers += 1;
+        self.numbers
+    }
+}
+
 fn wanted() -> bool {
     let s = crate::state();
-    s.explosion_embers && s.direct3d && !crate::render::original_look::drawing() && PERSPECTIVE.get()
+    s.direct3d && !crate::render::original_look::drawing() && PERSPECTIVE.get()
 }
 
 /// A location was loaded (depth_calibration.rs).
@@ -219,6 +270,8 @@ pub fn new_location() {
     STATE.with_borrow_mut(|s| {
         s.made.clear();
         s.left.clear();
+        s.napalm.clear();
+        s.flames.clear();
     });
 }
 
@@ -244,12 +297,51 @@ pub fn drawn(sprite: SpriteEffect) {
         if !(metre > 1e-9) || at.iter().any(|v| !v.is_finite()) {
             return;
         }
-        if s.left.len() >= MOST {
-            s.left.remove(0);
+        let embers = thrown(BLAST, s.seed(), ((at[1] - ground) / metre).clamp(0.2, 1.2));
+        s.leave([at[0], ground, at[2]], embers);
+    });
+}
+
+/// Napalm hit the square `to` (hook on `weapon_hit`): the next frame throws its embers, as the world's place is
+/// known only while the game draws.
+pub fn napalm(to: Square) {
+    if crate::state().fire_embers && wanted() {
+        STATE.with_borrow_mut(|s| s.napalm.push(to));
+    }
+}
+
+/// A flame thrower's flame is drawn (flame_jet.rs): its particles in the world, of the `whole` it has at most. It sheds
+/// embers for the time since it was last drawn.
+pub fn shed(stream: Place, flying: &[Flying], whole: f32) {
+    if !crate::state().fire_embers || !wanted() || flying.is_empty() {
+        return;
+    }
+    let now = crate::state().frame_time().as_secs_f64();
+    let (ground, metre) = (world(GRID_ORIGIN)[1], tall() / METRES_TALL);
+    if !(metre > 1e-9) {
+        return;
+    }
+    STATE.with_borrow_mut(|s| {
+        s.flames.retain(|f| (0.0..1.0).contains(&(now - f.1)));
+        let i = s.flames.iter().position(|f| f.0 == stream).unwrap_or_else(|| {
+            s.flames.push((stream, now, 0.0));
+            s.flames.len() - 1
+        });
+        let gone = (now - s.flames[i].1).min(0.1) as f32;
+        let due = s.flames[i].2 + gone * SHEDS * (flying.len() as f32 / whole.max(1.0)).min(1.0);
+        s.flames[i] = (stream, now, due.fract());
+        if due < 1.0 {
+            return;
         }
-        s.numbers += 1;
-        let embers = thrown(s.numbers, ((at[1] - ground) / metre).clamp(0.2, 1.2));
-        s.left.push(Left { age: 0.0, at: [at[0], ground, at[2]], embers });
+        let mut dice = Dice(s.seed().wrapping_mul(0x9e37_79b1) ^ 0x7c15_a3d9);
+        let first = flying[0].at;
+        let at = [first[0], ground, first[2]];
+        let embers = (0..due as usize).map(|_| {
+            let p = &flying[(dice.roll() * flying.len() as f32) as usize % flying.len()];
+            let start = gone * dice.roll();
+            shed_from(&mut dice, std::array::from_fn(|k| (p.at[k] - at[k]) / metre), p.way.map(|v| v / metre), start)
+        }).collect();
+        s.leave(at, embers);
     });
 }
 
@@ -263,7 +355,7 @@ fn square(corners: [Corner; 4], all: &mut Vec<Corner>) {
     all.extend([0, 1, 2, 1, 3, 2].map(|i| corners[i]));
 }
 
-/// The squares of an explosion's embers and their glows, as the camera sees them.
+/// The squares of the embers in `left` and their glows, as the camera sees them.
 fn squares(left: &Left, metre: f32, ways: &Ways, all: &mut Vec<Corner>) {
     let place = |p: Vector| -> Vector { std::array::from_fn(|k| left.at[k] + p[k] * metre) };
     for e in &left.embers {
@@ -323,8 +415,17 @@ pub fn pass() {
         let gone = s.last.map_or(0.0, |last| (now - last).clamp(0.0, 0.25) as f32);
         s.last = Some(now);
         s.left.iter_mut().for_each(|l| l.age += gone);
-        s.left.retain(|l| l.age < LASTS);
+        s.left.retain(|l| l.embers.iter().any(|e| l.age < e.burns));
         let mut all = Vec::new();
+        let hit = std::mem::take(&mut s.napalm);
+        if !hit.is_empty() && wanted() {
+            let (corner, sides) = squares_in_world();
+            for (x, y) in hit {
+                let at = std::array::from_fn(|k| corner[k] + (x as f32 + 0.5) * sides[0][k] + (y as f32 + 0.5) * sides[1][k]);
+                let embers = thrown(NAPALM, s.seed(), NAPALM_HIGH);
+                s.leave(at, embers);
+            }
+        }
         if s.left.is_empty() || !wanted() {
             return all;
         }
@@ -349,7 +450,7 @@ mod tests {
     #[test]
     fn embers_land_and_lie_still() {
         for seed in 0..30 {
-            for e in thrown(seed, 0.6) {
+            for e in thrown(BLAST, seed, 0.6) {
                 assert!(e.lies.0 < 3.5, "lands after {} s", e.lies.0);
                 let far = e.lies.1[0].hypot(e.lies.1[2]);
                 assert!(far < 7.0, "{far} m");
@@ -369,7 +470,7 @@ mod tests {
     #[test]
     fn they_go_out_one_by_one() {
         for seed in 0..30 {
-            let all = thrown(seed, 0.6);
+            let all = thrown(BLAST, seed, 0.6);
             let burning = |age: f32| all.iter().filter(|e| e.heat(age) > 0.0).count();
             let counts: Vec<usize> = (2..=10).map(|age| burning(age as f32)).collect();
             assert!(counts[0] > all.len() / 2 && counts[6] > 0 && counts[8] == 0, "{counts:?}");
@@ -379,8 +480,20 @@ mod tests {
 
     #[test]
     fn most_are_small_and_a_few_large() {
-        let all = thrown(5, 0.6);
+        let all = thrown(BLAST, 5, 0.6);
         let small = all.iter().filter(|e| e.wide < 0.018).count();
-        assert!(small > all.len() / 2 && all.iter().filter(|e| e.wide >= CHUNK[0]).count() == CHUNKS);
+        assert!(small > all.len() / 2 && all.iter().filter(|e| e.wide >= CHUNK[0]).count() == BLAST.chunks);
+    }
+
+    #[test]
+    fn napalm_and_flames_throw_theirs_less_far_and_shorter() {
+        for seed in 0..30 {
+            let mut dice = Dice(seed);
+            let shed = (0..100).map(|_| shed_from(&mut dice, [0.0, 1.1, 0.0], [4.0, 0.0, 0.0], 0.05));
+            for e in thrown(NAPALM, seed, NAPALM_HIGH).into_iter().chain(shed) {
+                assert!(e.lies.1[0].hypot(e.lies.1[2]) < 6.0 && e.lies.0 < 3.5, "{:?}", e.lies);
+                assert!(e.burns <= LASTS * NAPALM.lasts + 0.5, "{}", e.burns);
+            }
+        }
     }
 }

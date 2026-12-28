@@ -219,6 +219,12 @@ pub fn install() {
         // Every attack moves the ground mist when its effect starts (render/mist/attacks.rs).
         bridge::effects::attack_effect_start::replace(|_attacker, effect| {
             if let Some(e) = effect
+                && bridge::effects::FLAME_EFFECTS.contains(&e.kind().get())
+                && let Some(weapon) = e.weapon().get()
+            {
+                render::blast_fire::flame_starts(weapon, (e.from_x().get(), e.from_y().get()), (e.to_x().get(), e.to_y().get()));
+            }
+            if let Some(e) = effect
                 && let Some(kind) = e.weapon().get().and_then(crate::render::mist::attack_class)
             {
                 let to = (e.to_x().get(), e.to_y().get());
@@ -238,6 +244,9 @@ pub fn install() {
                 crate::render::mist::impact(kind, (x, y), (to_x, to_y));
             }
             render::blast_fire::hit(weapon, (x, y), (to_x, to_y));
+            if apply != 0 && weapon.attack_kind().get_checked().is_some_and(|k| k.get() == bridge::items::NAPALM_KIND) {
+                render::embers::napalm((to_x, to_y));
+            }
             // The Uzi's burst counts each tile of a large enemy it covers (uzi_burst.rs).
             let burst = uzi_burst::begin(weapon, attacker, (x, y), (to_x, to_y));
             let flow = double_hit::hit(weapon, attacker, x, y, to_x, to_y, apply);

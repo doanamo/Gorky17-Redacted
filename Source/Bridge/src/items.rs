@@ -212,6 +212,9 @@ pub const AREA_SHAPE_TILES: u32 = 100;
 /// The attack kind of the Uzi (`cw_chaingun.s`), whose hit covers three tiles side by side.
 pub const BURST_GUN_KIND: i32 = 13;
 
+/// The attack kind of the Napalm Launcher (`cw_napalm_launcher.s`), whose hit sets its tiles burning.
+pub const NAPALM_KIND: i32 = 16;
+
 /// The scratch buffer `hit_efficiency` gives `area`: the count and the tiles, 2 bytes each (as
 /// large as `weapon_targets` keeps on its stack).
 const AREA_SCRATCH: usize = 0x7e0;

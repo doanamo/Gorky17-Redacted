@@ -627,9 +627,15 @@ pub struct State {
     /// `--explosion-embers`: explosions throw embers about, which burn on where they land for up to ten seconds (the
     /// default; off with --no-explosion-embers; render/embers.rs).
     pub explosion_embers: bool,
+    /// `--fire-embers`: a flame thrower's flame and napalm as it hits spew specks of fire (the default; off with
+    /// --no-fire-embers; render/embers.rs).
+    pub fire_embers: bool,
     /// `--explosion-fires`: explosions leave small fires on the squares they hit, which burn down within ten seconds (the
     /// default; off with --no-explosion-fires, and with --no-volumetric-fire; render/blast_fire.rs).
     pub explosion_fires: bool,
+    /// `--flamethrower-fires`: a flame thrower leaves small fires on the squares it hit, as an explosion does (the
+    /// default; off with --no-flamethrower-fires, and with --no-volumetric-fire; render/blast_fire.rs).
+    pub flamethrower_fires: bool,
     /// `--fire-quality low|medium|high`: how finely it is worked out and drawn.
     pub fire_quality: render::fire::Quality,
     /// `--log-fire`: a line per fire and frame: what feeds it, its box and where it is on screen.
@@ -1288,7 +1294,9 @@ fn game() {
         flame_behind_characters: on("--flame-behind-characters"),
         volumetric_fire: on("--volumetric-fire"),
         explosion_embers: on("--explosion-embers"),
+        fire_embers: on("--fire-embers"),
         explosion_fires: on("--explosion-fires"),
+        flamethrower_fires: on("--flamethrower-fires"),
         fire_quality: setting("--fire-quality", render::fire::Quality::parse),
         log_fire: flag("--log-fire"),
         rim_light: on("--rim-light"),

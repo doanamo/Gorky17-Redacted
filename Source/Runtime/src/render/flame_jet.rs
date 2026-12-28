@@ -11,6 +11,8 @@
 //! rises as burning gas does, and what has left the weapon burns out after it. The box stands
 //! in the world and follows the flame in whole cells, as a body's.
 //!
+//! The same particles shed embers (embers.rs) and set the squares they pass on fire (blast_fire.rs).
+//!
 //! When and where there is none, as fire.rs; `--no-volumetric-fire` turns it off too.
 
 use std::cell::RefCell;
@@ -40,10 +42,10 @@ const WIDE: [f32; 2] = [0.055, 0.35];
 
 /// A particle of a stream in the world: where it is, where it flies (a second), how much of its life is over.
 #[derive(Clone, Copy, Debug)]
-struct Flying {
-    at: Vector,
-    way: Vector,
-    age: f32,
+pub struct Flying {
+    pub at: Vector,
+    pub way: Vector,
+    pub age: f32,
 }
 
 struct Flame {
@@ -127,9 +129,13 @@ pub fn draw_spray(this: HandSpray) -> Flow<()> {
 }
 
 fn drawn(particles: impl Iterator<Item = StreamParticle>, mouth: Option<StreamMouth>, life: i32, stream: Place) -> Flow<()> {
+    let life = life.max(1);
+    let flying = flying(particles, mouth, life);
+    crate::render::embers::shed(stream, &flying, life as f32);
     if !wanted() {
         return Flow::RunOriginal;
     }
+    crate::render::blast_fire::flame_passes(&flying);
     let now = crate::state().frame_time().as_secs_f64();
     STATE.with_borrow_mut(|s| {
         let i = s.flames.iter().position(|f| f.stream == stream).or_else(|| {
@@ -142,9 +148,8 @@ fn drawn(particles: impl Iterator<Item = StreamParticle>, mouth: Option<StreamMo
         });
         let Some(flame) = i.map(|i| &mut s.flames[i]) else { return Flow::RunOriginal };
         (flame.asked, flame.burned) = (true, now);
-        let life = life.max(1);
         flame.life = life as f32 / TICKS;
-        flame.flying = flying(particles, mouth, life);
+        flame.flying = flying;
         if let Some(first) = flame.flying.first().filter(|f| f.age < 0.1) {
             flame.muzzle = first.at;
         }

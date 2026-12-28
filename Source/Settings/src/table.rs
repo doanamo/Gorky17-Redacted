@@ -436,10 +436,24 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Effects",
+        name: "fire-embers",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Flamethrowers and napalm spew specks of fire that bounce and burn on for a few seconds where they land. Off: as the original, they spew none.",
+    },
+    Setting {
+        section: "Effects",
         name: "explosion-fires",
         default: "true",
         kind: Kind::Switch,
         description: "Explosions leave small fires on the ground they hit, which burn down within ten seconds and hurt nobody (needs volumetric-fire). Off: as the original, the ground does not burn.",
+    },
+    Setting {
+        section: "Effects",
+        name: "flamethrower-fires",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Flamethrowers leave small fires on the squares they hit, which burn down within ten seconds and hurt nobody (needs volumetric-fire). Off: as the original, the ground does not burn.",
     },
     Setting {
         section: "Effects",

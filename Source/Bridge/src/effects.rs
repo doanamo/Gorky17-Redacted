@@ -372,6 +372,9 @@ pub fn sparks_draw();
 #[game_function(0x0048_63c0, cdecl, guess, hook = replace)]
 pub fn attack_effect_start(attacker: u32, effect: Option<AttackEffect>);
 
+/// The effects (`AttackEffect::kind`) that are a flame swung across the squares it hits: the heroes' flamethrower (`HandStream`) and the Reverend Insect's breath (`HandSpray`).
+pub const FLAME_EFFECTS: [u32; 2] = [0x19, 0x1e];
+
 /// What `attack_effect_start` is given (the block `attack_queue_steps` makes for the attacker's `ACTION_CALL`): the effect's kind, the attacker's and the target's tiles, and the weapon.
 #[game_struct]
 pub struct AttackEffect {
