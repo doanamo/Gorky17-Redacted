@@ -250,6 +250,29 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.
   `04_city_shop` (bright), `01_port_store` with `StoreChest.txt` (dim; pulsing from frame 2600, open at 2900). A
   location's effect: pictures with and without `--no-scenery-light` and the mean brightness of the pixels that differ.
 
+## Light from attacks and fire
+Direct3D (Metal) only, in battles, with the shadow maps. Modules: `render/lights.rs` (which lights there are), `render/effect_lights.rs`,
+`effect_lights.metal`, `render/renderer/effect_lights.rs`; effect: `Features.md`; cost: `Performance.md`, "Cost of the options".
+- **One set of lights** for the ground mist and for the scenery and bodies: whatever glows (`Mist.md`, "Lights of attacks and fire"),
+  worked out once a frame before both.
+- **Guns need one of their own:** the game draws a shot's flash as a small picture that is not added to the frame, and
+  smoke, so nothing there glows. The light starts with `attack_effect_start`, for the classes that fire with powder (`attacks::flash`), again for each
+  shot of a burst, as strong as the gun's blast in the mist is wide. It stands before the shooter's "two_hands", clear of
+  the shooter and the target, so both throw their shadows away from it.
+- **Counted in metres:** a battle's camera space is stretched unlike along its three axes (some six times in depth), so
+  places are divided by what a metre is along each (`Ways::sides`); undivided, a light's reach is a flat disc.
+- **Two cubes of depths,** for the two strongest lights; a shot or a blast takes one from a fire at once. A light keeps its cube
+  until another is clearly stronger, and one that gets a cube while it burns has its shadows eased in: two fires that
+  flicker past each other would swap shadows with every frame.
+- **Second-depth, as the shadow maps:** only faces turned from the light go into a cube, so nothing lit shades itself.
+- **Who holds the light throws no shadow from it:** a burning body's light lies within it, and it would put all around it in the dark.
+- **The painted scenery is lit as level ground,** as its depths come in steps; the bodies by their slopes.
+- **It adds to what is painted** in linear light with a soft shoulder, before the mist, which is lit for itself.
+- **Limits:** only characters and other casters throw shadows, not the painted scenery, and light goes through its walls. None in walks, whose world is
+  flattened. A light is a frame late, as in the mist, but for the muzzles'.
+- **Check:** a replay with shots and fire, with `--effect-lights` (a replay's own settings may leave it off) and
+  `--ground-mist-debug 9`, which prints each light (a muzzle's with area 0).
+
 ## Cloud shadows
 Direct3D (Metal) only, not in F1's original look. Module: `render/clouds.rs`, the shader's `cloud_light`; a pixel's place in the
 location: `render/ground.rs` (every background's kind and numbers), the shader's `location_place`; effect:

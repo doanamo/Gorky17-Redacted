@@ -625,6 +625,20 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Lighting",
+        name: "effect-lights",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Lets gunshots, explosions, beams, electricity and fire light the ground and the characters in battles, and the characters cast shadows in that light. Off: as the original, effects light nothing.",
+    },
+    Setting {
+        section: "Lighting",
+        name: "effect-light-strength",
+        default: "1",
+        kind: Kind::Number { min: 0.0, max: 2.0 },
+        description: "How strong the light of shots, explosions and fire is, 0-2.",
+    },
+    Setting {
+        section: "Lighting",
         name: "bloom",
         default: "true",
         kind: Kind::Switch,

@@ -218,7 +218,7 @@ pub fn install() {
             stun_resistance::level_made();
         }),
         // Every attack moves the ground mist when its effect starts (render/mist/attacks.rs).
-        bridge::effects::attack_effect_start::replace(|_attacker, effect| {
+        bridge::effects::attack_effect_start::replace(|attacker, effect| {
             if let Some(e) = effect {
                 render::smoke_cloud::attack_starts((e.from_x().get(), e.from_y().get()), (e.to_x().get(), e.to_y().get()));
             }
@@ -237,6 +237,7 @@ pub fn install() {
                     let c = unit.character();
                     c.max_health().get_checked().is_some_and(|m| m.get() == 1) && c.health().get_checked().is_some_and(|h| h.get() > 0)
                 });
+                render::effect_lights::shot(kind, attacker, (e.from_x().get(), e.from_y().get()), to);
                 let hits = e.weapon().get().is_some_and(|w| w.rolled_damage().get() > 0);
                 crate::render::mist::effect_started(kind, (e.from_x().get(), e.from_y().get()), to, barrel && hits);
             }

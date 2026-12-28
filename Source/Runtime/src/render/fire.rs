@@ -643,6 +643,16 @@ impl Ways {
         Some([(x + 1.0) * 0.5 * self.size[0], (1.0 - y) * 0.5 * self.size[1], -c[2] * SCREEN_DEPTH])
     }
 
+    /// How long `l` of the world is along each of the camera's axes (a battle's camera stretches them unlike).
+    pub fn sides(&self, l: f32) -> Vector {
+        std::array::from_fn(|r| l * length([self.matrix[3 * r], self.matrix[3 * r + 1], self.matrix[3 * r + 2]]))
+    }
+
+    /// A way of the world in the camera's space.
+    pub fn turned(&self, way: Vector) -> Vector {
+        times(&self.matrix, way)
+    }
+
     /// The projection's size (game pixels).
     pub fn size(&self) -> [f32; 2] {
         self.size

@@ -51,6 +51,7 @@ use crate::platform::mac::cursor::Frame;
 
 mod apart;
 mod dust;
+mod effect_lights;
 mod embers;
 mod scorch;
 mod screen_copies;
@@ -527,7 +528,7 @@ const PLANE_FILL: u16 = 0xf81f ^ MARK;
 pub const PLANE_DEPTH_FILL: u16 = 0xfffe;
 
 
-const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("depth_of_field.metal"), include_str!("dust.metal"), include_str!("embers.metal"), include_str!("scorch.metal"), include_str!("blood.metal"), include_str!("fire.metal"), include_str!("smaa.metal"), include_str!("bloom.metal"), include_str!("colour_grade.metal"), include_str!("screen_copies.metal"), include_str!("models.metal"));
+const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("depth_of_field.metal"), include_str!("dust.metal"), include_str!("effect_lights.metal"), include_str!("embers.metal"), include_str!("scorch.metal"), include_str!("blood.metal"), include_str!("fire.metal"), include_str!("smaa.metal"), include_str!("bloom.metal"), include_str!("colour_grade.metal"), include_str!("screen_copies.metal"), include_str!("models.metal"));
 
 /// How the game's own 640×480 picture is scaled into the twins (`--filter`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -832,6 +833,8 @@ pub struct Renderer {
     screen_copies: screen_copies::ScreenCopies,
     /// The floating dust's pipeline and light (renderer/dust.rs).
     dust: dust::Dust,
+    /// The lights of attacks and fire (renderer/effect_lights.rs).
+    effect_lights: effect_lights::EffectLights,
     /// The embers' pipeline (renderer/embers.rs); None within once it failed.
     embers: Option<Option<Sampled>>,
     /// The blood's pipelines and pictures (renderer/blood.rs).
@@ -1386,6 +1389,7 @@ impl Renderer {
             colour_grade: None,
             screen_copies: screen_copies::ScreenCopies::default(),
             dust: dust::Dust::new(),
+            effect_lights: effect_lights::EffectLights::new(),
             embers: None,
             blood: blood::Blood::default(),
             fire: fire::Fire::default(),
@@ -4819,6 +4823,7 @@ impl Renderer {
         self.motion_blur.resized();
         self.depth_of_field.resized();
         self.bloom.resized();
+        self.effect_lights.resized();
         self.targets.clear();
         self.size = wanted;
         crate::render::fonts::drop_drawn();

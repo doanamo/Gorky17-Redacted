@@ -13,7 +13,7 @@
 //!
 //! **Which locations:** nothing in the game's data says where mist fits, so `MIST` lists them.
 
-mod attacks;
+pub mod attacks;
 pub mod falls;
 mod flow;
 
@@ -474,7 +474,7 @@ pub fn pass() {
         let glow = state.glow.as_ref().expect("made above");
         let view = View::now();
         let floors = ground::floors();
-        let mut lit = lights::frame(found, floors.as_deref(), view, seconds, debug == 9);
+        let mut lit = lights::now();
         if state.landing {
             let (at, colour, reach) = LANDING;
             let [x, y] = found.ground.on_ground(found.size, at);

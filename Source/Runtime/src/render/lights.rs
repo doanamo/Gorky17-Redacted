@@ -1,5 +1,5 @@
 //! lights.rs: the lights of a location that come and go, attacks and fire, for what they fall on
-//! (the ground mist, mist.rs). The original's effects glow, but light nothing.
+//! (the ground mist, mist.rs, and the scenery and the bodies, effect_lights.rs). The original's effects glow, but light nothing.
 //!
 //! **How they are recognised** (`Runtime/Mist.md`, "Lights of attacks and fire"): the game has no
 //! lights, only what it draws, and every effect that glows (a shot's flash, an explosion, a beam,
@@ -93,6 +93,10 @@ struct State {
     /// The lights that came up in the last `frame`, strong enough to throw the mist about: where, and
     /// how strong (0 to 1).
     bursts: Vec<([f32; 3], f32)>,
+    /// The lights the port makes for this frame where the game draws none (`flash`).
+    flashes: Vec<Flash>,
+    /// The frame's lights (`pass`).
+    now: Vec<Light>,
     /// The mean colours of textures' parts: by surface, and the part's corners in texels.
     means: HashMap<(u32, [u32; 4]), [f32; 3]>,
 }
@@ -128,6 +132,8 @@ pub fn new_location() {
         s.lights.clear();
         s.bursts.clear();
         s.squares.clear();
+        s.flashes.clear();
+        s.now.clear();
         s.last = None;
     });
 }
@@ -216,10 +222,44 @@ fn mean_colour(t: Texels, [x0, y0, x1, y1]: [u32; 4], alpha: bool) -> [f32; 3] {
     sum.map(|v| v / count.max(1.0))
 }
 
-/// The lights now, the strongest first, at most `MOST`: what the frame before drew, joined with
-/// those fading out. Called once a frame at the shadow hook by what the lights fall on; from then
-/// on the frame's own glowing draws are gathered for the next.
-pub fn frame(found: Found, floors: Option<&crate::render::ground::Floors>, view: View, seconds: f64, log: bool) -> Vec<Light> {
+/// A light of the port's own where the game draws none (a gun's muzzle: effect_lights.rs): where on
+/// screen (game pixels) and at what depth, its colour (linear, with its strength, as `Light`'s) and how
+/// far it reaches in the mist (game pixels at the ground).
+#[derive(Clone, Copy, Debug)]
+pub struct Flash {
+    pub at: [f32; 2],
+    pub z: f32,
+    pub colour: [f32; 3],
+    pub reach: f32,
+}
+
+/// A light of this frame, before `pass`.
+pub fn flash(flash: Flash) {
+    STATE.with_borrow_mut(|s| s.flashes.push(flash));
+}
+
+/// The frame's lights are worked out, for the ground mist and for the scenery and the bodies
+/// (effect_lights.rs): once a frame, at the shadow hook, before both.
+pub fn pass() {
+    let lit = match crate::render::ground::now() {
+        Some(found) if crate::render::mist::here() || crate::render::effect_lights::here() => {
+            crate::render::effect_lights::muzzles();
+            let state = crate::state();
+            frame(found, crate::render::ground::floors().as_deref(), View::now(), state.frame_time().as_secs_f64(), state.ground_mist_debug == 9)
+        }
+        _ => Vec::new(),
+    };
+    STATE.with_borrow_mut(|s| s.now = lit);
+}
+
+/// This frame's lights, the strongest first.
+pub fn now() -> Vec<Light> {
+    STATE.with_borrow(|s| s.now.clone())
+}
+
+/// The lights now, the strongest first, at most `MOST`: what the frame before drew and this frame's
+/// flashes, joined with those fading out. From then on the frame's own glowing draws are gathered for the next.
+fn frame(found: Found, floors: Option<&crate::render::ground::Floors>, view: View, seconds: f64, log: bool) -> Vec<Light> {
     STATE.with_borrow_mut(|s| {
         let step = s.last.map_or(0.0, |last| (seconds - last).clamp(0.0, 1.0)) as f32;
         s.last = Some(seconds);
@@ -233,16 +273,20 @@ pub fn frame(found: Found, floors: Option<&crate::render::ground::Floors>, view:
         // The lights so far fade out; each new one takes over one of them near it.
         let mut fading = s.lights.len();
         s.bursts.clear();
-        for (square, g) in squares {
+        let glows = squares.into_iter().map(|(square, g)| {
             let at = [g.at[0] / g.area, g.at[1] / g.area];
-            // Over the floor it is seen above, on a map that has several (ground.rs, `Floors`).
-            let place = floors.map_or(found.ground, |f| f.ground(found.ground, view.map_point(at))).place(view, found.size, at, g.z / g.area);
             let most = g.colour.iter().copied().fold(1e-6, f32::max);
             let strength = (most / GLOW).min(FULL);
             let colour = g.colour.map(|c| (c / most).powf(DEEP) * strength);
             let reach = if square == CURRENT { CURRENT_REACH } else { REACH + g.area.sqrt() } / 640.0 * unit;
+            (at, g.z / g.area, colour, strength, reach, g.area)
+        });
+        let flashes = std::mem::take(&mut s.flashes).into_iter().map(|f| (f.at, f.z, f.colour, f.colour.iter().copied().fold(0.0, f32::max), f.reach / 640.0 * unit, 0.0));
+        for (at, z, colour, strength, reach, area) in glows.chain(flashes) {
+            // Over the floor it is seen above, on a map that has several (ground.rs, `Floors`).
+            let place = floors.map_or(found.ground, |f| f.ground(found.ground, view.map_point(at))).place(view, found.size, at, z);
             if log {
-                eprintln!("gorky17: lights: glow at {:.0},{:.0} z {:.3} area {:.0} colour {:.2} {:.2} {:.2} place {:.3} {:.3} up {:.3}", at[0], at[1], g.z / g.area, g.area, g.colour[0] / g.area, g.colour[1] / g.area, g.colour[2] / g.area, place[0] / unit, place[1] / unit, place[2] / unit);
+                eprintln!("gorky17: lights: glow at {:.0},{:.0} z {z:.3} area {area:.0} light {:.2} {:.2} {:.2} place {:.3} {:.3} up {:.3}", at[0], at[1], colour[0], colour[1], colour[2], place[0] / unit, place[1] / unit, place[2] / unit);
             }
             let mut light = Light { place: [place[0], place[1], place[2].max(0.0)], colour, reach };
             // The stronger of the new one and one fading out near it, where the new one is.

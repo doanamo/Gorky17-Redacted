@@ -638,6 +638,8 @@ thread_local! {
     static LAST_LIGHT: std::cell::Cell<Option<Light>> = const { std::cell::Cell::new(None) };
     /// The frame's shadow pass, for the ground mist (`for_mist`): the closed map and the shader's parameters.
     static FOR_MIST: std::cell::RefCell<Option<(Texture, Vec<u8>)>> = const { std::cell::RefCell::new(None) };
+    /// The same for the lights of attacks and fire (`with_casters`).
+    static FOR_LIGHTS: std::cell::RefCell<Option<Receivers>> = const { std::cell::RefCell::new(None) };
     /// The frame's light is laid over its picture (`light_laid`): what is drawn from then on doesn't get it.
     static LAID: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The object whose faces are taken after that (`fading_starts`), and whether they are its body's.
@@ -682,6 +684,22 @@ pub fn fading_ends() {
 /// the casters shade the ground mist too (render/mist.rs). Given out once.
 pub fn for_mist() -> Option<(Texture, Vec<u8>)> {
     FOR_MIST.take()
+}
+
+/// What takes a pixel back into camera space as the shadow pass does: the shader's `ShadowParams` (their
+/// bytes) and feet, and the scenery's depths, plain and smoothed.
+pub struct Receivers {
+    pub params: Vec<u8>,
+    pub feet: Vec<[f32; 4]>,
+    pub scenery: Buffer,
+    pub smooth: Buffer,
+}
+
+/// The frame's casters (their triangles in camera space, three points each, and each point's object) with
+/// its `Receivers`, for the lights of attacks and fire (render/effect_lights.rs); None where no shadow pass ran.
+pub fn with_casters<R>(f: impl FnOnce(&[[f32; 3]], &[Option<WorldObject>], &Receivers) -> R) -> Option<R> {
+    let receivers = FOR_LIGHTS.take()?;
+    Some(FRAME.with_borrow(|frame| f(&frame.triangles, &frame.owners, &receivers)))
 }
 
 /// The corners of a caster's triangles this frame, in camera space (none when it is not drawn):
@@ -1147,6 +1165,7 @@ pub fn skip_game_fill(_this: ShadowCasters, _first: u32, _second: u32) -> Flow {
 /// `shadow_pass`). Returns true: the game's own shadows are not drawn.
 pub fn shadow_pass_instead() -> Flow {
     FOR_MIST.set(None);
+    FOR_LIGHTS.set(None);
     PROFILE.with_borrow_mut(|p| p.frames += 1);
     if !shadow_pass(false) {
         // No caster in view: the clouds go on.
@@ -1255,6 +1274,7 @@ fn shadow_pass(own: bool) -> bool {
                     clouds::with_clouds(|clouds| m.shadow_pass(target, &g.closed, &g.owner, facing, &scenery, &smooth, &g.min_map, bytes, &feet_and_grounds, clouds, own));
                     if !own {
                         FOR_MIST.set(Some((g.closed.clone(), bytes.to_vec())));
+                        FOR_LIGHTS.set(Some(Receivers { params: bytes.to_vec(), feet: feet_and_grounds.clone(), scenery: scenery.clone(), smooth: smooth.clone() }));
                     }
                 }
             }
@@ -1411,7 +1431,7 @@ fn draw_unused_map(frame: &Frame) {
 }
 
 pub type Texture = objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLTexture>>;
-type Buffer = objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLBuffer>>;
+pub type Buffer = objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLBuffer>>;
 
 const SHADER: &str = include_str!("map.metal");
 

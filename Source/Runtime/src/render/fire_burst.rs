@@ -205,8 +205,13 @@ pub fn any() -> bool {
 
 /// The world's place of a point of the game's.
 pub fn world(p: Point) -> Vector {
+    world_of(point_values(p))
+}
+
+/// The same of a point's values.
+pub fn world_of(p: Vector) -> Vector {
     let (matrix, translation) = transform_values(WORLD_TRANSFORM);
-    let p = times(&matrix, point_values(p));
+    let p = times(&matrix, p);
     std::array::from_fn(|k| p[k] + translation[k])
 }
 

@@ -184,6 +184,16 @@ const EFFECTS: &[(i32, Effect)] = &[
     (1020, effect(None, None, HEAVY_BLOW)),             // wp_messiahright.ss
 ];
 
+/// The classes that fire with powder, whose muzzles flash (render/effect_lights.rs): not the darts, the beams and the streams.
+const GUNS: &[i32] = &[1, 2, 5, 13, 14, 16, 102, 105, 106, 113, 119, 122, 126, 127, 1001, 1007, 1009, 1010, 1018];
+
+/// The flash of an attack of class `kind` at its muzzle, if it has one: how large its blast is there (as a `Puff`'s
+/// reach), how many shots it is and how far apart (seconds).
+pub fn flash(kind: i32) -> Option<(f32, (u32, f32))> {
+    let e = row(kind);
+    GUNS.contains(&kind).then_some(e.muzzle).flatten().map(|p| (p.reach, e.shots))
+}
+
 /// The barrel's blast.
 pub const BARREL: i32 = 17;
 
@@ -335,6 +345,9 @@ mod tests {
         assert!(plan(MISSILE).iter().all(|p| p.0 == Part::Strike || (p.0 == Part::Shot && at(MISSILE, Part::Shot).is_empty())) && plan(MISSILE).iter().any(|p| p.0 == Part::Strike && p.2));
         // The missile's blast has a wave around it that takes no mist and reaches twice as far.
         assert!(missile.len() == 2 && missile[1].clears == 0.0 && missile[1].reach >= 2.0 * missile[0].reach && missile[1].whirls > 0.0);
+        // Every gun flashes, the shotgun's more than the pistol's, the Uzi's again and again; a dart gun's and a blow don't.
+        assert!(GUNS.iter().all(|&k| flash(k).is_some_and(|f| f.0 > 0.0)) && flash(3).is_none() && flash(10).is_none() && flash(4).is_none());
+        assert!(flash(14).map(|f| f.0) > flash(1).map(|f| f.0) && flash(13).is_some_and(|f| f.1.0 > 5));
         // An attack with no row of its own is a blow where it lands.
         assert!(at(109, Part::Shot).is_empty() && at(109, Part::Strike).len() == 1);
         // No class twice, and every row does something.

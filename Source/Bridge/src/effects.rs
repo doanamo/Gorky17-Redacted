@@ -422,7 +422,7 @@ pub fn sparks_draw();
 
 /// Starts a battle attack's effect by its kind (switch on the first word; the heroes' weapons and the enemies' attacks alike: 0x19 the flamethrower, 0x1a the Ion Rifle, 0x1c the energy thrower, 0x23 the Guard's eye lasers; 0x1e the Reverend Insect's flame; 0x31 an enemy effect named below; nothing in the game starts 0x1d and 0x2b, two more hand streams); passed as a callback by the attack code (0x4876f6-0x48d5f8). Most kinds start their effect at the attacker's x, y and z plus a fixed height, the tuning variable attack_*_start_level times the world scale 0x51e24c. Cdecl, (the attacker's object, the effect's block); an effect of several parts queues itself again with the next part's kind; hooked (render/mist.rs: every attack moves the ground mist when its effect starts).
 #[game_function(0x0048_63c0, cdecl, guess, hook = replace)]
-pub fn attack_effect_start(attacker: u32, effect: Option<AttackEffect>);
+pub fn attack_effect_start(attacker: Option<WorldObject>, effect: Option<AttackEffect>);
 
 /// The effects (`AttackEffect::kind`) that are a flame swung across the squares it hits: the heroes' flamethrower (`HandStream`) and the Reverend Insect's breath (`HandSpray`).
 pub const FLAME_EFFECTS: [u32; 2] = [0x19, 0x1e];

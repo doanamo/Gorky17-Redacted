@@ -375,6 +375,18 @@ impl Ground {
         [p[0] * away, away * (cos - p[1] * sin), self.height - away * (sin + p[1] * cos)]
     }
 
+    /// Where a place in the location is on the map, and its depth there (`place_on_map` the other way), in
+    /// a battle; None in a walk, and for what lies behind the camera.
+    pub fn on_map(&self, size: [f32; 2], [x, y, up]: [f32; 3]) -> Option<([f32; 2], f32)> {
+        let (sin, cos) = self.pitch.sin_cos();
+        let below = self.height - up;
+        let away = y * cos + below * sin;
+        if self.walk() || !(away > 1e-4) {
+            return None;
+        }
+        Some(([x / away * self.focal + 0.5 * size[0], (below * cos - y * sin) / away * self.focal + 0.5 * size[1]], self.z0 + away))
+    }
+
     /// The depth the ground has where it is seen at screen point `at` (game pixels).
     pub fn depth(&self, view: View, size: [f32; 2], at: [f32; 2]) -> f32 {
         if self.walk() {

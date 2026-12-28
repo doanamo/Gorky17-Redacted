@@ -183,6 +183,7 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   renderer is given with an adding blend, from that hook to the frame's end, are the lights, whatever class drew them:
   no effect class needs to be known.
 - **The port's own fire** (`Fire.md`) is not blended so: it gives its glow itself (`lights::glow`).
+- **Gun muzzles** glow too little to be found so, and get a light of their own (`Light.md`, "Light from attacks and fire").
 - **What adds but is no light:** the 3D fonts' letters (damage numbers, "Enemy Turn"), and a character's status marks
   other than its flame; both are told apart by their hooks. The battle's tile marks and the selection's brackets are drawn
   before the hook or blended over. A glow under about a twentieth of full strength is as good as none (the faint green

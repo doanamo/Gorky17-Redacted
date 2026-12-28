@@ -187,7 +187,7 @@ pub fn attack_starts(from: (i32, i32), to: (i32, i32)) {
 }
 
 /// The way `[x, y]` tiles over the battle's grid in the world, a length of 1; 0 for none.
-fn over_grid([x, y]: [f32; 2]) -> Vector {
+pub fn over_grid([x, y]: [f32; 2]) -> Vector {
     let (matrix, _) = transform_values(WORLD_TRANSFORM);
     let [across, away] = [GRID_X_AXIS, GRID_Y_AXIS].map(|axis| times(&matrix, point_values(axis)));
     let way: Vector = std::array::from_fn(|k| x * across[k] + y * away[k]);
