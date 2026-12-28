@@ -8,8 +8,7 @@
 //! are kept turning; all of it is carried along by the flow itself. A walker shoves the mist from
 //! under its feet into banks beside its way, each footfall throws a puff aside that rolls up into
 //! a pair of whirls, and the mist creeps back into a trodden path from its banks as a heavy gas
-//! does. A boat shoves the mist off its bow into banks to either side and leaves a lane behind it.
-//! The steps are of one length whatever the frame rate, and the picture shows the fluid
+//! does. At a boat's bow the mist only dissolves, and a lane stays behind it. The steps are of one length whatever the frame rate, and the picture shows the fluid
 //! between its last two, by the time left over: shown as the last step left it, it would go on by
 //! one step in one frame and by none or two in the next. Only the cells where anything moves are
 //! stepped, and a grid at rest costs nothing.
@@ -54,40 +53,6 @@ const PUFF_CHURN: f32 = 0.55;
 const SETS_OFF: f32 = 0.7;
 /// A character moving faster than this was put elsewhere, not walking (map pixels a second).
 const JUMP: f32 = 500.0;
-/// The pace from which a boat is under way (map pixels a second; a moored one bobs, by less) and that
-/// at which it moves the mist in full, and how fast the mist at its hull takes its pace (a second): a
-/// hull is a wall, unlike legs.
-const SAILING: (f32, f32) = (12.0, 28.0);
-const HULL_DRAG: f32 = 30.0;
-/// How far around its hull the mist goes along with it, and how much farther at its bow. How far it clears
-/// the mist: before the bow, and to its sides, where its trail is as wide; how much farther
-/// toward the viewer, where the mist left standing hides the clearing's edge behind it; and how wide the
-/// bank is beyond that (all in map pixels over the ground).
-const HULL_TAKES: f32 = 12.0;
-const BOW_CLEARS: f32 = 30.0;
-const SIDE_CLEARS: f32 = 65.0;
-const NEAR_CLEARS: f32 = 50.0;
-const BOW_BANK: f32 = 22.0;
-/// How fast its bow blows the mist there away (a second), how much of that goes into the bank (the rest is
-/// gone), how fast the bank is churned up (a second), and the gust off the bow: how much faster than the
-/// boat it goes ahead, and how fast aside, as shares of the boat's speed.
-const BOW_SHOVE: f32 = 16.0;
-const BOW_KEEPS: f32 = 0.35;
-const BOW_CHURN: f32 = 3.0;
-const BOW_GUST: (f32, f32) = (0.3, 2.4);
-/// The curls it leaves along both sides of its trail, by turns: how far apart (map pixels over the
-/// ground), how wide (as a man's footfall's) and how strong.
-const TRAIL_CURLS: f32 = 22.0;
-const TRAIL_WIDE: f32 = 1.7;
-const TRAIL_TURNS: f32 = 1.3;
-/// A boat already under way when it is first seen (within so many seconds: the scene still fades in) has
-/// come from somewhere: the trail of so many seconds of its way is laid behind it.
-const ARRIVES: f64 = 0.5;
-const CAME: f32 = 12.0;
-/// Where in its trail the mist takes some of the light it takes at the bow (map pixels behind the
-/// stern), and how much of it.
-const TRAIL_LIT: f32 = 80.0;
-const TRAIL_SHARE: f32 = 1.6;
 /// How far a full blast throws the mist around it at once (map pixels), how fast its whirls turn
 /// (map pixels a second), how far it reaches, and how many whirls it leaves around it.
 const BLAST: f32 = 26.0;
@@ -161,32 +126,14 @@ impl Gust {
     }
 }
 
-/// A boat's outline on the water, as an ellipse. Lengths in map pixels over the ground.
+/// A boat's bow, before which the mist dissolves: all within some two thirds of `reach` around `at` (on the
+/// map), less toward its rim. Lengths in map pixels over the ground.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Hull {
-    /// Its middle, on the map.
+pub struct Bow {
     pub at: [f32; 2],
-    /// The way it lies along (a length of 1), and half its length and its width.
-    pub along: [f32; 2],
-    pub half: [f32; 2],
-}
-
-impl Hull {
-    /// How far outside the hull a place `off` its middle is (over the ground; under 0 inside), and the
-    /// way straight out from the hull there.
-    fn outside(&self, off: [f32; 2]) -> (f32, [f32; 2]) {
-        let [a, b] = [off[0] * self.along[0] + off[1] * self.along[1], off[1] * self.along[0] - off[0] * self.along[1]];
-        let [long, wide] = self.half.map(|h| h.max(1.0));
-        let out = [a / (long * long), b / (wide * wide)];
-        let (round, steep) = ((a / long).hypot(b / wide), out[0].hypot(out[1]).max(1e-6));
-        let out = out.map(|v| v / steep);
-        (round * (round - 1.0) / steep, [out[0] * self.along[0] - out[1] * self.along[1], out[0] * self.along[1] + out[1] * self.along[0]])
-    }
-
-    /// Whether a place on the map is within it: who stands there is aboard.
-    pub fn holds(&self, at: [f32; 2], flat: f32) -> bool {
-        self.outside([at[0] - self.at[0], (at[1] - self.at[1]) / flat]).0 < 0.0
-    }
+    pub reach: f32,
+    /// When it is first seen: how it came (map pixels a second over the ground), for the lane behind it.
+    pub came: Option<[f32; 2]>,
 }
 
 /// Where the scenery stands in the mist, over a whole map: a cell of `CELL` map pixels is solid
@@ -313,11 +260,8 @@ pub struct Wake<Who> {
     pressure: Vec<f32>,
     piling: Vec<f32>,
     bodies: HashMap<Who, Body>,
-    /// When each boat was first seen, until its trail so far is laid or it proves to be moored.
-    new_boats: HashMap<Who, f64>,
-    known_boats: Vec<Who>,
-    /// Where each boat under way stirs the mist, on the map: at its bow and in its trail, and how much (0 to 1).
-    stirred: Vec<([f32; 2], f32)>,
+    /// The bow to part the mist at the next frame.
+    bow: Option<Bow>,
     frames: u64,
     steps: u64,
     last: Option<f64>,
@@ -366,9 +310,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             pressure: vec![0.0; cells],
             piling: vec![0.0; cells],
             bodies: HashMap::new(),
-            new_boats: HashMap::new(),
-            known_boats: Vec::new(),
-            stirred: Vec::new(),
+            bow: None,
             frames: 0,
             steps: 0,
             last: None,
@@ -396,20 +338,41 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
     }
 
     /// A frame: the grid follows the view's `middle` (a map point), the fluid takes what moves
-    /// (`feet`: who stands where on the map, and how many times as wide as a man it is; `hulls`: the
-    /// boats; `gusts`: shots, blows and blasts) and goes on
+    /// (`feet`: who stands where on the map, and how many times as wide as a man it is; `gusts`: shots, blows and blasts) and goes on
     /// by the time since the last frame. `flat`: how much shorter a length away from the camera is
     /// on the picture. True while anything moves in it: its `picture` is then to be drawn with.
-    pub fn frame(&mut self, middle: [f32; 2], seconds: f64, feet: &[(Who, [f32; 2], f32)], hulls: &[(Who, Hull)], gusts: &[Gust], flat: f32) -> bool {
+    pub fn frame(&mut self, middle: [f32; 2], seconds: f64, feet: &[(Who, [f32; 2], f32)], gusts: &[Gust], flat: f32) -> bool {
         let passed = self.last.map_or(0.0, |last| (seconds - last).clamp(0.0, 0.25)) as f32;
         self.last = Some(seconds);
         self.frames += 1;
         self.follow(middle);
+        if let Some(bow) = self.bow.take() {
+            self.dissolve(bow, flat);
+        }
         // Who walks, and how fast: by where each stood a frame before.
         let mut walkers = Vec::new();
         let mut footfalls = Vec::new();
         for &(object, at, wide) in feet {
-            let (mut body, ground, pace) = self.moved(object, at, passed, wide, 2.0, flat);
+            let before = self.bodies.get(&object).filter(|b| b.seen + 1 == self.frames).copied();
+            let mut body = Body { at, speed: [0.0; 2], seen: self.frames, walked: 0.0, side: 1.0, going: 0.0 };
+            if let (Some(b), true) = (before, passed > 0.0) {
+                let now = [(at[0] - b.at[0]) / passed, (at[1] - b.at[1]) / passed];
+                if now[0].hypot(now[1]) < JUMP {
+                    // Eased over a tenth of a second: a step's own jerks are not the walk.
+                    let k = 1.0 - (-passed / 0.1).exp();
+                    body.speed = [b.speed[0] + (now[0] - b.speed[0]) * k, b.speed[1] + (now[1] - b.speed[1]) * k];
+                    (body.walked, body.side, body.going) = (b.walked, b.side, b.going);
+                }
+            } else if let Some(b) = before {
+                // No time has passed (the game is paused): as it was.
+                body = Body { seen: self.frames, ..b };
+            }
+            // Over the ground: a way down the picture is longer there.
+            let ground = [body.speed[0], body.speed[1] / flat];
+            let pace = ground[0].hypot(ground[1]);
+            // A walk sets in over a moment, a wider walker's over a longer one: its path opens as
+            // it goes, not all at once under where it stood.
+            body.going = if pace > 2.0 { (body.going + passed / (SETS_OFF * wide)).min(1.0) } else { (body.going - passed / SETS_OFF).max(0.0) };
             if pace > 2.0 {
                 walkers.push((at, ground, wide, body.going * body.going));
                 body.walked += pace * passed;
@@ -419,38 +382,6 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
                     body.side = -body.side;
                     footfalls.push((at, [ground[0] / pace, ground[1] / pace], body.side, (pace / WALKING).min(1.0) * body.going * body.going, wide));
                 }
-            }
-            self.bodies.insert(object, body);
-        }
-        let mut sailing = Vec::new();
-        self.stirred.clear();
-        for &(object, hull) in hulls {
-            let (mut body, mut ground, mut pace) = self.moved(object, hull.at, passed, 1.0, SAILING.0, flat);
-            if !self.known_boats.contains(&object) {
-                let first = *self.new_boats.entry(object).or_insert(seconds);
-                let under_way = pace > SAILING.0;
-                if under_way {
-                    ground = self.arrive(&hull, ground, flat);
-                    (body.speed, body.going) = ([ground[0], ground[1] * flat], 1.0);
-                    pace = ground[0].hypot(ground[1]);
-                }
-                if under_way || seconds - first > ARRIVES {
-                    self.new_boats.remove(&object);
-                    self.known_boats.push(object);
-                }
-            }
-            if body.going > 0.0 {
-                // Off the end that goes first: the hull lies steadier than its way, which bobs.
-                let first = 1f32.copysign(ground[0] * hull.along[0] + ground[1] * hull.along[1]);
-                let off = |ahead: f32| [hull.at[0] + hull.along[0] * ahead * first, hull.at[1] + hull.along[1] * ahead * first * flat];
-                let set_in = body.going * body.going;
-                self.stirred.push((off(hull.half[0]), set_in));
-                self.stirred.push((off(-hull.half[0] - TRAIL_LIT), TRAIL_SHARE * set_in));
-            }
-            if pace > SAILING.0 {
-                sailing.push((hull, ground, body.going * body.going));
-                body.walked += pace * passed;
-                footfalls.extend(curl(&hull, ground, &mut body, flat));
             }
             self.bodies.insert(object, body);
         }
@@ -467,9 +398,6 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         for &(at, _, wide, _) in &walkers {
             self.wake_up(at, TRODDEN * wide * 2.0, flat);
         }
-        for (hull, ..) in &sailing {
-            self.wake_up(hull.at, hull.half[0] + SIDE_CLEARS + NEAR_CLEARS + BOW_BANK, flat);
-        }
         if self.moving.is_none() {
             if self.noted.is_some() {
                 self.rest();
@@ -482,11 +410,11 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         while self.owed >= STEP && steps < STEPS {
             self.owed -= STEP;
             steps += 1;
-            self.step(&walkers, &sailing, flat);
+            self.step(&walkers, flat);
             self.note(flat);
         }
         self.owed = self.owed.min(STEP);
-        if steps > 0 && walkers.is_empty() && sailing.is_empty() && self.moving.is_none() {
+        if steps > 0 && walkers.is_empty() && self.moving.is_none() {
             self.rest();
             return false;
         }
@@ -494,56 +422,41 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         true
     }
 
-    /// The trail of a boat that has just come into sight at `speed` over the ground: it sails the last
-    /// of its way here, straight along its hull, through the mist as it lies, so what lies farther
-    /// back has closed the more. Gives its speed as it sailed.
-    fn arrive(&mut self, hull: &Hull, speed: [f32; 2], flat: f32) -> [f32; 2] {
-        // Its first moments tell the way well but the pace too low.
-        let pace = speed[0].hypot(speed[1]).max(SAILING.1);
-        let first = pace.copysign(speed[0] * hull.along[0] + speed[1] * hull.along[1]);
-        let speed = hull.along.map(|v| v * first);
-        let mut body = Body { at: hull.at, speed: [0.0; 2], seen: 0, walked: 0.0, side: 1.0, going: 1.0 };
-        for k in (1..=(CAME / STEP) as u32).rev() {
-            let ago = k as f32 * STEP;
-            let then = Hull { at: [hull.at[0] - speed[0] * ago, hull.at[1] - speed[1] * ago * flat], ..*hull };
-            self.wake_up(then.at, hull.half[0] + SIDE_CLEARS + NEAR_CLEARS + BOW_BANK, flat);
-            body.walked += pace * STEP;
-            if let Some((at, heading, side, turns, wide)) = curl(&then, speed, &mut body, flat) {
-                self.footfall(at, heading, side, turns, wide, flat);
-            }
-            self.step(&[], &[(then, speed, 1.0)], flat);
-        }
-        // Both of the steps shown are the last.
-        self.note(flat);
-        self.note(flat);
-        speed
+    /// A boat's bow is here at the next frame.
+    pub fn part(&mut self, bow: Bow) {
+        self.bow = Some(bow);
     }
 
-    /// What moves as it is this frame, `at` on the map, by where it was a frame before: how fast it goes
-    /// over the ground and its pace. `wide`: how many times as wide as a man it is;
-    /// `still`: the pace up to which it counts as standing.
-    fn moved(&self, who: Who, at: [f32; 2], passed: f32, wide: f32, still: f32, flat: f32) -> (Body, [f32; 2], f32) {
-        let before = self.bodies.get(&who).filter(|b| b.seen + 1 == self.frames).copied();
-        let mut body = Body { at, speed: [0.0; 2], seen: self.frames, walked: 0.0, side: 1.0, going: 0.0 };
-        if let (Some(b), true) = (before, passed > 0.0) {
-            let now = [(at[0] - b.at[0]) / passed, (at[1] - b.at[1]) / passed];
-            if now[0].hypot(now[1]) < JUMP {
-                // Eased over a tenth of a second: a step's own jerks are not the walk.
-                let k = 1.0 - (-passed / 0.1).exp();
-                body.speed = [b.speed[0] + (now[0] - b.speed[0]) * k, b.speed[1] + (now[1] - b.speed[1]) * k];
-                (body.walked, body.side, body.going) = (b.walked, b.side, b.going);
+    /// The mist at a boat's bow is gone, and with it, when the boat is first seen, that along the way it
+    /// came: the longer ago, the more of it is back.
+    fn dissolve(&mut self, bow: Bow, flat: f32) {
+        self.wake_up(bow.at, bow.reach, flat);
+        let pace = bow.came.map_or(0.0, |v| v[0].hypot(v[1]));
+        let back = bow.came.filter(|_| pace > 0.0).map(|v| v.map(|v| -v / pace));
+        for y in 1..DOWN - 1 {
+            for x in 1..ACROSS - 1 {
+                let i = y * ACROSS + x;
+                let place = [(self.corner[0] as f32 + x as f32 + 0.5) * CELL - bow.at[0], ((self.corner[1] as f32 + y as f32 + 0.5) * CELL - bow.at[1]) / flat];
+                let behind = back.map_or(0.0, |back| (place[0] * back[0] + place[1] * back[1]).max(0.0));
+                let off = back.map_or(place, |back| [place[0] - back[0] * behind, place[1] - back[1] * behind]);
+                let far = off[0].hypot(off[1]) / bow.reach;
+                if far >= 1.0 || self.solid[i] {
+                    continue;
+                }
+                let rim = ((1.0 - far) * 3.0).min(1.0);
+                let ago = if behind > 0.0 { behind / pace } else { 0.0 };
+                let gone = rim * rim * (3.0 - 2.0 * rim) * (-ago / FILLS).exp();
+                self.cleared[i] = self.cleared[i].max(gone * (1.0 - LEAST));
+                self.fields[EXTRA][i] *= 1.0 - gone;
             }
-        } else if let Some(b) = before {
-            // No time has passed (the game is paused): as it was.
-            body = Body { seen: self.frames, ..b };
         }
-        // Over the ground: a way down the picture is longer there.
-        let ground = [body.speed[0], body.speed[1] / flat];
-        let pace = ground[0].hypot(ground[1]);
-        // A walk sets in over a moment, a wider walker's over a longer one: its path opens as
-        // it goes, not all at once under where it stood.
-        body.going = if pace > still { (body.going + passed / (SETS_OFF * wide)).min(1.0) } else { (body.going - passed / SETS_OFF).max(0.0) };
-        (body, ground, pace)
+        if back.is_some() {
+            // The whole lane is to be seen at once: noted for both of the steps shown.
+            self.moving = Some([1, 1, ACROSS - 2, DOWN - 2]);
+            (self.settled, self.noted) = (true, None);
+            self.note(flat);
+            self.note(flat);
+        }
     }
 
     /// All of it at rest, and no picture.
@@ -561,11 +474,6 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         let most = |f: &[f32]| f.iter().fold(0.0f32, |m, v| m.max(v.abs()));
         let cells = |r: Option<[usize; 4]>| r.map_or(0, |r| (r[2] + 1 - r[0]) * (r[3] + 1 - r[1]));
         (most(&self.fields[U]).max(most(&self.fields[V])), most(&self.fields[X]).max(most(&self.fields[Y])), most(&self.cleared).max(most(&self.blown)), cells(self.moving), cells(self.flowing))
-    }
-
-    /// Where the boats under way stir the mist this frame, and how much (0 to 1).
-    pub fn stirred(&self) -> &[([f32; 2], f32)] {
-        &self.stirred
     }
 
     /// The fluid's picture as last painted.
@@ -681,25 +589,26 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         })
     }
 
-    /// The mist of `cells` shoved out of their middle into a ring around it, `kept` of it (all, and
-    /// none is lost): each cell with the share of `rate` taken there, and its share of the ring.
+    /// The mist of `cells` shoved out of their middle, `rate` of it where the share is 1, into a
+    /// ring around it (`bank` of a cell's share and way), so none is lost.
     /// `lasts` of it stays away as a trodden path does, the rest is back within seconds.
-    fn shove(&mut self, cells: &[(usize, f32, f32)], rate: f32, lasts: f32, kept: f32) {
+    fn shove(&mut self, cells: &[(usize, f32, [f32; 2])], rate: f32, lasts: f32, bank: impl Fn(f32, [f32; 2]) -> f32) {
         let (mut taken, mut ring) = (0.0, 0.0);
         let extra = &mut self.fields[EXTRA];
-        for &(i, from, to) in cells {
-            // First what the flow has brought there (a bank shoved up ahead a moment ago, which is
-            // then in the way), then the mist that lay there.
-            let take = (1.0 - self.cleared[i] - self.blown[i] + extra[i] - LEAST).max(0.0) * rate * from;
+        for &(i, share, way) in cells {
+            // All of it within half the reach, less toward its rim: first what the flow has brought
+            // there (a bank shoved up ahead a moment ago, which is then in the walker's way), then
+            // the mist that lay there.
+            let take = (1.0 - self.cleared[i] - self.blown[i] + extra[i] - LEAST).max(0.0) * rate * (share * 1.6).min(1.0);
             let brought = take.min(extra[i]);
             extra[i] -= brought;
             self.cleared[i] += (take - brought) * lasts;
             self.blown[i] += (take - brought) * (1.0 - lasts);
             taken += take;
-            ring += to;
+            ring += bank(share, way);
         }
-        for &(i, _, to) in cells {
-            extra[i] = (extra[i] + kept * taken * to / ring.max(1e-6)).min(MOST - 1.0);
+        for &(i, share, way) in cells {
+            extra[i] = (extra[i] + taken * bank(share, way) / ring.max(1e-6)).min(MOST - 1.0);
         }
     }
 
@@ -710,8 +619,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         self.wake_up(g.at, g.reach * 2.0, flat);
         let cells = self.around(g.at, g.reach, flat);
         if g.clears > 0.0 {
-            let shares: Vec<_> = cells.iter().map(|&(i, share, _)| (i, middle(share), bank(share))).collect();
-            self.shove(&shares, g.clears.min(1.0), g.lasts.clamp(0.0, 1.0), 1.0);
+            self.shove(&cells, g.clears.min(1.0), g.lasts.clamp(0.0, 1.0), |share, _| bank(share));
         }
         // Which way its whirls turn: by where it is, so the same gust leaves the same whirls.
         let turn = (g.at[0] * 0.37 + g.at[1] * 0.61).fract() * std::f32::consts::TAU;
@@ -747,53 +655,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         }
     }
 
-    /// A boat goes through the mist at `speed` over the ground: its hull takes the mist along, throws it
-    /// aside from its bow and shoves it into a bank before and beside the bow, which the flow carries
-    /// around it; behind it lies the lane it cut. `going`: how far it is under way (0 to 1).
-    fn plough(&mut self, hull: &Hull, speed: [f32; 2], going: f32, flat: f32) {
-        let fast = speed[0].hypot(speed[1]).max(1e-3);
-        let pace = ((fast - SAILING.0) / (SAILING.1 - SAILING.0)).clamp(0.0, 1.0) * going;
-        let heading = speed.map(|v| v / fast);
-        let reach = hull.half[0] + SIDE_CLEARS + NEAR_CLEARS + BOW_BANK;
-        let middle = [hull.at[0] / CELL - self.corner[0] as f32, hull.at[1] / CELL - self.corner[1] as f32];
-        let span = |m: f32, r: f32, most: usize| ((m - r).max(1.0) as usize)..=((m + r).clamp(0.0, (most - 2) as f32) as usize);
-        let drag = 1.0 - (-STEP * HULL_DRAG * pace).exp();
-        let mut shares = Vec::new();
-        for y in span(middle[1], reach * flat / CELL, DOWN) {
-            for x in span(middle[0], reach / CELL, ACROSS) {
-                let i = y * ACROSS + x;
-                if self.solid[i] {
-                    continue;
-                }
-                let (out, way) = hull.outside([(x as f32 + 0.5 - middle[0]) * CELL, (y as f32 + 0.5 - middle[1]) * CELL / flat]);
-                let ahead = way[0] * heading[0] + way[1] * heading[1];
-                // The mist gives way a little before the bow and far to the sides, hardly behind.
-                let along = ahead * ahead;
-                let clears = (SIDE_CLEARS + NEAR_CLEARS * way[1].max(0.0)) * (1.0 - along) + if ahead > 0.0 { BOW_CLEARS } else { HULL_TAKES } * along;
-                let from = 1.0 - smooth((out / clears).clamp(0.0, 1.0));
-                // The bank: around the bow and thinner along the sides, none behind; more off the
-                // bow's shoulders than straight ahead, where it would only be shoved again.
-                let round = (1.0 - ((out - clears) / BOW_BANK).abs()).max(0.0) * (0.7 + ahead).max(0.0) * (1.0 - 0.75 * ahead * ahead);
-                if from > 0.0 {
-                    // Along with the hull right at it, and off its bow as a gust: a little ahead, and
-                    // aside off the shoulders as far as the mist is cleared.
-                    let before = ahead.max(0.0) * smooth((out / HULL_TAKES + 1.0).clamp(0.0, 1.0));
-                    let near = 1.0 - smooth((out / (HULL_TAKES + (BOW_CLEARS - HULL_TAKES) * ahead.max(0.0))).clamp(0.0, 1.0));
-                    let taken = drag * near.max(from * before);
-                    let gust: [f32; 2] = std::array::from_fn(|k| speed[k] * (near + BOW_GUST.0 * before) + (way[k] - heading[k] * ahead) * fast * BOW_GUST.1 * before);
-                    self.fields[U][i] += (gust[0] - self.fields[U][i]) * taken;
-                    self.fields[V][i] += (gust[1] - self.fields[V][i]) * taken;
-                }
-                self.fields[LIFT][i] = (self.fields[LIFT][i] + BOW_CHURN * pace * round * STEP).min(CHURNED);
-                if from > 0.0 || round > 0.0 {
-                    shares.push((i, from, round));
-                }
-            }
-        }
-        self.shove(&shares, 1.0 - (-STEP * BOW_SHOVE * pace).exp(), 1.0, BOW_KEEPS);
-    }
-
-    fn step(&mut self, walkers: &[([f32; 2], [f32; 2], f32, f32)], sailing: &[(Hull, [f32; 2], f32)], flat: f32) {
+    fn step(&mut self, walkers: &[([f32; 2], [f32; 2], f32, f32)], flat: f32) {
         self.steps += 1;
         // Those who walk take the mist at their feet along, churn it up and shove it aside.
         for &(at, speed, wide, going) in walkers {
@@ -808,14 +670,11 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             }
             // Beside the walker's way, less ahead (what lies there is shoved again at the next step,
             // and a heap would grow before the walker), hardly behind: there the path would fill at once.
-            let shares: Vec<_> = self.around(at, TRODDEN * wide, flat).into_iter().map(|(i, share, way)| {
+            let cells = self.around(at, TRODDEN * wide, flat);
+            self.shove(&cells, 1.0 - (-STEP * SHOVE * pace).exp(), 1.0, |share, way| {
                 let along = way[0] * heading[0] + way[1] * heading[1];
-                (i, middle(share), bank(share) * (1.0 - if along < 0.0 { 0.92 } else { 0.6 } * along * along))
-            }).collect();
-            self.shove(&shares, 1.0 - (-STEP * SHOVE * pace).exp(), 1.0, 1.0);
-        }
-        for (hull, speed, going) in sailing {
-            self.plough(hull, *speed, *going, flat);
+                bank(share) * (1.0 - if along < 0.0 { 0.92 } else { 0.6 } * along * along)
+            });
         }
         let (hx, hy) = (CELL, CELL / flat);
         if self.steps % SLOW == 0 {
@@ -1120,21 +979,6 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
     }
 }
 
-/// The curl a boat's side leaves now, where the hull narrows to the stern, if it has sailed far enough
-/// since the last: by turns one side and the other. As a footfall's place, heading, side, strength and width.
-fn curl(hull: &Hull, speed: [f32; 2], body: &mut Body, flat: f32) -> Option<([f32; 2], [f32; 2], f32, f32, f32)> {
-    if body.walked < TRAIL_CURLS {
-        return None;
-    }
-    body.walked = (body.walked - TRAIL_CURLS).min(TRAIL_CURLS);
-    body.side = -body.side;
-    let pace = speed[0].hypot(speed[1]).max(1e-3);
-    let heading = speed.map(|v| v / pace);
-    let (back, aside) = (-0.75 * hull.half[0], (0.7 * hull.half[1] + 0.8 * SIDE_CLEARS) * body.side);
-    let at = [hull.at[0] + heading[0] * back - heading[1] * aside, hull.at[1] + (heading[1] * back + heading[0] * aside) * flat];
-    Some((at, heading, body.side, TRAIL_TURNS * body.going * body.going, TRAIL_WIDE))
-}
-
 /// The cells of a range of them (left, top, right, bottom), a row at a time.
 fn rows([x0, y0, x1, y1]: [usize; 4]) -> impl Iterator<Item = Range<usize>> {
     (y0..=y1).map(move |y| y * ACROSS + x0..y * ACROSS + x1 + 1)
@@ -1193,17 +1037,6 @@ fn amount(cleared: &[f32], blown: &[f32], solid: &[bool], extra: &[f32], carried
     let (x, y) = ((i % ACROSS) as f32, (i / ACROSS) as f32);
     let from = Between::new([x - WOBBLES * carried_x[i] / CELL, y - WOBBLES * carried_y[i] * flat / CELL]);
     (1.0 - from.sample(cleared, solid, cleared[i]) - from.sample(blown, solid, blown[i]) + extra[i]).clamp(LEAST, MOST)
-}
-
-/// How much of the mist goes from where `around` gives a cell this share: all of it within half the
-/// reach, less toward its rim.
-fn middle(share: f32) -> f32 {
-    (share * 1.6).min(1.0)
-}
-
-/// 0 to 1, starting and ending softly.
-fn smooth(t: f32) -> f32 {
-    t * t * (3.0 - 2.0 * t)
 }
 
 /// How much of the mist shoved from a middle a cell takes, by its share of the reach: most a
@@ -1265,12 +1098,12 @@ mod tests {
         let mut wake = open();
         let middle = [512.0, 320.0];
         let who = 1u32;
-        assert!(!wake.frame(middle, 0.0, &[(who, [400.0, 320.0], 1.0)], &[], &[], 0.5));
+        assert!(!wake.frame(middle, 0.0, &[(who, [400.0, 320.0], 1.0)], &[], 0.5));
         // Walking to the right at 60 map pixels a second, for two seconds.
         let mut time = 0.0;
         for i in 1..=120 {
             time = i as f64 / 60.0;
-            wake.frame(middle, time, &[(who, [400.0 + time as f32 * 60.0, 320.0], 1.0)], &[], &[], 0.5);
+            wake.frame(middle, time, &[(who, [400.0 + time as f32 * 60.0, 320.0], 1.0)], &[], 0.5);
         }
         // Behind the walker there is less mist, beside its way more: a path with banks, and as
         // much mist in all as before. Far off nothing.
@@ -1284,13 +1117,13 @@ mod tests {
         assert!(wake.fields[X][far].abs() < 1.5 && wake.fields[EXTRA][far].abs() < 0.01, "{}", wake.fields[X][far]);
         // Five seconds on the path is still there, where it was trodden.
         for i in 1..=300 {
-            wake.frame(middle, time + i as f64 / 60.0, &[(who, [520.0, 320.0], 1.0)], &[], &[], 0.5);
+            wake.frame(middle, time + i as f64 / 60.0, &[(who, [520.0, 320.0], 1.0)], &[], 0.5);
         }
         assert!(wake.cleared[behind] > 0.3, "{}", wake.cleared[behind]);
         // Standing still, it all comes to rest and the picture goes.
         let mut rests = false;
         for i in 301..=12000 {
-            rests = !wake.frame(middle, time + i as f64 / 60.0, &[(who, [520.0, 320.0], 1.0)], &[], &[], 0.5);
+            rests = !wake.frame(middle, time + i as f64 / 60.0, &[(who, [520.0, 320.0], 1.0)], &[], 0.5);
             if rests {
                 break;
             }
@@ -1306,7 +1139,7 @@ mod tests {
             let frames = (2.0 * rate) as usize;
             for i in 0..=frames {
                 let time = i as f64 / rate;
-                wake.frame([512.0, 320.0], time, &[(who, [400.0 + time as f32 * 60.0, 320.0], 1.0)], &[], &[], 0.5);
+                wake.frame([512.0, 320.0], time, &[(who, [400.0 + time as f32 * 60.0, 320.0], 1.0)], &[], 0.5);
             }
             wake.cleared[cell_of(&wake, [470.0, 320.0])]
         };
@@ -1321,12 +1154,12 @@ mod tests {
         let shown = |lengths: &[f64], frames: usize| {
             let mut wake = open();
             let gust = Gust { at: [512.0, 320.0], toward: [1.0, 0.0], reach: 60.0, jet: 120.0, ..Gust::default() };
-            wake.frame([512.0, 320.0], 0.0, &[], &[], &[gust], 0.5);
+            wake.frame([512.0, 320.0], 0.0, &[], &[gust], 0.5);
             let i = cell_of(&wake, [512.0, 320.0]);
             let mut time = 0.0;
             lengths.iter().cycle().take(frames).map(|length| {
                 time += length;
-                wake.frame([512.0, 320.0], time, &[], &[], &[], 0.5);
+                wake.frame([512.0, 320.0], time, &[], &[], 0.5);
                 (time, (u16::from_le_bytes([wake.picture.bytes[i * 8], wake.picture.bytes[i * 8 + 1]]) as f32 / 65535.0 - 0.5) * 2.0 * REACH)
             }).collect::<Vec<(f64, f32)>>()
         };
@@ -1348,11 +1181,11 @@ mod tests {
         let mut wake = open();
         for i in 0..=60 {
             let time = i as f64 / 60.0;
-            wake.frame([512.0, 320.0], time, &[(1, [400.0 + time as f32 * 60.0, 320.0], 1.0)], &[], &[], 0.5);
+            wake.frame([512.0, 320.0], time, &[(1, [400.0 + time as f32 * 60.0, 320.0], 1.0)], &[], 0.5);
         }
         let trodden = |wake: &Wake<u32>| wake.picture.bytes.chunks_exact(8).position(|t| u16::from_le_bytes([t[4], t[5]]) < 8000).map(|i| i % ACROSS);
         let before = trodden(&wake).expect("a path");
-        assert!(wake.frame([512.0 + CELL, 320.0], 1.0 + 0.001, &[(1, [460.0, 320.0], 1.0)], &[], &[], 0.5));
+        assert!(wake.frame([512.0 + CELL, 320.0], 1.0 + 0.001, &[(1, [460.0, 320.0], 1.0)], &[], 0.5));
         assert_eq!(trodden(&wake), Some(before - 1));
     }
 
@@ -1366,7 +1199,7 @@ mod tests {
             for i in 0..=(3.0 * rate) as usize {
                 let time = i as f64 / rate;
                 at = [400.0 + time as f32 * 60.0, 320.0 + time as f32 * 20.0];
-                wake.frame(at, time, &[(1, at, 1.0)], &[], &[], 0.5);
+                wake.frame(at, time, &[(1, at, 1.0)], &[], 0.5);
             }
             let behind = cell_of(&wake, [at[0] - 60.0, at[1] - 20.0]);
             assert!(wake.cleared[behind] > 0.5, "at {rate}: {}", wake.cleared[behind]);
@@ -1383,7 +1216,7 @@ mod tests {
             let mut wake = open();
             for i in 0..=120 {
                 let time = i as f64 / 60.0;
-                wake.frame([512.0, 320.0], time, &[(1, [400.0 + time as f32 * 60.0, 320.0], wide)], &[], &[], 0.5);
+                wake.frame([512.0, 320.0], time, &[(1, [400.0 + time as f32 * 60.0, 320.0], wide)], &[], 0.5);
             }
             wake.cleared[cell_of(&wake, [470.0, 320.0 + 20.0])]
         };
@@ -1391,65 +1224,26 @@ mod tests {
     }
 
     #[test]
-    fn a_boat_pushes_the_mist_aside_and_a_moored_one_lets_it_rest() {
+    fn a_boat_dissolves_the_mist_at_its_bow_and_has_a_lane_behind_it_at_once() {
         let mut wake = open();
-        let along = [0.8, 0.6];
-        let at = |time: f64| [430.0 + 30.0 * along[0] * time as f32, 290.0 + 30.0 * along[1] * 0.5 * time as f32];
-        let hull = |at: [f32; 2]| Hull { at, along, half: [80.0, 40.0] };
-        let much = |wake: &Wake<u32>, at: [f32; 2], ahead: f32, aside: f32| {
-            let place = [at[0] + ahead * along[0] - aside * along[1], at[1] + 0.5 * (ahead * along[1] + aside * along[0])];
-            wake.shown[1][2][cell_of(wake, place)] + 1.0
-        };
-        for i in 0..=240 {
-            let time = i as f64 / 60.0;
-            wake.frame([512.0, 320.0], time, &[], &[(1, hull(at(time)))], &[], 0.5);
+        let much = |wake: &Wake<u32>, at: [f32; 2]| wake.shown[1][2][cell_of(wake, at)] + 1.0;
+        let bow = |x: f32, first: bool| Bow { at: [x, 320.0], reach: 70.0, came: first.then_some([33.0, 0.0]) };
+        // Seen for the first time, no time gone by: the lane is there, more closed the farther back.
+        wake.part(bow(700.0, true));
+        assert!(wake.frame([512.0, 320.0], 0.0, &[], &[], 0.5));
+        let (at, near, far) = (much(&wake, [700.0, 320.0]), much(&wake, [600.0, 320.0]), much(&wake, [300.0, 320.0]));
+        assert!(at < 0.1 && near < 0.4 && far > near + 0.2 && far < 0.8, "{at} {near} {far}");
+        // It reaches no farther than its radius, before the bow and beside it.
+        for place in [[776.0, 320.0], [700.0, 358.0], [700.0, 282.0]] {
+            assert_eq!(much(&wake, place), 1.0, "{place:?}");
         }
-        let end = at(4.0);
-        assert!(hull(end).holds([end[0] + 70.0 * along[0], end[1] + 35.0 * along[1]], 0.5) && !hull(end).holds([end[0], end[1] + 25.0], 0.5));
-        // Hardly any under it, right at its bow, far to its sides (farther toward the viewer) and in its
-        // trail; all of it still well before the bow, and banks beyond what it cleared.
-        for (ahead, aside) in [(0.0, 0.0), (92.0, 0.0), (0.0, -70.0), (0.0, 90.0), (-110.0, 0.0)] {
-            assert!(much(&wake, end, ahead, aside) < 0.4, "{ahead}, {aside}: {}", much(&wake, end, ahead, aside));
+        // It goes on, and the mist with it; once it lies still, the mist comes back to rest.
+        for i in 1..=120 {
+            wake.part(bow(700.0 + 33.0 * i as f32 / 60.0, false));
+            wake.frame([512.0, 320.0], i as f64 / 60.0, &[], &[], 0.5);
         }
-        assert!((much(&wake, end, 140.0, 0.0) - 1.0).abs() < 0.1, "{}", much(&wake, end, 140.0, 0.0));
-        for side in [-1.0, 1.0] {
-            let bank = (8..18).map(|k| much(&wake, end, 0.0, side * 10.0 * k as f32)).fold(0.0, f32::max);
-            assert!(bank > 1.1, "{side}: {bank}");
-        }
-        // It stirs the mist at the end that goes first, and in its trail.
-        let &[(bow, set_in), (trail, _)] = wake.stirred() else { panic!("one boat") };
-        for (place, ahead) in [(bow, 80.0), (trail, -80.0 - TRAIL_LIT)] {
-            assert!((place[0] - end[0] - ahead * along[0]).abs() < 1.0 && (place[1] - end[1] - 0.5 * ahead * along[1]).abs() < 1.0, "{place:?}");
-        }
-        assert_eq!(set_in, 1.0);
-        // Moored it bobs, and the mist comes to rest.
-        for i in 1..=60 * 60 {
-            let time = i as f64 / 60.0;
-            wake.frame([512.0, 320.0], 4.0 + time, &[], &[(1, hull([end[0], end[1] + 1.2 * (time as f32 * 2.0).sin()]))], &[], 0.5);
-        }
-        assert!(wake.moving.is_none() && wake.stirred().is_empty(), "{:?}", wake.state());
-    }
-
-    #[test]
-    fn a_boat_seen_under_way_has_a_trail_behind_it_and_a_moored_one_none() {
-        let hull = |at: [f32; 2]| Hull { at, along: [1.0, 0.0], half: [80.0, 40.0] };
-        let sail = |pace: f32| {
-            let mut wake = open();
-            for i in 0..12 {
-                let time = i as f64 / 60.0;
-                let bob = if pace == 0.0 { 1.2 * (time as f32 * 2.0).sin() } else { 0.0 };
-                wake.frame([512.0, 320.0], time, &[], &[(1, hull([700.0 + pace * time as f32, 320.0 + bob]))], &[], 0.5);
-            }
-            wake
-        };
-        // A fifth of a second in, all of the way it came lies behind it, more closed the farther back.
-        for pace in [34.0, -34.0] {
-            let wake = sail(pace);
-            let behind = |far: f32| wake.shown[1][2][cell_of(&wake, [700.0 - far.copysign(pace), 320.0])] + 1.0;
-            let far = if pace > 0.0 { 330.0 } else { 220.0 };
-            assert!(behind(110.0) < 0.3 && behind(far) < 0.8 && behind(far) > behind(110.0), "{pace}: {} {}", behind(110.0), behind(far));
-        }
-        assert!(sail(0.0).moving.is_none());
+        assert!(much(&wake, [790.0, 320.0]) < 0.3 && much(&wake, [700.0, 320.0]) < 0.3);
+        assert!((121..=60 * 90).any(|i| !wake.frame([512.0, 320.0], i as f64 / 60.0, &[], &[], 0.5)));
     }
 
     #[test]
@@ -1460,7 +1254,7 @@ mod tests {
             let mut wake = open();
             for i in 0..=frames {
                 let time = i as f64 / 60.0;
-                wake.frame([512.0, 320.0], time, &[(1, [400.0 + time as f32 * 60.0, 320.0], 2.4)], &[], &[], 0.5);
+                wake.frame([512.0, 320.0], time, &[(1, [400.0 + time as f32 * 60.0, 320.0], 2.4)], &[], 0.5);
             }
             wake.cleared.iter().fold(0.0f32, |m, v| m.max(*v))
         };
@@ -1470,10 +1264,10 @@ mod tests {
     #[test]
     fn a_blast_throws_the_mist_outward() {
         let mut wake = open();
-        wake.frame([512.0, 320.0], 0.0, &[], &[], &[], 1.0);
+        wake.frame([512.0, 320.0], 0.0, &[], &[], 1.0);
         for i in 1..=12 {
             let blasts = if i == 1 { vec![Gust::blast([512.0, 320.0], 1.0)] } else { Vec::new() };
-            wake.frame([512.0, 320.0], i as f64 / 60.0, &[], &[], &blasts, 1.0);
+            wake.frame([512.0, 320.0], i as f64 / 60.0, &[], &blasts, 1.0);
         }
         let i = cell_of(&wake, [512.0, 320.0]);
         assert!(wake.fields[X][i + 4] > 0.5 && wake.fields[X][i - 4] < -0.5 && wake.fields[Y][i + 4 * ACROSS] > 0.5, "{} {}", wake.fields[X][i + 4], wake.fields[X][i - 4]);
@@ -1487,9 +1281,9 @@ mod tests {
         let left = |lasts: f32, seconds: usize| {
             let mut wake = open();
             let gust = Gust { at: [512.0, 320.0], reach: 20.0, clears: 0.8, lasts, churns: 0.5, ..Gust::default() };
-            wake.frame([512.0, 320.0], 0.0, &[], &[], &[], 0.5);
+            wake.frame([512.0, 320.0], 0.0, &[], &[], 0.5);
             for i in 1..=seconds * 60 {
-                wake.frame([512.0, 320.0], i as f64 / 60.0, &[], &[], if i == 1 { std::slice::from_ref(&gust) } else { &[] }, 0.5);
+                wake.frame([512.0, 320.0], i as f64 / 60.0, &[], if i == 1 { std::slice::from_ref(&gust) } else { &[] }, 0.5);
             }
             let i = cell_of(&wake, [512.0, 320.0]);
             wake.cleared[i] + wake.blown[i]
@@ -1498,10 +1292,10 @@ mod tests {
         assert!(left(0.0, 6) < 0.08 && left(1.0, 4) > 0.25, "{} {}", left(0.0, 6), left(1.0, 4));
         // A jet blows the mist along its way.
         let mut wake = open();
-        wake.frame([512.0, 320.0], 0.0, &[], &[], &[], 0.5);
-        wake.frame([512.0, 320.0], 1.0 / 60.0, &[], &[], &[Gust { at: [512.0, 320.0], toward: [1.0, 0.0], reach: 14.0, jet: 100.0, ..Gust::default() }], 0.5);
+        wake.frame([512.0, 320.0], 0.0, &[], &[], 0.5);
+        wake.frame([512.0, 320.0], 1.0 / 60.0, &[], &[Gust { at: [512.0, 320.0], toward: [1.0, 0.0], reach: 14.0, jet: 100.0, ..Gust::default() }], 0.5);
         for i in 2..=20 {
-            wake.frame([512.0, 320.0], i as f64 / 60.0, &[], &[], &[], 0.5);
+            wake.frame([512.0, 320.0], i as f64 / 60.0, &[], &[], 0.5);
         }
         let i = cell_of(&wake, [524.0, 320.0]);
         assert!(wake.fields[X][i] > 2.0, "{}", wake.fields[X][i]);
@@ -1514,11 +1308,11 @@ mod tests {
         for rate in [24.0, 30.0, 46.0, 60.0, 75.0, 120.0, 144.0] {
             let mut wake = open();
             let gust = Gust { at: [512.0, 320.0], reach: 165.0, clears: 1.0, lasts: 0.9, throws: 52.0, whirls: 300.0, churns: 2.6, ..Gust::default() };
-            wake.frame([512.0, 320.0], 0.0, &[], &[], &[], 0.5);
+            wake.frame([512.0, 320.0], 0.0, &[], &[], 0.5);
             // One step first, so frames of two steps never end on a fourth one.
-            wake.frame([512.0, 320.0], 1.0 / 60.0, &[], &[], std::slice::from_ref(&gust), 0.5);
+            wake.frame([512.0, 320.0], 1.0 / 60.0, &[], std::slice::from_ref(&gust), 0.5);
             for i in 1..=(25.0 * rate) as usize {
-                wake.frame([512.0, 320.0], 1.0 / 60.0 + i as f64 / rate, &[], &[], &[], 0.5);
+                wake.frame([512.0, 320.0], 1.0 / 60.0 + i as f64 / rate, &[], &[], 0.5);
             }
             assert!(wake.flowing.is_none() && wake.moving.is_some(), "at {rate}: {:?} {:?}", wake.flowing, wake.moving);
             let worst = (0..ACROSS * DOWN).map(|i| {
@@ -1544,10 +1338,10 @@ mod tests {
             }
             let mut wake = Wake::<u32>::new(1, scenery);
             let gust = Gust { at: [512.0, 320.0], reach: 165.0, clears: 1.0, lasts: 0.9, throws: 52.0, whirls: 300.0, churns: 2.6, ..Gust::default() };
-            wake.frame([512.0, 320.0], 0.0, &[], &[], &[], flat);
+            wake.frame([512.0, 320.0], 0.0, &[], &[], flat);
             let mut rests = None;
             for i in 1..=120 * 60 {
-                let moving = wake.frame([512.0, 320.0], i as f64 / 60.0, &[], &[], if i == 1 { std::slice::from_ref(&gust) } else { &[] }, flat);
+                let moving = wake.frame([512.0, 320.0], i as f64 / 60.0, &[], if i == 1 { std::slice::from_ref(&gust) } else { &[] }, flat);
                 if !moving && rests.is_none() && i > 1 {
                     rests = Some(i / 60);
                 }
@@ -1569,7 +1363,7 @@ mod tests {
         let who = 1u32;
         for i in 0..=90 {
             let time = i as f64 / 60.0;
-            wake.frame([512.0, 320.0], time, &[(who, [430.0 + time as f32 * 40.0, 320.0], 1.0)], &[], &[], 0.5);
+            wake.frame([512.0, 320.0], time, &[(who, [430.0 + time as f32 * 40.0, 320.0], 1.0)], &[], 0.5);
         }
         let near = cell_of(&wake, [480.0, 320.0]);
         let beyond = cell_of(&wake, [520.0, 320.0]);
@@ -1609,7 +1403,7 @@ mod tests {
                 let middle = if time < 8.0 { [512.0 + 150.0 * (time * 0.9).sin(), 320.0 + 60.0 * (time * 0.7).cos()] } else { [512.0, 320.0] };
                 // Wide blasts at the two places the grid's edge passes over.
                 let gust = Gust { at: [if i % (4 * rate) == 0 { 80.0 } else { 940.0 }, 320.0], reach: 165.0, clears: 1.0, lasts: 0.9, throws: 52.0, whirls: 300.0, churns: 2.6, ..Gust::default() };
-                let moving = wake.frame(middle, time as f64, &[], &[], if time < 8.0 && i % (2 * rate) == 0 { std::slice::from_ref(&gust) } else { &[] }, flat);
+                let moving = wake.frame(middle, time as f64, &[], if time < 8.0 && i % (2 * rate) == 0 { std::slice::from_ref(&gust) } else { &[] }, flat);
                 if time > 8.0 && !moving && rests.is_none() {
                     rests = Some(time - 8.0);
                 }
@@ -1645,7 +1439,7 @@ mod tests {
             for i in 0..=80 * 60 {
                 let time = i as f32 / 60.0;
                 let feet: Vec<(u32, [f32; 2], f32)> = (0..4).map(|who| (who, at(who, time.min(20.0)), 1.0)).collect();
-                let moving = wake.frame(middle, time as f64, &feet, &[], &[], 0.5);
+                let moving = wake.frame(middle, time as f64, &feet, &[], 0.5);
                 fastest = fastest.max(wake.state().0);
                 if time > 20.0 && !moving && rests.is_none() {
                     rests = Some(time - 20.0);
@@ -1677,7 +1471,7 @@ mod tests {
             let at = if t < 3.0 { [330.0 + 60.0 * t, 300.0] } else if t < 5.5 { [510.0 + 42.0 * (t - 3.0), 300.0 + 21.0 * (t - 3.0)] } else { [615.0, 352.5] };
             let blasts = if i == 400 { vec![Gust::blast([450.0, 270.0], 1.0)] } else { Vec::new() };
             let started = std::time::Instant::now();
-            wake.frame([512.0, 320.0], time, &[(who, at, 1.0)], &[], &blasts, flat);
+            wake.frame([512.0, 320.0], time, &[(who, at, 1.0)], &blasts, flat);
             longest = longest.max(started.elapsed().as_secs_f32() * 1000.0);
             all += started.elapsed().as_secs_f32() * 1000.0;
             if i % 30 == 0 {

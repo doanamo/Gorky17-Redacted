@@ -472,6 +472,19 @@ impl Character {
             Some((x.get() as i32, y.get() as i32))
         })
     }
+    /// The map point (whole pixels) the walk it is on leads to; none while it does anything else.
+    pub fn walk_goal(self) -> Option<(i32, i32)> {
+        let step = self.action().get_checked().filter(|step| step.kind().get() == crate::battle::ACTION_WALK)?;
+        crate::value::with_stack_bytes(&[0; 20], |at| {
+            let (x, y) = (Var::<f32>::at(at.get()), Var::<f32>::at(at.get() + 4));
+            let point = crate::world::Point(at.checked_add(8)?);
+            for (to, from) in point.coordinates().into_iter().zip(step.walk_point()) {
+                to.set(from);
+            }
+            world_to_map(x, y, point);
+            Some((x.get() as i32, y.get() as i32))
+        })
+    }
     /// Whether it has nothing to do: no current step and none queued.
     pub fn stands(self) -> bool {
         self.action().get().is_none() && self.queue_read().get() == self.queue_write().get()

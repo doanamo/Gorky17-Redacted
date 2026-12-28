@@ -199,10 +199,19 @@ const NIGHT: [f32; 3] = [0.0042, 0.0050, 0.0064];
 const PAINTED: f32 = 5.2;
 /// How much of an attack's or a fire's light (lights.rs) the mist takes.
 const LIT: f32 = 1.6;
-/// The light on the mist around a boat's bow and its trail (linear) and how far it reaches (a walking
-/// map's pixels): over the black sea there is next to none, and neither could be told from the water.
-const BOW_LIGHT: [f32; 3] = [0.082, 0.097, 0.119];
-const BOW_LIT: f32 = 100.0;
+/// The party's boat: how far its bow lies before its feet and how far around it the mist dissolves, a
+/// little past its width (a walking map's pixels over the ground), how much nearer the viewer than the
+/// bow, as the mist left standing there hides what is cleared behind it, its pace (a second), and how far from
+/// its feet one may be aboard.
+const BOW: f32 = 58.0;
+const BOW_REACH: f32 = 74.0;
+const BOW_NEARER: f32 = 16.0;
+const BOAT_PACE: f32 = 33.0;
+const BOAT: f32 = 90.0;
+/// A still, wide, faint light on the mist where the boat lands: where on the port's map, its colour (linear)
+/// and how far it reaches (map pixels). The clouds' shadows leave the sea next to no light, and the lane the
+/// boat cuts could not be told from the mist beside it.
+const LANDING: ([f32; 2], [f32; 3], f32) = ([1470.0, 170.0], [0.062, 0.074, 0.092], 300.0);
 /// How many of the depth picture's steps nearer than a character's feet the scenery there must be
 /// to count as hiding them.
 const HIDDEN: f32 = 8.0;
@@ -275,9 +284,10 @@ struct State {
     /// Each character's ground under its feet (the scenery's depth there), eased, and when.
     stands: HashMap<WorldObject, f32>,
     eased: Option<f64>,
-    /// The boat, if one is here: whose it is, where its feet were when its outline was taken, and that
-    /// outline, its middle as from the feet.
-    boat: Option<(WorldObject, [f32; 2], flow::Hull)>,
+    /// Whether this is the port's map, where the boat lands (`LANDING`).
+    landing: bool,
+    /// The boat's way over the ground (a length of 1), once it is seen under way.
+    course: Option<[f32; 2]>,
     /// The parts of attacks still to come (`effect_started`), and the attacks of the last seconds.
     coming: Vec<Coming>,
     attacks: Vec<Attack>,
@@ -314,7 +324,7 @@ pub fn layer() -> Layer {
 pub fn background_loaded(name: &[u8]) {
     let misty = MIST.iter().find(|(n, ..)| n.as_bytes().eq_ignore_ascii_case(name)).map(|&(_, much, pace, way)| (much, pace, way.unwrap_or(WAY)));
     let water = WATER.iter().find(|(n, _)| n.as_bytes().eq_ignore_ascii_case(name)).map(|(_, w)| w);
-    STATE.with_borrow_mut(|s| *s = State { misty, water, ..State::default() });
+    STATE.with_borrow_mut(|s| *s = State { misty, water, landing: name.eq_ignore_ascii_case(b"01_port"), ..State::default() });
     lights::new_location();
     falls::new_location();
 }
@@ -464,7 +474,14 @@ pub fn pass() {
         let glow = state.glow.as_ref().expect("made above");
         let view = View::now();
         let floors = ground::floors();
-        let lit = lights::frame(found, floors.as_deref(), view, seconds, debug == 9);
+        let mut lit = lights::frame(found, floors.as_deref(), view, seconds, debug == 9);
+        if state.landing {
+            let (at, colour, reach) = LANDING;
+            let [x, y] = found.ground.on_ground(found.size, at);
+            // `params` takes a share of an attack's light.
+            lit.truncate(lights::MOST - 1);
+            lit.push(Light { place: [x, y, 0.0], colour: colour.map(|c| c / LIT), reach });
+        }
         let mut params = params(found, view, seconds * pace, (strength * much * STRENGTH).min(MOST), way, debug, &lit);
         params[183] = state.water.map_or(UNDER, |w| w.under);
         // The wake: of the shadow casters' feet (the characters) and of blasts, on the map's ground.
@@ -515,11 +532,6 @@ pub fn pass() {
         // an attack), the attacks' impacts, and the bodies that fall.
         let mut gusts: Vec<flow::Gust> = lights::bursts().iter().map(|&(place, strength)| flow::Gust::blast(small(ground.below(found.size, [place[0], place[1]])), strength)).collect();
         let flat = if ground.walk() { ground.pitch.sin() } else { ground.pitch.sin().max(0.3) };
-        // The party's boat goes through the mist as wide and long as it is, and who sits in it treads none.
-        let hulls: Vec<(WorldObject, flow::Hull)> = boat(&mut state.boat, &feet, found, view, larger, flat).into_iter().collect();
-        for (boat, hull) in &hulls {
-            feet.retain(|(who, at, _)| who != boat && !hull.holds(*at, flat));
-        }
         if state.wake.as_ref().is_none_or(|w| w.key() != found.key) {
             // The scenery that stands in the mist: in the fluid's way, and in the drift's.
             let started = std::time::Instant::now();
@@ -535,6 +547,22 @@ pub fn pass() {
             state.wake = Some(flow::Wake::new(found.key, scenery));
         }
         let (Some(wake), Some(around)) = (state.wake.as_mut(), state.around.as_ref()) else { return };
+        if let Some(&(boat, at, _)) = feet.iter().find(|(who, ..)| who.is_named(DINGHY)) {
+            // No walker (a moored one bobs), and who sits in it treads no mist while it is under way.
+            let sails = boat.as_character().and_then(|b| b.walk_goal());
+            let aboard = |place: [f32; 2]| (place[0] - at[0]).hypot((place[1] - at[1]) / flat) < BOAT;
+            feet.retain(|&(who, place, _)| who != boat && !(sails.is_some() && aboard(place)));
+            if let Some((x, y)) = sails {
+                let way = [x as f32 / larger - at[0], (y as f32 / larger - at[1]) / flat];
+                let first = state.course.is_none();
+                let course = *state.course.get_or_insert(way.map(|v| v / way[0].hypot(way[1]).max(1.0)));
+                let bow = [at[0] + course[0] * BOW, at[1] + (course[1] * BOW + BOW_NEARER) * flat];
+                if first && debug == 9 {
+                    eprintln!("gorky17: mist: the boat sails at map {:.0}, {:.0}, its way {course:.2?}", at[0], at[1]);
+                }
+                wake.part(flow::Bow { at: bow, reach: BOW_REACH, came: first.then(|| course.map(|v| v * BOAT_PACE)) });
+            }
+        }
         params[176..178].copy_from_slice(&[around.cell, GOES_AROUND * flow::HELD * around.cell]);
         // The parts of attacks whose time has come.
         let (due, later): (Vec<Coming>, Vec<Coming>) = std::mem::take(&mut state.coming).into_iter().partition(|c| c.due <= seconds);
@@ -550,7 +578,7 @@ pub fn pass() {
                 eprintln!("gorky17: mist: fluid at {seconds:.2} s: fastest {fastest:.1}, carried {carried:.1}, away {away:.2}, {moving} cells not at rest, {flowing} flowing");
             }
         }
-        let flow = match wake.frame(small(view.map_point(view.centre)), seconds, &feet, &hulls, &gusts, flat) {
+        let flow = match wake.frame(small(view.map_point(view.centre)), seconds, &feet, &gusts, flat) {
             true => {
                 let [x, y, across, down] = wake.place();
                 params[28..32].copy_from_slice(&[x * larger, y * larger, across / larger, down / larger]);
@@ -559,43 +587,11 @@ pub fn pass() {
             }
             false => None,
         };
-        for &(at, going) in wake.stirred() {
-            let i = params[36] as usize;
-            if i < lights::MOST {
-                let [x, y] = ground.on_ground(found.size, [at[0] * larger, at[1] * larger]);
-                let reach = BOW_LIT * larger / 640.0 * ground.unit();
-                params[40 + 4 * i..44 + 4 * i].copy_from_slice(&[x, y, 0.0, 1.0 / (reach * reach).max(1e-12)]);
-                params[72 + 4 * i..75 + 4 * i].copy_from_slice(&BOW_LIGHT.map(|c| c * going));
-                params[36] += 1.0;
-            }
-        }
         let shadows = crate::render::shadows::map::for_mist();
         params[105] = shadows.is_some() as u8 as f32;
         params[106] = flow::CHURNED;
         crate::render::clouds::with_clouds(|clouds| m.mist_pass(target, &Frame { params, shadows, depths, glow, around, flow, floors: floors.as_deref(), clouds }));
     });
-}
-
-/// The boat among those who stand here (`feet`, in the fluid's lengths) and its hull. Its outline is
-/// `known` until it has moved or turned: it lies moored for as long as the player is in the port.
-fn boat(known: &mut Option<(WorldObject, [f32; 2], flow::Hull)>, feet: &[(WorldObject, [f32; 2], f32)], found: Found, view: View, larger: f32, flat: f32) -> Option<(WorldObject, flow::Hull)> {
-    let &(who, at, _) = feet.iter().find(|(who, ..)| who.is_named(DINGHY))?;
-    if known.is_none_or(|(of, then, _)| of != who || (at[0] - then[0]).hypot(at[1] - then[1]) > 0.5) {
-        let bodies = crate::render::shadows::penumbra::bodies();
-        let lying = bodies.iter().find(|b| b.0 == who).and_then(|(_, [feet, _])| falls::Lying::now(who, *feet, found, view, larger, flat));
-        // Off the screen it is not drawn, and keeps the outline it had.
-        if let Some(lying) = lying {
-            let middle = [lying.middle[0] - at[0], lying.middle[1] * flat - at[1]];
-            // The model's points lie along the hull's rim, not evenly over it as a body's (`Lying::of`).
-            let half = lying.half.map(|h| h * (2.0f32 / 3.0).sqrt());
-            *known = Some((who, at, flow::Hull { at: middle, along: lying.along, half }));
-            if crate::state().ground_mist_debug == 9 {
-                eprintln!("gorky17: mist: the boat at map {:.1}, {:.1}, its middle {middle:.1?} from there, along {:.2?}, half {:.1?}", at[0], at[1], lying.along, half);
-            }
-        }
-    }
-    let (_, _, hull) = known.filter(|k| k.0 == who)?;
-    Some((who, flow::Hull { at: [at[0] + hull.at[0], at[1] + hull.at[1]], ..hull }))
 }
 
 /// The frame's mist on the body fading out whose depths were just drawn (whole_fade.rs): `feet` as

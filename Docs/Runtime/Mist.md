@@ -251,23 +251,18 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **Footfalls:** every half stride (13 pixels) a foot comes down 6 pixels beside the walker's way, left and right by
   turns, and throws a puff aside and a little back. Keeping its volume, the flow turns each puff into a pair of whirls
   that goes on outward: a row of curls rolls off either side of a path.
-- **The boat of the arrival** (the actor `ponton`) is a hull, not a walker (`Hull`): an ellipse from its drawn
-  triangles, taken anew only when it has moved, as it lies moored for as long as the player is in the port. The mist
-  at it takes its whole speed, and off the bow's surface goes a gust, mostly aside: it clears the mist only 30 pixels
-  before the bow but 65 to its sides, and up to 115 toward the viewer, onto the shore, as the mist left standing there
-  hides the clearing's near edge behind it. A third goes into a bank beyond, the rest is gone. Behind lies a trail as
-  wide, with a curl left along its sides every 22 pixels, by turns. A gust reaching far ahead of the bow (88 pixels,
-  with thick banks beyond) looked unnatural. The boat is under way when the scene opens, so its trail has to be there:
-  once its way is known, a few frames into the fade from black, it sails the last 12 seconds up to there in one go,
-  back along its hull, through the mist as it lies (some 150 ms, once), so what lies farther back has closed the more.
-  A boat that lies still for its first half second (a save loaded in the port) gets none. Who sits in it treads no
-  mist. As a walker it moved a man's width at its middle, the three aboard trod theirs beside it, and the mist lay
-  over the hull. The game keeps a moored boat bobbing, at under 12 pixels a second: that moves nothing, or the fluid
-  would never come to rest. The mist over the open sea is all but opaque and next to unlit, so neither bow nor trail
-  could be told from the water, however strong: a faint cool light (`BOW_LIGHT`) goes with both, on the mist alone,
-  and fades as the boat moors. Judge the push itself with `--ground-mist-debug 2`, the light with 3. Check: `--input
-  Source/Verify/Inputs/NewGame.txt --skip-videos`, the boat sails in from frame 240 to 470 of a deterministic run;
-  `--ground-mist-debug 9` prints its place and outline.
+- **The boat of the arrival** (the actor `ponton`) is no walker: the mist dissolves in a circle at its bow, a little
+  wider than the boat (`flow::Bow`), with no push, bank or whirl, and the lane that leaves behind it closes as a
+  trodden path does. A gust off the bow with banks and curls was tried in several strengths and looked unnatural. Who
+  sits in it treads no mist. It is under way when the scene opens, so the lane behind it is laid at the first frame,
+  back along its course, the more closed the longer ago the boat was there. What tells that it is under way, and where
+  to, is the walk the game has given it (`Character::walk_goal`): that is there from the first frame, while the boat
+  itself first moves up to a second later, as the frames after loading are slow, and only bobs once moored. Over the
+  black sea the mist could not be told from the water, as the clouds' shadows leave next to no moonlight there and
+  brighter water (`WATER`) changes nothing: a still, wide, faint light lies on the mist at the landing place
+  (`LANDING`). Check in real time too, not only in a deterministic run, whose first frames come evenly: `--background
+  --no-background-limit --input Source/Verify/Inputs/NewGame.txt --skip-videos --save-screens`, with
+  `--ground-mist-debug 2` for the mist alone; 9 prints the boat's place and course.
 - **It creeps back:** mist goes between two cells by their difference times how much of it the two have, as a heavy gas
   spreads over the ground: an edge that moves in from the banks, not a blur. With that a path is half filled after two
   to three seconds; it also fills evenly, to a third in 10 s. The banks spread the same way and thin in 7 s.

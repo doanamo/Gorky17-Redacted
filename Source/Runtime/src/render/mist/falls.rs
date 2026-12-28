@@ -148,9 +148,23 @@ pub fn gusts(found: Found, view: View, seconds: f64, larger: f32, flat: f32) -> 
 /// The pushes of the bodies that landed since the last frame.
 fn pushes(new: Vec<WorldObject>, found: Found, view: View, seconds: f64, larger: f32, flat: f32) -> Vec<Push> {
     let bodies = penumbra::bodies();
+    let ground = found.ground;
+    let place = |p: [f32; 3]| {
+        let [x, y, z] = map::to_picture(p);
+        ground.place(view, found.size, [x, y], z)
+    };
     new.into_iter().filter_map(|object| {
         let (_, [feet, _]) = bodies.iter().find(|b| b.0 == object)?;
-        let lying = Lying::now(object, *feet, found, view, larger, flat)?;
+        // A character's depths are a little off the ground's: its body is placed by how far it lies
+        // from its feet, whose place on the ground the picture tells.
+        let [x, y, _] = map::to_picture(*feet);
+        let (stands, off) = (ground.on_ground(found.size, view.map_point([x, y])), place(*feet));
+        let points: Vec<[f32; 2]> = map::corners_of(object).into_iter().map(|p| {
+            let p = place(p);
+            let at = ground.below(found.size, [stands[0] + p[0] - off[0], stands[1] + p[1] - off[1]]);
+            [at[0] / larger, at[1] / larger / flat]
+        }).collect();
+        let lying = Lying::of(&points)?;
         let size = super::wide(object);
         if crate::state().ground_mist_debug == 9 {
             eprintln!("gorky17: mist: {} falls to the ground at map {:.0}, {:.0}, {:.0} long and {:.0} wide, of size {size:.1}", object.name_text(), lying.middle[0] * larger, lying.middle[1] * larger * flat, 2.0 * lying.half[0], 2.0 * lying.half[1]);
@@ -161,33 +175,14 @@ fn pushes(new: Vec<WorldObject>, found: Found, view: View, seconds: f64, larger:
 
 /// How a body lies on the ground (a walking map's pixels over the ground).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Lying {
-    pub middle: [f32; 2],
+struct Lying {
+    middle: [f32; 2],
     /// The way it lies along (a length of 1), and half its length and its width.
-    pub along: [f32; 2],
-    pub half: [f32; 2],
+    along: [f32; 2],
+    half: [f32; 2],
 }
 
 impl Lying {
-    /// As this frame draws the caster `object`, whose feet are at `feet` in camera space.
-    pub fn now(object: WorldObject, feet: [f32; 3], found: Found, view: View, larger: f32, flat: f32) -> Option<Lying> {
-        let ground = found.ground;
-        let place = |p: [f32; 3]| {
-            let [x, y, z] = map::to_picture(p);
-            ground.place(view, found.size, [x, y], z)
-        };
-        // A character's depths are a little off the ground's: its body is placed by how far it lies
-        // from its feet, whose place on the ground the picture tells.
-        let [x, y, _] = map::to_picture(feet);
-        let (stands, off) = (ground.on_ground(found.size, view.map_point([x, y])), place(feet));
-        let points: Vec<[f32; 2]> = map::corners_of(object).into_iter().map(|p| {
-            let p = place(p);
-            let at = ground.below(found.size, [stands[0] + p[0] - off[0], stands[1] + p[1] - off[1]]);
-            [at[0] / larger, at[1] / larger / flat]
-        }).collect();
-        Lying::of(&points)
-    }
-
     /// From its parts' places: along the way they spread most.
     fn of(points: &[[f32; 2]]) -> Option<Lying> {
         if points.len() < 3 || points.iter().flatten().any(|v| !v.is_finite()) {
