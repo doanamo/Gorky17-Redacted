@@ -510,6 +510,17 @@ const GARCIA_PIECES: &[PieceRule] = &[
     PieceRule { texture: [0.8, 0.5, 0.995, 0.75], crease: 80.0, shape: PieceShape::Tube },
 ];
 
+/// The Medusa's upper pair of arms, the long ones over her shoulders, told by their part of the
+/// texture: angular limbs of three to five sides with one ring of points at each joint, so rounded off
+/// as the rest each bent into one curve, like a hose. They only get soft edges. Sharp from 5°, so
+/// every bend counts, whatever the pose of the first drawing: from 25° and more a side
+/// shows through at the elbow. Two parts, as one around both would take in a face of the body and
+/// some of the feet.
+const MEDUSA_PIECES: &[PieceRule] = &[
+    PieceRule { texture: [0.42, 0.395, 0.65, 0.69], crease: 5.0, shape: PieceShape::SoftBlock },
+    PieceRule { texture: [0.5, 0.26, 1.0, 0.602], crease: 5.0, shape: PieceShape::SoftBlock },
+];
+
 /// Models smoothed whatever their object's class, by the start of their name, each with its own
 /// settings: `beczka` (Polish: barrel), the exploding barrels in battles (the crates'
 /// class, `.obs`, e.g. `05g3_barrel1`); 60°: their sides (about
@@ -541,14 +552,16 @@ const GARCIA_PIECES: &[PieceRule] = &[
 /// The oxygen cylinders (`butlatlen`, an item in the port): two six-sided bottles. 80°: their sides
 /// (60° apart) round, their bottoms (90°) stay edges; and level edges from 30°, or the shoulders
 /// (45°) and necks (67°) swell into a dome, and with less size correction the bottles thin out.
-/// Garcia (`garcia`) has pieces that are no part of a body (`GARCIA_PIECES`).
-const SMOOTH_MODELS: [Named; 7] = [
+/// Garcia (`garcia`) has pieces that are no part of a body (`GARCIA_PIECES`), the Medusa (`medusa`)
+/// angular arms (`MEDUSA_PIECES`).
+const SMOOTH_MODELS: [Named; 8] = [
     Named { name: "beczka", crease: Some(60.0), ring: None, keep: None, weld: Some(0.02), corner: None, spike: None, pieces: &[] },
     Named { name: "sfinks", crease: Some(90.0), ring: None, keep: Some(1.0), weld: None, corner: None, spike: None, pieces: &[] },
     Named { name: "ponton", crease: None, ring: None, keep: Some(0.5), weld: None, corner: Some(CornerRule { turn: 75.0, most_faces: 40, follow: 2.0 }), spike: None, pieces: &[] },
     Named { name: "hornet", crease: None, ring: None, keep: None, weld: None, corner: None, spike: Some(SpikeRule { most: 25.0, full: false }), pieces: &[] },
     Named { name: "@#judge2", crease: None, ring: None, keep: None, weld: None, corner: None, spike: Some(SpikeRule { most: 28.0, full: true }), pieces: &[] },
     Named { name: "garcia", crease: None, ring: None, keep: None, weld: None, corner: None, spike: None, pieces: GARCIA_PIECES },
+    Named { name: "medusa", crease: None, ring: None, keep: None, weld: None, corner: None, spike: None, pieces: MEDUSA_PIECES },
     Named { name: "butlatlen", crease: Some(80.0), ring: Some(30.0), keep: None, weld: None, corner: None, spike: None, pieces: &[] },
 ];
 

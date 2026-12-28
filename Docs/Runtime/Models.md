@@ -93,6 +93,10 @@ Performance.md; open work: Todo.md.
   - **The barrel:** a five-sided tube (72° apart) with a flat end (95°): sharp from 80°, and its seam's points joined,
     or the seam's side stays an edge.
   - **Check:** `EnemyPictures.sh 01__port_park`, against the same with `--no-smooth-models`.
+- **The Medusa's upper arms** (the long pair over her shoulders) are angular limbs with one ring of points at each joint,
+  so smoothed as the rest each bends into one curve, like a hose, and loses its elbows. They are soft-edged pieces, as
+  Garcia's gun, told by their part of the texture. Sharp from 5°, as with 25° and more a side shows through at the elbow.
+  Check: `EnemyPictures.sh "03__museum_medusa'sdeath"`, against the same with `--no-smooth-models`.
 - **Texture slips on the barrel:** the curved surface keeps each original face's own texture coordinates, so where
   neighbouring faces disagree on a shared corner the texture jumps along the old edge. The barrel's (`beczka`, 28
   faces) do by up to 0.013 (also between a side's two triangles), its real seams (its sides in two strips of the
