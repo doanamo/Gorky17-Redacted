@@ -62,13 +62,13 @@ const HULL_DRAG: f32 = 30.0;
 /// How far around its hull it keeps the mist away, and how much farther ahead of its bow; how wide the
 /// bank is it piles up beyond that (map pixels over the ground).
 const HULL_CLEARS: f32 = 8.0;
-const BOW_CLEARS: f32 = 34.0;
-const BOW_BANK: f32 = 20.0;
-/// How fast it shoves the mist there away and churns up the bank (a second), and how fast it throws the
-/// mist aside at its bow, as a share of its own speed.
+const BOW_CLEARS: f32 = 80.0;
+const BOW_BANK: f32 = 28.0;
+/// How fast it shoves the mist there away and churns up the bank (a second), and the wind that runs before
+/// it: how much faster than the boat it blows ahead, and how fast aside, as shares of the boat's speed.
 const BOW_SHOVE: f32 = 16.0;
-const BOW_CHURN: f32 = 2.0;
-const BOW_THROW: f32 = 1.4;
+const BOW_CHURN: f32 = 3.5;
+const BOW_WIND: (f32, f32) = (1.2, 3.0);
 /// How far a full blast throws the mist around it at once (map pixels), how fast its whirls turn
 /// (map pixels a second), how far it reaches, and how many whirls it leaves around it.
 const BLAST: f32 = 26.0;
@@ -294,6 +294,8 @@ pub struct Wake<Who> {
     pressure: Vec<f32>,
     piling: Vec<f32>,
     bodies: HashMap<Who, Body>,
+    /// Where the wind before each boat under way blows, on the map, and how far it has set in (0 to 1).
+    winds: Vec<([f32; 2], f32)>,
     frames: u64,
     steps: u64,
     last: Option<f64>,
@@ -342,6 +344,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             pressure: vec![0.0; cells],
             piling: vec![0.0; cells],
             bodies: HashMap::new(),
+            winds: Vec::new(),
             frames: 0,
             steps: 0,
             last: None,
@@ -396,8 +399,14 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             self.bodies.insert(object, body);
         }
         let mut sailing = Vec::new();
+        self.winds.clear();
         for &(object, hull) in hulls {
             let (body, ground, pace) = self.moved(object, hull.at, passed, 1.0, SAILING.0, flat);
+            if body.going > 0.0 {
+                // Off the end that goes first: the hull lies steadier than its way, which bobs.
+                let ahead = (hull.half[0] + BOW_CLEARS).copysign(ground[0] * hull.along[0] + ground[1] * hull.along[1]);
+                self.winds.push(([hull.at[0] + hull.along[0] * ahead, hull.at[1] + hull.along[1] * ahead * flat], body.going * body.going));
+            }
             if pace > SAILING.0 {
                 sailing.push((hull, ground, body.going * body.going));
             }
@@ -485,6 +494,11 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         let most = |f: &[f32]| f.iter().fold(0.0f32, |m, v| m.max(v.abs()));
         let cells = |r: Option<[usize; 4]>| r.map_or(0, |r| (r[2] + 1 - r[0]) * (r[3] + 1 - r[1]));
         (most(&self.fields[U]).max(most(&self.fields[V])), most(&self.fields[X]).max(most(&self.fields[Y])), most(&self.cleared).max(most(&self.blown)), cells(self.moving), cells(self.flowing))
+    }
+
+    /// The winds before the boats under way this frame.
+    pub fn winds(&self) -> &[([f32; 2], f32)] {
+        &self.winds
     }
 
     /// The fluid's picture as last painted.
@@ -693,10 +707,12 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
                 // bow's shoulders than straight ahead, where it would only be shoved again.
                 let round = (1.0 - ((out - clears) / BOW_BANK).abs()).max(0.0) * (0.4 + ahead).max(0.0) * (1.0 - 0.75 * ahead * ahead);
                 if from > 0.0 {
-                    // Along with the hull, and before it also aside.
-                    let aside = BOW_THROW * fast * ahead.max(0.0) * smooth((out / HULL_CLEARS + 1.0).clamp(0.0, 1.0));
-                    self.fields[U][i] += (speed[0] + way[0] * aside - self.fields[U][i]) * drag * from;
-                    self.fields[V][i] += (speed[1] + way[1] * aside - self.fields[V][i]) * drag * from;
+                    // Along with the hull, and before it as a wind: ahead faster than the boat, and
+                    // aside off the bow's shoulders.
+                    let before = ahead.max(0.0) * smooth((out / HULL_CLEARS + 1.0).clamp(0.0, 1.0));
+                    let wind: [f32; 2] = std::array::from_fn(|k| speed[k] * (1.0 + BOW_WIND.0 * before) + (way[k] - heading[k] * ahead) * fast * BOW_WIND.1 * before);
+                    self.fields[U][i] += (wind[0] - self.fields[U][i]) * drag * from;
+                    self.fields[V][i] += (wind[1] - self.fields[V][i]) * drag * from;
                 }
                 self.fields[LIFT][i] = (self.fields[LIFT][i] + BOW_CHURN * pace * round * STEP).min(CHURNED);
                 if from > 0.0 || round > 0.0 {
@@ -1305,19 +1321,23 @@ mod tests {
         }
         let end = at(4.0);
         assert!(hull(end).holds([end[0] + 70.0 * along[0], end[1] + 35.0 * along[1]], 0.5) && !hull(end).holds([end[0], end[1] + 25.0], 0.5));
-        // Hardly any under it, right before its bow and in its lane, and banks off its shoulders.
-        for (ahead, aside) in [(0.0, 0.0), (92.0, 0.0), (-110.0, 0.0)] {
+        // Hardly any under it, well before its bow and in its lane, and banks off its shoulders and
+        // beyond the gap.
+        for (ahead, aside) in [(0.0, 0.0), (125.0, 0.0), (-110.0, 0.0)] {
             assert!(much(&wake, end, ahead, aside) < 0.4, "{ahead}, {aside}: {}", much(&wake, end, ahead, aside));
         }
-        for aside in [-60.0, 60.0] {
-            assert!(much(&wake, end, 70.0, aside) > 1.2, "{aside}: {}", much(&wake, end, 70.0, aside));
+        for (ahead, aside) in [(70.0, -80.0), (70.0, 80.0), (160.0, 0.0)] {
+            assert!(much(&wake, end, ahead, aside) > 1.5, "{ahead}, {aside}: {}", much(&wake, end, ahead, aside));
         }
+        // The wind before it, off the end that goes first.
+        let &[(wind, set_in)] = wake.winds() else { panic!("one boat, one wind") };
+        assert!((wind[0] - end[0] - 160.0 * along[0]).abs() < 1.0 && (wind[1] - end[1] - 80.0 * along[1]).abs() < 1.0 && set_in == 1.0, "{wind:?}, {set_in}");
         // Moored it bobs, and the mist comes to rest.
         for i in 1..=60 * 60 {
             let time = i as f64 / 60.0;
             wake.frame([512.0, 320.0], 4.0 + time, &[], &[(1, hull([end[0], end[1] + 1.2 * (time as f32 * 2.0).sin()]))], &[], 0.5);
         }
-        assert!(wake.moving.is_none(), "{:?}", wake.state());
+        assert!(wake.moving.is_none() && wake.winds().is_empty(), "{:?}", wake.state());
     }
 
     #[test]

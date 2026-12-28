@@ -252,14 +252,17 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   turns, and throws a puff aside and a little back. Keeping its volume, the flow turns each puff into a pair of whirls
   that goes on outward: a row of curls rolls off either side of a path.
 - **The boat of the arrival** (the actor `ponton`) is a hull, not a walker (`Hull`): an ellipse from its drawn
-  triangles, taken anew only when it has moved, as it lies moored for as long as the player is in the port. The mist at it
-  takes its whole speed, gives way up to 42 pixels before the bow and 8 beside it, and is shoved into a bank beyond, more
-  off the bow's shoulders than straight ahead, where it would only be shoved again; behind lies the lane it cut. Who
-  sits in it treads no mist. As a walker it moved a man's width at its middle, the three aboard trod theirs beside it, and
-  the mist lay over the hull. The game keeps a moored boat bobbing, at under 12 pixels a second: that moves nothing, or the
-  fluid would never come to rest. The sea is nearly black there, so judge it with `--ground-mist-debug 2` first. Check:
-  `--input Source/Verify/Inputs/NewGame.txt --skip-videos`, the boat sails in from frame 240 to 470 of a
-  deterministic run; `--ground-mist-debug 9` prints its place and outline.
+  triangles, taken anew only when it has moved, as it lies moored for as long as the player is in the port. The mist
+  at it takes its whole speed; before it runs a wind, over twice as fast ahead and blowing aside off the bow's
+  shoulders. The mist gives way up to 88 pixels before the bow and 8 beside it and is shoved into a bank beyond, more
+  off the shoulders than straight ahead, where it would only be shoved again; behind lies the lane it cut. Who sits in
+  it treads no mist. As a walker it moved a man's width at its middle, the three aboard trod theirs beside it, and the
+  mist lay over the hull. The game keeps a moored boat bobbing, at under 12 pixels a second: that moves nothing, or
+  the fluid would never come to rest. The mist over the open sea is all but opaque and next to unlit, so piled up it
+  looked no different and the push hardly showed, however strong: a faint cool light (`BOW_LIGHT`) goes with the wind,
+  on the mist alone, and fades as the boat moors. Judge the push itself with `--ground-mist-debug 2`. Check: `--input
+  Source/Verify/Inputs/NewGame.txt --skip-videos`, the boat sails in from frame 240 to 470 of a deterministic run;
+  `--ground-mist-debug 9` prints its place and outline.
 - **It creeps back:** mist goes between two cells by their difference times how much of it the two have, as a heavy gas
   spreads over the ground: an edge that moves in from the banks, not a blur. With that a path is half filled after two
   to three seconds; it also fills evenly, to a third in 10 s. The banks spread the same way and thin in 7 s.

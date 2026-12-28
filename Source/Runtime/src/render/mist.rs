@@ -199,6 +199,10 @@ const NIGHT: [f32; 3] = [0.0042, 0.0050, 0.0064];
 const PAINTED: f32 = 5.2;
 /// How much of an attack's or a fire's light (lights.rs) the mist takes.
 const LIT: f32 = 1.6;
+/// The light on the mist a boat pushes up before it (linear) and how far it reaches (a walking map's
+/// pixels): over the black sea there is next to none, and the bank could not be told from the water.
+const BOW_LIGHT: [f32; 3] = [0.055, 0.065, 0.080];
+const BOW_LIT: f32 = 110.0;
 /// How many of the depth picture's steps nearer than a character's feet the scenery there must be
 /// to count as hiding them.
 const HIDDEN: f32 = 8.0;
@@ -555,6 +559,16 @@ pub fn pass() {
             }
             false => None,
         };
+        for &(at, going) in wake.winds() {
+            let i = params[36] as usize;
+            if i < lights::MOST {
+                let [x, y] = ground.on_ground(found.size, [at[0] * larger, at[1] * larger]);
+                let reach = BOW_LIT * larger / 640.0 * ground.unit();
+                params[40 + 4 * i..44 + 4 * i].copy_from_slice(&[x, y, 0.0, 1.0 / (reach * reach).max(1e-12)]);
+                params[72 + 4 * i..75 + 4 * i].copy_from_slice(&BOW_LIGHT.map(|c| c * going));
+                params[36] += 1.0;
+            }
+        }
         let shadows = crate::render::shadows::map::for_mist();
         params[105] = shadows.is_some() as u8 as f32;
         params[106] = flow::CHURNED;
