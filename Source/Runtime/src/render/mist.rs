@@ -120,16 +120,35 @@ const IN_CITY: f64 = 0.75;
 const IN_HALL: f64 = 0.4;
 const IN_ROOM: f64 = 0.2;
 
-/// The locations whose black under the ground is water (the sea at night, painted as nothing):
-/// elsewhere black is the void around the scenery, which has no mist.
-const WATER: &[&str] = &["01_port", "01__port_barge"];
-/// The light the mist over such water is in (linear, before `PAINTED`): the water gives it none of
-/// its own, and in the night's alone it could hardly be seen.
-const ON_WATER: [f32; 3] = [0.0030, 0.0036, 0.0045];
+/// Water painted as nothing, pure black, under the ground: elsewhere such black is the void around the
+/// scenery, which has no mist.
+struct Water {
+    /// The light the mist over it is in (linear, before `PAINTED`): the water gives it none of its
+    /// own, and in the night's alone it could hardly be seen.
+    light: [f32; 3],
+    /// How far under the ground there is still mist, instead of `UNDER`.
+    under: f32,
+    /// Whether the location has a void as deep as the water: that one goes on to the picture's
+    /// edge, and only black with scenery all around it is water.
+    void: bool,
+    /// Whether black as deep in narrow gaps is water too: mist between the sewers' pipes, which
+    /// run over their canals, showed as pale strips.
+    gaps: bool,
+}
+/// The sea at night, some five of the mist's measures under the quay.
+const SEA: Water = Water { light: [0.0030, 0.0036, 0.0045], under: 60.0, void: false, gaps: true };
+/// The sewers' canals, up to four of them under the floor, in what the lamps on the walls leave.
+const CANAL: Water = Water { light: [0.0050, 0.0048, 0.0036], under: 10.0, void: false, gaps: false };
+/// The locations with such water.
+const WATER: &[(&str, Water)] = &[
+    ("01_port", SEA),
+    ("01__port_barge", SEA),
+    ("02_serwers", Water { void: true, ..CANAL }),
+    ("02__sewers_shogoth", CANAL),
+];
 /// How far under the ground there is still mist, in its measures of height: not in a pit or an
-/// opening in a wall, but over water, which lies some five of them under the quay.
+/// opening in a wall.
 const UNDER: f32 = 6.0;
-const OVER_WATER: f32 = 60.0;
 /// How dense the mist is at `ground-mist-strength` 1 where a location has 1 of it, twice what the
 /// port's map has (as an
 /// optical depth for each of its measures of height at its foot: a crest then hides most of lit
@@ -243,8 +262,8 @@ pub struct Frame<'a> {
 struct State {
     /// The background loaded now, if it has mist: how much, how fast it moves, and where it drifts.
     misty: Option<(f32, f64, f32)>,
-    /// Whether its black under the ground is water (`WATER`).
-    water: bool,
+    /// The water its black under the ground is, if it is any (`WATER`).
+    water: Option<&'static Water>,
     glow: Option<Glow>,
     around: Option<Around>,
     wake: Option<flow::Wake<WorldObject>>,
@@ -286,7 +305,7 @@ pub fn layer() -> Layer {
 /// A location's background was loaded (background_plane.rs).
 pub fn background_loaded(name: &[u8]) {
     let misty = MIST.iter().find(|(n, ..)| n.as_bytes().eq_ignore_ascii_case(name)).map(|&(_, much, pace, way)| (much, pace, way.unwrap_or(WAY)));
-    let water = WATER.iter().any(|n| n.as_bytes().eq_ignore_ascii_case(name));
+    let water = WATER.iter().find(|(n, _)| n.as_bytes().eq_ignore_ascii_case(name)).map(|(_, w)| w);
     STATE.with_borrow_mut(|s| *s = State { misty, water, ..State::default() });
     lights::new_location();
     falls::new_location();
@@ -439,7 +458,7 @@ pub fn pass() {
         let floors = ground::floors();
         let lit = lights::frame(found, floors.as_deref(), view, seconds, debug == 9);
         let mut params = params(found, view, seconds * pace, (strength * much * STRENGTH).min(MOST), way, debug, &lit);
-        params[183] = if state.water { OVER_WATER } else { UNDER };
+        params[183] = state.water.map_or(UNDER, |w| w.under);
         // The wake: of the shadow casters' feet (the characters) and of blasts, on the map's ground.
         let ground = found.ground;
         // The fluid counts in a walking map's pixels: a battle's picture shows all larger.
@@ -636,11 +655,12 @@ pub fn detail() -> Vec<u8> {
 }
 
 /// The painted light over a map: its cells' mean linear colours, blurred.
-fn glow(found: Found, water: bool) -> Glow {
+fn glow(found: Found, water: Option<&Water>) -> Glow {
     let (width, height) = (found.size[0] as usize, found.size[1] as usize);
     let (cols, rows) = (width.div_ceil(CELL), height.div_ceil(CELL));
     let mut cells = vec![[0.0f32; 3]; cols * rows];
     let mut painted = vec![[0.0f32; 3]; cols * rows];
+    let mut wet = vec![0.0f32; cols * rows];
     let floors = ground::floors();
     // A strip of cells at a time (a large map's copy is tens of megabytes), every other pixel each way.
     for row in 0..rows {
@@ -652,17 +672,14 @@ fn glow(found: Found, water: bool) -> Glow {
                 let c = linear(colour);
                 let cell = &mut cells[row * cols + x / CELL];
                 (0..3).for_each(|k| cell[k] += c[k]);
-                // Black under the ground is water where the location has any: mist lies over it, in
-                // the night's light on the water.
-                let wet = water && colour == 0 && {
+                painted[row * cols + x / CELL][0] += (colour != 0) as u8 as f32;
+                // Black under the ground is water where the location has any.
+                let low = water.is_some() && colour == 0 && {
                     let depth = depths[(y - top) * width + x];
                     let ground = floors.as_ref().map_or(found.ground, |f| f.ground(found.ground, [x as f32, y as f32]));
                     depth != u16::MAX && ground.place_on_map(found.size, [x as f32, y as f32], depth as f32 / 65535.0)[2] < -found.ground.tall(HEIGHT)
                 };
-                if wet {
-                    (0..3).for_each(|k| cell[k] += ON_WATER[k]);
-                }
-                painted[row * cols + x / CELL][0] += (colour != 0 || wet) as u8 as f32;
+                wet[row * cols + x / CELL] += low as u8 as f32;
             }
         }
     }
@@ -671,11 +688,56 @@ fn glow(found: Found, water: bool) -> Glow {
         let h = (height - i / cols * CELL).min(CELL).div_ceil(2);
         cell.iter_mut().for_each(|v| *v /= (w * h) as f32);
         painted[i][0] /= (w * h) as f32;
+        wet[i] /= (w * h) as f32;
+    }
+    if let Some(water) = water {
+        // Mist lies over the water, in the light there.
+        let void = if water.void { outside(&painted.iter().map(|p| p[0] < 0.5).collect::<Vec<_>>(), cols) } else { vec![false; cols * rows] };
+        let open = if water.gaps { vec![true; cols * rows] } else { open(&wet.iter().map(|&w| w > 0.5).collect::<Vec<_>>(), cols) };
+        for i in (0..cols * rows).filter(|&i| !void[i] && open[i]) {
+            (0..3).for_each(|k| cells[i][k] += wet[i] * water.light[k]);
+            painted[i][0] += wet[i];
+        }
     }
     blur(&mut cells, cols, BLUR);
     blur(&mut painted, cols, 1);
     let values = cells.iter().zip(&painted).flat_map(|(c, p)| [c[0].sqrt(), c[1].sqrt(), c[2].sqrt(), p[0]].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)).collect();
     Glow { key: found.key, width: cols, height: rows, values }
+}
+
+/// Which of the black cells (`cols` a row) are the void around the scenery: those joined to the
+/// picture's edge through black ones, side to side.
+fn outside(black: &[bool], cols: usize) -> Vec<bool> {
+    let rows = black.len() / cols.max(1);
+    let mut found = vec![false; black.len()];
+    let edge = |i: usize| i % cols == 0 || i % cols == cols - 1 || i / cols == 0 || i / cols == rows - 1;
+    let mut next: Vec<usize> = (0..black.len()).filter(|&i| black[i] && edge(i)).collect();
+    while let Some(i) = next.pop() {
+        if std::mem::replace(&mut found[i], true) {
+            continue;
+        }
+        let (x, y) = (i % cols, i / cols);
+        let around = [(x > 0).then(|| i - 1), (x + 1 < cols).then(|| i + 1), (y > 0).then(|| i - cols), (y + 1 < rows).then(|| i + cols)];
+        next.extend(around.into_iter().flatten().filter(|&n| black[n] && !found[n]));
+    }
+    found
+}
+
+/// The cells (`cols` a row) of open water and its rim: those within three of one that is wet with
+/// all eight around it, as none in a narrow gap is.
+fn open(wet: &[bool], cols: usize) -> Vec<bool> {
+    let rows = wet.len() / cols.max(1);
+    let mut found = vec![false; wet.len()];
+    for y in 1..rows.saturating_sub(1) {
+        for x in 1..cols.saturating_sub(1) {
+            if (y - 1..=y + 1).all(|y| wet[y * cols + x - 1..=y * cols + x + 1].iter().all(|&w| w)) {
+                for y in y.saturating_sub(3)..=(y + 3).min(rows - 1) {
+                    found[y * cols + x.saturating_sub(3)..=y * cols + (x + 3).min(cols - 1)].fill(true);
+                }
+            }
+        }
+    }
+    found
 }
 
 /// Where the scenery stands in the mist over a map (flow.rs), in cells of `cell` map pixels: the cells under what rises out of
@@ -755,7 +817,7 @@ mod tests {
             ground::background_loaded(name.as_bytes());
             assert_eq!(ground::name(), Some(*name));
         }
-        assert!(WATER.iter().all(|w| MIST.iter().any(|(n, ..)| n == w)));
+        assert!(WATER.iter().all(|(w, _)| MIST.iter().any(|(n, ..)| n == w)));
         // A small room has floating dust instead (dust.rs).
         assert!(MIST.iter().all(|(n, ..)| !crate::render::dust::ROOMS.contains(n)));
     }
@@ -808,6 +870,16 @@ mod tests {
         let across = (0..h * d).map(|r| gap(r * w, r * w + w - 1)).max().unwrap();
         let up = (0..w * h).map(|i| gap(i, i + (d - 1) * w * h)).max().unwrap();
         assert!(across <= inside + 2 && up <= 3 * inside, "{inside} {across} {up}");
+    }
+
+    #[test]
+    fn water_is_told_from_the_void_and_from_gaps() {
+        // A void at the left edge, a basin with scenery all around it, and a gap one cell wide.
+        let rows = ["##.........", "##.####..#.", "##.####..#.", "##.####..#.", "##........."];
+        let black: Vec<bool> = rows.iter().flat_map(|r| r.bytes().map(|b| b == b'#')).collect();
+        let (void, open) = (outside(&black, 11), open(&black, 11));
+        assert!((0..black.len()).all(|i| void[i] == (i % 11 < 2)));
+        assert!(open[2 * 11 + 4] && open[11 + 6] && !open[2 * 11 + 9]);
     }
 
     #[test]

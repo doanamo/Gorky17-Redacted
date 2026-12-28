@@ -73,12 +73,16 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **None where nothing is painted:** the black around a map's scenery has depths like any ground (the sewers' map), and
   mist greyed it. The share of each 8-pixel cell that is not pure black, blurred a little, gates the mist. None either
   more than six measures of height under the ground (openings in a wall, whose depths lie behind it).
-- **But over water:** the port's sea is painted as nothing too, pure black. It is told from the void and from the
-  scenery's black shadows by its depth alone: under the ground, some five of the mist's measures below the quay, where
-  shadows and dark scenery lie on the ground or over it. In the locations that have such water (`WATER` in `mist.rs`:
-  the port's map and the barge's battle) black more than a measure under the ground counts as painted, the mist
-  reaches down to it, and it takes a faint light of the night on the water there, as the water gives it none. The
-  mist lies at the quay's height over it, not on the water.
+- **But over water:** the port's sea and the sewers' canals are painted as nothing too, pure black. In the locations
+  that have such water (`WATER` in `mist.rs`) black more than a measure under the ground counts as painted, the mist
+  reaches down to it, and it takes a faint light there, as the water gives it none: the night's on the sea, the lamps'
+  in the sewers. The mist lies at the quay's or the floor's height over it, not on the water. What tells water:
+  - **From shadows and dark scenery, its depth:** those lie on the ground or over it, the sea some five of the mist's
+    measures under the quay, the canals three to four under the floor.
+  - **From a void as deep** (the sewers' walking map, two to three measures under its floors), **what is around it:** the
+    void goes on to the picture's edge, a basin has scenery on all sides.
+  - **From the gaps between the sewers' pipes,** which run over the canals and show black at their very depth, **its
+    width:** mist in the gaps showed as pale, hard-edged strips where the painting is dark.
 - **A walking map's ground is the floor under each pixel** (`ground.rs`, `Floors`). Its level ground lies at several
   depths: most maps' main floor is near 0.5, the museum hall's a storey deeper, a quay has a walkway over it, a terrace a
   room cut open in it. A wall's depth says how high it is only over its own floor. Nothing in the data gives a floor's
