@@ -1,4 +1,4 @@
-//! The volumetric fire's passes (render/fire.rs, render/ground_fire.rs, render/flame_jet.rs, render/fire_burst.rs, render/rocket_trail.rs, fire.metal): the fluids of
+//! The volumetric fire's passes (render/fire.rs, render/ground_fire.rs, render/flame_jet.rs, render/fire_burst.rs, render/rocket_trail.rs, render/smoke_cloud.rs, fire.metal): the fluids of
 //! the burning bodies, the burning ground, the flame throwers' flames, the Molotovs' bursts and the rockets' trails stepped by compute kernels, all of them together, then their fires and the light they throw drawn small into
 //! one texture from the depth twin and scaled up into a picture each, after the 3D scene's bodies;
 //! and the pictures laid over the twin where the game draws the flame.
@@ -27,6 +27,7 @@ pub(super) struct Pipelines {
     blast: Kind,
     remains: Kind,
     trail: Kind,
+    cloud: Kind,
     /// A picture over the twin.
     over: Sampled,
 }
@@ -41,6 +42,7 @@ impl Pipelines {
             Shape::Blast => &self.blast,
             Shape::Remains => &self.remains,
             Shape::Trail => &self.trail,
+            Shape::Cloud => &self.cloud,
         }
     }
 }
@@ -92,7 +94,7 @@ const LIGHT_LAYERS: usize = 12;
 const GROUND_LIGHTS: usize = ground_fire::ACROSS * ground_fire::ACROSS;
 fn light_count(grid: Grid) -> usize {
     match grid.shape {
-        Shape::Body | Shape::Burst | Shape::Blast | Shape::Remains | Shape::Trail => LIGHTS,
+        Shape::Body | Shape::Burst | Shape::Blast | Shape::Remains | Shape::Trail | Shape::Cloud => LIGHTS,
         Shape::Ground | Shape::Jet => GROUND_LIGHTS,
     }
 }
@@ -136,10 +138,11 @@ impl Ahead {
                 values.setConstantValue_type_atIndex(NonNull::from(&looks).cast(), MTLDataType::Int, 2);
                 values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Ground)).cast(), MTLDataType::Bool, 3);
                 values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Jet)).cast(), MTLDataType::Bool, 4);
-                values.setConstantValue_type_atIndex(NonNull::from(&matches!(grid.shape, Shape::Burst | Shape::Blast | Shape::Remains | Shape::Trail)).cast(), MTLDataType::Bool, 5);
-                values.setConstantValue_type_atIndex(NonNull::from(&matches!(grid.shape, Shape::Blast | Shape::Trail)).cast(), MTLDataType::Bool, 6);
+                values.setConstantValue_type_atIndex(NonNull::from(&matches!(grid.shape, Shape::Burst | Shape::Blast | Shape::Remains | Shape::Trail | Shape::Cloud)).cast(), MTLDataType::Bool, 5);
+                values.setConstantValue_type_atIndex(NonNull::from(&matches!(grid.shape, Shape::Blast | Shape::Trail | Shape::Cloud)).cast(), MTLDataType::Bool, 6);
                 values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Remains)).cast(), MTLDataType::Bool, 7);
                 values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Trail)).cast(), MTLDataType::Bool, 8);
+                values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Cloud)).cast(), MTLDataType::Bool, 9);
             }
             self.library.newFunctionWithName_constantValues_error(&NSString::from_str(name), &values).map_err(|e| format!("no {name}: {e}"))
         };
@@ -184,6 +187,7 @@ impl Ahead {
             blast: kind(quality.blast())?,
             remains: kind(quality.remains())?,
             trail: kind(quality.trail())?,
+            cloud: kind(quality.cloud())?,
             over: Sampled::new(self.samples, |n| make(function(&self.library, "fragment_fire_over")?, "fragment_fire_over", &[MTLPixelFormat::BGRA8Unorm], Some(n), false))?,
         })
     }
@@ -279,7 +283,7 @@ struct Jet {
 }
 
 /// The shader's `Fire`.
-type Params = [[f32; 4]; 4];
+type Params = [[f32; 4]; 5];
 
 pub(super) fn volume_texture(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, [w, h, d]: [usize; 3], storage: MTLStorageMode) -> Option<Texture> {
     // SAFETY: plain descriptor setters.
@@ -302,8 +306,8 @@ impl Volume {
         let low = |format| volume_texture(device, format, grid.low, MTLStorageMode::Private);
         let half = || volume_texture(device, MTLPixelFormat::R16Float, blocks, MTLStorageMode::Private);
         // Both lie between 0 and 1: a byte each does, and most of the time goes into fetching them.
-        // (An explosion's and a rocket's trail's holds the smoke too.)
-        let gas = if matches!(grid.shape, Shape::Blast | Shape::Trail) { MTLPixelFormat::RGBA8Unorm } else { MTLPixelFormat::RG8Unorm };
+        // (An explosion's, a rocket's trail's and a cloud's holds the smoke too.)
+        let gas = if matches!(grid.shape, Shape::Blast | Shape::Trail | Shape::Cloud) { MTLPixelFormat::RGBA8Unorm } else { MTLPixelFormat::RG8Unorm };
         let fine = || volume_texture(device, gas, grid.fine(), MTLStorageMode::Private);
         let field = || {
             let map = texture(device, MTLPixelFormat::RG8Unorm, MAP_SIDE, MAP_SIDE, MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite, MTLStorageMode::Private).ok()?;
@@ -408,6 +412,7 @@ impl Going<'_> {
             [shift[0], shift[1], shift[2], b.seed],
             [b.origin[0], b.origin[1], b.origin[2], (self.new && n == 0) as u8 as f32],
             b.fuel.place(),
+            b.fuel.colour(),
         ]
     }
     /// A flame thrower's, a burst's or a rocket's puffs (fire.metal, `FireJet`) as buffer `index`.
@@ -415,7 +420,7 @@ impl Going<'_> {
         let (puffs, [a, b]) = match &self.burn.fuel {
             Fuel::Jet { puffs, life, .. } => (puffs, [*life, 0.0]),
             Fuel::Burst { puffs, pool, .. } => (puffs, *pool),
-            Fuel::Trail { puffs, .. } => (puffs, [0.0; 2]),
+            Fuel::Trail { puffs, .. } | Fuel::Cloud { puffs, .. } => (puffs, [0.0; 2]),
             Fuel::Body { .. } | Fuel::Ground(_) => return,
         };
         let mut jet = Jet { count: [puffs.len().min(PUFFS) as f32, a, b, 0.0], puffs: [Puff { at: [0.0; 4], way: [0.0; 4] }; PUFFS] };
@@ -704,7 +709,7 @@ impl Renderer {
                         within.extend(pool.map(|[x, z]| [2.0 * middle[0] + x, 1.0, 2.0 * middle[2] + z, 0.0]));
                         Some((buffer(&device, &within), within.len()))
                     }
-                    Fuel::Trail { puffs, .. } if !puffs.is_empty() => {
+                    Fuel::Trail { puffs, .. } | Fuel::Cloud { puffs, .. } if !puffs.is_empty() => {
                         let within = all_through(puffs);
                         Some((buffer(&device, &within), within.len()))
                     }
@@ -774,7 +779,7 @@ impl Renderer {
             encoder.setRenderPipelineState(&pipelines.of(burn.grid).picture);
             let Some(volume) = self.fire.volumes.get_mut(&burn.number) else { continue };
             let Some((_, _, first)) = &volume.picture else { continue };
-            let params: Params = [[burn.step, burn.metre, burn.time, burn.strength], [per(burn.grid) as f32, *top as f32, 0.0, burn.seed], [burn.origin[0], burn.origin[1], burn.origin[2], 0.0], burn.fuel.place()];
+            let params: Params = [[burn.step, burn.metre, burn.time, burn.strength], [per(burn.grid) as f32, *top as f32, 0.0, burn.seed], [burn.origin[0], burn.origin[1], burn.origin[2], 0.0], burn.fuel.place(), burn.fuel.colour()];
             let view = burn.view(ways, first.map(|v| v as f32));
             volume.look = Some(Look { view, fit, params, per: per(burn.grid) });
             encoder.setViewport(MTLViewport { originX: 0.0, originY: *top as f64, width: size[0] as f64, height: size[1] as f64, znear: 0.0, zfar: 1.0 });

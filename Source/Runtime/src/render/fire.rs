@@ -28,7 +28,7 @@ use bridge::characters::Character;
 use bridge::models::{DRAWN_PART, MESH_TRANSFORM, MeshFaces, ModelPart, PERSPECTIVE, PERSPECTIVE_SCALE, VIEW_TRANSFORM};
 use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH};
 
-use crate::render::{blast_fire, fire_burst, flame_jet, ground_fire, rocket_trail};
+use crate::render::{blast_fire, fire_burst, flame_jet, ground_fire, rocket_trail, smoke_cloud};
 use crate::render::shadows::map::{SCREEN_DEPTH, point_values, transform_values};
 
 /// How finely the fires are worked out and drawn (`--fire-quality`): everything goes by the cells,
@@ -105,6 +105,14 @@ impl Quality {
             Quality::High => Grid { low: [160, 40, 32], tall: 30.0, pixel: 1.0, shape: Shape::Trail },
         }
     }
+    /// A cloud of cold smoke: a grenade's some 4.8 metres each way and up, a shot's as many cells in a smaller box (smoke_cloud.rs, `What::scale`).
+    pub fn cloud(self) -> Grid {
+        match self {
+            Quality::Low => Grid { low: [32, 32, 32], tall: 12.0, pixel: 1.5, shape: Shape::Cloud },
+            Quality::Medium => Grid { low: [48, 48, 48], tall: 18.0, pixel: 1.2, shape: Shape::Cloud },
+            Quality::High => Grid { low: [64, 64, 64], tall: 24.0, pixel: 1.0, shape: Shape::Cloud },
+        }
+    }
 }
 
 /// The kinds of fire (fire.metal).
@@ -123,6 +131,8 @@ pub enum Shape {
     Remains,
     /// A rocket's flame and the smoke it leaves along its way: a burst fed from the nozzle (`FIRE_SMOKE` and `FIRE_TRAIL` too).
     Trail,
+    /// Smoke without fire, of a grenade, a shot or the guided missile: a burst of it (`FIRE_SMOKE` and `FIRE_COLD` too).
+    Cloud,
 }
 
 /// A level's box.
@@ -147,7 +157,7 @@ impl Grid {
     pub fn detail(self) -> (f32, i32) {
         // (Finer wisps than these make the low fire on the ground grainy. A burst's cells are so large that
         // wisps of their size would look like wool.)
-        let finer = if matches!(self.shape, Shape::Burst | Shape::Blast | Shape::Trail) { 1.25 } else { 1.0 };
+        let finer = if matches!(self.shape, Shape::Burst | Shape::Blast | Shape::Trail | Shape::Cloud) { 1.25 } else { 1.0 };
         ((finer * self.tall / 46.0).min(if self.shape == Shape::Ground { 0.7 } else { 1.0 }), if self.pixel > 0.7 { 2 } else { 1 })
     }
 }
@@ -315,6 +325,7 @@ pub fn new_location() {
     crate::render::embers::new_location();
     blast_fire::new_location();
     rocket_trail::new_location();
+    smoke_cloud::new_location();
     STATE.with_borrow_mut(|s| {
         s.fires.clear();
         s.seen.clear();
@@ -693,6 +704,8 @@ pub enum Fuel {
     Burst { puffs: Vec<Puff>, middle: Vector, swells: f32, pool: [f32; 2] },
     /// A rocket's: the gas its nozzle shot out since the last step, in the same cells, and where the nozzle is, w how strong the light of its flame.
     Trail { puffs: Vec<Puff>, flame: [f32; 4] },
+    /// Cold smoke: the puffs that give it off, in the same cells, where it comes from, and its colour.
+    Cloud { puffs: Vec<Puff>, middle: Vector, colour: Vector },
 }
 
 impl Fuel {
@@ -704,6 +717,14 @@ impl Fuel {
             Fuel::Jet { muzzle, .. } => [muzzle[0], muzzle[1], muzzle[2], 0.0],
             Fuel::Burst { middle, swells, .. } => [middle[0], middle[1], middle[2], *swells],
             Fuel::Trail { flame, .. } => *flame,
+            Fuel::Cloud { middle, .. } => [middle[0], middle[1], middle[2], 0.0],
+        }
+    }
+    /// The shader's `Fire::colour`: cold smoke's.
+    pub fn colour(&self) -> [f32; 4] {
+        match self {
+            Fuel::Cloud { colour: [r, g, b], .. } => [*r, *g, *b, 0.0],
+            _ => [1.0, 1.0, 1.0, 0.0],
         }
     }
 }
@@ -734,7 +755,7 @@ impl Frame {
 /// A fire for the renderer (`Renderer::fire_pass`): its box and what feeds it, lengths in the
 /// flow's cells.
 pub struct Burn {
-    /// A body's from 1 on; the ground's is `ground_fire::NUMBER`, a flame thrower's from `flame_jet::NUMBER` on, a burst's from `fire_burst::NUMBER` on, what it leaves from `blast_fire::NUMBER` on, a rocket's trail from `rocket_trail::NUMBER` on.
+    /// A body's from 1 on; the ground's is `ground_fire::NUMBER`, a flame thrower's from `flame_jet::NUMBER` on, a burst's from `fire_burst::NUMBER` on, what it leaves from `blast_fire::NUMBER` on, a rocket's trail from `rocket_trail::NUMBER` on, a cloud of smoke from `smoke_cloud::NUMBER` on.
     pub number: u64,
     pub grid: Grid,
     pub new: bool,
@@ -775,6 +796,7 @@ impl Burn {
                     Shape::Jet => flame_jet::BEYOND * self.metre,
                     Shape::Burst | Shape::Blast | Shape::Remains => fire_burst::BEYOND * self.metre,
                     Shape::Trail => rocket_trail::BEYOND * self.metre,
+                    Shape::Cloud => 0.0,
                     Shape::Body => 0.2 * self.grid.low[k] as f32,
                 };
                 match (i >> k & 1 == 0, k) {
@@ -804,6 +826,7 @@ impl Burn {
                 Shape::Jet => flame_jet::BEYOND,
                 Shape::Burst | Shape::Blast | Shape::Remains => fire_burst::BEYOND,
                 Shape::Trail => rocket_trail::BEYOND,
+                Shape::Cloud => 0.0,
                 Shape::Ground | Shape::Body => ground_fire::BEYOND,
             }),
             with(self.seen[1], 0.0),
@@ -911,6 +934,7 @@ pub fn pass() {
         burns.extend(ground_fire::burn(now, gone, &ways));
         // (Before the bursts: a rocket's explosion covers the end of its trail.)
         burns.extend(rocket_trail::burns(now, gone, &ways));
+        burns.extend(smoke_cloud::burns(now, gone, &ways));
         burns.extend(flame_jet::burns(now, gone, &ways));
         burns.extend(fire_burst::burns(now, gone, &ways));
         burns.extend(blast_fire::burns(now, gone, &ways));
@@ -922,6 +946,7 @@ pub fn pass() {
         flame_jet::passed(s.passed.is_some());
         fire_burst::passed(s.passed.is_some());
         rocket_trail::passed(s.passed.is_some());
+        smoke_cloud::passed(s.passed.is_some());
         // The ground's, the flame throwers' and the bursts' are laid over the scene at once, also while they burn down with
         // nothing left of the game's; the bodies' where their status is drawn. But the blood and the rockets'
         // trails, which the late pass draws first (blood.rs), lie under them.
@@ -934,7 +959,7 @@ pub fn pass() {
             for b in &burns {
                 let fed = match &b.fuel {
                     Fuel::Body { points, .. } => format!("{} points", points.len()),
-                    Fuel::Jet { puffs, .. } | Fuel::Burst { puffs, .. } | Fuel::Trail { puffs, .. } => format!("{} puffs", puffs.len()),
+                    Fuel::Jet { puffs, .. } | Fuel::Burst { puffs, .. } | Fuel::Trail { puffs, .. } | Fuel::Cloud { puffs, .. } => format!("{} puffs", puffs.len()),
                     Fuel::Ground(tiles) => format!("{} tiles", tiles.iter().filter(|t| **t > 0).count()),
                 };
                 eprintln!("gorky17: fire {}: {fed}, cell {:.6}, box at {:?} moved {:?}, {} steps, strength {:.2}, on screen {:.0?}", b.number, length(b.frame.sides[0]), b.origin, b.shift, b.steps, b.strength, b.reach(&ways));

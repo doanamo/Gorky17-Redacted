@@ -218,6 +218,9 @@ pub fn install() {
         }),
         // Every attack moves the ground mist when its effect starts (render/mist/attacks.rs).
         bridge::effects::attack_effect_start::replace(|_attacker, effect| {
+            if let Some(e) = effect {
+                render::smoke_cloud::attack_starts((e.from_x().get(), e.from_y().get()), (e.to_x().get(), e.to_y().get()));
+            }
             if let Some(e) = effect
                 && bridge::effects::FLAME_EFFECTS.contains(&e.kind().get())
                 && let Some(weapon) = e.weapon().get()
@@ -434,6 +437,7 @@ pub fn install() {
         bridge::effects::sprite_effect_init::replace(|this, point, name, size, speed, red, green, blue| {
             let made = bridge::effects::sprite_effect_init::original(this, point, name, size, speed, red, green, blue);
             render::fire_burst::made(this, name);
+            render::smoke_cloud::made(this, name, [red, green, blue]);
             render::embers::made(this, name);
             render::blast_fire::made(this, name);
             render::scorch::made(this, name);
@@ -443,7 +447,10 @@ pub fn install() {
             render::embers::drawn(this);
             render::blast_fire::drawn(this);
             render::scorch::drawn(this);
-            render::fire_burst::draw(this)
+            match render::smoke_cloud::draw(this) {
+                Flow::RunOriginal => render::fire_burst::draw(this),
+                done => done,
+            }
         }),
         characters::character_draw::replace(|this| {
             render::enemy_pictures::before_draw(this);

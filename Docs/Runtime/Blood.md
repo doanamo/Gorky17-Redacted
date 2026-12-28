@@ -75,7 +75,7 @@ game's own blood is drawn.
   (`draw_menu_text`) are drawn at once, so the sprite queued just before a text is drawn over it. With the blood moved
   first, an explosion's sprite came right before the rocket's damage number and covered it. The port draws the queued
   sprite before each text and after each hit's drops, and lays the volumetric fires that are no body's over the last of them. From
-  a simulated explosion on, a smoke trail of the game's (the guided missile's) is drawn first too, as the ball covers its end; not before, as the objects are
+  a simulated explosion on, a smoke trail of the game's (one that no simulated smoke stands for) is drawn first too, as the ball covers its end; not before, as the objects are
   ticked in the same order and a trail ahead of its rocket lives a tick longer.
 
 ## Checking

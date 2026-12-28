@@ -138,9 +138,9 @@ pub fn beneath(object: WorldObject) -> bool {
 }
 
 /// Hook on `smoke_trail_draw`: its last puff is drawn at once, as a hit's last drop (`draw`); none of it where
-/// the simulated smoke stands for it (rocket_trail.rs).
+/// the simulated smoke stands for it (rocket_trail.rs, smoke_cloud.rs).
 pub fn draw_trail(trail: WorldObject) -> Flow<()> {
-    let ours = crate::render::rocket_trail::stands_for(trail);
+    let ours = crate::render::rocket_trail::stands_for(trail) || crate::render::smoke_cloud::stands_for(trail);
     if state().original_blood {
         return if ours { Flow::Done(()) } else { Flow::RunOriginal };
     }

@@ -37,6 +37,26 @@ pub struct Rocket {
     trail: Option<WorldObject>,
 }
 
+/// The guided missile (class 0x50b1f8, a projectile of its own kind), which falls on its target.
+#[game_struct]
+pub struct GuidedMissile {
+    /// Where it is.
+    #[at(0x2e0, inline)]
+    position: Point,
+    /// Where it flies (a length of 1).
+    #[at(0x2ec, inline)]
+    direction: Point,
+    /// Where it started.
+    #[at(0x330, inline)]
+    start: Point,
+    /// How far from there it hits.
+    #[at(0x340)]
+    reach: f32,
+    /// Its smoke trail (class 0x5094b0), an object of its own that outlives it.
+    #[at(0x38c)]
+    trail: Option<WorldObject>,
+}
+
 /// How large a rocket's flat exhaust is (a tuning variable, times the world scale and the rocket's own size): `rocket_draw` reads it at each drawing.
 pub const ROCKET_EXHAUST_SIZE: Var<f32> = Var::at(0x006c_592c);
 
@@ -337,6 +357,10 @@ impl WorldObject {
     pub fn as_rocket(self) -> Option<Rocket> {
         self.has_entry(0x24, rocket_update::FUNCTION).then(|| Rocket(self.0))
     }
+    /// The object as the guided missile, by its vtable's tick update.
+    pub fn as_guided_missile(self) -> Option<GuidedMissile> {
+        self.has_entry(0x24, guided_missile_update::FUNCTION).then(|| GuidedMissile(self.0))
+    }
     /// Whether it is the smoke trail of a rocket, a missile or the Fang's poison, by its vtable's tick update.
     pub fn is_smoke_trail(self) -> bool {
         self.has_entry(0x24, smoke_trail_update::FUNCTION)
@@ -548,6 +572,10 @@ pub fn energy_beam_draw();
 /// Late draw of the lightning strike (class 0x50b134): bolts from fixed points, texture frame by the tick count.
 #[game_function(0x004a_7ac0, untyped, guess)]
 pub fn lightning_draw();
+
+/// Tick of the guided missile (+0x24 of class 0x50b1f8): x, y, z at +0x2e0 += direction x speed, hit when past the target distance; smoke_trail_add a little behind it, and tells its trail when it is gone.
+#[game_function(0x004a_8990, untyped, sure)]
+pub fn guided_missile_update();
 
 /// Tick of an enemy attack's effect on a map tile (class 0x50b388, attack kind 0x31): angle +0x2fc += 0.05 within one turn.
 #[game_function(0x004a_9820, untyped, guess)]
