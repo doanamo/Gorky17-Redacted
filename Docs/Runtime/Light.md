@@ -380,8 +380,8 @@ Direct3D (Metal) only, not in F1's original look; the last step over the scene (
   belong to the pass it draws in. At the game's size the edge is soft, so no outline shows.
 - **The vignette** is weak and round the middle of what the panel leaves to be seen: the depth of field blurs the
   picture's edges already.
-- **The film grain** is for the dark parts only, as eyes see in little light: the darker, the more, but never more than the
-  pixel's own light, as on black it could only add, and would lift it to grey. By the pixel alone it also showed on
+- **The film grain** is for the dark parts only, as eyes see in little light: the darker, the more, but hardly ever more than
+  the pixel's own light, as on black it could only add, and would lift it to grey. By the pixel alone it also showed on
   half-lit ground, in its cracks and dark texture, so it gives way where the place around is lit too, already well below
   what counts as bright for the bloom (`used_to_light`). It changes 24 times a second, whatever the frame rate, or at 120 it blurs to nothing; the
   bodies have less of it, and a grain keeps its size on the screen at any resolution.

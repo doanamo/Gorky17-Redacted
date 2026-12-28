@@ -47,10 +47,10 @@ fragment float4 fragment_colour_grade(Plain in [[stage_in]], float4 under [[colo
     float2 off = (in.position.xy / values.yz - float2(0.5, 0.43)) * 2.0;
     c *= 1.0 - saturate(values.w * mix(0.32, 0.12, body) * smoothstep(0.45, 1.45, length(off)));
     // Film grain where it is dark, as an eye sees in little light: none in what is lit even by half, nor in the dark
-    // spots of a bright place, and little in those of a half-lit one; the darker, the more. Never more than a part of the pixel's own light, or it would lift the blacks to grey.
+    // spots of a bright place, and little in those of a half-lit one; the darker, the more. Hardly ever more than the pixel's own light, or it would lift the blacks to grey.
     if (film.x > 0.0) {
         y = dot(c, float3(0.2126, 0.7152, 0.0722));
-        float most_grain = min(0.038 * (1.0 - smoothstep(0.02, 0.17, y)), 0.90 * y);
+        float most_grain = min(0.0532 * (1.0 - smoothstep(0.02, 0.17, y)), 1.26 * y);
         float3 round = place.sample(blend, in.position.xy / values.yz).rgb;
         most_grain *= 1.0 - 0.75 * smoothstep(0.03, 0.08, max(round.r, max(round.g, round.b)));
         c *= 1.0 + film.x * (1.0 - used) * mix(1.0, 0.6, body) * most_grain * film_grain(in.position.xy / film.z, uint(film.y)) / max(y, 0.001);
