@@ -138,7 +138,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Targets' cards during an attack**: while an attack plays, each unit it hits (the museum terminal too) keeps its card below it, a killed one below its body; the health a hit takes shows dim, then shrinks away. Screens and popups cover cards. `attack_cards.rs`. Off: `--no-unit-cards`.
 - **Immunities said every time**: an enemy's immunity floats its "Osłona przed …" text (a damage type, a state, the Decoy) each time it holds, not only the first time its kind shows it. `immunity_messages.rs`. Off: `--no-immunity-messages`.
 - **Loading spinner** turns until the location is ready to show, at least two full turns, instead of leaving a black screen for the end of the loading. `loading.rs`. Off: `--no-full-loading-spinner`.
-- **Fade in after loading**: a new location, a battle or a loaded save comes up smoothly from black, the interface with it, instead of at once (a save: in ten steps, the interface at full brightness). `loading_fade.rs`. Off: `--no-loading-fade`.
+- **Fade in after loading**: a new location, a battle or a loaded save comes up smoothly from black, the interface with it, instead of at once (a save: in ten steps, the interface at full brightness). The way back from a battle keeps the game's own cross-fade. `loading_fade.rs`. Off: `--no-loading-fade`.
 - **Developer console** opens with F11 or ` ~ without the developer switch. `console.rs`. Off: `--no-easy-console`.
 - **Timing overlay**: console command `fps` (frames a second, longest frame, CPU and GPU time). `fps_overlay.rs`. On: `--fps` (off by default).
 

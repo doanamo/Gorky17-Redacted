@@ -13,6 +13,10 @@
 //! shown, after those the spinner covers (loading.rs), and a slow frame moves it on by
 //! `LONGEST_FRAME` at most.
 //!
+//! **Not after a battle:** there the game has no loading screen, but cross-fades from the battle to
+//! the location itself (`fade_draw`), with `stop_loading_animation` called before. That fade is the
+//! only one (`game_fades`); ours after it turned the location black and faded it in again.
+//!
 //! **The game's own fade** runs on meanwhile, only its quad is not drawn (`FADE_LEVEL` is 0 during
 //! the drawing), so what waits for it (scripts, replays, `camera_return.rs`) sees no difference. A
 //! script that turns the screen dark is left alone, and so are the original's looks (F1).
@@ -64,6 +68,13 @@ thread_local! {
 pub fn loaded() {
     if crate::state().loading_fade {
         FADE.set(Some(Fade::WAITING));
+    }
+}
+
+/// Part of the hook on `fade_draw`: the game fades the location in itself, so ours is dropped.
+pub fn game_fades() {
+    if FADE.take().is_some() && crate::state().trace_game {
+        eprintln!("  loading fade: none, the game cross-fades");
     }
 }
 

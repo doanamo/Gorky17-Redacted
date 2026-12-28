@@ -46,8 +46,11 @@
 ## The fade in after loading
 - **The original fades in only a loaded save:** the load slot's click sets the fade's level to 1, and `load_game`
   (`f_00472400`) ends with `fade_to(0, -0.1)`, ten steps at 30 a second. After any other loading screen the location is
-  at full brightness from its first frame: every caller of `change_location` passes 0 for its second argument, which
-  would choose a cross-fade in.
+  at full brightness from its first frame.
+- **After a battle there is no loading screen:** `change_location` chooses the transition by the two locations' names,
+  whatever its caller passes: into a battle the squeeze and the loading screen, out of one a cross-fade ("The fade
+  after a battle"), otherwise the loading screen alone. `stop_loading_animation` is called in all of them, so the
+  port's fade, started there, is dropped at the first `fade_draw`, or the location would fade in twice.
 - **The game's fade is a quad in the frame**, so what the window draws over it (the panel, portraits, letters, brackets)
   is not darkened by it.
 - **Port** (`loading_fade.rs`): the window darkens the finished frame instead (`display::set_dark`), eased, on every
@@ -56,7 +59,8 @@
 - **Check:** `Build/Game --background --deterministic --skip-videos --load N --metal-scale 1.5 --widescreen-width 854
   --save-screens DIR --screens-from 24 --screens-every 3 --quit-after-frames 72` (with `--saves` and `--game-folder`),
   then `PrintBrightness.py` on the `_shown` pictures: an even rise from 0. The plain and `_full` pictures are without
-  the darkening. `--trace-game` logs each frame's share.
+  the darkening. `--trace-game` logs each frame's share, and
+  `loading fade: none, the game cross-fades` after a battle (the run in "The fade after a battle").
 
 ## Quick save and quick load
 - **The game has a debug quick save** (`game1.sav`) only behind the debug flag; not used (`quick_save.rs` adds slot 31).

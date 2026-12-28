@@ -493,7 +493,10 @@ pub fn install() {
         fades::screen_copy_for_fade_2::replace(|first| {
             widescreen::without_mmx("screen_copy_for_fade_2", || fades::screen_copy_for_fade_2::original(first))
         }),
-        fades::fade_draw::replace(|level, second| widescreen::without_mmx("fade_draw", || fades::fade_draw::original(level, second))),
+        fades::fade_draw::replace(|level, second| {
+            loading_fade::game_fades();
+            widescreen::without_mmx("fade_draw", || fades::fade_draw::original(level, second))
+        }),
         panel::item_list_draw::replace(item_list::draw),
         // An item's picture in the inventory screen or the panel's weapon slot gets its badges.
         sprites::fit_sprite_in_rect::replace(|rect, sprite, frame| {
