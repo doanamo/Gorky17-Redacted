@@ -670,7 +670,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "film-grain",
         default: "true",
         kind: Kind::Switch,
-        description: "A fine moving grain in the dark parts of the scene, as eyes see in little light; bright parts stay clean. Off: as the original, clean all over.",
+        description: "A fine moving grain in the dark parts of the scene, stronger the darker they are, as eyes see in little light; lit parts stay clean. Off: as the original, clean all over.",
     },
     Setting {
         section: "Lighting",
