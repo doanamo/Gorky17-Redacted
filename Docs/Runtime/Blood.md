@@ -8,6 +8,8 @@ game's own blood is drawn.
 - **A hit makes a ParticleHit** of some 15 particles at the wound, all of one size, in a fan of 216° toward the attacker's side. They fall, shrink
   2% a tick, turn into a splat on the ground and are gone in about a second.
 - **Every character bleeds the same:** the count, size and speeds are the game's tuning variables, not the character's or the hit's.
+- **The wound's height is one tuning variable, scaled by the location's character scale** (`CHARACTER_SCALE`), which differs between locations. Taken
+  as fixed, blood began far over the smaller characters of the museum's stairs.
 - **The game's rand() sequence also decides hits,** so the original's init must still run. Its particles live out their time unseen; the port's
   blood uses a generator of its own.
 - **A drop in flight** has "RedCircle"'s frame 1 or 2 (solid blobs), a landed one frame 3, a splat whose alpha thins halfway out and thickens

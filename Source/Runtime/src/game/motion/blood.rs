@@ -9,7 +9,8 @@
 //! the same size and at the wound, each with a random direction in the 216° fan and one random
 //! speed; `particles_update` (f_004cc8b0) then moves them under gravity, shrinks them
 //! 2% a tick, and on reaching the ground (z 0) turns them into a splat (sprite frame 3) that
-//! fades and goes; `particles_draw` (f_004cce20) draws each at the origin + 0.877 × its point.
+//! fades and goes; `particles_draw` (f_004cce20) draws each at the origin + its point,
+//! scaled as the location's characters are (`DRAWN_AT`).
 //! It reads as a few big red circles dropped around the character.
 //!
 //! **Here:** the original runs unchanged (it calls the game's rand(), which also decides hits,
@@ -29,7 +30,7 @@
 use crate::render::fire_burst::world;
 use crate::state;
 use bridge::Flow;
-use bridge::characters::Character;
+use bridge::characters::{CHARACTER_SCALE, Character};
 use bridge::effects::{Particles, character_hit_blood, particle_hit_init, particles_draw, smoke_trail_draw};
 use bridge::items::Item;
 use bridge::sprites::sprite_batch_flush;
@@ -38,8 +39,8 @@ use std::cell::{Cell, RefCell};
 
 /// The original's particle count for the usual hit.
 const USUAL: f32 = 15.0;
-/// How far from its origin `particles_draw` puts a particle, of its point.
-const DRAWN_AT: f32 = 0.877;
+/// How far from its origin `particles_draw` puts a particle, of its point, for each of the location's `CHARACTER_SCALE`.
+const DRAWN_AT: f32 = 5.848;
 /// The most ParticleHits remembered; the game's are gone within two seconds.
 const MOST: usize = 64;
 
@@ -86,7 +87,7 @@ pub fn init(
     );
     let Some(block) = this.block().get().filter(|_| result != 0 && count > 0) else { return Flow::Done(result) };
     // The wound's height, the same for all the original's particles.
-    let high = block.particle(0).position().z().get() * DRAWN_AT;
+    let high = block.particle(0).position().z().get() * DRAWN_AT * CHARACTER_SCALE.get();
     if state().trace_game {
         eprintln!("gorky17: blood: count {count} size {size} spread {spread} vspeed {vspeed} +{vspeed_delta} speed {speed} +{speed_delta} height {high}");
     }
