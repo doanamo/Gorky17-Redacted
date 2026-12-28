@@ -14,6 +14,8 @@ pub(super) struct MotionBlur {
     pictures: Option<(Texture, Texture, Texture)>,
     /// The longest motions by tile, each rewritten once the GPU is done with it.
     tiles: Reuse<Texture>,
+    /// The vertices and indices of what moves, likewise.
+    meshes: Reuse<(Buffer, Buffer)>,
     /// The twin whose next pass is to have the blurred picture laid over it first
     /// (`apply_motion_blur`), and where.
     pub(super) pending: Option<(Mem, MTLScissorRect)>,
@@ -26,7 +28,7 @@ struct Params([f32; 2], [f32; 2], [f32; 2], u32, u32, u32, u32);
 
 impl MotionBlur {
     pub(super) fn new() -> MotionBlur {
-        MotionBlur { pipelines: None, pictures: None, tiles: Reuse::new(), pending: None }
+        MotionBlur { pipelines: None, pictures: None, tiles: Reuse::new(), meshes: Reuse::new(), pending: None }
     }
 
     /// The twins have another size.
@@ -112,7 +114,15 @@ impl Renderer {
         }
         let scissor = MTLScissorRect { x: left, y: top, width: right - left, height: bottom - top };
         let params = Params([w as f32, h as f32], per_game.map(|v| v * TILE), per_game, light.is_some() as u32, mist.is_some() as u32, crate::state().object_motion_blur_debug & 1, 0);
-        let (vertices, indices) = (buffer(&device, &frame.vertices), buffer(&device, &frame.indices));
+        let (vertex_bytes, index_bytes) = (std::mem::size_of_val(&frame.vertices[..]), std::mem::size_of_val(&frame.indices[..]));
+        let mesh = self.motion_blur.meshes.take_fitting(|(v, i)| v.length() >= vertex_bytes && i.length() >= index_bytes);
+        // Made with room to spare: the next frames move about as much.
+        let mesh = mesh.unwrap_or_else(|| (new_buffer(&device, vertex_bytes.next_power_of_two()), new_buffer(&device, index_bytes.next_power_of_two())));
+        // SAFETY: buffers no command buffer uses (new, or given back by `Reuse`), each sliced once.
+        unsafe {
+            contents_mut(&mesh.0, frame.vertices.len()).copy_from_slice(&frame.vertices);
+            contents_mut(&mesh.1, frame.indices.len()).copy_from_slice(&frame.indices);
+        }
         let nearest = self.cached_depth_state(D3DCMP_LESSEQUAL, true);
         let Some(commands) = command_buffer(&self.queue) else { return };
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
@@ -133,10 +143,10 @@ impl Renderer {
             encoder.setRenderPipelineState(&motion_pipeline);
             encoder.setDepthStencilState(Some(&nearest));
             encoder.setDepthClipMode(MTLDepthClipMode::Clamp);
-            encoder.setVertexBuffer_offset_atIndex(Some(&vertices), 0, 0);
+            encoder.setVertexBuffer_offset_atIndex(Some(&mesh.0), 0, 0);
             encoder.setFragmentTexture_atIndex(Some(&self.depth), 0);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of::<Params>(), 0);
-            encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(MTLPrimitiveType::Triangle, frame.indices.len(), MTLIndexType::UInt32, &indices, 0);
+            encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(MTLPrimitiveType::Triangle, frame.indices.len(), MTLIndexType::UInt32, &mesh.1, 0);
             encoder.endEncoding();
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();
             let c = pass.colorAttachments().objectAtIndexedSubscript(0);
@@ -157,6 +167,7 @@ impl Renderer {
         }
         commands.commit();
         self.motion_blur.tiles.keep(tiles, commands.clone());
+        self.motion_blur.meshes.keep(mesh, commands.clone());
         self.committed("motion blur", &commands);
         self.motion_blur.pending = Some((target, scissor));
         self.mark_newer(target.surface);

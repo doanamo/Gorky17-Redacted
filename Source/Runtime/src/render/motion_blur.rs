@@ -85,6 +85,17 @@ pub struct Tiles {
     pub cols: usize,
     pub rows: usize,
     pub motions: Vec<[f32; 2]>,
+    /// Their lengths.
+    lengths: Vec<f32>,
+}
+
+/// A vertex for `Tiles::mark`, worked out once for all its triangles: its tile and how long its
+/// motion is.
+#[derive(Clone, Copy)]
+struct Mark {
+    col: u16,
+    row: u16,
+    length: f32,
 }
 
 /// What the renderer needs for a frame's blur.
@@ -111,6 +122,8 @@ struct State {
     vertices: Vec<MotionVertex>,
     indices: Vec<u32>,
     tiles: Tiles,
+    /// `note_draw`'s, kept for its room.
+    marks: Vec<Mark>,
 }
 
 thread_local! {
@@ -142,7 +155,7 @@ pub fn before_draw(tick: u32, fraction: f32, shift: Option<[f32; 2]>) {
         s.part = None;
         s.vertices.clear();
         s.indices.clear();
-        s.tiles = Tiles::new(crate::game::widescreen::width() as f32);
+        s.tiles.clear(crate::game::widescreen::width() as f32);
         // Parts of what is gone, or was not in view for long.
         let frame = s.frame;
         if s.kept.len() > 1024 {
@@ -159,8 +172,10 @@ fn multiplied(a: &[f32; 9], b: &[f32; 9]) -> [f32; 9] {
     std::array::from_fn(|i| (0..3).map(|k| a[3 * (i / 3) + k] * b[3 * k + i % 3]).sum())
 }
 
+/// What `f32::hypot` gives, to the bit, without its call into the C library.
 fn length([x, y]: [f32; 2]) -> f32 {
-    x.hypot(y)
+    let (x, y) = (x as f64, y as f64);
+    (x * x + y * y).sqrt() as f32
 }
 
 /// The world to the screen, as the camera is now (`screen_to_camera`, render/shadows/map.rs, the
@@ -254,20 +269,22 @@ pub fn note_part(object: Option<WorldObject>, list: Place, faces: &[Face], trans
         let camera = Some(between(was, at)).filter(|c| length(*c) <= far).unwrap_or_default();
         let share = toward_still(own, camera);
         let open = (SHUTTER / ticks) as f32 * crate::state().object_motion_blur_strength;
+        let mut most = 0.0f32;
         let motions: Vec<[f32; 2]> = kept
             .places
             .iter()
             .zip(&before.places)
             .map(|(&to, &from)| {
                 let m = between(screen.at(from), screen.at(to));
-                shortened([(m[0] + share * camera[0]) * open, (m[1] + share * camera[1]) * open])
+                let m = shortened([(m[0] + share * camera[0]) * open, (m[1] + share * camera[1]) * open]);
+                most = most.max(length(m));
+                m
             })
             .collect();
         if crate::state().object_motion_blur_debug >= 2 {
-            let most = motions.iter().map(|m| length(*m)).fold(0.0, f32::max);
             eprintln!("gorky17: motion blur: frame {} object {} part {list:#x} at {:.1},{:.1} ticks {ticks:.3} own {:.3},{:.3} camera {:.3},{:.3} share {share:.2} longest {most:.2}", crate::state().ddraw.frames, crate::render::shadows::map::object_hex(object), at[0], at[1], own[0], own[1], camera[0], camera[1]);
         }
-        if motions.iter().any(|m| length(*m) > LEAST) {
+        if most > LEAST {
             s.part = Some(Moving { faces: faces.iter().map(|f| (f.vertex, f.position.map(|i| motions[i as usize]))).collect() });
         }
     });
@@ -285,21 +302,23 @@ pub fn note_draw(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_
         if see_through || kind != 4 || !is_mesh_index_list(index_at) || crate::game::motion::facing_arrows::drawing() || indices.iter().any(|&i| i as usize >= vertices.len()) {
             return;
         }
-        let motions = match sources {
-            Some(sources) if sources.len() == vertices.len() => sources
-                .iter()
-                .map(|x| {
-                    let m = part.faces[x.face as usize].1;
-                    std::array::from_fn(|k| x.weights[0] * m[0][k] + x.weights[1] * m[1][k] + x.weights[2] * m[2][k])
-                })
-                .collect(),
-            _ => drawn_motions(&part, vertices.len(), vertex_cache(vertices.len())),
-        };
-        let first = s.vertices.len() as u32;
-        s.vertices.extend(vertices.iter().zip(&motions).map(|(v, &motion)| MotionVertex { place: [v.x + now.shift[0], v.y + now.shift[1], v.z, v.rhw], motion }));
-        for t in indices.chunks_exact(3) {
-            s.tiles.mark([t[0], t[1], t[2]].map(|i| s.vertices[first as usize + i as usize]));
+        let first = s.vertices.len();
+        let moved = |v: &Vertex, motion: [f32; 2]| MotionVertex { place: [v.x + now.shift[0], v.y + now.shift[1], v.z, v.rhw], motion };
+        match sources {
+            Some(sources) if sources.len() == vertices.len() => s.vertices.extend(vertices.iter().zip(sources).map(|(v, x)| {
+                let m = &part.faces[x.face as usize].1;
+                moved(v, std::array::from_fn(|k| x.weights[0] * m[0][k] + x.weights[1] * m[1][k] + x.weights[2] * m[2][k]))
+            })),
+            _ => s.vertices.extend(vertices.iter().zip(drawn_motions(&part, vertices.len(), vertex_cache(vertices.len()))).map(|(v, m)| moved(v, m))),
         }
+        let drawn = &s.vertices[first..];
+        s.marks.clear();
+        s.marks.extend(drawn.iter().map(|v| s.tiles.at(v)));
+        for t in indices.chunks_exact(3) {
+            let t = [t[0], t[1], t[2]].map(usize::from);
+            s.tiles.mark(t.map(|i| s.marks[i]), t.map(|i| drawn[i].motion));
+        }
+        let first = first as u32;
         s.indices.extend(indices.iter().map(|&i| first + i as u32));
     });
 }
@@ -322,46 +341,72 @@ fn drawn_motions(part: &Moving, count: usize, drawn_at: impl Fn(u32) -> Option<u
 }
 
 impl Tiles {
-    fn new(width: f32) -> Tiles {
-        let (cols, rows) = ((width / TILE).ceil() as usize, (480.0 / TILE).ceil() as usize);
-        Tiles { cols, rows, motions: vec![[0.0; 2]; cols * rows] }
+    /// For a picture this wide (game pixels), nothing moving in it.
+    fn clear(&mut self, width: f32) {
+        (self.cols, self.rows) = ((width / TILE).ceil() as usize, (480.0 / TILE).ceil() as usize);
+        self.motions.clear();
+        self.motions.resize(self.cols * self.rows, [0.0; 2]);
+        self.lengths.clear();
+        self.lengths.resize(self.cols * self.rows, 0.0);
     }
 
-    /// A triangle's longest motion, in every tile its rectangle touches.
-    fn mark(&mut self, t: [MotionVertex; 3]) {
-        let longest = t.map(|v| v.motion).into_iter().max_by(|a, b| length(*a).total_cmp(&length(*b))).unwrap_or_default();
-        let span = |k: usize, count: usize| {
-            let of = |v: f32| ((v / TILE).max(0.0) as usize).min(count - 1);
-            let at = t.map(|v| v.place[k]);
-            of(at[0].min(at[1]).min(at[2]))..=of(at[0].max(at[1]).max(at[2]))
-        };
-        for row in span(1, self.rows) {
-            for col in span(0, self.cols) {
-                let kept = &mut self.motions[row * self.cols + col];
-                if length(longest) > length(*kept) {
-                    *kept = longest;
-                }
+    /// The tile a vertex lies in, the nearest one off the picture, and its motion's length.
+    fn at(&self, v: &MotionVertex) -> Mark {
+        let of = |v: f32, count: usize| ((v / TILE).max(0.0) as usize).min(count - 1) as u16;
+        Mark { col: of(v.place[0], self.cols), row: of(v.place[1], self.rows), length: length(v.motion) }
+    }
+
+    /// A triangle's longest motion (of equal ones the last), in every tile its rectangle touches.
+    fn mark(&mut self, [a, b, c]: [Mark; 3], motions: [[f32; 2]; 3]) {
+        let (mut long, mut motion) = (a.length, motions[0]);
+        for (l, m) in [(b.length, motions[1]), (c.length, motions[2])] {
+            if l >= long {
+                (long, motion) = (l, m);
+            }
+        }
+        // Most lie within one tile.
+        if (a.col, a.row) == (b.col, b.row) && (a.col, a.row) == (c.col, c.row) {
+            return self.keep(a.row as usize * self.cols + a.col as usize, long, motion);
+        }
+        let (left, right) = (a.col.min(b.col).min(c.col) as usize, a.col.max(b.col).max(c.col) as usize);
+        for row in a.row.min(b.row).min(c.row) as usize..=a.row.max(b.row).max(c.row) as usize {
+            for col in left..=right {
+                self.keep(row * self.cols + col, long, motion);
             }
         }
     }
 
-    /// Each tile with the longest motion of its own and its neighbours', whose blur can reach it.
-    fn spread(&self) -> Tiles {
-        let motions = (0..self.motions.len())
-            .map(|i| {
-                let (row, col) = (i / self.cols, i % self.cols);
-                let near = |at: usize, count: usize| at.saturating_sub(1)..=(at + 1).min(count - 1);
-                near(row, self.rows).flat_map(|r| near(col, self.cols).map(move |c| (r, c))).map(|(r, c)| self.motions[r * self.cols + c]).max_by(|a, b| length(*a).total_cmp(&length(*b))).unwrap_or_default()
-            })
-            .collect();
-        Tiles { motions, ..*self }
+    /// Tile `i`'s longest motion, if `motion` is longer.
+    fn keep(&mut self, i: usize, length: f32, motion: [f32; 2]) {
+        if length > self.lengths[i] {
+            self.lengths[i] = length;
+            self.motions[i] = motion;
+        }
     }
 
-    /// The rectangle around the tiles something moves in (game pixels); None when nothing does.
-    fn bounds(&self) -> Option<[f32; 4]> {
-        let moving = (0..self.motions.len()).filter(|&i| length(self.motions[i]) > LEAST).map(|i| (i % self.cols, i / self.cols));
+    /// Each tile with the longest motion of its own and its neighbours', whose blur can reach it
+    /// (of equal ones the last), and the rectangle around those something moves in (game pixels);
+    /// None when nothing does.
+    fn spread(&self) -> Option<(Tiles, [f32; 4])> {
+        if !self.lengths.iter().any(|&l| l > LEAST) {
+            return None;
+        }
+        let longer = |a: usize, b: usize| if self.lengths[b] >= self.lengths[a] { b } else { a };
+        // The longest of three in a row, then of three such in a column: the tile it is from.
+        let beside: Vec<usize> = (0..self.lengths.len())
+            .map(|i| {
+                let (row, col) = (i / self.cols * self.cols, i % self.cols);
+                (col.saturating_sub(1)..=(col + 1).min(self.cols - 1)).map(|c| row + c).reduce(longer).unwrap_or(i)
+            })
+            .collect();
+        let from = (0..self.lengths.len()).map(|i| {
+            let (row, col) = (i / self.cols, i % self.cols);
+            (row.saturating_sub(1)..=(row + 1).min(self.rows - 1)).map(|r| beside[r * self.cols + col]).reduce(longer).unwrap_or(i)
+        });
+        let (motions, lengths): (Vec<_>, Vec<_>) = from.map(|i| (self.motions[i], self.lengths[i])).unzip();
+        let moving = (0..lengths.len()).filter(|&i| lengths[i] > LEAST).map(|i| (i % self.cols, i / self.cols));
         let [x0, y0, x1, y1] = moving.fold([usize::MAX, usize::MAX, 0, 0], |b, (x, y)| [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)]);
-        (x1 > 0).then(|| [x0, y0, x1, y1].map(|v| v as f32 * TILE))
+        Some((Tiles { motions, lengths, ..*self }, [x0, y0, x1, y1].map(|v| v as f32 * TILE)))
     }
 }
 
@@ -374,14 +419,15 @@ pub fn pass() {
     let frame = STATE.with_borrow_mut(|s| {
         s.drawing = false;
         s.part = None;
-        let tiles = s.tiles.spread();
-        let bounds = tiles.bounds()?;
+        let (tiles, bounds) = s.tiles.spread()?;
         Some(Frame { vertices: std::mem::take(&mut s.vertices), indices: std::mem::take(&mut s.indices), tiles, bounds })
     });
     let s = crate::state();
     let (Some(frame), Some((target, _))) = (frame, s.ddraw.target_and_depth()) else { return };
     let Some(m) = s.ddraw.metal.as_mut() else { return };
     m.motion_blur_pass(target, &frame);
+    // Given back for their room.
+    STATE.with_borrow_mut(|s| (s.vertices, s.indices) = (frame.vertices, frame.indices));
 }
 
 #[cfg(test)]
@@ -415,16 +461,18 @@ mod tests {
 
     #[test]
     fn tiles_hold_the_longest_motion_within_reach() {
-        let mut tiles = Tiles::new(640.0);
-        assert_eq!(tiles.spread().bounds(), None);
-        tiles.mark([vertex(100.0, 100.0, [1.0, 0.0]), vertex(101.0, 100.0, [0.0, 6.0]), vertex(100.0, 101.0, [0.0, 0.0])]);
-        tiles.mark([vertex(102.0, 100.0, [2.0, 0.0]); 3]);
-        let spread = tiles.spread();
+        let mut tiles = Tiles::default();
+        tiles.clear(640.0);
+        let mark = |tiles: &mut Tiles, t: [MotionVertex; 3]| tiles.mark(t.map(|v| tiles.at(&v)), t.map(|v| v.motion));
+        assert_eq!(tiles.spread(), None);
+        mark(&mut tiles, [vertex(100.0, 100.0, [1.0, 0.0]), vertex(101.0, 100.0, [0.0, 6.0]), vertex(100.0, 101.0, [0.0, 0.0])]);
+        mark(&mut tiles, [vertex(102.0, 100.0, [2.0, 0.0]); 3]);
+        let (spread, bounds) = tiles.spread().unwrap();
         // Tile 6, 6 and those around it.
         assert_eq!(spread.motions.iter().filter(|m| **m == [0.0, 6.0]).count(), 9);
-        assert_eq!(spread.bounds(), Some([5.0, 5.0, 8.0, 8.0].map(|v| v * TILE)));
+        assert_eq!(bounds, [5.0, 5.0, 8.0, 8.0].map(|v| v * TILE));
         // Off the screen: kept at its edge.
-        tiles.mark([vertex(-50.0, 900.0, [7.0, 0.0]); 3]);
+        mark(&mut tiles, [vertex(-50.0, 900.0, [7.0, 0.0]); 3]);
         assert_eq!(tiles.motions[(tiles.rows - 1) * tiles.cols], [7.0, 0.0]);
     }
 
