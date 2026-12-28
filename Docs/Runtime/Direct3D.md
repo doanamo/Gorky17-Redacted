@@ -30,8 +30,21 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
 
 ## Resolution and multisampling
 - **Twins follow the window** (640×480 up to 8×, lowered by the render scale), are remade on resize, and are shown 1:1;
-  MSAA defaults to 4×. The game interrupts its scene several times a frame, so the multisampled targets persist between
-  passes and resolve at each pass's end.
+  MSAA defaults to 4×.
+- **A frame takes two passes over the multisampled twin**: the background and the 3D scene, then the light, mist, motion
+  blur, blood and fire laid over it with the interface. It can't be one: what comes between them reads the depths and
+  the resolved picture around each pixel, which tile memory (one's own pixel only) doesn't give. A third is needed only
+  when something writes depths after the first, as a body fading out does. Effects that only read the depth twin don't
+  end the open pass: their command buffer is committed ahead of it (`end_pass_for_depths`), so they must read nothing
+  that pass draws.
+- **Samples and depths are loaded and kept only where something needs them** (`open_pass`, `close_pass`), as each load or
+  store moves four samples a pixel between tile and main memory. A background that covers the whole twin
+  (`plane_covers`) starts its pass without loading, and the frame's last pass then resolves the picture without keeping
+  samples or depths. Whatever else draws next (a menu, a change of location) gets its samples back from the resolved
+  picture (`restore_samples`), all four alike, and its depths from guest memory. Where the map or the clip ends inside
+  the frame, the pixels past it are last frame's, so there everything is loaded and kept.
+- **The multisampled textures meet Apple's conditions for lossless compression**: private storage, used only as render
+  target and shader input.
 
 ## How triangles are drawn
 - **Pixel centres:** Direct3D 6 has them at whole coordinates, Metal at .5: every vertex moves half a pixel.

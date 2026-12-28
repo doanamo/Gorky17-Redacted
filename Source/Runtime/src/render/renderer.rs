@@ -279,6 +279,12 @@ struct Target {
     color: Texture,
     /// With multisampling: the picture with all its samples, which the GPU draws into.
     samples: Option<Texture>,
+    /// The samples do not hold the picture, only `color` does: they were not kept at the end of a
+    /// frame (`end_frame`), or a pass was opened for the background, which is not drawn yet.
+    /// Whatever else is drawn first gets them back (`restore_samples`).
+    flat: bool,
+    /// This frame's background was drawn over the whole twin (`plane_covers`).
+    covered: bool,
     /// The original hardware look's: the picture with its 2D sharp (`Crisp`), once drawn into.
     crisp: Option<Texture>,
     /// Drawn by the GPU since guest memory last got its picture.
@@ -412,6 +418,15 @@ struct Pass {
     surface: u32,
     commands: CommandBuffer,
     encoder: Encoder,
+    /// It has written depths, which what reads the depth twin must find (`end_pass_for_depths`).
+    depths: bool,
+}
+
+/// What a pass about to open draws over whole (`Renderer::open_pass`): not loaded for it.
+#[derive(Clone, Copy, Default)]
+struct Covers {
+    colours: bool,
+    depths: bool,
 }
 
 /// The legs' grid of the scenery's light (`Shading`).
@@ -739,6 +754,8 @@ pub struct Renderer {
     shrink_color: Pipeline,
     /// A twin's picture in the 16-bit colours of the original's screen (`encode_copy`).
     sixteen_bit: Pipeline,
+    /// A twin's samples made from its picture (`restore_samples`).
+    restore: Pipeline,
     /// The hardware zoom's stretch (`stretch`), and the same from MetalFX's picture.
     stretch: Pipeline,
     /// The shadow maps' pass with `--shadow-debug` (`shadow_pass`): multiplies the twin by the
@@ -1025,6 +1042,7 @@ pub struct Shaders {
     shrink: Pipeline,
     shrink_color: Pipeline,
     sixteen_bit: Pipeline,
+    restore: Pipeline,
     crisp: Option<Crisp>,
     stretch: Pipeline,
     stretch_upscaled: Pipeline,
@@ -1140,6 +1158,15 @@ impl Shaders {
         let paint_depth = pipeline("vertex_full", "fragment_paint_depth", &bgra, true, MTLColorWriteMask::None)?;
         let shrink = pipeline("vertex_full", "fragment_shrink", &[MTLPixelFormat::BGRA8Unorm, MTLPixelFormat::RG32Float], false, MTLColorWriteMask::All)?;
         let shrink_color = pipeline("vertex_full", "fragment_shrink_color", &[MTLPixelFormat::BGRA8Unorm], false, MTLColorWriteMask::All)?;
+        let restore = {
+            let d = MTLRenderPipelineDescriptor::new();
+            d.setRasterSampleCount(samples);
+            d.setVertexFunction(Some(&*function(&library, "vertex_full")?));
+            d.setFragmentFunction(Some(&*function(&library, "fragment_restore")?));
+            // SAFETY: attachment 0 exists.
+            unsafe { d.colorAttachments().objectAtIndexedSubscript(0) }.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+            device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_restore: {e}"))?
+        };
         let sixteen_bit = pipeline("vertex_full", "fragment_sixteen_bit", &bgra, false, MTLColorWriteMask::All)?;
         let crisp = match plain {
             true => Some(Crisp {
@@ -1215,7 +1242,7 @@ impl Shaders {
                 pipelines.insert(key, blend_pipeline(device, &library, samples, plain, key)?);
             }
         }
-        Ok(Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_depth_edges, plane_sprite, scorch, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light })
+        Ok(Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_depth_edges, plane_sprite, scorch, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, restore, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light })
     }
 }
 
@@ -1245,7 +1272,7 @@ impl Renderer {
     /// `asked`: whether affine, the multisampling and the filter (`Renderer::asked`).
     fn make(asked: (bool, u32, Filter), fixed_scale: Option<f32>, plain: bool, shaders: Shaders) -> Result<Renderer, String> {
         let (affine, _, filter) = asked;
-        let Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_depth_edges, plane_sprite, scorch, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light } = shaders;
+        let Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_depth_edges, plane_sprite, scorch, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, restore, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light } = shaders;
         let metal = crate::platform::mac::display::metal()?;
         let (device, queue) = (metal.device.clone(), metal.queue.clone());
         let size = match fixed_scale {
@@ -1309,6 +1336,7 @@ impl Renderer {
             shrink,
             shrink_color,
             sixteen_bit,
+            restore,
             stretch,
             stretch_upscaled,
             shadow,
@@ -1428,8 +1456,15 @@ impl Renderer {
     /// The render pass into `target`'s twin (and the depth twin), opened if needed. A new twin
     /// is filled from guest memory first, the depth twin too the first time.
     fn encoder(&mut self, target: Mem, depth: Option<Mem>) -> Encoder {
+        self.open_pass(target, depth, Covers::default())
+    }
+
+    /// `encoder` for a draw that covers the whole twin as `covers` says: a pass opened for it does
+    /// not load what the draw replaces. The colours may be drawn later in the pass, by a draw that
+    /// says the same (`plane_depths`, then `plane_colours`, which clears `Target::flat`).
+    fn open_pass(&mut self, target: Mem, depth: Option<Mem>, covers: Covers) -> Encoder {
         if let Some(p) = &self.pass {
-            if p.surface == target.surface {
+            if p.surface == target.surface && (covers.colours || self.target_index(p.surface).is_none_or(|i| !self.targets[i].flat)) {
                 return p.encoder.clone();
             }
             self.end_pass();
@@ -1442,41 +1477,48 @@ impl Renderer {
             let samples = (self.samples > 1).then(|| {
                 multisampled(&self.device, MTLPixelFormat::BGRA8Unorm, (w as u32, h as u32), self.samples).expect("Direct3D on Metal: no multisampled texture")
             });
-            self.targets.push(Target { surface: target.surface, color, samples, crisp: None, newer: false, lagging: false, marked: vec![false; cols() * H], unread: false, painted: vec![0; cols() * H], drawn: vec![true; cols() * H], pending: Vec::new(), interface: false, painted_shift: [0.0; 2], letters: Default::default() });
+            self.targets.push(Target { surface: target.surface, color, samples, flat: false, covered: false, crisp: None, newer: false, lagging: false, marked: vec![false; cols() * H], unread: false, painted: vec![0; cols() * H], drawn: vec![true; cols() * H], pending: Vec::new(), interface: false, painted_shift: [0.0; 2], letters: Default::default() });
         }
         let index = self.target_index(target.surface).expect("target");
+        // Without samples the picture is all there is: loaded, for whoever draws before the background.
+        let cover_colours = covers.colours && self.targets[index].samples.is_some() && !new;
+        if cover_colours {
+            self.targets[index].flat = true;
+        } else if self.targets[index].flat {
+            self.restore_samples(index);
+        }
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
         // SAFETY: attachment 0 exists; the textures are live.
         unsafe {
             let c = pass.colorAttachments().objectAtIndexedSubscript(0);
             let t = &self.targets[index];
             match &t.samples {
-                // Multisampled: drawn with all samples (kept for the next pass), resolved into
-                // the picture at the end of the pass.
+                // Multisampled: drawn with all samples, resolved into the picture at the end of
+                // the pass, which also says whether they are kept (`end_pass`).
                 Some(m) => {
                     c.setTexture(Some(m));
                     c.setResolveTexture(Some(&t.color));
-                    c.setStoreAction(MTLStoreAction::StoreAndMultisampleResolve);
+                    c.setStoreAction(MTLStoreAction::Unknown);
                 }
                 None => {
                     c.setTexture(Some(&t.color));
                     c.setStoreAction(MTLStoreAction::Store);
                 }
             }
-            c.setLoadAction(if new { MTLLoadAction::Clear } else { MTLLoadAction::Load });
+            c.setLoadAction(if new || cover_colours { MTLLoadAction::Clear } else { MTLLoadAction::Load });
             c.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
             let d = pass.depthAttachment();
             d.setTexture(Some(&self.depth));
-            d.setLoadAction(if self.depth_ready { MTLLoadAction::Load } else { MTLLoadAction::Clear });
+            d.setLoadAction(if self.depth_ready && !covers.depths { MTLLoadAction::Load } else { MTLLoadAction::Clear });
             d.setClearDepth(1.0);
-            d.setStoreAction(MTLStoreAction::Store);
+            d.setStoreAction(MTLStoreAction::Unknown);
         }
         let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
         encoder.setViewport(MTLViewport { originX: 0.0, originY: 0.0, width: self.size.0 as f64, height: self.size.1 as f64, znear: 0.0, zfar: 1.0 });
         // Pretransformed vertices aren't clipped in depth by Direct3D: clamp instead.
         encoder.setDepthClipMode(MTLDepthClipMode::Clamp);
-        self.pass = Some(Pass { surface: target.surface, commands, encoder: encoder.clone() });
+        self.pass = Some(Pass { surface: target.surface, commands, encoder: encoder.clone(), depths: covers.depths || !self.depth_ready });
         if self.pending_light.is_some_and(|m| m.surface == target.surface) {
             self.pending_light = None;
             self.apply_light(&encoder);
@@ -1491,6 +1533,9 @@ impl Renderer {
         if new {
             let all = read_surface(target.pixels, target.pitch);
             self.paint_pixels(&encoder, index, &all, None, false, [0.0; 2]);
+        }
+        if covers.depths {
+            self.depth_ready = true;
         }
         if !self.depth_ready {
             if let Some(d) = depth {
@@ -1563,14 +1608,95 @@ impl Renderer {
         self.timing.2 = std::time::Duration::ZERO;
     }
 
+    /// The open pass ends, its samples and depths kept for the next one.
     fn end_pass(&mut self) {
+        self.close_pass(false);
+    }
+
+    /// The frame's last pass ends. Where its background covered the twin (`Target::covered`) the
+    /// next frame's will too, but for a change of scene: the samples and the depths, which that
+    /// frame would only draw over, are not kept, just the picture resolved from them. For
+    /// anything else drawn next `open_pass` makes the samples from the picture (`flat`) and the
+    /// depths from guest memory (`depth_ready`).
+    fn end_frame(&mut self) {
+        self.close_pass(true);
+        for t in &mut self.targets {
+            t.covered = false;
+        }
+    }
+
+    /// Before a command buffer that reads the depth twin and is committed ahead of the open pass:
+    /// that pass ends only if the reader needs something of it, the depths or the bodies'
+    /// outlines (`draw_outlines`). Otherwise it goes on, and the multisampled twin is not stored and
+    /// loaded once more.
+    fn end_pass_for_depths(&mut self) {
+        if self.pass.as_ref().is_some_and(|p| p.depths) || !self.outline_draws.is_empty() {
+            self.end_pass();
+        }
+    }
+
+    /// The open pass has written depths (`Pass::depths`).
+    fn wrote_depths(&mut self) {
+        if let Some(p) = &mut self.pass {
+            p.depths = true;
+        }
+    }
+
+    fn close_pass(&mut self, last: bool) {
         if let Some(p) = self.pass.take() {
+            // An option that reads the depths back needs them (`lock`).
+            let last_depths = last && !crate::state().original_depth_lock && self.exact_depth.is_none();
+            let target = self.targets.iter_mut().find(|t| t.surface == p.surface);
+            let covered = target.as_ref().is_some_and(|t| t.covered && !t.flat);
+            if let Some(t) = target.filter(|t| t.samples.is_some()) {
+                let action = if t.flat {
+                    MTLStoreAction::DontCare // nothing of the picture in them yet
+                } else if last && covered {
+                    t.flat = true;
+                    MTLStoreAction::MultisampleResolve
+                } else {
+                    MTLStoreAction::StoreAndMultisampleResolve
+                };
+                // SAFETY: attachment 0 was given an unknown store action (`open_pass`).
+                unsafe { p.encoder.setColorStoreAction_atIndex(action, 0) };
+            }
+            let drop_depths = last_depths && covered;
+            // SAFETY: as was the depth.
+            unsafe { p.encoder.setDepthStoreAction(if drop_depths { MTLStoreAction::DontCare } else { MTLStoreAction::Store }) };
+            if drop_depths {
+                self.depth_ready = false;
+                self.depth_mixed.fill(true);
+            }
             p.encoder.endEncoding();
             // Submitted first, so the pass finds them drawn.
             self.draw_outlines();
             p.commands.commit();
             self.committed("pass", &p.commands);
         }
+    }
+
+    /// Target `index`'s samples made from its picture (`Target::flat`), in a command buffer
+    /// committed ahead of the pass about to open: every sample of a pixel gets its colour.
+    fn restore_samples(&mut self, index: usize) {
+        let t = &mut self.targets[index];
+        t.flat = false;
+        let Some(samples) = &t.samples else { return };
+        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
+        // SAFETY: attachment 0 exists; the textures are live, and texture 0 as the shader declares it.
+        unsafe {
+            let c = pass.colorAttachments().objectAtIndexedSubscript(0);
+            c.setTexture(Some(samples));
+            c.setLoadAction(MTLLoadAction::DontCare); // one triangle over all
+            c.setStoreAction(MTLStoreAction::Store);
+            let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
+            encoder.setRenderPipelineState(&self.restore);
+            encoder.setFragmentTexture_atIndex(Some(&t.color), 0);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+            encoder.endEncoding();
+        }
+        commands.commit();
+        self.committed("restore", &commands);
     }
 
     /// The number of `object` among the open pass's outlines, even, or of the weapon in its hands,
@@ -2170,6 +2296,7 @@ impl Renderer {
             self.depth_shift = shift;
             self.depth_mixed.fill(true);
         }
+        self.wrote_depths();
         let fit = self.shifted_fit(shift);
         if repaint {
             // Every depth is painted (the Z-buffer's Lock skipped its shrink): the game writes
@@ -2655,6 +2782,9 @@ impl Renderer {
             self.before_3d(target, depth);
         }
         let encoder = self.encoder(target, depth);
+        if flags & 2 != 0 {
+            self.wrote_depths();
+        }
         let state = self.cached_depth_state(8, flags & 2 != 0);
         encoder.setRenderPipelineState(&self.clear_pipelines[pipeline]);
         encoder.setDepthStencilState(Some(&state));
@@ -2944,6 +3074,7 @@ impl Renderer {
         }
         if write {
             self.depth_newer = true;
+            self.wrote_depths();
         }
     }
 
@@ -3378,6 +3509,22 @@ impl Renderer {
         ])
     }
 
+    /// Whether the plane drawn with `params` covers every pixel of the twin (the shader's test,
+    /// `fragment_background_plane`, at the corner pixels' centres and a little beyond): not where
+    /// its clip or the map ends in the frame, or columns lie past the frame's.
+    fn plane_covers(&self, params: &PlaneParams) -> bool {
+        let &[w, h, _, _, dx, dy, x, y, map_w, map_h, left, top, right, bottom, cx, cy, pull, past] = params;
+        const SPARE: f32 = 0.01;
+        let covers = |size: f32, game: usize, shift: f32, [from, to]: [f32; 2], camera: f32, centre: f32, map: f32| {
+            [0.5 / size, 1.0 - 0.5 / size].iter().zip([-SPARE, SPARE]).all(|(at, spare)| {
+                let game = at * game as f32 - shift + spare;
+                let on_map = camera + game + (game - centre) * pull;
+                (from..to).contains(&game) && (-past..=map + past).contains(&on_map)
+            })
+        };
+        covers(w, cols(), dx, [left, right], x, cx, map_w) && covers(h, H, dy, [top, bottom], y, cy, map_h)
+    }
+
     /// background_plane.rs, instead of the game's blit of the background's colours: draws the
     /// map (`background_map`) into the render target's twin (`target`, its Z-buffer `depth`),
     /// as seen in `view` inside `clip` (`plane_params`). Guest memory, which then holds no
@@ -3403,8 +3550,10 @@ impl Renderer {
             let old = self.whole_paints.swap_remove(i);
             self.keep_values(&old.values);
         }
-        let encoder = self.encoder(target, depth);
+        let covers = Covers { colours: self.plane_covers(&params), depths: false };
+        let encoder = self.open_pass(target, depth, covers);
         self.encode_plane(&encoder, &self.plane, &map, &params, self.depth_state(8, false));
+        (self.targets[index].flat, self.targets[index].covered) = (false, covers.colours);
         true
     }
 
@@ -3436,7 +3585,10 @@ impl Renderer {
         let same = self.plane_depth_state.as_ref().is_some_and(|p| p.view == view && p.clip == clip && p.objects.is_none() && !locked);
         self.plane_versions += (!same) as u64;
         self.plane_depth_state = Some(PlaneDepths { view, clip, locked: locked.then_some(depth.surface), objects: None, version: self.plane_versions, params });
-        let encoder = self.encoder(target, Some(depth));
+        // The background's colours follow (`plane_colours`), over the same pixels.
+        let covered = self.plane_covers(&params);
+        let encoder = self.open_pass(target, Some(depth), Covers { colours: covered, depths: covered });
+        self.wrote_depths();
         self.encode_plane(&encoder, &self.plane_depth, &map, &params, self.depth_state(8, true));
         if let (Some(pipeline), Some(edges)) = (&self.plane_depth_edges, self.background_map.as_ref().and_then(|m| m.fine_edges.as_ref())) {
             // SAFETY: texture 1 is the shader's edges, the size of its depths.
@@ -4004,7 +4156,9 @@ impl Renderer {
         // (the zoom's) is moved by its stretch.
         let shift = self.world().unwrap_or([0.0; 2]);
         if depth.is_some_and(|d| d.surface == surface.surface) {
-            let encoder = self.encoder(target, depth);
+            // No colours: a background still to come goes on covering them.
+            let flat = self.target_index(target.surface).is_some_and(|i| self.targets[i].flat);
+            let encoder = self.open_pass(target, depth, Covers { colours: flat, depths: false });
             self.paint_depths(&encoder, after, before, repaint, shift);
             if repaint {
                 self.depth_cache_current = Some(surface.surface);
@@ -4029,7 +4183,7 @@ impl Renderer {
         self.settle_light();
         self.end_pass();
         self.lay_3d();
-        let want_depth = depth.is_some() && self.depth_newer;
+        let want_depth = depth.is_some() && self.depth_newer && self.depth_ready;
         let commands = self.encode_shrink(index, want_depth);
         commands.commit();
         self.committed("shrink", &commands);
@@ -4204,7 +4358,7 @@ impl Renderer {
             eprintln!("bridge: flip front {:#x} back {:#x}", front.surface, back.surface);
         }
         self.settle_light();
-        self.end_pass();
+        self.end_frame();
         // The outlines are this frame's: a flame in the next, with no body drawn, must not find them.
         self.outline_objects.clear();
         let (f, b) = (self.target_index(front.surface), self.target_index(back.surface));
@@ -4569,7 +4723,7 @@ impl Renderer {
     fn shrink_twins(&mut self, front: Mem, back: Mem, depth: Option<Mem>) {
         for m in [front, back] {
             if let Some(i) = self.target_index(m.surface) {
-                let d = if self.depth_newer { depth } else { None };
+                let d = if self.depth_newer && self.depth_ready { depth } else { None };
                 if self.targets[i].newer || self.targets[i].lagging || d.is_some() {
                     self.shrink_into_memory(Some((i, Some(m))), d);
                 }

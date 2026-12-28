@@ -1353,6 +1353,11 @@ fragment float4 fragment_sixteen_bit(Plain in [[stage_in]], texture2d<float> col
     return float4(round(color.read(uint2(in.position.xy)).rgb * levels) / levels, 1.0);
 }
 
+// A twin's picture into every sample of it (`Renderer::restore_samples`).
+fragment float4 fragment_restore(Plain in [[stage_in]], texture2d<float> color [[texture(0)]]) {
+    return color.read(uint2(in.position.xy));
+}
+
 // The original hardware look's 3D over its sharp 2D picture (renderer.rs, `Crisp`), `under`:
 // `now`, the twin with the triangles drawn, enlarged with sharp bilinear (`p.z` the whole number
 // each of its pixels is blown up by, `p.xy` the picture's size). Where they let the picture under

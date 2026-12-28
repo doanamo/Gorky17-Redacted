@@ -649,8 +649,8 @@ impl Renderer {
             });
         }
         let Some(noise) = self.fire.noise.clone() else { return false };
-        // The pass ends: the pictures read the depth twin.
-        self.end_pass();
+        // The pictures read the depth twin.
+        self.end_pass_for_depths();
         let Some(commands) = command_buffer(&self.queue) else { return false };
         let shift = self.world_shift.unwrap_or([0.0; 2]);
         let fit = self.shifted_fit(shift);

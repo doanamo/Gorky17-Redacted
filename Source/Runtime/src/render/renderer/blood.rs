@@ -180,8 +180,8 @@ impl Renderer {
             self.blood.spray = texture(&self.device, MTLPixelFormat::RG16Float, size[0], size[1], MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok();
         }
         let Some(picture) = self.blood.spray.clone() else { return };
-        // The pass ends: the shader reads the depth twin.
-        self.end_pass();
+        // The shader reads the depth twin.
+        self.end_pass_for_depths();
         let Some(commands) = command_buffer(&self.queue) else { return };
         let size = [picture.width() as f32, picture.height() as f32];
         // The shader's `BloodSpray`.
