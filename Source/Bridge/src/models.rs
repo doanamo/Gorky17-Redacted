@@ -279,6 +279,9 @@ pub struct PoseBone {
 /// A model's animations with their poses.
 #[game_struct]
 pub struct AnimationSet {
+    /// The poses of all its frames, one after the other.
+    #[at(0x0)]
+    poses: u32,
     /// How many bones each pose has.
     #[at(0x8)]
     bone_count: u32,
@@ -304,18 +307,34 @@ pub struct AnimationPlayer {
     /// off screen keeps the pose of its last drawing.
     #[at(0x4)]
     pose: Option<Pose>,
+    /// The pose it blends from: a keyframe's or, at a change of animation, one of `buffer`.
+    #[at(0x8)]
+    from_pose: Option<Pose>,
     /// The keyframe pose it blends towards (the pose of `frame`); while held, `animation_player_tick`
     /// makes it the pose blended from too.
     #[at(0xc)]
     next_pose: Option<Pose>,
+    /// Its own two poses to write to: `animation_blend` writes the first, or the second while
+    /// `from_pose` is the first.
+    #[at(0x10)]
+    buffer: [Option<Pose>],
     /// What the pose drawn is blended from: `BLEND_KEYFRAMES`, `BLEND_INTO_NEW`, else nothing (it
     /// is the keyframe's).
     #[at(0x19)]
     blending: u8,
+    /// In `BLEND_INTO_NEW`: how far the blend was at the tick (from below 0 to 1), and what a
+    /// tick adds.
+    #[at(0x1c)]
+    blend_start: f32,
+    #[at(0x20)]
+    blend_step: f32,
     /// The frame it shows (a frame number of the whole set, from the animation's `first_frame`
     /// to its `last_frame`).
     #[at(0x24)]
     frame: i32,
+    /// Non-zero: it plays from the last frame to the first.
+    #[at(0x28)]
+    backwards: u32,
     /// The animation it plays (set by `animation_player_set`).
     #[at(0x2c)]
     animation: Option<Animation>,
@@ -324,6 +343,47 @@ pub struct AnimationPlayer {
     /// `character_update`.
     #[at(0x34)]
     held: u32,
+}
+
+impl Pose {
+    /// Its first `bones` bones as numbers: each its matrix, then its shift.
+    pub fn numbers(self, bones: u32) -> Vec<f32> {
+        (0..bones * 12).map(|i| f32::from_bits(crate::machine::rd32(self.0.get() + 4 * i))).collect()
+    }
+    /// Writes them.
+    pub fn set_numbers(self, numbers: &[f32]) {
+        for (i, number) in numbers.iter().enumerate() {
+            crate::machine::wr32(self.0.get() + 4 * i as u32, number.to_bits());
+        }
+    }
+}
+
+impl Animation {
+    /// Its name (the animation begins with it).
+    pub fn name(self) -> GameStr {
+        GameStr(self.0)
+    }
+}
+
+impl AnimationSet {
+    /// The pose of a frame (its number in the whole set).
+    pub fn frame(self, frame: i32) -> Option<Pose> {
+        let poses = self.poses().get();
+        (poses != 0 && frame >= 0).then(|| Pose(fixed(poses + frame as u32 * self.bone_count().get() * 0x30)))
+    }
+}
+
+impl AnimationPlayer {
+    /// The one of its two poses that it doesn't blend from.
+    pub fn free_pose(self) -> Option<Pose> {
+        let first = self.buffer(0).get_checked();
+        if first == self.from_pose().get() { self.buffer(1).get_checked() } else { first }
+    }
+    /// In `BLEND_INTO_NEW`: how far the blend is at a fraction of the tick, as `animation_blend`
+    /// has it.
+    pub fn blend(self, fraction: f32) -> f32 {
+        (self.blend_start().get() + self.blend_step().get() * fraction).min(1.0)
+    }
 }
 
 /// One animation of a model's set (0x44 bytes, read from the model's `.ani` file, `Datamine.md`):

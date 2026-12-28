@@ -148,15 +148,25 @@ own pose blending already is. Player view and switches: `Features.md`.
   the step is then done, `character_update` starts the next and runs its first move in the same tick. So a tick at each
   square moves up to 2.2 steps (measured: 3.2 units a tick, 5.9 at each square), and the walk ends from full speed to
   nothing. Out of battle (action 0) a point counts as reached at the same distance without being put onto it, so only
-  the start and the end are abrupt. The legs blend into the standing pose over 9 ticks after the character has stopped.
+  the start and the end are abrupt.
+- **The original's legs:** the walk's animation moves a frame a tick, but only after the 9 ticks that blend the pose
+  before into its first frame, so the feet slide for the first square of every walk. At the end the standing animation
+  should blend in as slowly; for the heroes and some enemies it is asked for twice in the arrival's tick, and
+  `animation_player_set` given the animation it is still blending into starts it at once: the legs jump from mid-stride
+  to standing.
 - **Port** (`walk_ease.rs`): the drawing takes the mean of the places at the last 6 ticks, so the speed grows and falls
-  evenly over 6 ticks, the longer step is spread over them, and the character ends exactly on its place, while the legs
-  blend. On the way it is drawn 2.5 ticks behind the game's place, which decides everything as before. Only a fighter's
+  evenly over 6 ticks, the longer step is spread over them, and the character ends exactly on its place. On the way it is drawn 2.5 ticks behind the game's place, which decides everything as before. Only a fighter's
   walk steps are eased: one carried (the boat), pushed or placed is drawn where it is.
-- **Limit:** the standing pose is blended from the walk's last one, whose legs no longer step, so the feet slide a
-  little over the last ticks.
+- **Port, the legs** (`stride.rs`): each drawing's pose is worked out by the port and given to the animation player as
+  its own. The walk's animation goes on by the share of a full step the body is drawn moving, so the feet step from the
+  first tick to the last. The walk's share of the pose rises with that speed and falls over at least 9 ticks, the rest
+  being the pose stood in before or the animation the game now plays, so what follows the walk (an attack too) takes
+  over from the stride. The game's players run on untouched and make the footstep sounds; the stride starts 7.5 frames
+  before the walk's first, which keeps it in step with them. Animated attachments move with the body.
+- **Limit:** there are no animations for setting off or stopping: the poses are mixed number by number, so while the
+  body's speed changes a foot can still slide a little.
 - **Checking:** `Tools/Analysis/Scripts/WalkSteps.py` on a log with `--log-camera` prints how far each walk moves per
-  tick, by the game and as drawn.
+  tick, by the game and as drawn; the log's `stride:` lines have the walk's frame, the game's own and the share.
 
 ## The motion blur
 `render/motion_blur.rs`, `render/renderer/motion_blur.rs`, `motion_blur.metal`; off with `--no-object-motion-blur`.

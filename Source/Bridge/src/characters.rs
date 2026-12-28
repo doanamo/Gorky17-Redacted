@@ -35,6 +35,10 @@ pub struct Character {
     /// How many models hang on its attachments (`hung`).
     #[at(0x30d0)]
     hung_count: u32,
+    /// Non-zero while it plays its walking animation (`character_play_walk` sets it, any other
+    /// animation started clears it).
+    #[at(0x30dc)]
+    walk_playing: u8,
     /// Non-zero while a cutscene hides it ("away"), and for good once it has died
     /// (`character_die`).
     #[at(0x3114)]
@@ -324,6 +328,12 @@ pub fn body_owner() -> Option<Character> {
 /// Makes a .act object (object_load): class 0x50868c, drawn by character_draw; reads update, angle, rotSpeed (animated scenery).
 #[game_function(0x0042_1cf0, untyped, guess)]
 pub fn actor_create();
+
+/// Fastcall on a character: plays its walking animation (the next queued one, else its usual),
+/// and sets the walk's speed that goes with it; nothing while `walk_playing`. A walk's steps
+/// start with it.
+#[game_function(0x0042_2ea0, untyped, sure)]
+pub fn character_play_walk();
 
 /// Thiscall on a character: when its animation has ended, picks the next from its current animation set's weighted list (the idle and stand variants) with rand (`ANIMATION_PICK_RAND`).
 #[game_function(0x0042_2f90, untyped, guess)]

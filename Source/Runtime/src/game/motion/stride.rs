@@ -1,0 +1,217 @@
+//! stride.rs: a walking character's legs step as far as its body is drawn moving.
+//!
+//! **The original** (`Runtime/Motion.md`, "Walking"): the walk's animation goes on by a frame a
+//! tick, but only after the 9 ticks that blend the pose before into its first frame, so the feet
+//! slide for about a square as a walk starts; when it ends, the legs mostly jump from mid-stride
+//! to standing. With the body drawn slowing down (walk_ease.rs) the feet slid there too.
+//!
+//! **How:** for each drawing the pose is worked out here and given to the game as the
+//! animation's own. The walk's animation goes on by the share of a full step the body is drawn
+//! moving, from the first tick to the last; its share of the pose (`Stride::share`) grows and
+//! falls with that speed, over `SETTLE` ticks at least when it falls. The rest is the pose the
+//! character stood in before the walk or, after it, the one the game now plays. The body and its
+//! animated attachments go together. The game's own players go on as they were: they decide the
+//! sounds, whose steps `START` keeps the legs in time with.
+//!
+//! Part of `--smooth-walking`. With `--log-camera` a line per character and drawing.
+
+use bridge::characters::Character;
+use bridge::models::{Animation, AnimationPlayer, BLEND_INTO_NEW, Pose};
+use std::cell::RefCell;
+
+/// The fewest ticks from the full stride to standing.
+const SETTLE: f32 = 9.0;
+/// The walk's frame as it starts: the game's own starts 10 ticks late, ours is drawn 2.5 behind.
+const START: f32 = -7.5;
+
+/// A model's (the body's or an attachment's) part in the stride.
+#[derive(Clone, Default)]
+struct Part {
+    /// The walk's animation: none before the first walk.
+    walk: Option<Animation>,
+    /// The animation the game played at the last drawing.
+    played: Option<Animation>,
+    /// The pose without the walk, as last drawn.
+    standing: Vec<f32>,
+}
+
+/// A character's stride over the ticks, each value on the last tick and the one before.
+#[derive(Clone)]
+pub struct Stride {
+    tick: u32,
+    /// The walk animation's frame, counted from its first and not wrapped.
+    frame: [f32; 2],
+    /// The walk's share of the pose.
+    share: [f32; 2],
+    /// The game plays the walk.
+    walking: bool,
+    /// The game's own blend into the standing pose, from the walk's last, still runs.
+    leaving: bool,
+    /// The game blended the body into a new animation at the last drawing.
+    blending: bool,
+    parts: [Part; 5],
+}
+
+thread_local! {
+    /// The players given a pose for the drawing in progress, with their own pose and blending.
+    static GIVEN: RefCell<Vec<(AnimationPlayer, Option<Pose>, u8)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The body's animation player and its animated attachments', by their place.
+fn players(character: Character) -> impl Iterator<Item = (usize, AnimationPlayer)> {
+    let attached = (0..4).filter_map(move |i| {
+        let attachment = character.attachment(i);
+        attachment.animated().then(|| (i as usize + 1, attachment.animation()))
+    });
+    std::iter::once((0, character.animation())).chain(attached)
+}
+
+fn mix(from: &[f32], to: &[f32], share: f32) -> Vec<f32> {
+    from.iter().zip(to).map(|(a, b)| a + (b - a) * share).collect()
+}
+
+/// The two frames of a loop of `count` around `frame`, and how far it is between them.
+fn around(frame: f32, count: i32) -> (i32, i32, f32) {
+    let whole = frame.floor();
+    let first = (whole as i32).rem_euclid(count);
+    (first, (first + 1) % count, frame - whole)
+}
+
+/// The next share of the walk, `ticks` after `last`, at `speed` (of the full one).
+fn next_share(last: f32, speed: f32, ticks: f32) -> f32 {
+    speed.max(last - ticks / SETTLE).clamp(0.0, 1.0)
+}
+
+/// Gentle at both ends.
+fn smooth(share: f32) -> f32 {
+    share * share * (3.0 - 2.0 * share)
+}
+
+impl Stride {
+    pub fn new(tick: u32) -> Self {
+        Stride { tick, frame: [0.0; 2], share: [0.0; 2], walking: false, leaving: false, blending: false, parts: Default::default() }
+    }
+
+    /// Before the location's drawing: goes on to `tick`, the body drawn moving by `speed` (the
+    /// share of a full step) each tick up to it, and gives the character's models their poses.
+    pub fn before_draw(&mut self, character: Character, tick: u32, fraction: f32, speed: f32) {
+        let body = character.animation();
+        let playing = body.animation().get_checked();
+        if body.held().get() != 0 || playing.is_none() {
+            *self = Stride::new(tick);
+            return;
+        }
+        let walking = character.walk_playing().get() != 0;
+        let gap = tick.wrapping_sub(self.tick);
+        let blending = body.blending().get() == BLEND_INTO_NEW;
+        let changed = playing != self.parts[0].played;
+        if gap > super::characters::MAX_GAP {
+            *self = Stride { walking, ..Stride::new(tick) };
+        } else if self.walking && !walking {
+            self.leaving = true;
+        } else if walking {
+            self.leaving = false;
+        } else if changed {
+            // Out of a blend, the game blends on from the pose last drawn, stride and all; else
+            // from the last animation's own pose, so the stride goes on falling.
+            if self.blending && blending {
+                self.share = [0.0; 2];
+            }
+            self.leaving = false;
+        }
+        self.blending = blending;
+        self.walking = walking;
+        if gap > 0 {
+            let (ticks, speed) = (gap as f32, speed.clamp(0.0, 1.0));
+            if walking && self.share[1] == 0.0 {
+                self.frame[1] = START;
+            }
+            self.share = [self.share[1], next_share(self.share[1], speed, ticks)];
+            self.frame = [self.frame[1], self.frame[1] + speed * ticks];
+            self.tick = tick;
+        }
+        if self.leaving && self.share == [0.0; 2] && !blending {
+            self.leaving = false;
+        }
+        let f = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 1.0 };
+        let between = |v: [f32; 2]| v[0] + (v[1] - v[0]) * f;
+        let (share, frame) = (smooth(between(self.share)), between(self.frame));
+        if crate::state().log_camera
+            && (walking || self.leaving || changed || self.share[0] > 0.0)
+            && let Some(x) = character.x().get_checked()
+        {
+            let (name, own) = playing.map_or(Default::default(), |a| (a.name().to_string_lossy(), body.frame().get() - a.first_frame().get()));
+            eprintln!("gorky17: stride: tick {tick} obj {:#x} game frame {own} drawn {frame:.2} share {share:.3} walking {walking} {name} blending {}", x.place(), body.blending().get());
+        }
+        for (i, player) in players(character) {
+            self.parts[i].give(player, walking, self.leaving, frame, share, f);
+        }
+    }
+}
+
+impl Part {
+    fn give(&mut self, player: AnimationPlayer, walking: bool, leaving: bool, frame: f32, share: f32, fraction: f32) {
+        let (Some(set), Some(next)) = (player.set().get_checked(), player.next_pose().get_checked()) else { return };
+        self.played = player.animation().get_checked();
+        let bones = set.bone_count().get();
+        if walking {
+            self.walk = self.played;
+        } else {
+            // Leaving the walk, the game blends from its last pose: only where that leads.
+            let into_new = player.blending().get() == BLEND_INTO_NEW;
+            let next = next.numbers(bones);
+            self.standing = match player.from_pose().get_checked().filter(|_| player.blending().get() != 0 && !(into_new && leaving)) {
+                Some(from) => mix(&from.numbers(bones), &next, if into_new { player.blend(fraction) } else { fraction }),
+                None => next,
+            };
+        }
+        if !walking && !leaving && share == 0.0 {
+            return;
+        }
+        let Some(walk) = self.walk else { return };
+        let (first, count) = (walk.first_frame().get(), walk.last_frame().get() - walk.first_frame().get() + 1);
+        if count < 1 {
+            return;
+        }
+        // Backwards the frames come in the other order.
+        let frame = if walking && player.backwards().get() != 0 { -frame } else { frame };
+        let (a, b, way) = around(frame, count);
+        let (Some(a), Some(b), Some(free)) = (set.frame(first + a), set.frame(first + b), player.free_pose()) else { return };
+        let stride = mix(&a.numbers(bones), &b.numbers(bones), way);
+        let pose = if self.standing.len() == stride.len() { mix(&self.standing, &stride, share) } else { stride };
+        free.set_numbers(&pose);
+        GIVEN.with(|given| given.borrow_mut().push((player, player.next_pose().get(), player.blending().get())));
+        player.next_pose().set(Some(free));
+        player.blending().set(0);
+    }
+}
+
+/// After the drawing: the players' own poses back.
+pub fn after_draw() {
+    GIVEN.with(|given| {
+        for (player, next, blending) in given.borrow_mut().drain(..) {
+            player.next_pose().set(next);
+            player.blending().set(blending);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SETTLE, around, next_share, smooth};
+
+    #[test]
+    fn frames_go_round() {
+        assert_eq!(around(-7.5, 20), (12, 13, 0.5));
+        assert_eq!(around(19.25, 20), (19, 0, 0.25));
+        assert_eq!(around(20.0, 20), (0, 1, 0.0));
+    }
+
+    #[test]
+    fn the_stride_settles_slowly() {
+        assert_eq!(next_share(0.0, 0.5, 1.0), 0.5);
+        assert_eq!(next_share(1.0, 0.0, 1.0), 1.0 - 1.0 / SETTLE);
+        assert_eq!(next_share(0.05, 0.0, 1.0), 0.0);
+        assert_eq!((smooth(0.0), smooth(0.5), smooth(1.0)), (0.0, 0.5, 1.0));
+    }
+}

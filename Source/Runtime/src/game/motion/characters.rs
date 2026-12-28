@@ -30,11 +30,13 @@
 //! offset at once) the last offset is drawn shrinking to nothing, as the next step would have.
 //! By default claw_lift.rs draws the held one by the claw's height instead of the weight.
 //!
-//! **A walk** starts and stops gently: walk_ease.rs gives the place on each tick instead.
+//! **A walk** starts and stops gently: walk_ease.rs gives the place on each tick instead, and
+//! stride.rs the legs.
 //!
 //! `--no-smooth-characters` turns this off (the original). With `--log-camera` (a study) a line per
 //! character and drawing: the tick's values and the ones shown, and one per hold.
 
+use super::stride::{self, Stride};
 use super::walk_ease::{self, Places};
 use bridge::Var;
 use bridge::battle::BATTLE_RUNNING;
@@ -55,7 +57,7 @@ const JUMP: f32 = 64.0;
 const TURN: f32 = 1.5;
 
 /// Most ticks between two drawings that are still taken as one slow stretch of walking.
-const MAX_GAP: u32 = 8;
+pub const MAX_GAP: u32 = 8;
 
 #[derive(Clone, Copy)]
 struct Track {
@@ -82,6 +84,7 @@ struct Hold {
 thread_local! {
     static TRACKS: RefCell<HashMap<WorldObject, Track>> = RefCell::new(HashMap::new());
     static PLACES: RefCell<HashMap<WorldObject, Places>> = RefCell::new(HashMap::new());
+    static STRIDES: RefCell<HashMap<WorldObject, Stride>> = RefCell::new(HashMap::new());
     static HOLDS: RefCell<HashMap<WorldObject, Hold>> = RefCell::new(HashMap::new());
     /// Values written for the drawing in progress: (where, shown, the tick's).
     static WRITTEN: RefCell<Vec<(Var<f32>, f32, f32)>> = const { RefCell::new(Vec::new()) };
@@ -156,7 +159,8 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
                 // A unit the end of its turn has put straight still turns there (turn_speed.rs).
                 let mut now = game;
                 now[3] += crate::game::battle::turn_speed::still_to_turn(character, tick);
-                if blend_now && crate::state().smooth_walking && here.is_fighter() {
+                let walker = blend_now && crate::state().smooth_walking && here.is_fighter();
+                if walker {
                     let place = [game[0], game[1], game[2]];
                     let eased = PLACES.with(|places| {
                         let mut places = places.borrow_mut();
@@ -181,6 +185,14 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
                 if jumped(t.previous, t.current) {
                     t.previous = t.current;
                 }
+                if walker {
+                    let speed = (0..3).map(|i| (t.current[i] - t.previous[i]).powi(2)).sum::<f32>().sqrt();
+                    let full = character.walk_velocity().coordinates().map(|v| v.get().powi(2)).iter().sum::<f32>().sqrt();
+                    let speed = if full > 0.0 { speed / full } else { 0.0 };
+                    STRIDES.with(|strides| {
+                        strides.borrow_mut().entry(here).or_insert_with(|| Stride::new(tick)).before_draw(character, tick, fraction, speed)
+                    });
+                }
                 let shown = if blend_now { blend(t.previous, t.current, fraction) } else { now };
                 if crate::state().log_camera {
                     eprintln!(
@@ -199,6 +211,7 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
         });
         tracks.retain(|k, _| seen.contains(k));
     });
+    STRIDES.with(|strides| strides.borrow_mut().retain(|k, _| seen.contains(k)));
     PLACES.with(|places| places.borrow_mut().retain(|k, _| seen.contains(k)));
     HOLDS.with(|holds| holds.borrow_mut().retain(|k, _| seen.contains(k)));
 }
@@ -296,6 +309,7 @@ pub fn written(point: Point) -> bool {
 /// After the drawing: the tick's values back, where the drawing left ours. Each hold's offset per
 /// unit of weight is kept from the drawing, for the end of a release.
 pub fn after_draw() {
+    stride::after_draw();
     HOLDS.with(|holds| {
         for h in holds.borrow_mut().values_mut() {
             if !h.ended && h.shown > 0.01 {
