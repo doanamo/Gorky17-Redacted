@@ -370,10 +370,11 @@ Direct3D (Metal) only, not in F1's original look; the last step over the scene (
 - **Contrast:** the darker parts get deeper, and what is lit in a dark place brighter. In a bright place
   (`used_to_light`, as for the bloom) what is lit gets a little dimmer instead: brightened too, the lab's turquoise
   floor, the brightest of the game, glared.
-- **The blacks go back to black:** the mist and the haze lay a thin grey over what the paintings leave black, and the
-  dark look goes with it though the mean brightness does not rise (the port at the start: a quarter of the original's
-  picture is under 3 of 256 levels, of the ungraded one's under 14). Pulled down much further, scenery the clouds shade
-  turns to mud (`01_port`'s tower).
+- **The dark parts go only some of the way back to black:** the mist and the haze lay a thin grey over what the paintings
+  leave black, and the dark look goes with it though the mean brightness does not rise (the port at the start: a quarter
+  of the original's picture is under 3 of 256 levels, of the ungraded one's under 14). Pulling the darkest down most, to
+  match it, clips: they have few levels, which become one flat black, and scenery the clouds shade turns to mud
+  (`01_port`'s tower). So the darkening fades out toward black, and a grain of under one level hides the bands.
 - **The 3D bodies are hardly darkened,** by this or the vignette, or characters in shadow vanish. The step that looks at
   the surroundings keeps where they are in its small picture's alpha: the grade can't read the depths itself, as they
   belong to the pass it draws in. At the game's size the edge is soft, so no outline shows.
