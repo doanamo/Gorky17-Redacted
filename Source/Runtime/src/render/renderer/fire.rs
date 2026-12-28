@@ -15,6 +15,8 @@ struct Kind {
     kernels: [Kernel; KERNELS.len()],
     picture: Pipeline,
     upscale: Pipeline,
+    /// The same, added to the other fires' on one body (`own_fire`).
+    upscale_added: Pipeline,
 }
 
 pub(super) struct Pipelines {
@@ -138,13 +140,19 @@ impl Ahead {
             }
             self.library.newFunctionWithName_constantValues_error(&NSString::from_str(name), &values).map_err(|e| format!("no {name}: {e}"))
         };
-        let make = |function_made: Retained<ProtocolObject<dyn MTLFunction>>, fragment: &str, formats: &[MTLPixelFormat], twin: bool| -> Result<Pipeline, String> {
+        let make = |function_made: Retained<ProtocolObject<dyn MTLFunction>>, fragment: &str, formats: &[MTLPixelFormat], twin: bool, added: bool| -> Result<Pipeline, String> {
             let d = MTLRenderPipelineDescriptor::new();
             d.setVertexFunction(Some(&*function(&self.library, "vertex_fire")?));
             d.setFragmentFunction(Some(&*function_made));
             for (i, f) in formats.iter().enumerate() {
                 // SAFETY: indexes below 8 exist.
-                unsafe { d.colorAttachments().objectAtIndexedSubscript(i) }.setPixelFormat(*f);
+                let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(i) };
+                a.setPixelFormat(*f);
+                if added {
+                    a.setBlendingEnabled(true);
+                    a.setSourceRGBBlendFactor(MTLBlendFactor::One);
+                    a.setDestinationRGBBlendFactor(MTLBlendFactor::One);
+                }
             }
             if twin {
                 d.setRasterSampleCount(self.samples);
@@ -159,8 +167,9 @@ impl Ahead {
             }
             Ok(Kind {
                 kernels: kernels.try_into().map_err(|_| "kernels missing")?,
-                picture: make(of(grid, "fragment_fire")?, "fragment_fire", &[MTLPixelFormat::RG11B10Float, MTLPixelFormat::RG16Float, MTLPixelFormat::R32Float], false)?,
-                upscale: make(of(grid, "fragment_fire_upscale")?, "fragment_fire_upscale", &[MTLPixelFormat::RG11B10Float, MTLPixelFormat::RG16Float], false)?,
+                picture: make(of(grid, "fragment_fire")?, "fragment_fire", &[MTLPixelFormat::RG11B10Float, MTLPixelFormat::RG16Float, MTLPixelFormat::R32Float], false, false)?,
+                upscale: make(of(grid, "fragment_fire_upscale")?, "fragment_fire_upscale", &[MTLPixelFormat::RG11B10Float, MTLPixelFormat::RG16Float], false, false)?,
+                upscale_added: make(of(grid, "fragment_fire_upscale")?, "fragment_fire_upscale", &[MTLPixelFormat::RG11B10Float, MTLPixelFormat::RG16Float], false, true)?,
             })
         };
         let quality = crate::state().fire_quality;
@@ -171,7 +180,7 @@ impl Ahead {
             burst: kind(quality.burst())?,
             blast: kind(quality.blast())?,
             remains: kind(quality.remains())?,
-            over: make(function(&self.library, "fragment_fire_over")?, "fragment_fire_over", &[MTLPixelFormat::BGRA8Unorm], true)?,
+            over: make(function(&self.library, "fragment_fire_over")?, "fragment_fire_over", &[MTLPixelFormat::BGRA8Unorm], true, false)?,
         })
     }
 }
@@ -209,6 +218,9 @@ struct Volume {
     /// Its box's corners on the twin.
     corners: [[f32; 2]; 8],
     shown: bool,
+    /// Its picture is over this frame's twin (`fire_over`), and how it was drawn.
+    laid: bool,
+    look: Option<Look>,
     /// What its picture was drawn for.
     drawn: Option<Drawn>,
     /// What its grids hold is another fire's or nothing yet.
@@ -242,6 +254,16 @@ struct Drawn {
     view: [[f32; 4]; 7],
     fit: [f32; 6],
     strength: f32,
+}
+
+/// How a picture was drawn, for the same fire on a body drawn after it (`own_fire`): the view, the
+/// twin's, the shader's `Fire`, and the twin's pixels a small one is wide.
+#[derive(Clone, Copy)]
+struct Look {
+    view: [[f32; 4]; 7],
+    fit: [f32; 6],
+    params: Params,
+    per: usize,
 }
 
 /// The shader's `FireJet`.
@@ -308,6 +330,8 @@ impl Volume {
             picture: None,
             corners: [[0.0; 2]; 8],
             shown: false,
+            laid: false,
+            look: None,
             drawn: None,
             unused: true,
         })
@@ -643,7 +667,7 @@ impl Renderer {
         }
         let mut fires = Vec::with_capacity(burns.len());
         for (number, volume) in &mut self.fire.volumes {
-            volume.shown = false;
+            (volume.shown, volume.laid) = (false, false);
             let Some(burn) = burns.iter().find(|b| b.number == *number) else { continue };
             volume.unused |= burn.new;
             if burn.steps > 0 {
@@ -734,10 +758,11 @@ impl Renderer {
         let Some(encoder) = picture_pass(&commands, &[&small[0], &small[1], &small[2]]) else { return false };
         for (burn, size, top) in &seen {
             encoder.setRenderPipelineState(&pipelines.of(burn.grid).picture);
-            let Some(volume) = self.fire.volumes.get(&burn.number) else { continue };
+            let Some(volume) = self.fire.volumes.get_mut(&burn.number) else { continue };
             let Some((_, _, first)) = &volume.picture else { continue };
             let params: Params = [[burn.step, burn.metre, burn.time, burn.strength], [per(burn.grid) as f32, *top as f32, 0.0, burn.seed], [burn.origin[0], burn.origin[1], burn.origin[2], 0.0], burn.fuel.place()];
             let view = burn.view(ways, first.map(|v| v as f32));
+            volume.look = Some(Look { view, fit, params, per: per(burn.grid) });
             encoder.setViewport(MTLViewport { originX: 0.0, originY: *top as f64, width: size[0] as f64, height: size[1] as f64, znear: 0.0, zfar: 1.0 });
             encoder.setScissorRect(MTLScissorRect { x: 0, y: *top, width: size[0], height: size[1] });
             // SAFETY: textures and buffers as the shader declares them.
@@ -777,6 +802,7 @@ impl Renderer {
                 encoder.setFragmentTexture_atIndex(Some(&bodies), 4);
                 encoder.setFragmentBytes_length_atIndex(NonNull::from(&from_small).cast(), std::mem::size_of_val(&from_small), 1);
                 encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 2);
+                encoder.setFragmentBytes_length_atIndex(NonNull::from(&[0.0f32; 4]).cast(), 16, 3);
             }
             draw_outline(&encoder, &volume.corners, 1.0, first.map(|v| v as f32), [fire.width() as f32, fire.height() as f32]);
             encoder.endEncoding();
@@ -797,6 +823,9 @@ impl Renderer {
         let rect = MTLScissorRect { x: first[0], y: first[1], width: fire.width(), height: fire.height() };
         if rect.x + rect.width > self.size.0 as usize || rect.y + rect.height > self.size.1 as usize {
             return; // the twin has another size since
+        }
+        if let Some(volume) = self.fire.volumes.get_mut(&number) {
+            volume.laid = true;
         }
         encoder.setRenderPipelineState(&pipelines.over);
         encoder.setDepthStencilState(Some(&self.depth_state(8, false)));
@@ -819,5 +848,114 @@ impl Renderer {
             game(rect.x + rect.width, self.size.0, cols()) + 1.0,
             game(rect.y + rect.height, self.size.1, H) + 1.0,
         ]);
+    }
+
+    /// The fires laid over the twin so far, as they are on the body fading out whose depths were just
+    /// drawn, for its colours (`Own`): the flames before it and their light on it, all fires in one.
+    pub fn own_fire(&mut self) {
+        let (w, h) = (self.size.0 as usize, self.size.1 as usize);
+        let Some(area) = self.own_scissor((w, h), 1, 2) else { return };
+        if self.fire.volumes.values().all(|v| !v.laid) {
+            return;
+        }
+        self.end_pass();
+        // Each fire's small picture where the body is, one below the other: how far down, and the part.
+        let mut fires = Vec::new();
+        let mut below = [0, 0];
+        for (number, volume) in self.fire.volumes.iter().filter(|(_, v)| v.laid) {
+            let (Some((fire, _, first)), Some(look)) = (&volume.picture, volume.look) else { continue };
+            let size = [fire.width(), fire.height()];
+            let from = [area.x, area.y].map(|v| v as i64);
+            let to = [area.x + area.width, area.y + area.height].map(|v| v as i64);
+            let small = size.map(|n| n.div_ceil(look.per));
+            // The scaling reads a pixel around.
+            let low: [usize; 2] = std::array::from_fn(|k| ((from[k] - first[k] as i64).max(0) as usize / look.per).saturating_sub(2));
+            let high: [usize; 2] = std::array::from_fn(|k| ((to[k] - first[k] as i64).max(0) as usize).div_ceil(look.per).saturating_add(2).min(small[k]));
+            let on = (0..2).all(|k| to[k] > first[k] as i64 && from[k] < (first[k] + size[k]) as i64 && low[k] < high[k]);
+            if on {
+                fires.push((*number, look, *first, size, small, below[1], low, high));
+                below = [below[0].max(small[0]), below[1] + small[1]];
+            }
+        }
+        if fires.is_empty() {
+            return;
+        }
+        let device = self.device.clone();
+        let make = |format, w, h| texture(&device, format, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok();
+        let formats = [MTLPixelFormat::RG11B10Float, MTLPixelFormat::RG16Float];
+        if self.own.fire.as_ref().is_none_or(|t| (t[0].width(), t[0].height()) != (w, h)) {
+            self.own.fire = (|| Some([make(formats[0], w, h)?, make(formats[1], w, h)?]))();
+        }
+        if !self.fire.small.as_ref().is_some_and(|t| t[0].width() >= below[0] && t[0].height() >= below[1]) {
+            let (w, h) = (below[0].next_multiple_of(128), below[1].next_multiple_of(256));
+            self.fire.small = (|| Some([make(formats[0], w, h)?, make(formats[1], w, h)?, make(MTLPixelFormat::R32Float, w, h)?]))();
+        }
+        let (Some(own), Some(small), Some(noise), Some(pipelines)) = (self.own.fire.clone(), self.fire.small.clone(), self.fire.noise.clone(), self.fire.pipelines.as_ref()) else { return };
+        let Some(commands) = command_buffer(&self.queue) else { return };
+        let Some(encoder) = picture_pass(&commands, &[&small[0], &small[1], &small[2]]) else { return };
+        for (number, look, first, _, size, top, low, high) in &fires {
+            let volume = &self.fire.volumes[number];
+            let mut params = look.params;
+            // Everything seen here is a body (`fragment_fire`).
+            (params[1][1], params[1][2]) = (*top as f32, 1.0);
+            encoder.setRenderPipelineState(&pipelines.of(volume.grid).picture);
+            encoder.setViewport(MTLViewport { originX: 0.0, originY: *top as f64, width: size[0] as f64, height: size[1] as f64, znear: 0.0, zfar: 1.0 });
+            encoder.setScissorRect(MTLScissorRect { x: low[0], y: top + low[1], width: high[0] - low[0], height: high[1] - low[1] });
+            // SAFETY: textures and buffers as the shader declares them.
+            unsafe {
+                for (i, t) in [&self.depth, &volume.heat[volume.latest], &noise, &self.white, &volume.places].into_iter().enumerate() {
+                    encoder.setFragmentTexture_atIndex(Some(t), i);
+                }
+                if let Some(field) = &volume.field {
+                    encoder.setFragmentTexture_atIndex(Some(&field.map), 5);
+                    encoder.setFragmentTexture_atIndex(Some(&field.spill), 6);
+                }
+                encoder.setFragmentTexture_atIndex(Some(&volume.flow[0]), 7);
+                encoder.setFragmentBytes_length_atIndex(NonNull::from(&look.view).cast(), std::mem::size_of_val(&look.view), 0);
+                encoder.setFragmentBytes_length_atIndex(NonNull::from(&look.fit).cast(), std::mem::size_of_val(&look.fit), 1);
+                encoder.setFragmentBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of_val(&params), 2);
+                encoder.setFragmentBuffer_offset_atIndex(Some(&volume.lights), 0, 3);
+            }
+            draw_outline(&encoder, &volume.corners, 2.0 * look.per as f32 + 1.0, first.map(|v| v as f32), size.map(|n| (n * look.per) as f32));
+        }
+        encoder.endEncoding();
+        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        for (i, t) in own.iter().enumerate() {
+            // SAFETY: indexes below 8 exist.
+            let c = unsafe { pass.colorAttachments().objectAtIndexedSubscript(i) };
+            c.setTexture(Some(t));
+            c.setLoadAction(MTLLoadAction::Clear);
+            c.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 0.0 });
+            c.setStoreAction(MTLStoreAction::Store);
+        }
+        let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return };
+        for (number, look, first, size, small_size, top, _, _) in &fires {
+            let volume = &self.fire.volumes[number];
+            // Where the fire's picture and the body meet.
+            let (x, y) = (area.x.max(first[0]), area.y.max(first[1]));
+            let (x1, y1) = ((area.x + area.width).min(first[0] + size[0]).min(w), (area.y + area.height).min(first[1] + size[1]).min(h));
+            if x >= x1 || y >= y1 {
+                continue;
+            }
+            encoder.setScissorRect(MTLScissorRect { x, y, width: x1 - x, height: y1 - y });
+            encoder.setRenderPipelineState(&pipelines.of(volume.grid).upscale_added);
+            let from_small = [look.per as f32, *top as f32, small_size[0] as f32, small_size[1] as f32];
+            let onto = [first[0] as f32, first[1] as f32, 1.0, 0.0];
+            // SAFETY: textures and values as the shader declares them.
+            unsafe {
+                for (i, t) in [&self.depth, &small[0], &small[1], &small[2], &self.white].into_iter().enumerate() {
+                    encoder.setFragmentTexture_atIndex(Some(t), i);
+                }
+                encoder.setFragmentBytes_length_atIndex(NonNull::from(&look.view).cast(), std::mem::size_of_val(&look.view), 0);
+                encoder.setFragmentBytes_length_atIndex(NonNull::from(&from_small).cast(), std::mem::size_of_val(&from_small), 1);
+                encoder.setFragmentBytes_length_atIndex(NonNull::from(&look.fit).cast(), std::mem::size_of_val(&look.fit), 2);
+                encoder.setFragmentBytes_length_atIndex(NonNull::from(&onto).cast(), std::mem::size_of_val(&onto), 3);
+            }
+            draw_outline(&encoder, &volume.corners, 1.0, [0.0; 2], [w as f32, h as f32]);
+        }
+        encoder.endEncoding();
+        commands.commit();
+        self.committed("own fire", &commands);
+        self.own.burnt = true;
     }
 }

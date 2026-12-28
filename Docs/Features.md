@@ -68,7 +68,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 
 ## Models
 - **Smooth models**: characters, barrels, oxygen cylinders and some animated scenery as curved surfaces (Loop subdivision), sharp edges rounded, colours shaded smoothly, textures undistorted, the barrel's label unbroken, Garcia's cement blocks kept square and his gun in shape, with soft edges, the Judge's and the Hornet's spikes kept pointed. `render/models/`. Off: `--no-smooth-models` (`--smooth-*`, `--no-smooth-shading`).
-- **Whole fades**: items pulsing near a hero and dying enemies' bodies fade as one solid shape, without their hidden faces showing through (Metal). `whole_fade.rs`. Off: `--no-whole-fades`.
+- **Whole fades**: items pulsing near a hero and dying enemies' bodies, with the weapons in their hands, fade as one solid shape, without their hidden faces showing through and in the same light, mist and fire glow as before (Metal). `whole_fade.rs`. Off: `--no-whole-fades`.
 
 ## Shadows
 - **Shadow maps** (default): characters shade themselves, each other and the scenery, with a soft edge. `render/shadows/map.rs`. Off: `--no-real-shadows` (`--shadow-strength`, `--shadow-body`).

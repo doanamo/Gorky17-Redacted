@@ -598,6 +598,44 @@ thread_local! {
     static LAST_LIGHT: std::cell::Cell<Option<Light>> = const { std::cell::Cell::new(None) };
     /// The frame's shadow pass, for the ground mist (`for_mist`): the closed map and the shader's parameters.
     static FOR_MIST: std::cell::RefCell<Option<(Texture, Vec<u8>)>> = const { std::cell::RefCell::new(None) };
+    /// The frame's light is laid over its picture (`light_laid`): what is drawn from then on doesn't get it.
+    static LAID: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The object whose faces are taken after that (`fading_starts`), and whether they are its body's.
+    static FADING: std::cell::Cell<Option<(WorldObject, bool)>> = const { std::cell::Cell::new(None) };
+    /// Where the body that faded last this frame stands on screen, and its feet's depth.
+    static FADING_FEET: std::cell::Cell<Option<(WorldObject, [f32; 2], f32)>> = const { std::cell::Cell::new(None) };
+}
+
+/// The frame's shadows, clouds and mist go over what is drawn so far (render/shadows/penumbra.rs, `upload`).
+pub fn light_laid() {
+    LAID.set(true);
+}
+
+/// Whether they do already.
+pub fn is_light_laid() -> bool {
+    LAID.get()
+}
+
+/// A body fading out (or with `body` false the weapon in its hands) is drawn after the frame's light
+/// was laid (whole_fade.rs): its faces join the casters', for the light on itself (`fading_light`).
+pub fn fading_starts(who: WorldObject, body: bool) {
+    FADING.set(Some((who, body)));
+}
+
+/// Its depths are drawn: the light on it as on any body, for the renderer to draw its colours with
+/// (`Renderer::shadow_pass`, `own`), and where it stands, if known, for its mist.
+pub fn fading_light() -> Option<(WorldObject, [f32; 2], f32)> {
+    let who = FADING.get()?.0;
+    let s = crate::state();
+    if !(s.shadow_maps && shadow_pass(true)) {
+        cloud_pass(true);
+    }
+    FADING_FEET.get().filter(|f| f.0 == who)
+}
+
+/// Its colours are drawn next: its faces are not taken twice.
+pub fn fading_ends() {
+    FADING.set(None);
 }
 
 /// The frame's shadow map and the shader's `ShadowParams` (their bytes), if the shadow pass ran:
@@ -729,12 +767,14 @@ pub fn point_values(p: Point) -> [f32; 3] {
 }
 
 fn mesh_faces_timed(faces: Option<MeshFaces>, count: i32) {
-    let object = DRAWING_OBJECT.get();
+    // Once the light is laid the current object is the main pass's last, whatever is drawn.
+    let fading = FADING.get();
+    let object = if LAID.get() { fading.map(|f| f.0) } else { DRAWING_OBJECT.get() };
     // The Software Renderer has no use for a shadow map: its drawing stays exactly the game's.
     if !crate::state().direct3d {
         return;
     }
-    let caster = FRAME.with_borrow(|fr| fr.casters.contains(&object));
+    let caster = if LAID.get() { fading.is_some() } else { FRAME.with_borrow(|fr| fr.casters.contains(&object)) };
     if crate::state().log_shadow {
         // Which objects draw meshes, and whether they are this frame's casters (the user's
         // speckles: parts perhaps missing from the map).
@@ -752,6 +792,12 @@ fn mesh_faces_timed(faces: Option<MeshFaces>, count: i32) {
     let ((ma, ta), (mb, tb)) = (transform_values(VIEW_TRANSFORM), transform_values(MESH_TRANSFORM));
     let apply = |m: &[f32; 9], t: [f32; 3], p: [f32; 3]| -> [f32; 3] { std::array::from_fn(|r| m[3 * r] * p[0] + m[3 * r + 1] * p[1] + m[3 * r + 2] * p[2] + t[r]) };
     let to_camera = |p: [f32; 3]| apply(&ma, ta, apply(&mb, tb, p));
+    if let Some((who, true)) = fading {
+        if let Some((at, depth)) = crate::render::shadows::penumbra::feet_of_fading(who, to_camera) {
+            crate::render::scenery_light::note_feet(Some(who), at[0], at[1]);
+            FADING_FEET.set(Some((who, at, depth)));
+        }
+    }
     // This call's points, in vectors kept between calls (cleared here; an early return below
     // just drops them): camera space, model space (both wound outward), whether each face's
     // corners were swapped for that, and the model positions as the mesh gives them (bits).
@@ -1079,28 +1125,39 @@ pub fn skip_game_fill(_this: ShadowCasters, _first: u32, _second: u32) -> Flow {
 pub fn shadow_pass_instead() -> Flow {
     FOR_MIST.set(None);
     PROFILE.with_borrow_mut(|p| p.frames += 1);
+    if !shadow_pass(false) {
+        // No caster in view: the clouds go on.
+        cloud_pass(false);
+    }
+    Flow::Done(())
+}
+
+/// The map, the bodies' own lighting and the light worked out from both: over the whole frame, or `own`
+/// where the body fading out is, with its faces among the casters'. False without a caster in view.
+fn shadow_pass(own: bool) -> bool {
     let view = FRAME.with_borrow(|frame| {
-        let light = frame_light(frame)?;
+        // A body fading out alone in view has the light of the last frame with a caster.
+        let light = frame_light(frame).or(LAST_LIGHT.get().filter(|_| own))?;
         LAST_LIGHT.set(Some(light));
         let view = timed("map triangles (CPU)", || light_view(light, &frame.triangles, soft_edge_spare(&frame.triangles)))?;
         GPU.with_borrow_mut(|gpu| {
             let g = gpu_or_new(gpu)?;
             let commands = timed("map and closing (GPU, waited)", || g.draw(&frame.triangles, &frame.owners, light, &view));
-            g.maps += 1;
-            dump(g, frame, light);
+            if !own {
+                g.maps += 1;
+                dump(g, frame, light);
+            }
             Some((view, light, commands))
         })
     });
     if view.is_none() {
-        // No caster in view: the clouds go on.
-        cloud_pass();
-        return Flow::Done(());
+        return false;
     }
     let s = crate::state();
     if let (Some((view, light, map_commands)), Some((target, Some(z)))) = (view, s.ddraw.target_and_depth()) {
         let cols = crate::game::widescreen::width() as usize;
         let Some(m) = s.ddraw.metal.as_mut() else {
-            return Flow::Done(());
+            return true;
         };
         let (scenery, version) = timed("Z-buffer values (CPU)", || m.scenery_values(z));
         let line = scenery_line();
@@ -1171,18 +1228,20 @@ pub fn shadow_pass_instead() -> Flow {
                 });
                 if let (Some(facing), Some(smooth)) = (g.facing.as_ref(), smooth) {
                     let _t = Timer::new("shadow pass encoded (CPU)");
-                    clouds::with_clouds(|clouds| m.shadow_pass(target, &g.closed, &g.owner, facing, &scenery, &smooth, &g.min_map, bytes, &feet_and_grounds, clouds));
-                    FOR_MIST.set(Some((g.closed.clone(), bytes.to_vec())));
+                    clouds::with_clouds(|clouds| m.shadow_pass(target, &g.closed, &g.owner, facing, &scenery, &smooth, &g.min_map, bytes, &feet_and_grounds, clouds, own));
+                    if !own {
+                        FOR_MIST.set(Some((g.closed.clone(), bytes.to_vec())));
+                    }
                 }
             }
         });
     }
-    Flow::Done(())
+    true
 }
 
 /// The clouds' shadows alone (render/clouds.rs), by the same pass: where no caster is in view, and
-/// without the shadow maps, whose game's own shadows are drawn after.
-pub fn cloud_pass() {
+/// without the shadow maps, whose game's own shadows are drawn after. `own`: only on the body fading out.
+pub fn cloud_pass(own: bool) {
     let s = crate::state();
     if !clouds::here() || s.shadow_debug != 0 {
         return;
@@ -1200,7 +1259,7 @@ pub fn cloud_pass() {
         if let Some(commands) = &commands {
             m.note_committed("smooth", commands);
         }
-        clouds::with_clouds(|clouds| m.shadow_pass(target, &g.closed, &g.owner, &g.min_map, &scenery, &smooth, &g.min_map, bytes, &[], clouds));
+        clouds::with_clouds(|clouds| m.shadow_pass(target, &g.closed, &g.owner, &g.min_map, &scenery, &smooth, &g.min_map, bytes, &[], clouds, own));
     });
 }
 
@@ -1302,6 +1361,10 @@ pub fn end_frame() {
         }
         frame.clear();
     });
+    LAID.set(false);
+    FADING.set(None);
+    FADING_FEET.set(None);
+    crate::render::whole_fade::frame_over();
 }
 
 /// Without `--shadow-maps`: the casters drawn into a map only for `--dump-shadow-map`.

@@ -208,7 +208,8 @@ The game's own flame: drawn with `--no-volumetric-fire`, in walks and past nine 
   so the flame fades over the pixels around an edge.
 - **A dying body** keeps burning while it fades out, drawn see-through in the late pass, just before its flame. A
   burning one is added to the outlines then, where it is nearer than the bodies there, so its flame keeps to the same
-  rules as before the fade; no other flame does so with it, which would leave a hole as it vanishes.
+  rules as before the fade; no other flame does so with it, which would leave a hole as it vanishes. (A body that
+  doesn't burn is added too, for its rim light, and the flames pass it over.)
 - **Limits:** another's flame meets a body fading out as in the original, and so do bodies past the
   frame's first 64 and all with the walk's flattened camera. The late pass's other fire (the game's own explosions, flame thrower's stream, Molotov and burning ground) is drawn
   apart and unchanged.

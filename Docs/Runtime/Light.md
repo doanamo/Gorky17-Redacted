@@ -222,7 +222,7 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.
   as wide as the body's: in full a thin rifle became a white stick, and at three quarters its whole barrel paled. A
   chest has one like a body's, also while it pulses see-through near a hero (blended by the same alpha, so it pulses
   with it), and so have the items whose models are smoothed by name (the oxygen cylinders, a barrel). Other items have
-  none, being as small as guns, nor has a dying body fading out. Another body in front is no outline. Nor is an edge
+  none, being as small as guns. A dying body keeps its own as it fades (with `--no-whole-fades` it has none). Another body in front is no outline. Nor is an edge
   that faces the ground, the light standing above. For the same reason it weakens down the body, to half at the feet: as
   strong all the way, it drew a line around the figure. It fades out over the last 12 game pixels above the character's
   root, with none below it: the boots had their soles outlined on the ground.

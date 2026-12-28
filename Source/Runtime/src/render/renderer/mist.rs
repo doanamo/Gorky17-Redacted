@@ -4,7 +4,7 @@
 //! stored there anyway).
 
 use super::*;
-use crate::render::mist::Frame;
+use crate::render::mist::{Frame, Params};
 
 /// The mist is worked out at every Nth twin pixel each way: it has no fine detail, and its edges
 /// at what stands in it come from the depths when it is scaled up. At every second where the twin
@@ -48,10 +48,33 @@ pub(super) struct Mist {
     rays: bool,
     /// Whether this frame's mist is worked out: what is drawn from then on can take it.
     fresh: bool,
+    /// What it was worked out from.
+    sources: Option<Sources>,
     /// The frame's draws that must show through the mist (`Layer::Through`), drawn once more
     /// over it; and whether that is being done now.
     through: Vec<Through>,
     pub(super) again: bool,
+}
+
+/// What the frame's mist is worked out from, for a body fading out to get its own (`own_mist`).
+#[derive(Clone)]
+struct Sources {
+    params: Params,
+    fit: [f32; 6],
+    grid: [f32; 8],
+    volume: [f32; 8],
+    plane: PlaneParams,
+    scenery: Buffer,
+    pattern: Texture,
+    glow: Texture,
+    flow: Texture,
+    detail: Texture,
+    lights: Texture,
+    around: Texture,
+    floors: Texture,
+    fine_depths: Texture,
+    fine_edges: Texture,
+    map_depths: Texture,
 }
 
 /// A draw kept to be drawn once more over the mist: as `Renderer::draw` took it.
@@ -72,7 +95,7 @@ const BLEND_BY_ALPHA: (u32, u32) = (5, 6);
 
 impl Mist {
     pub(super) fn new() -> Mist {
-        Mist { lighting: None, lights: None, pipelines: None, low: None, full: None, glow: None, around: None, floors: None, pattern: None, detail: None, no_shadows: None, flows: Reuse::new(), flow: None, pending: None, rays: false, fresh: false, through: Vec::new(), again: false }
+        Mist { lighting: None, lights: None, pipelines: None, low: None, full: None, glow: None, around: None, floors: None, pattern: None, detail: None, no_shadows: None, flows: Reuse::new(), flow: None, pending: None, rays: false, fresh: false, sources: None, through: Vec::new(), again: false }
     }
 
     /// The twins have another size: the mist's pictures are made anew.
@@ -101,6 +124,7 @@ impl Renderer {
     /// A frame is over (a Flip): its mist and what was kept for it are no longer of use.
     pub fn mist_frame_over(&mut self) {
         self.mist.fresh = false;
+        self.mist.sources = None;
         self.mist.through.clear();
     }
 
@@ -184,7 +208,9 @@ impl Renderer {
         if !self.depth_ready || self.plain {
             return;
         }
-        let Some([low_pipeline, even_pipeline, upscale_pipeline, _]) = self.mist_pipelines() else { return };
+        if self.mist_pipelines().is_none() {
+            return;
+        }
         let Some((lighting, lights)) = self.mist_lights() else { return };
         let device = self.device.clone();
         if self.mist.glow.as_ref().is_none_or(|g| g.0 != frame.glow.key) {
@@ -266,7 +292,7 @@ impl Renderer {
         if self.mist.full.as_ref().is_none_or(|t| (t.width(), t.height()) != (w, h)) {
             self.mist.full = target_of(MTLPixelFormat::RGBA8Unorm, w, h);
         }
-        let (Some((low, low_depth, even, edges)), Some(full)) = (self.mist.low.clone(), self.mist.full.clone()) else { return };
+        let Some(full) = self.mist.full.clone() else { return };
         let Some(commands) = command_buffer(&self.queue) else { return };
         let fit = self.shifted_fit(self.world_shift.unwrap_or([0.0; 2]));
         // The shader's `MistGrid`: where the twin's first pixel lies on the map, in twin pixels (the
@@ -302,69 +328,11 @@ impl Renderer {
         }
         encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: lights.width(), height: lights.height(), depth: lights.depth() }, MTLSize { width: 8, height: 8, depth: 4 });
         encoder.endEncoding();
-        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
-        // SAFETY: attachments 0 and 1 exist; textures and buffers as the shaders declare them, and
-        // every pixel of the targets is written (one triangle over all).
-        unsafe {
-            for (i, t) in [&low, &low_depth].into_iter().enumerate() {
-                let c = pass.colorAttachments().objectAtIndexedSubscript(i);
-                c.setTexture(Some(t));
-                c.setLoadAction(MTLLoadAction::DontCare);
-                c.setStoreAction(MTLStoreAction::Store);
-            }
-            let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return };
-            encoder.setRenderPipelineState(&low_pipeline);
-            encoder.setFragmentTexture_atIndex(Some(&self.depth), 0);
-            encoder.setFragmentTexture_atIndex(Some(&pattern), 1);
-            encoder.setFragmentTexture_atIndex(Some(&glow), 2);
-            encoder.setFragmentTexture_atIndex(Some(&flow), 3);
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&frame.params).cast(), std::mem::size_of_val(&frame.params), 0);
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 1);
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&grid).cast(), std::mem::size_of_val(&grid), 2);
-            encoder.setFragmentBuffer_offset_atIndex(Some(&scenery), 0, 3);
-            encoder.setFragmentTexture_atIndex(Some(&detail), 4);
-            encoder.setFragmentTexture_atIndex(Some(&lights), 5);
-            encoder.setFragmentTexture_atIndex(Some(&around), 6);
-            encoder.setFragmentTexture_atIndex(Some(&floors), 7);
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&volume).cast(), std::mem::size_of_val(&volume), 4);
-            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
-            encoder.endEncoding();
-            let pass = MTLRenderPassDescriptor::renderPassDescriptor();
-            for (i, t) in [&even, &edges].into_iter().enumerate() {
-                let c = pass.colorAttachments().objectAtIndexedSubscript(i);
-                c.setTexture(Some(t));
-                c.setLoadAction(MTLLoadAction::DontCare);
-                c.setStoreAction(MTLStoreAction::Store);
-            }
-            let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return };
-            encoder.setRenderPipelineState(&even_pipeline);
-            encoder.setFragmentTexture_atIndex(Some(&low), 0);
-            encoder.setFragmentTexture_atIndex(Some(&low_depth), 1);
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&frame.params).cast(), std::mem::size_of_val(&frame.params), 0);
-            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
-            encoder.endEncoding();
-            let pass = MTLRenderPassDescriptor::renderPassDescriptor();
-            let c = pass.colorAttachments().objectAtIndexedSubscript(0);
-            c.setTexture(Some(&full));
-            c.setLoadAction(MTLLoadAction::DontCare);
-            c.setStoreAction(MTLStoreAction::Store);
-            let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return };
-            encoder.setRenderPipelineState(&upscale_pipeline);
-            encoder.setFragmentTexture_atIndex(Some(&self.depth), 0);
-            encoder.setFragmentTexture_atIndex(Some(&even), 1);
-            encoder.setFragmentTexture_atIndex(Some(&low_depth), 2);
-            encoder.setFragmentTexture_atIndex(Some(&edges), 3);
-            encoder.setFragmentTexture_atIndex(Some(&fine_depths), 4);
-            encoder.setFragmentTexture_atIndex(Some(&fine_edges), 5);
-            encoder.setFragmentTexture_atIndex(Some(&map_depths), 6);
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&plane).cast(), std::mem::size_of_val(&plane), 4);
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&grid).cast(), std::mem::size_of_val(&grid), 0);
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&frame.params).cast(), std::mem::size_of_val(&frame.params), 1);
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 2);
-            encoder.setFragmentBuffer_offset_atIndex(Some(&scenery), 0, 3);
-            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
-            encoder.endEncoding();
+        let sources = Sources { params: frame.params, fit, grid, volume, plane, scenery, pattern, glow, flow, detail, lights, around, floors, fine_depths, fine_edges, map_depths };
+        if self.mist_layers(&commands, &sources, &full, false).is_none() {
+            return;
         }
+        self.mist.sources = Some(sources);
         commands.commit();
         if let Some((_, t)) = self.mist.flow.take_if(|_| frame.flow.is_some()) {
             // Kept in use until this command buffer is done; the latest stays at hand.
@@ -386,6 +354,125 @@ impl Renderer {
             self.draw(t.target, t.depth, t.kind, &t.vertices, t.indices.as_deref(), &t.states, t.texture, None, None);
         }
         self.mist.again = false;
+    }
+
+    /// The mist at every few pixels, evened out, and scaled up into `full` (mist.metal), from the depth twin as
+    /// it is now; with `own` only where the body fading out was just drawn.
+    fn mist_layers(&mut self, commands: &CommandBuffer, s: &Sources, full: &Texture, own: bool) -> Option<()> {
+        let [low_pipeline, even_pipeline, upscale_pipeline, _] = self.mist_pipelines()?;
+        let (low, low_depth, even, edges) = self.mist.low.clone()?;
+        // Each step reads up to two low pixels around its own, and the low pixels lie up to one off.
+        let part = |size, scale, spare| own.then(|| self.own_scissor(size, scale, spare)).flatten();
+        let (low_part, full_part) = (part((low.width(), low.height()), s.grid[0] as usize, 6), part((full.width(), full.height()), 1, 2));
+        if own && (low_part.is_none() || full_part.is_none()) {
+            return None;
+        }
+        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        // SAFETY: attachments 0 and 1 exist; textures and buffers as the shaders declare them, and
+        // every pixel of the targets that is read is written (one triangle over all, or over its own part).
+        unsafe {
+            for (i, t) in [&low, &low_depth].into_iter().enumerate() {
+                let c = pass.colorAttachments().objectAtIndexedSubscript(i);
+                c.setTexture(Some(t));
+                c.setLoadAction(MTLLoadAction::DontCare);
+                c.setStoreAction(MTLStoreAction::Store);
+            }
+            let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return None };
+            if let Some(part) = low_part {
+                encoder.setScissorRect(part);
+            }
+            encoder.setRenderPipelineState(&low_pipeline);
+            encoder.setFragmentTexture_atIndex(Some(&self.depth), 0);
+            encoder.setFragmentTexture_atIndex(Some(&s.pattern), 1);
+            encoder.setFragmentTexture_atIndex(Some(&s.glow), 2);
+            encoder.setFragmentTexture_atIndex(Some(&s.flow), 3);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&s.params).cast(), std::mem::size_of_val(&s.params), 0);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&s.fit).cast(), std::mem::size_of_val(&s.fit), 1);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&s.grid).cast(), std::mem::size_of_val(&s.grid), 2);
+            encoder.setFragmentBuffer_offset_atIndex(Some(&s.scenery), 0, 3);
+            encoder.setFragmentTexture_atIndex(Some(&s.detail), 4);
+            encoder.setFragmentTexture_atIndex(Some(&s.lights), 5);
+            encoder.setFragmentTexture_atIndex(Some(&s.around), 6);
+            encoder.setFragmentTexture_atIndex(Some(&s.floors), 7);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&s.volume).cast(), std::mem::size_of_val(&s.volume), 4);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+            encoder.endEncoding();
+            let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+            for (i, t) in [&even, &edges].into_iter().enumerate() {
+                let c = pass.colorAttachments().objectAtIndexedSubscript(i);
+                c.setTexture(Some(t));
+                c.setLoadAction(MTLLoadAction::DontCare);
+                c.setStoreAction(MTLStoreAction::Store);
+            }
+            let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return None };
+            if let Some(part) = low_part {
+                encoder.setScissorRect(part);
+            }
+            encoder.setRenderPipelineState(&even_pipeline);
+            encoder.setFragmentTexture_atIndex(Some(&low), 0);
+            encoder.setFragmentTexture_atIndex(Some(&low_depth), 1);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&s.params).cast(), std::mem::size_of_val(&s.params), 0);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+            encoder.endEncoding();
+            let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+            let c = pass.colorAttachments().objectAtIndexedSubscript(0);
+            c.setTexture(Some(full));
+            c.setLoadAction(MTLLoadAction::DontCare);
+            c.setStoreAction(MTLStoreAction::Store);
+            let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return None };
+            if let Some(part) = full_part {
+                encoder.setScissorRect(part);
+            }
+            encoder.setRenderPipelineState(&upscale_pipeline);
+            encoder.setFragmentTexture_atIndex(Some(&self.depth), 0);
+            encoder.setFragmentTexture_atIndex(Some(&even), 1);
+            encoder.setFragmentTexture_atIndex(Some(&low_depth), 2);
+            encoder.setFragmentTexture_atIndex(Some(&edges), 3);
+            encoder.setFragmentTexture_atIndex(Some(&s.fine_depths), 4);
+            encoder.setFragmentTexture_atIndex(Some(&s.fine_edges), 5);
+            encoder.setFragmentTexture_atIndex(Some(&s.map_depths), 6);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&s.plane).cast(), std::mem::size_of_val(&s.plane), 4);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&s.grid).cast(), std::mem::size_of_val(&s.grid), 0);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&s.params).cast(), std::mem::size_of_val(&s.params), 1);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&s.fit).cast(), std::mem::size_of_val(&s.fit), 2);
+            encoder.setFragmentBuffer_offset_atIndex(Some(&s.scenery), 0, 3);
+            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+            encoder.endEncoding();
+        }
+        Some(())
+    }
+
+    /// The frame's mist on the body fading out whose depths were just drawn, for its colours (`Own`).
+    /// `stands`: its feet as `Params` lists them (render/mist.rs), if known.
+    pub fn own_mist(&mut self, stands: Option<[f32; 4]>) {
+        let Some(mut s) = self.mist.sources.clone().filter(|_| self.mist.fresh) else { return };
+        if let Some(stands) = stands {
+            // The only one: it is no caster, and the others' feet are not its.
+            s.params[104] = 1.0;
+            s.params[108..112].copy_from_slice(&stands);
+        }
+        self.end_pass();
+        let Some(like) = self.mist.full.clone() else { return };
+        let (w, h) = (like.width(), like.height());
+        if self.own.mist.as_ref().is_none_or(|t| (t.width(), t.height()) != (w, h)) {
+            self.own.mist = texture(&self.device, MTLPixelFormat::RGBA8Unorm, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok();
+        }
+        let (Some(full), Some(commands)) = (self.own.mist.clone(), command_buffer(&self.queue)) else { return };
+        if self.mist_layers(&commands, &s, &full, true).is_none() {
+            return;
+        }
+        commands.commit();
+        // The wake's picture is in use until this is done too.
+        if let Some(kept) = self.mist.flows.items.iter_mut().find(|(t, _)| Retained::as_ptr(t) == Retained::as_ptr(&s.flow)) {
+            kept.1 = commands.clone();
+        }
+        self.committed("own mist", &commands);
+        self.own.misty = true;
+    }
+
+    /// Whether the clouds' rays stand before this frame's mist (`fragment_apply_mist`).
+    pub(super) fn mist_rays(&self) -> bool {
+        self.mist.rays
     }
 
     /// The mist over the open pass's twin (its pass's first draw after the light, `Mist::pending`).

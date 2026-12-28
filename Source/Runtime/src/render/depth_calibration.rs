@@ -22,6 +22,7 @@ pub fn measure(table: u32, scale_low: u32, scale_high: u32, offset_low: u32, off
         return Flow::RunOriginal;
     }
     crate::render::shadows::map::new_location();
+    crate::render::shadows::penumbra::new_location();
     crate::render::scenery_light::new_location();
     crate::render::fire::new_location();
     crate::render::scorch::new_location();

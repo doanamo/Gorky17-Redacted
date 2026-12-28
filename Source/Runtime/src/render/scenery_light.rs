@@ -20,7 +20,7 @@
 //! dinghy's. All on the CPU: a few dozen cells a draw (a few hundred for a wide one), no GPU pass.
 //!
 //! **The rim light** (`--no-rim-light`; characters, the weapons in their hands, chests and
-//! the large items the smooth models name, not see-through bodies): a stylised back-light along the outline, from the one side where the scenery is brightest (`Cells::surroundings`, `rim`),
+//! the large items the smooth models name): a stylised back-light along the outline, from the one side where the scenery is brightest (`Cells::surroundings`, `rim`),
 //! in its colour, and brighter than the backdrop, to lift the figure off it. The shader finds the
 //! outline in the bodies the pass draws (`Renderer::draw_outlines`) and fades the light
 //! where the light above is dark: a leg in a hard shadow has none. It goes by the mean of the cells
@@ -432,7 +432,9 @@ pub fn note_model(model: Model) {
             _ => Kind::SmallItem,
         });
         CHARACTER.set(if from == BODY_DRAW { body_owner() } else { None });
-        OBJECT.set(if from == BODY_DRAW { CHARACTER.get().map(|c| c.object()) } else { DRAWING_OBJECT.get() });
+        // The weapon of a body fading out is drawn when the current object is another (whole_fade.rs).
+        let holder = if from == BODY_DRAW { CHARACTER.get() } else { crate::render::flame::owner().filter(|_| from == WEAPON_DRAW) };
+        OBJECT.set(holder.map(|c| c.object()).or(if from == BODY_DRAW { None } else { DRAWING_OBJECT.get() }));
     }
 }
 
@@ -480,19 +482,23 @@ pub struct Light {
     /// along it.
     pub outline: Option<WorldObject>,
     pub rim: Option<Rim>,
-    /// A burning body fading out, which takes part in the outlines only for its own flame.
+    /// A body fading out, which joins the outlines of those drawn before it.
     pub fading: bool,
     /// What to show: 0 the picture, 1 the light alone, 2 the rim light alone.
     pub debug: u32,
 }
 
 impl Light {
-    /// The same for a see-through draw: a fading body has no rim light, takes no part in an
-    /// outline, but a burning one for its own flame (flame.rs), and doesn't hide a flame; a large item pulsing near a hero keeps its outline and its
-    /// rim light, which pulses with it.
+    /// The same for a see-through draw: a large item pulsing near a hero and a body fading out as a
+    /// whole (whole_fade.rs) keep their outline and their rim light, which pulses or fades with them.
+    /// Face by face (`--no-whole-fades`) a body has no rim light and takes no part in an outline, but a
+    /// burning one for its own flame (flame.rs). Neither hides a flame.
     pub fn see_through(self) -> Light {
         if matches!(KIND.get(), Kind::LargeItem) {
             return self;
+        }
+        if crate::render::whole_fade::drawing_body() {
+            return Light { fading: self.outline.is_some(), ..self };
         }
         let outline = self.outline.filter(|&o| crate::render::flame::fading(o));
         Light { outline, rim: None, fading: outline.is_some(), ..self }

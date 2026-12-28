@@ -45,7 +45,9 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 // `outlines`, less 1) of the bodies it covers by where they stand (x, y) and of its own (z, w), as
 // 64 bits each; it fades by its alpha (`flame_fades.x` 1) or its colours (2). `flame_across`,
 // `flame_along`: a pixel's place on the ground, its depth times these times (x, y, 1);
-// `flame_line`: the burning body's there (`flame_left`).
+// `flame_line`: the burning body's there (`flame_left`). `mist`: x the layer (`Renderer::mist_layer`); on
+// a body drawn after the frame's light and mist (renderer.rs, `Own`) y 1 to put its light on it, z 1
+// its mist, and w 1 where the clouds' rays stand before that; `flame_fades.y` 1 to put the fires on it.
 #define LEG_COLUMNS 3
 #define LEG_ROWS 4
 #define RIM_SHEEN 0.22
@@ -53,6 +55,9 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 #define RIM_ROOT 12.0
 #define RIM_LEGS 0.5
 struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; uint4 flame; uint4 flame_fades; float4 flame_across; float4 flame_along; float4 flame_line; uint4 mist; };
+static float3 fire_laid(float3 behind, float3 glow, float2 through);    // fire.metal
+// The moon's, of the clouds' rays (`fragment_apply_light`).
+constant float3 RAY_COLOUR = float3(0.62, 0.78, 1.0);
 
 static float luminance(float3 c) { return dot(c, float3(0.2126, 0.7152, 0.0722)); }
 
@@ -179,7 +184,8 @@ struct Shaded { float4 color [[color(0)]]; float depth [[depth(any)]]; };
 fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(0)]],
                             sampler smp [[sampler(0)]], constant Shading &s [[buffer(0)]],
                             texture2d<float> alpha_tex [[texture(1)]], texture2d<uint> outlines [[texture(2)]],
-                            texture2d<float> mist [[texture(3)]]) {
+                            texture2d<float> mist [[texture(3)]], texture2d<float> own_light [[texture(4)]],
+                            texture2d<float> own_fire [[texture(5)]], texture2d<float> own_rest [[texture(6)]]) {
     float4 c = in.diffuse;
     if (s.textured != 0) {
         float4 t = tex.sample(smp, in.uv);
@@ -234,6 +240,20 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
         if (s.flame_fades.x == 1) c.a *= left; else c.rgb *= left;
     }
     o.color = saturate(c);
+    // As `fragment_apply_light` and `fragment_apply_mist` lay them over the twin.
+    if (s.mist.y != 0 || s.mist.z != 0) {
+        float2 l = s.mist.y != 0 ? own_light.read(uint2(in.position.xy)).xy : float2(1.0, 0.0);
+        o.color.rgb = saturate(o.color.rgb * l.x + RAY_COLOUR * l.y);
+        if (s.mist.z != 0) {
+            float4 m = mist.read(uint2(in.position.xy));
+            if (s.mist.w != 0) m.rgb += RAY_COLOUR * l.y * m.a;
+            o.color.rgb = saturate(m.rgb + o.color.rgb * (1.0 - m.a));
+        }
+    }
+    if (s.flame_fades.y != 0) {
+        float2 through = own_rest.read(uint2(in.position.xy)).rg;
+        o.color.rgb = fire_laid(o.color.rgb, own_fire.read(uint2(in.position.xy)).rgb, float2(exp(-through.x), through.y));
+    }
     if (s.mist.x != 0) {
         // The frame's ground mist here (render/mist.rs; premultiplied, its alpha what it hides).
         float4 m = mist.read(uint2(in.position.xy));
@@ -1287,7 +1307,6 @@ fragment float2 fragment_light_upscale(Plain in [[stage_in]], DEPTH_TEXTURE dept
 
 // The light of `fragment_shadow_light` at this pixel, for the twin to be multiplied by (the
 // alpha), and its rays in the moon's colour, added to that.
-constant float3 RAY_COLOUR = float3(0.62, 0.78, 1.0);
 fragment float4 fragment_apply_light(Plain in [[stage_in]], texture2d<float> light [[texture(0)]]) {
     float2 l = light.read(uint2(in.position.xy)).xy;
     return float4(RAY_COLOUR * l.y, l.x);

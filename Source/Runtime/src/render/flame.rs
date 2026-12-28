@@ -74,6 +74,11 @@ pub fn drawing_status(who: Character) -> bool {
     OWNER.get() == Some(who)
 }
 
+/// The character whose status is drawn: the bodies drawn then fade out, with the weapon in their hands.
+pub fn owner() -> Option<Character> {
+    OWNER.get()
+}
+
 /// Whether a character's status is drawn and not its flame: its marks and texts, which glow but
 /// are no lights (lights.rs).
 pub fn marking() -> bool {

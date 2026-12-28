@@ -579,6 +579,24 @@ pub enum ModelPass {
     Front,
 }
 
+/// The frame's light, mist and fires on a body drawn after they were laid over the frame, one fading out
+/// (render/whole_fade.rs): worked out for it alone once its depths are drawn (`shadow_pass`,
+/// `own_mist` and `own_fire`), and put on its colours as they are drawn (`ModelPass::Front`).
+#[derive(Default)]
+struct Own {
+    /// What the depths' draws cover (game pixels, as drawn): left, top, right, bottom.
+    area: Option<[f32; 4]>,
+    /// As `Renderer::light` and the mist's `full`, right only within the area.
+    light: Option<Texture>,
+    mist: Option<Texture>,
+    /// The fires' colour, and how much shows through them (as minus its logarithm) and their light.
+    fire: Option<[Texture; 2]>,
+    /// Whether each is worked out for the body being drawn.
+    lit: bool,
+    misty: bool,
+    burnt: bool,
+}
+
 /// A location's whole background (background_plane.rs) on the GPU: `key` names its pixels,
 /// `twins` the twins' size it was upscaled for.
 struct BackgroundMap {
@@ -692,6 +710,8 @@ pub struct Renderer {
     exact_depth: Option<Vec<u16>>,
     /// Which pass of a model faded as a whole the draws are (`set_model_pass`).
     model_pass: ModelPass,
+    /// The light and mist of the body fading out that is drawn.
+    own: Own,
     /// Uploaded textures, by surface (`TextureCopies`); stale when the game unlocks the surface
     /// (rewritten), dropped when it releases it.
     textures: HashMap<u32, TextureCopies>,
@@ -1272,6 +1292,7 @@ impl Renderer {
             all_written: false,
             exact_depth: None,
             model_pass: ModelPass::Normal,
+            own: Own::default(),
             textures: HashMap::new(),
             texel_tables: HashMap::new(),
             pipelines,
@@ -2428,10 +2449,12 @@ impl Renderer {
     /// (`scenery`: the Z-buffer in guest memory, 0..1, `cols()` × 480, from `scenery_values`), the parameters (the
     /// shader's `ShadowParams`), the casters' feet (x, y, length, offset from the scenery's line)
     /// and the map's minimum-depth pyramid (`min_map`); `clouds`: the clouds' shadows with it
-    /// (render/clouds.rs), none indoors.
-    pub fn shadow_pass(&mut self, target: Mem, map: &ProtocolObject<dyn MTLTexture>, owner: &ProtocolObject<dyn MTLTexture>, facing: &ProtocolObject<dyn MTLTexture>, scenery: &Buffer, smooth: &ProtocolObject<dyn MTLBuffer>, min_map: &ProtocolObject<dyn MTLTexture>, params: &[u8], feet: &[[f32; 4]], clouds: Option<(&crate::render::clouds::Params, &crate::render::clouds::Share)>) {
+    /// (render/clouds.rs), none indoors. `own`: only where the body fading out was just drawn, for
+    /// its own draws (`Own`); the twin has its light already.
+    pub fn shadow_pass(&mut self, target: Mem, map: &ProtocolObject<dyn MTLTexture>, owner: &ProtocolObject<dyn MTLTexture>, facing: &ProtocolObject<dyn MTLTexture>, scenery: &Buffer, smooth: &ProtocolObject<dyn MTLBuffer>, min_map: &ProtocolObject<dyn MTLTexture>, params: &[u8], feet: &[[f32; 4]], clouds: Option<(&crate::render::clouds::Params, &crate::render::clouds::Share)>, own: bool) {
         let Some(index) = self.target_index(target.surface) else { return };
-        if !self.depth_ready {
+        // `--shadow-debug` shows its colours on what the pass itself finds.
+        if !self.depth_ready || own && (self.own.area.is_none() || crate::state().shadow_debug != 0) {
             return;
         }
         let cloud_maps = clouds.map(|(_, share)| self.cloud_maps(share));
@@ -2444,8 +2467,9 @@ impl Renderer {
         let debug = crate::state().shadow_debug != 0;
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
         let (w, h) = (self.targets[index].color.width(), self.targets[index].color.height());
-        if !debug && self.light.as_ref().is_none_or(|l| (l.width(), l.height()) != (w, h)) {
-            self.light = Some(texture(&self.device, MTLPixelFormat::RG32Float, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).expect("Direct3D on Metal: no light texture"));
+        let light = if own { &mut self.own.light } else { &mut self.light };
+        if !debug && light.as_ref().is_none_or(|l| (l.width(), l.height()) != (w, h)) {
+            *light = Some(texture(&self.device, MTLPixelFormat::RG32Float, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).expect("Direct3D on Metal: no light texture"));
         }
         // `--shadow-light-scale N`: the light at every Nth pixel first (`light_low`, with its
         // depths), then scaled up into `light` by depth (`fragment_light_upscale`).
@@ -2454,13 +2478,14 @@ impl Renderer {
         if let Some((lw, lh)) = low.filter(|&size| self.light_low.as_ref().is_none_or(|l| (l.width(), l.height()) != size)) {
             self.light_low = Some(texture(&self.device, MTLPixelFormat::RGBA32Float, lw, lh, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).expect("Direct3D on Metal: no light texture"));
         }
+        let light = if own { &self.own.light } else { &self.light };
         // SAFETY: attachment 0 exists; the textures are live.
         unsafe {
             let c = pass.colorAttachments().objectAtIndexedSubscript(0);
             let t = &self.targets[index];
-            match (&t.samples, if low.is_some() { &self.light_low } else { &self.light }) {
+            match (&t.samples, if low.is_some() { &self.light_low } else { light }) {
                 (_, Some(l)) if !debug => {
-                    // Every pixel is written (one triangle over the whole texture).
+                    // Every pixel that is read is written (one triangle over the whole texture, or its own part).
                     c.setTexture(Some(l));
                     c.setLoadAction(MTLLoadAction::DontCare);
                     c.setStoreAction(MTLStoreAction::Store);
@@ -2480,6 +2505,10 @@ impl Renderer {
         }
         let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
+        // The upscale reads the low pixels around.
+        if let Some(part) = own.then(|| self.own_scissor(low.unwrap_or((w, h)), if low.is_some() { scale } else { 1 }, 2)).flatten() {
+            encoder.setScissorRect(part);
+        }
         encoder.setRenderPipelineState(if debug { &self.shadow } else if low.is_some() { &self.shadow_light_low } else { &self.shadow_light });
         let feet = if feet.is_empty() { &[[0.0f32; 4]][..] } else { feet };
         let feet_bytes = std::mem::size_of_val(feet);
@@ -2520,7 +2549,7 @@ impl Renderer {
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }
         encoder.endEncoding();
-        if let (Some(_), Some(light), Some(light_low)) = (low, &self.light, &self.light_low) {
+        if let (Some(_), Some(light), Some(light_low)) = (low, if own { &self.own.light } else { &self.light }, &self.light_low) {
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();
             // SAFETY: attachment 0 exists; the textures are live and as the shader declares them.
             unsafe {
@@ -2529,6 +2558,9 @@ impl Renderer {
                 c.setLoadAction(MTLLoadAction::DontCare);
                 c.setStoreAction(MTLStoreAction::Store);
                 let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
+                if let Some(part) = own.then(|| self.own_scissor((w, h), 1, 2)).flatten() {
+                    encoder.setScissorRect(part);
+                }
                 encoder.setRenderPipelineState(&self.light_upscale);
                 encoder.setFragmentTexture_atIndex(Some(&self.depth), 0);
                 encoder.setFragmentTexture_atIndex(Some(light_low), 1);
@@ -2539,7 +2571,11 @@ impl Renderer {
             }
         }
         commands.commit();
-        self.committed("shadow", &commands);
+        self.committed(if own { "own light" } else { "shadow" }, &commands);
+        if own {
+            self.own.lit = true;
+            return;
+        }
         if !debug {
             self.pending_light = Some(target);
         }
@@ -2798,7 +2834,12 @@ impl Renderer {
         let ([r, g, b], [right, down]) = (rim.colour, rim.from);
         // Where the draw lies in the ground mist (renderer/mist.rs, `mist_layer`).
         let mist_layer = self.mist_layer(blend);
-        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, [r, g, b, 0.0], [right, down, rim.width, rim.tall], sides, [fades, 0, 0, 0], ground, [mist_layer, 0, 0, 0]);
+        // The frame's light and mist on a body drawn after them (`Own`).
+        let own = self.model_pass == ModelPass::Front;
+        let (own_light, own_mist) = (self.own.light.clone().filter(|_| own && self.own.lit), self.own.mist.clone().filter(|_| own && self.own.misty));
+        let own_fire = self.own.fire.clone().filter(|_| own && self.own.burnt);
+        let own = [own_light.is_some() as u32, own_mist.is_some() as u32, self.mist_rays() as u32];
+        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, [r, g, b, 0.0], [right, down, rim.width, rim.tall], sides, [fades, own_fire.is_some() as u32, 0, 0], ground, [mist_layer, own[0], own[1], own[2]]);
         let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
         // Geometry ending inside the picture's first or last pixel: see `snap_to_picture_edge`.
         let mut indices = indices;
@@ -2814,6 +2855,12 @@ impl Renderer {
             },
             false => vertices,
         };
+        if self.model_pass == ModelPass::Depths {
+            self.own.area = vertices.iter().fold(self.own.area, |a, v| {
+                let [l, t, r, b] = a.unwrap_or([f32::MAX, f32::MAX, f32::MIN, f32::MIN]);
+                Some([l.min(v.x), t.min(v.y), r.max(v.x), b.max(v.y)])
+            });
+        }
         let (vertex_buffer, vertex_offset) = self.arena_slice(vertices);
         // SAFETY: buffers and textures as the shader declares them; indices below the vertex count
         // (checked in `primitive`).
@@ -2828,7 +2875,13 @@ impl Renderer {
             encoder.setFragmentTexture_atIndex(Some(texture.as_ref().map(|t| &t.0).unwrap_or(&self.white)), 0);
             encoder.setFragmentSamplerState_atIndex(Some(&sampler), 0);
             encoder.setFragmentTexture_atIndex(Some(font.as_ref().map(|f| &f.fields).or(texture.as_ref().and_then(|t| t.2.as_ref())).unwrap_or(&self.white)), 1);
-            encoder.setFragmentTexture_atIndex(Some(self.mist.full.as_ref().filter(|_| mist_layer != 0).unwrap_or(&self.white)), 3);
+            encoder.setFragmentTexture_atIndex(Some(own_mist.as_ref().or(self.mist.full.as_ref().filter(|_| mist_layer != 0)).unwrap_or(&self.white)), 3);
+            if own_light.is_some() {
+                encoder.setFragmentTexture_atIndex(own_light.as_deref(), 4);
+            }
+            for (i, t) in own_fire.iter().flatten().enumerate() {
+                encoder.setFragmentTexture_atIndex(Some(t), 5 + i);
+            }
             match &indices {
                 Some(i) => {
                     let (index_buffer, index_offset) = self.arena_slice(i);
@@ -3818,6 +3871,26 @@ impl Renderer {
     /// Which pass of a model faded as a whole the next draws are (render/whole_fade.rs).
     pub fn set_model_pass(&mut self, pass: ModelPass) {
         self.model_pass = pass;
+        if pass != ModelPass::Front {
+            (self.own.area, self.own.lit, self.own.misty, self.own.burnt) = (None, false, false, false);
+        }
+    }
+
+    /// Whether any of the body whose depths were drawn is in the picture.
+    pub fn own_seen(&self) -> bool {
+        self.own_scissor((self.size.0 as usize, self.size.1 as usize), 1, 0).is_some()
+    }
+
+    /// The part of a texture with a pixel for every `scale` × `scale` of the twin's that covers the body
+    /// whose depths were drawn, and `spare` pixels around it; None out of the picture.
+    fn own_scissor(&self, size: (usize, usize), scale: usize, spare: usize) -> Option<MTLScissorRect> {
+        let [left, top, right, bottom] = self.own.area?;
+        let per = [self.size.0 as f32 / cols() as f32, self.size.1 as f32 / H as f32].map(|p| p / scale as f32);
+        let low = |v: f32, per: f32| ((v * per).floor().max(0.0) as usize).saturating_sub(spare);
+        let high = |v: f32, per: f32, end: usize| ((v * per).ceil().max(0.0) as usize + spare).min(end);
+        let (x, y) = (low(left, per[0]), low(top, per[1]));
+        let (x1, y1) = (high(right, per[0], size.0), high(bottom, per[1], size.1));
+        (x < x1 && y < y1).then(|| MTLScissorRect { x, y, width: x1 - x, height: y1 - y })
     }
 
     /// `measure_zbuffer_depths` (f_0040bba0) starts or ends (depth_calibration.rs). It draws
@@ -4517,6 +4590,7 @@ impl Renderer {
         self.pending_light = None;
         self.light = None;
         self.light_low = None;
+        self.own = Own::default();
         self.mist.resized();
         self.motion_blur.resized();
         self.targets.clear();

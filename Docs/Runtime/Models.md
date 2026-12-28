@@ -168,14 +168,28 @@ Performance.md; open work: Todo.md.
   face over the picture by the model's alpha, in the model's face order, with the depth test and writes as set. A face
   drawn before a nearer one shows through it; one drawn after a nearer one is hidden: the faces show as a patchwork (an
   open chest's inside walls through its front). `object_draw` is called in this mode from `item_draw`'s pulse
-  (`ITEM_PULSE_DRAW`) and for a dying body (`character_draw_fading`, through `BODY_DRAW` like the body's normal draw,
-  which runs in mode 0). The current mode is kept at 0x54b1dc.
+  (`ITEM_PULSE_DRAW`) and for a dying body and the weapon in its hands (`character_draw_fading`, through `BODY_DRAW`
+  and `WEAPON_DRAW` like the normal draw, which runs in mode 0). The current mode is kept at 0x54b1dc.
 - **Port** (`whole_fade.rs`, Metal): such an `object_draw` runs twice, the renderer told which pass (`ModelPass`): first
   only depths, always written, no colour; then the colours with LESS taken as LESSEQUAL, so only the faces whose depths
   are the model's nearest pass. Both passes use the same vertex function and the same vertices, so the depths match
   exactly (no fighting seen). The flip resets the pass. The shadow pass's `object_draw` (casters only) is left alone.
   `--no-whole-fades` keeps the original. Cost: none in the Trabant profile (no such draws there); the model's CPU work
   is done twice while it fades.
+- **The light on a dying body:** it is drawn in the late pass, after the frame's shadows, bodies' own lighting, clouds,
+  mist and fires were laid over the picture, all of them worked out from the depth twin. Without them it changed at the
+  fade's first frame: brighter in the dark and in mist, darker by a fire. So between the two passes, with its depths in
+  the twin, they are worked out again within its rectangle on screen (`Own` in `renderer.rs`; its faces join the
+  shadow map's for its own shade), and its colours are drawn with them. Fires are added up into one picture, which is
+  near enough where two cover one body.
+- **Where a dying body stands:** the game registers no shadow caster for it, which is where a body's feet come from. They
+  are those of its last frame as one, in the model's space (the pose no longer changes), through the model's transform
+  now: kept on screen instead, the scenery's light on it would be another place's once the camera moves.
+- **Limits:** its shadow on the ground goes at the fade's first frame, as in the original. The motion blur, the dust and
+  the blood in the air pass it by.
+- **Check:** at the fade's first frame only the ground's shadow may change: `ReproDeath.sh` with
+  `--no-volumetric-fire --no-explosion-fires --no-explosion-embers --no-scorch-marks`, frames 1666 and 1667. Weapons and
+  many bodies at once: `BattlePoisonDeaths.txt` with `--level 03__museum_guard` or `05__lab_generatorentrance`.
 - **Checked:** the port store's chest opened and left full (`--level 01_port_store`, Open, Cancel), F2 shots while it
   pulses: with the switch its inside walls show through its front, without it the front fades as one; `ReproDeath.sh`
   frames 1680-1755 differ in the body only.

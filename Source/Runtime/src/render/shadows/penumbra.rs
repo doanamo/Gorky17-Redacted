@@ -110,7 +110,11 @@ static STATE: Mutex<Penumbra> =
 /// A model-space point of the caster registered last, on screen as the original puts its box's
 /// corners: the transform it left, the perspective, then x' = (x + 1) · W / 2, y' = (1 − y) · H / 2.
 fn to_screen(p: [f32; 3]) -> (f32, f32) {
-    let mut v = to_camera(p);
+    on_screen(to_camera(p))
+}
+
+/// The same for a point in camera space.
+fn on_screen(mut v: [f32; 3]) -> (f32, f32) {
     if PERSPECTIVE.get() && v[2] != 0.0 {
         let k = PERSPECTIVE_SCALE.get() / v[2];
         v[0] *= k;
@@ -180,6 +184,24 @@ fn ground_plane(at: [f32; 3]) -> [f32; 4] {
     [n[0], n[1], n[2], -(n[0] * f[0] + n[1] * f[1] + n[2] * f[2])]
 }
 
+thread_local! {
+    /// Each caster's feet in its model's space, as last found.
+    static STOOD: std::cell::RefCell<std::collections::HashMap<WorldObject, [f32; 3]>> = std::cell::RefCell::new(Default::default());
+}
+
+/// A location was loaded: its objects are others.
+pub fn new_location() {
+    STOOD.with_borrow_mut(|s| s.clear());
+}
+
+/// The feet of a body that fades out, which casts no shadow any more, on screen and their depth: those of
+/// its last frame as a caster (its pose stays), by its model's transform now.
+pub fn feet_of_fading(who: WorldObject, to_camera: impl Fn([f32; 3]) -> [f32; 3]) -> Option<([f32; 2], f32)> {
+    let camera = to_camera(STOOD.with_borrow(|s| s.get(&who).copied())?);
+    let (x, y) = on_screen(camera);
+    Some(([x, y], -camera[2]))
+}
+
 /// Hook on `shadow_project_caster` (f_00419970: the shadow object; the ground height, two mesh
 /// words, the box's min and max, the object, the model): runs the original, then notes the feet
 /// of a caster it took.
@@ -209,6 +231,13 @@ pub fn caster(
     let (lo, hi) = (values(min), values(max));
     let (cx, cz) = feet_in_model(lo, hi);
     let foot = to_screen([cx, ground, cz]);
+    if let Some(who) = object {
+        STOOD.with_borrow_mut(|s| {
+            if s.len() < 256 || s.contains_key(&who) {
+                s.insert(who, [cx, ground, cz]);
+            }
+        });
+    }
     // The scenery's depth line (render/shadows/map.rs) measures the Z-buffer under the feet.
     let feet_camera = to_camera([cx, ground, cz]);
     crate::render::shadows::map::note_feet(object, foot.0, foot.1, -feet_camera[2]);
@@ -410,6 +439,7 @@ pub fn feet_objects() -> Vec<Option<WorldObject>> {
 pub fn upload() -> Flow {
     if crate::state().shadow_maps && crate::state().direct3d {
         let done = crate::render::shadows::map::shadow_pass_instead();
+        crate::render::shadows::map::light_laid();
         crate::render::mist::pass();
         crate::render::motion_blur::pass();
         crate::render::dust::pass();
@@ -419,7 +449,8 @@ pub fn upload() -> Flow {
         return done;
     }
     // The clouds alone, under the game's own shadows, and the ground mist.
-    crate::render::shadows::map::cloud_pass();
+    crate::render::shadows::map::cloud_pass(false);
+    crate::render::shadows::map::light_laid();
     crate::render::mist::pass();
     crate::render::motion_blur::pass();
     crate::render::dust::pass();

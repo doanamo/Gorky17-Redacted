@@ -695,7 +695,7 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
     FirePicture o;
 
     // The light on what is seen here.
-    bool body = bodies.get_width() > 1 && bodies.read(uint2(pixel)).r != 0;
+    bool body = f.shift.z != 0.0 || (bodies.get_width() > 1 && bodies.read(uint2(pixel)).r != 0);
     if (FIRE_GROUND && !body) seen = fire_floor(seen, way, view);
     o.depth = seen;
     float3 place = view.from.xyz + seen * way;
@@ -869,22 +869,22 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
 }
 
 // The small picture at the twin's size: from the four small pixels around, those at the depth seen
-// here, so that a fire behind or before an edge ends at it.
+// here, so that a fire behind or before an edge ends at it. `own.z` 1: on a body drawn after the fire
+// (`Renderer::own_fire`), into a picture as large as the twin, this fire's from `own.xy` on; added to
+// other fires', so what shows through is kept as a logarithm.
 struct FireScaled { float4 fire [[color(0)]]; float2 rest [[color(1)]]; };
-fragment FireScaled fragment_fire_upscale(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]], texture2d<float> fire [[texture(1)]],
-                                          texture2d<float> rest [[texture(2)]], texture2d<float> depths [[texture(3)]],
-                                          texture2d<uint> bodies [[texture(4), function_constant(FIRE_GROUND)]],
-                                          constant FireView &view [[buffer(0)]], constant float4 &from_small [[buffer(1)]], constant Fit &fit [[buffer(2)]]) {
+static FireScaled fire_scaled(float2 place, bool on_body, DEPTH_TEXTURE depth, texture2d<float> fire, texture2d<float> rest,
+                              texture2d<float> depths, texture2d<uint> bodies, constant FireView &view, constant float4 &from_small, constant Fit &fit) {
     float per = from_small.x;                                           // y: how far down this fire's is; zw its size
-    float2 pixel = in.position.xy + float2(view.right.w, view.up.w);
+    float2 pixel = place + float2(view.right.w, view.up.w);
     float seen = DEPTH_READ(uint2(pixel), 0) / view.screen.z;
-    if (FIRE_GROUND && !(bodies.get_width() > 1 && bodies.read(uint2(pixel)).r != 0)) seen = fire_floor(seen, fire_way(pixel, view, fit), view);
+    if (FIRE_GROUND && !on_body && !(bodies.get_width() > 1 && bodies.read(uint2(pixel)).r != 0)) seen = fire_floor(seen, fire_way(pixel, view, fit), view);
     float cell = 1.0 / length(view.ahead.xyz);                          // a cell's depth
     // All that lies behind the fire's box is behind the same flames: only depths in it are told apart
     // (the scenery's come in steps, and showed in the flames before them).
     float behind = dot(select(view.low.xyz, view.high.xyz, view.ahead.xyz > 0.0) - view.from.xyz, view.ahead.xyz) * cell * cell;
     seen = min(seen, behind);
-    float2 at = in.position.xy / per - 0.5, from = floor(at), w = at - from;
+    float2 at = place / per - 0.5, from = floor(at), w = at - from;
     int2 last = int2(from_small.zw) - 1;
     uint2 down = uint2(0, uint(from_small.y));
     // Nearly everywhere all four are at that depth: then the sampler mixes them.
@@ -914,16 +914,29 @@ fragment FireScaled fragment_fire_upscale(Plain in [[stage_in]], DEPTH_TEXTURE d
     return o;
 }
 
-// The fire over the twin (its next draw where the game drew the flame): added in linear light, with
-// a soft shoulder, so its heart goes to yellow-white and never to a flat colour.
-fragment float4 fragment_fire_over(Plain in [[stage_in]], float4 behind [[color(0)]], texture2d<float> fire [[texture(0)]],
-                                   texture2d<float> rest [[texture(1)]], constant float4 &first [[buffer(0)]]) {
-    uint2 p = uint2(in.position.xy - first.xy);
-    float3 glow = fire.read(p).rgb;
-    float2 through = rest.read(p).rg;
-    float3 base = pow(behind.rgb, 2.2), lit = through.y * float3(1.0, 0.40, 0.11);
+fragment FireScaled fragment_fire_upscale(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]], texture2d<float> fire [[texture(1)]],
+                                          texture2d<float> rest [[texture(2)]], texture2d<float> depths [[texture(3)]],
+                                          texture2d<uint> bodies [[texture(4), function_constant(FIRE_GROUND)]],
+                                          constant FireView &view [[buffer(0)]], constant float4 &from_small [[buffer(1)]], constant Fit &fit [[buffer(2)]],
+                                          constant float4 &own [[buffer(3)]]) {
+    FireScaled o = fire_scaled(in.position.xy - own.xy, own.z != 0.0, depth, fire, rest, depths, bodies, view, from_small, fit);
+    if (own.z != 0.0) o.rest.x = -log(max(o.rest.x, 1e-4));
+    return o;
+}
+
+// The fire over what is `behind` it (gamma-encoded): added in linear light, with a soft shoulder, so
+// its heart goes to yellow-white and never to a flat colour. `through`: how much shows through it,
+// and its light there.
+static float3 fire_laid(float3 behind, float3 glow, float2 through) {
+    float3 base = pow(behind, 2.2), lit = through.y * float3(1.0, 0.40, 0.11);
     // What is dark takes a little of the light too: black cloth is not black in it.
     base = base + (base + 0.006) * lit;
     float3 out = 1.0 - (1.0 - saturate(base * through.x)) * exp(-glow);
-    return float4(pow(out, 1.0 / 2.2), behind.a);
+    return pow(out, 1.0 / 2.2);
+}
+// The fire over the twin (its next draw where the game drew the flame).
+fragment float4 fragment_fire_over(Plain in [[stage_in]], float4 behind [[color(0)]], texture2d<float> fire [[texture(0)]],
+                                   texture2d<float> rest [[texture(1)]], constant float4 &first [[buffer(0)]]) {
+    uint2 p = uint2(in.position.xy - first.xy);
+    return float4(fire_laid(behind.rgb, fire.read(p).rgb, rest.read(p).rg), behind.a);
 }

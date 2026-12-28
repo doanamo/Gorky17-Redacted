@@ -553,6 +553,23 @@ pub fn pass() {
     });
 }
 
+/// The frame's mist on the body fading out whose depths were just drawn (whole_fade.rs): `feet` as
+/// shadows/map.rs finds them (`fading_light`). It stands on the ground as it did as a caster.
+pub fn on_fading(feet: Option<(WorldObject, [f32; 2], f32)>) {
+    if !here() {
+        return;
+    }
+    let stands = feet.zip(ground::now()).map(|((who, at, depth), found)| {
+        let view = View::now();
+        let fitted = ground::floors().map_or_else(|| found.ground.depth(view, found.size, at), |f| f.at(view.map_point(at)));
+        let stands = fitted + STATE.with_borrow(|s| s.stands.get(&who).copied().unwrap_or(0.0));
+        [at[0], at[1], stands - SCREEN_DEPTH * depth, stands]
+    });
+    if let Some(m) = crate::state().ddraw.metal.as_mut() {
+        m.own_mist(stands);
+    }
+}
+
 /// The shader's parameters, its patterns as they are after `seconds` at a pace of 1.
 fn params(found: Found, view: View, seconds: f64, strength: f32, way: f32, debug: u32, lit: &[Light]) -> Params {
     let g = &found.ground;
