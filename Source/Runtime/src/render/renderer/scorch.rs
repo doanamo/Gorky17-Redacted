@@ -15,7 +15,7 @@ impl Renderer {
         let Some(plane) = self.plane_params(view, clip) else { return };
         let depth_state = self.depth_state(8, false);
         let encoder = self.encoder(target, Some(depth));
-        encoder.setRenderPipelineState(&self.scorch);
+        encoder.setRenderPipelineState(self.scorch.of(&self.pass));
         encoder.setDepthStencilState(Some(&depth_state));
         encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
         // SAFETY: texture 0 is the shader's depths.

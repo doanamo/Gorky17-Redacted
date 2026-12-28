@@ -31,20 +31,25 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
 ## Resolution and multisampling
 - **Twins follow the window** (640×480 up to 8×, lowered by the render scale), are remade on resize, and are shown 1:1;
   MSAA defaults to 4×.
-- **A frame takes two passes over the multisampled twin**: the background and the 3D scene, then the light, mist, motion
-  blur, blood and fire laid over it with the interface. It can't be one: what comes between them reads the depths and
-  the resolved picture around each pixel, which tile memory (one's own pixel only) doesn't give. A third is needed only
-  when something writes depths after the first, as a body fading out does. Effects that only read the depth twin don't
-  end the open pass: their command buffer is committed ahead of it (`end_pass_for_depths`), so they must read nothing
-  that pass draws.
-- **Samples and depths are loaded and kept only where something needs them** (`open_pass`, `close_pass`), as each load or
-  store moves four samples a pixel between tile and main memory. A background that covers the whole twin
-  (`plane_covers`) starts its pass without loading, and the frame's last pass then resolves the picture without keeping
-  samples or depths. Whatever else draws next (a menu, a change of location) gets its samples back from the resolved
-  picture (`restore_samples`), all four alike, and its depths from guest memory. Where the map or the clip ends inside
-  the frame, the pixels past it are last frame's, so there everything is loaded and kept.
-- **The multisampled textures meet Apple's conditions for lossless compression**: private storage, used only as render
-  target and shader input.
+- **The twin has one sample a pixel; only the drawing of the scene is multisampled** (`open_pass`): the background and
+  the 3D models go into a pass with four samples a pixel that exist in tile memory only (memoryless textures), and it
+  ends resolved into the twin's picture and depths. The light, mist, motion blur, blood and fire are worked out once a
+  pixel, so they and the interface over them are drawn with one sample, which spares storing and loading four
+  between the two passes. Every pipeline of the twins' passes is made for both (`Sampled`).
+- **The frame can't be one pass:** what comes between the two reads the depths and the resolved picture around each
+  pixel, which tile memory (one's own pixel only) doesn't give. Effects that only read the depth twin don't end the
+  open pass: their command buffer is committed ahead of it (`end_pass_for_depths`), so they must read nothing that pass
+  draws.
+- **The depths kept are sample 0's**, the pixel's own (not the nearest or a blend, which would be another surface's):
+  what is laid over the scene ends at a model's edge pixel by pixel.
+- **A multisampled pass that doesn't cover the twin** (a menu, the map or the clip ending inside the frame) starts from
+  the picture and depths so far, drawn into all its samples (`fragment_carry`). A pass can't read what it resolves into,
+  so it ends into a second pair of textures, which become the twin's.
+- **A body fading out over the finished scene** is drawn with one sample, as its colours look for its own depths of an
+  earlier pass: its outline is not smoothed while it fades.
+- **The depths are kept past the frame only where something needs them** (`close_pass`): a background that covers the
+  whole twin (`plane_covers`) starts its pass without loading, so the frame before drops them. Whatever else draws next
+  gets its depths from guest memory.
 
 ## How triangles are drawn
 - **Pixel centres:** Direct3D 6 has them at whole coordinates, Metal at .5: every vertex moves half a pixel.

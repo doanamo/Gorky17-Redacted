@@ -16,7 +16,7 @@ const LEAST: f32 = 0.75;
 #[derive(Default)]
 pub(super) struct Blood {
     /// `fragment_blood_film`, `fragment_blood_drop` and `fragment_blood_spray`; None within once they failed.
-    pipelines: Option<Option<[Pipeline; 3]>>,
+    pipelines: Option<Option<(Sampled, Pipeline, Sampled)>>,
     /// The film's cells and the ground's heights.
     film: Option<(Texture, Texture)>,
     /// The spray's thickness.
@@ -24,9 +24,9 @@ pub(super) struct Blood {
 }
 
 impl Renderer {
-    fn blood_pipelines(&mut self) -> Option<[Pipeline; 3]> {
+    fn blood_pipelines(&mut self) -> Option<(Sampled, Pipeline, Sampled)> {
         if self.blood.pipelines.is_none() {
-            let make = |vertex: &str, fragment: &str, format: MTLPixelFormat, blend: Option<MTLBlendFactor>, over_twin: bool| -> Result<Pipeline, String> {
+            let make = |vertex: &str, fragment: &str, format: MTLPixelFormat, blend: Option<MTLBlendFactor>, over_twin: Option<usize>| -> Result<Pipeline, String> {
                 let d = MTLRenderPipelineDescriptor::new();
                 d.setVertexFunction(Some(&*function(&self.library, vertex)?));
                 d.setFragmentFunction(Some(&*function(&self.library, fragment)?));
@@ -40,18 +40,18 @@ impl Renderer {
                     a.setDestinationRGBBlendFactor(rest);
                     a.setDestinationAlphaBlendFactor(rest);
                 }
-                if over_twin {
-                    d.setRasterSampleCount(self.samples);
+                if let Some(samples) = over_twin {
+                    d.setRasterSampleCount(samples);
                     d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
                 }
                 self.device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline {fragment}: {e}"))
             };
             let made = (|| {
-                Ok::<_, String>([
-                    make("vertex_full", "fragment_blood_film", MTLPixelFormat::BGRA8Unorm, None, true)?,
-                    make("vertex_blood_drop", "fragment_blood_drop", MTLPixelFormat::RG16Float, Some(MTLBlendFactor::One), false)?,
-                    make("vertex_full", "fragment_blood_spray", MTLPixelFormat::BGRA8Unorm, Some(MTLBlendFactor::OneMinusSourceAlpha), true)?,
-                ])
+                Ok::<_, String>((
+                    Sampled::new(self.samples, |n| make("vertex_full", "fragment_blood_film", MTLPixelFormat::BGRA8Unorm, None, Some(n)))?,
+                    make("vertex_blood_drop", "fragment_blood_drop", MTLPixelFormat::RG16Float, Some(MTLBlendFactor::One), None)?,
+                    Sampled::new(self.samples, |n| make("vertex_full", "fragment_blood_spray", MTLPixelFormat::BGRA8Unorm, Some(MTLBlendFactor::OneMinusSourceAlpha), Some(n)))?,
+                ))
             })();
             self.blood.pipelines = Some(made.map_err(|e| eprintln!("gorky17: warning: the blood: {e}")).ok());
         }
@@ -108,7 +108,7 @@ impl Renderer {
     /// The film of blood over the plane just drawn into `target` (`plane_colours`), in `view`,
     /// inside `clip` (inclusive), by the map's own depths.
     pub fn blood_film(&mut self, target: Mem, depth: Mem, sheet: &Sheet, view: View, clip: [i32; 4]) {
-        let Some([pipeline, _, _]) = self.blood_pipelines() else { return };
+        let Some((pipeline, _, _)) = self.blood_pipelines() else { return };
         // (Always: what changed is told once.)
         let Some((film, heights)) = self.blood_textures(sheet) else { return };
         let Some((map, depths)) = self.background_map.as_ref().and_then(|m| Some((m.texture.clone(), m.fine_depths.clone().or_else(|| m.depths.as_ref().map(|d| d.0.clone()))?))) else { return };
@@ -133,7 +133,7 @@ impl Renderer {
         params[..18].copy_from_slice(&plane);
         params[20..].copy_from_slice(rest.as_flattened());
         let encoder = self.encoder(target, Some(depth));
-        encoder.setRenderPipelineState(&pipeline);
+        encoder.setRenderPipelineState(pipeline.of(&self.pass));
         encoder.setDepthStencilState(Some(&depth_state));
         encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
         encoder.setScissorRect(scissor);
@@ -154,7 +154,7 @@ impl Renderer {
         if self.plain || !self.depth_ready {
             return;
         }
-        let Some([_, sum, over]) = self.blood_pipelines() else { return };
+        let Some((_, sum, over)) = self.blood_pipelines() else { return };
         let fit = self.shifted_fit(self.world_shift.unwrap_or([0.0; 2]));
         let (sx, sy) = (fit[0] / cols() as f32, fit[1] / H as f32);
         // In twin pixels, none too small for them.
@@ -206,7 +206,7 @@ impl Renderer {
         commands.commit();
         self.committed("blood", &commands);
         let encoder = self.encoder(target, depth);
-        encoder.setRenderPipelineState(&over);
+        encoder.setRenderPipelineState(over.of(&self.pass));
         encoder.setDepthStencilState(Some(&self.depth_state(8, false)));
         encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
         encoder.setScissorRect(MTLScissorRect { x, y, width: w, height: h });

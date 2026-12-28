@@ -407,7 +407,7 @@ static bool mist_above(float2 pixel, float d, float z0, constant Mist &m, consta
 // `fragment_mist_upscale`. The depth is evened out over the surface around it: the scenery's
 // depths come in steps, which would show as steps in the mist's height.
 struct MistLow { float4 mist [[color(0)]]; float depth [[color(1)]]; };
-fragment MistLow fragment_mist_low(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]],
+fragment MistLow fragment_mist_low(Plain in [[stage_in]], depth2d<float> depth [[texture(0)]],
                                    texture2d<float> wisps [[texture(1)]], texture2d<float> glow [[texture(2)]],
                                    texture2d<float> flow [[texture(3)]], constant Mist &m [[buffer(0)]],
                                    constant Fit &f [[buffer(1)]], constant MistGrid &grid [[buffer(2)]],
@@ -416,7 +416,7 @@ fragment MistLow fragment_mist_low(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
                                    texture2d<float> held [[texture(6)]], texture2d<float> floors [[texture(7)]]) {
     float scale = grid.scale;
     float2 pixel = clamp(floor(in.position.xy) * scale + floor(scale * 0.5) - grid.off, float2(0.0), f.size - 1.0);
-    float d = DEPTH_READ(uint2(pixel), 0);
+    float d = depth.read(uint2(pixel));
     MistLow o;
     o.depth = d;
     o.mist = float4(0.0);
@@ -468,7 +468,7 @@ fragment MistLow fragment_mist_low(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
                                float3(0.0, 4.9, 0.3), float3(0.0, -4.9, 0.3) };
     float sum = d, count = 1.0;
     for (int i = 0; i < 6; i++) {
-        float t = DEPTH_READ(uint2(clamp(pixel + around[i].xy * per, float2(0.0), f.size - 1.0)), 0);
+        float t = depth.read(uint2(clamp(pixel + around[i].xy * per, float2(0.0), f.size - 1.0)));
         if (abs(t - d) < m.more.w * (1.0 + 0.35 * abs(around[i].y))) { sum += around[i].z * t; count += around[i].z; }
     }
     // An ordered pattern of 16 offsets over 4 x 4 of these pixels.
@@ -530,7 +530,7 @@ fragment MistEven fragment_mist_even(Plain in [[stage_in]], texture2d<float> low
 // 3 x 3 game pixels' surfaces around it, by how near each lies (a quadratic B-spline): a ramp
 // along the game's pixels. A character's own pixels keep their depth: its edge is as fine as the
 // twin.
-fragment float4 fragment_mist_upscale(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]],
+fragment float4 fragment_mist_upscale(Plain in [[stage_in]], depth2d<float> depth [[texture(0)]],
                                       texture2d<float> low [[texture(1)]], texture2d<float> low_depth [[texture(2)]],
                                       texture2d<float> edges [[texture(3)]], texture2d<float> fine [[texture(4)]],
                                       texture2d<float> fine_edges [[texture(5)]], texture2d<float> map_depths [[texture(6)]],
@@ -545,7 +545,7 @@ fragment float4 fragment_mist_upscale(Plain in [[stage_in]], DEPTH_TEXTURE depth
     if (edges.sample(linear, (t + 0.5) / size).r == 0.0) {
         c = low.sample(linear, (t + 0.5) / size);
     } else {
-        float d = DEPTH_READ(uint2(in.position.xy), 0), near = mist_near(m);
+        float d = depth.read(uint2(in.position.xy)), near = mist_near(m);
         float2 i0 = floor(t), w = t - i0;
         float2 g = game_position(in.position.xy, f);
         int2 gp = int2(game_pixel(g));

@@ -1,7 +1,7 @@
 //! The ground mist's passes (render/mist.rs, mist.metal): the mist worked out at a share of the
 //! twin's resolution from the depth twin, scaled up by depth, and laid over the twin as the first
-//! draw of its next pass, after the shadow pass's light (the multisampled twin is loaded and
-//! stored there anyway).
+//! draw of its next pass, after the shadow pass's light (the twin is loaded and stored there
+//! anyway).
 
 use super::*;
 use crate::render::mist::{Frame, Params};
@@ -171,7 +171,6 @@ impl Renderer {
                     }
                 }
                 if over_twin {
-                    d.setRasterSampleCount(self.samples);
                     d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
                 }
                 self.device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline {fragment}: {e}"))

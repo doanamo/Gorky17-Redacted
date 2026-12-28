@@ -698,7 +698,7 @@ static float fire_side(float burns, float frays) { return saturate(burns + 2.4 *
 // `fragment_fire_upscale`: the flames are soft, and this is by far the most work. All fires are
 // drawn into one texture, each `f.shift.y` down: a pixel's way is hundreds of looks, one after the
 // other, so the fires must be on their way at the same time.
-fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]], texture3d<float> heat [[texture(1)]],
+fragment FirePicture fragment_fire(Plain in [[stage_in]], depth2d<float> depth [[texture(0)]], texture3d<float> heat [[texture(1)]],
                                    texture3d<float> noise [[texture(2)]], texture2d<uint> bodies [[texture(3)]], texture3d<float> where [[texture(4)]],
                                    texture2d<float> map [[texture(5), function_constant(FIRE_GROUND)]], texture3d<float> spill [[texture(6), function_constant(FIRE_GROUND)]],
                                    texture3d<float> flow [[texture(7), function_constant(FIRE_PUFFED)]],
@@ -708,7 +708,7 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
     float2 small = floor(in.position.xy) - float2(0.0, f.shift.y);
     float2 pixel = min(floor(small * per + 0.5 * per) + 0.5 + float2(view.right.w, view.up.w), float2(depth.get_width(), depth.get_height()) - 0.5);
     float3 way = fire_way(pixel, view, fit);
-    float seen = DEPTH_READ(uint2(pixel), 0) / view.screen.z, metre = view.from.w;
+    float seen = depth.read(uint2(pixel)) / view.screen.z, metre = view.from.w;
     float3 size = float3(FIRE_LOW);
     FirePicture o;
 
@@ -899,11 +899,11 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
 // (`Renderer::own_fire`), into a picture as large as the twin, this fire's from `own.xy` on; added to
 // other fires', so what shows through is kept as a logarithm.
 struct FireScaled { float4 fire [[color(0)]]; float2 rest [[color(1)]]; };
-static FireScaled fire_scaled(float2 place, bool on_body, DEPTH_TEXTURE depth, texture2d<float> fire, texture2d<float> rest,
+static FireScaled fire_scaled(float2 place, bool on_body, depth2d<float> depth, texture2d<float> fire, texture2d<float> rest,
                               texture2d<float> depths, texture2d<uint> bodies, constant FireView &view, constant float4 &from_small, constant Fit &fit) {
     float per = from_small.x;                                           // y: how far down this fire's is; zw its size
     float2 pixel = place + float2(view.right.w, view.up.w);
-    float seen = DEPTH_READ(uint2(pixel), 0) / view.screen.z;
+    float seen = depth.read(uint2(pixel)) / view.screen.z;
     if (FIRE_GROUND && !on_body && !(bodies.get_width() > 1 && bodies.read(uint2(pixel)).r != 0)) seen = fire_floor(seen, fire_way(pixel, view, fit), view);
     float cell = 1.0 / length(view.ahead.xyz);                          // a cell's depth
     // All that lies behind the fire's box is behind the same flames: only depths in it are told apart
@@ -940,7 +940,7 @@ static FireScaled fire_scaled(float2 place, bool on_body, DEPTH_TEXTURE depth, t
     return o;
 }
 
-fragment FireScaled fragment_fire_upscale(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]], texture2d<float> fire [[texture(1)]],
+fragment FireScaled fragment_fire_upscale(Plain in [[stage_in]], depth2d<float> depth [[texture(0)]], texture2d<float> fire [[texture(1)]],
                                           texture2d<float> rest [[texture(2)]], texture2d<float> depths [[texture(3)]],
                                           texture2d<uint> bodies [[texture(4), function_constant(FIRE_GROUND)]],
                                           constant FireView &view [[buffer(0)]], constant float4 &from_small [[buffer(1)]], constant Fit &fit [[buffer(2)]],

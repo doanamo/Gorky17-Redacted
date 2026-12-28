@@ -55,10 +55,10 @@ impl Renderer {
         let device = self.device.clone();
         let target = shared_texture(&device, w, h, MTLTextureUsage::RenderTarget).ok()?;
         let pixels = (w as u32, h as u32);
-        let samples = multisampled(&device, MTLPixelFormat::BGRA8Unorm, pixels, SAMPLES).ok()?;
-        let depth = depth_texture(&device, pixels, SAMPLES).ok()?;
+        let samples = multisampled(&device, MTLPixelFormat::BGRA8Unorm, pixels, SAMPLES, MTLStorageMode::Private).ok()?;
+        let depth = multisampled(&device, MTLPixelFormat::Depth32Float, pixels, SAMPLES, MTLStorageMode::Private).ok()?;
         let outlines = texture(&device, MTLPixelFormat::R32Uint, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok()?;
-        let outlines_depth = depth_texture(&device, pixels, 1).ok()?;
+        let outlines_depth = depth_texture(&device, pixels).ok()?;
 
         // The shaders take game pixels of the whole frame: the picture's stand for them.
         let game = [cols() as f32 / w as f32, H as f32 / h as f32];

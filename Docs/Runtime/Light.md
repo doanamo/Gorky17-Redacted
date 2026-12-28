@@ -234,8 +234,8 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.
 - **Zoomed** (critical hits, narrow battles fitted), an object's feet and size on screen are taken back onto the map
   through the zoom ("The zoom" in `Runtime/Motion.md`).
 - **A GPU version was slower:** gathering from the twin and the depth twin at the frame's first lit draw split the
-  frame's render pass (the multisampled twin stored, resolved and loaded once more), +0.5 ms a frame at 3.5× and +0.7 at
-  4.5× in the Trabant battle. The CPU gather costs nothing measurable.
+  frame's multisampled render pass, +0.5 ms a frame at 3.5× and +0.7 at 4.5× in the Trabant battle with the samples
+  stored and loaded in between. The CPU gather costs nothing measurable.
 - **Check:** `--scenery-light-debug 1` shows each lit draw's factor as grey (mid grey 1), `2` the share of the weight
   the depth gate let through, `3` the rim light alone. Weapons in hand: the Trabant battle (`--level 01__port_trabant`)
   with `--repair-items "1250;equip cw_riffle.s Sullivan"`, by the headlights. Chests: `--level 01_port_castle` and

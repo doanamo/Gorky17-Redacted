@@ -6,7 +6,7 @@ use crate::render::dust::{Drawn, Light, Params};
 
 pub(super) struct Dust {
     /// `fragment_dust`; None once it failed.
-    pipeline: Option<Option<Pipeline>>,
+    pipeline: Option<Option<Sampled>>,
     /// The light of the map it is of.
     light: Option<(u64, Texture)>,
 }
@@ -19,24 +19,26 @@ impl Dust {
 
 impl Renderer {
     /// A pipeline that adds its colours to the twin's.
-    pub(super) fn adding_pipeline(&self, vertex: &str, fragment: &str) -> Result<Pipeline, String> {
-        let d = MTLRenderPipelineDescriptor::new();
-        d.setVertexFunction(Some(&*function(&self.library, vertex)?));
-        d.setFragmentFunction(Some(&*function(&self.library, fragment)?));
-        // SAFETY: index 0 exists.
-        let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(0) };
-        a.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
-        a.setBlendingEnabled(true);
-        a.setSourceRGBBlendFactor(MTLBlendFactor::One);
-        a.setDestinationRGBBlendFactor(MTLBlendFactor::One);
-        a.setSourceAlphaBlendFactor(MTLBlendFactor::Zero);
-        a.setDestinationAlphaBlendFactor(MTLBlendFactor::One);
-        d.setRasterSampleCount(self.samples);
-        d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
-        self.device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline {fragment}: {e}"))
+    pub(super) fn adding_pipeline(&self, vertex: &str, fragment: &str) -> Result<Sampled, String> {
+        Sampled::new(self.samples, |samples| {
+            let d = MTLRenderPipelineDescriptor::new();
+            d.setVertexFunction(Some(&*function(&self.library, vertex)?));
+            d.setFragmentFunction(Some(&*function(&self.library, fragment)?));
+            // SAFETY: index 0 exists.
+            let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(0) };
+            a.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+            a.setBlendingEnabled(true);
+            a.setSourceRGBBlendFactor(MTLBlendFactor::One);
+            a.setDestinationRGBBlendFactor(MTLBlendFactor::One);
+            a.setSourceAlphaBlendFactor(MTLBlendFactor::Zero);
+            a.setDestinationAlphaBlendFactor(MTLBlendFactor::One);
+            d.setRasterSampleCount(samples);
+            d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
+            self.device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline {fragment}: {e}"))
+        })
     }
 
-    fn dust_pipeline(&mut self) -> Option<Pipeline> {
+    fn dust_pipeline(&mut self) -> Option<Sampled> {
         if self.dust.pipeline.is_none() {
             let made = self.adding_pipeline("vertex_dust", "fragment_dust");
             self.dust.pipeline = Some(made.map_err(|e| eprintln!("gorky17: warning: the floating dust: {e}")).ok());
@@ -57,7 +59,7 @@ impl Renderer {
         let Some((_, lit)) = self.dust.light.clone() else { return };
         let fit = self.shifted_fit(self.world_shift.unwrap_or([0.0; 2]));
         let encoder = self.encoder(target, depth);
-        encoder.setRenderPipelineState(&pipeline);
+        encoder.setRenderPipelineState(pipeline.of(&self.pass));
         encoder.setDepthStencilState(Some(&self.depth_state(4, false)));
         let (buffer, offset) = self.arena_slice(specks);
         // SAFETY: the texture and buffers as the shader declares them (`Drawn` is its `Speck`).

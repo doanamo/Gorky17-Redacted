@@ -849,7 +849,7 @@ static bool before_scenery(float2 g, float d, const device float *scenery, textu
 // (`fragment_shadow`): the twin is multiplied by it. `debug` is `--shadow-debug`: a constant 0 in
 // `fragment_shadow_light`, so the compiler drops the debug branches there (with them the shader
 // needs more registers and runs slower even where they aren't taken).
-static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map, const device float *scenery,
+static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> map, const device float *scenery,
                            texture2d<float> fine, texture2d<float> low, constant Plane &plane,
                            constant ShadowParams &s, constant float4 *feet, constant Fit &f,
                            const device float *smooth, texture2d<float> facing, texture2d<ushort> owners,
@@ -858,7 +858,7 @@ static float4 shadow_light(float2 pixel, DEPTH_TEXTURE depth, depth2d<float> map
     // Compares with the map and blends the 2 x 2 nearest texels' answers (hardware filtering):
     // 1 where the point is lit. Outside the map (and where no caster was drawn, depth 1) lit.
     constexpr sampler lit(coord::normalized, filter::linear, address::clamp_to_edge, compare_func::less_equal);
-    float d = DEPTH_READ(uint2(pixel), 0);
+    float d = depth.read(uint2(pixel));
     if (d >= 1.0 || debug == 3) return float4(1.0);
     float2 g = game_position(pixel, f);
     bool character = before_scenery(g, d, scenery, fine, low, plane, s);
@@ -1250,7 +1250,7 @@ static float cloud_rays(float2 pixel, float d, constant Clouds &c, constant Fit 
     float lit = smoothstep(0.0, 0.36, sum / weights) * (1.0 - 0.25 * saturate(up / top));
     return (c.debug == 3.0 ? 1.0 : (c.debug == 4.0 ? 0.6 : c.rays)) * high * lit * shafts;
 }
-#define SHADOW_INPUTS DEPTH_TEXTURE depth [[texture(0)]], depth2d<float> map [[texture(1)]], \
+#define SHADOW_INPUTS depth2d<float> depth [[texture(0)]], depth2d<float> map [[texture(1)]], \
     const device float *scenery [[buffer(0)]], constant ShadowParams &s [[buffer(1)]], \
     constant float4 *feet [[buffer(2)]], constant Fit &f [[buffer(3)]], const device float *smooth [[buffer(4)]], \
     texture2d<float> facing [[texture(2)]], texture2d<ushort> owners [[texture(3)]], texture2d<float> min_map [[texture(4)]], \
@@ -1264,9 +1264,9 @@ fragment float4 fragment_shadow(Plain in [[stage_in]], SHADOW_INPUTS) {
 
 // The light alone, into a one-sample texture the twin's size (`Renderer::shadow_pass`), and with it
 // the clouds' rays (`cloud_rays`): the twin itself is multiplied by the one and gets the other in
-// its next pass (`fragment_apply_light`), which loads and stores the multisampled twin anyway.
+// its next pass (`fragment_apply_light`).
 fragment float2 fragment_shadow_light(Plain in [[stage_in]], SHADOW_INPUTS) {
-    float d = DEPTH_READ(uint2(in.position.xy), 0);
+    float d = depth.read(uint2(in.position.xy));
     float under = cloud_light(in.position.xy, d, scenery, fine, low, plane, s, clouds, f, sky, pattern, smooth);
     float rays = cloud_rays(in.position.xy, d, clouds, f, pattern);
     return float2(s.only_clouds != 0 ? under : under * shadow_light(in.position.xy, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, 0).x, rays);
@@ -1276,7 +1276,7 @@ fragment float2 fragment_shadow_light(Plain in [[stage_in]], SHADOW_INPUTS) {
 // with that pixel's depth and rays, for `fragment_light_upscale`.
 fragment float4 fragment_shadow_light_low(Plain in [[stage_in]], SHADOW_INPUTS, constant float &scale [[buffer(5)]]) {
     float2 pixel = floor(in.position.xy) * scale + floor(scale * 0.5);
-    float d = DEPTH_READ(uint2(pixel), 0);
+    float d = depth.read(uint2(pixel));
     float under = cloud_light(pixel + 0.5, d, scenery, fine, low, plane, s, clouds, f, sky, pattern, smooth);
     float rays = cloud_rays(pixel + 0.5, d, clouds, f, pattern);
     if (s.only_clouds != 0) return float4(under, d, rays, 0.0);
@@ -1286,9 +1286,9 @@ fragment float4 fragment_shadow_light_low(Plain in [[stage_in]], SHADOW_INPUTS, 
 // The low light scaled up to every twin pixel: the 2 x 2 nearest low texels, bilinear, each only
 // where its depth is this pixel's (the same surface: a character's light doesn't bleed onto the
 // ground beside it, nor the ground's onto it); none on this pixel's surface, the nearest in depth.
-fragment float2 fragment_light_upscale(Plain in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]],
+fragment float2 fragment_light_upscale(Plain in [[stage_in]], depth2d<float> depth [[texture(0)]],
                                       texture2d<float> low [[texture(1)]], constant float &scale [[buffer(0)]]) {
-    float d = DEPTH_READ(uint2(in.position.xy), 0);
+    float d = depth.read(uint2(in.position.xy));
     float2 t = (in.position.xy - floor(scale * 0.5) - 0.5) / scale;
     float2 i0 = floor(t), w = t - i0;
     int2 last = int2(low.get_width() - 1, low.get_height() - 1);
@@ -1317,7 +1317,7 @@ fragment float4 fragment_apply_light(Plain in [[stage_in]], texture2d<float> lig
 // `paint_depths`).
 struct Shrunk { float4 color [[color(0)]]; float2 depth [[color(1)]]; };
 fragment Shrunk fragment_shrink(Plain in [[stage_in]], texture2d<float> color [[texture(0)]],
-                                DEPTH_TEXTURE depth [[texture(1)]], constant Fit &f [[buffer(0)]]) {
+                                depth2d<float> depth [[texture(1)]], constant Fit &f [[buffer(0)]]) {
     float2 game = floor(in.position.xy);
     float2 per = f.size / float2(GAME_W, 480.0);
     // The twin pixels whose centres lie in this game pixel, as the painting passes take them
@@ -1334,16 +1334,14 @@ fragment Shrunk fragment_shrink(Plain in [[stage_in]], texture2d<float> color [[
     for (uint y = from.y; y < to.y; y++)
         for (uint x = from.x; x < to.x; x++) {
             sum += color.read(uint2(x, y));
-            for (uint s = 0; s < SAMPLES; s++) {
-                float z = DEPTH_READ(uint2(x, y), s);
-                low = min(low, z);
-                high = max(high, z);
-            }
+            float z = depth.read(uint2(x, y));
+            low = min(low, z);
+            high = max(high, z);
         }
     Shrunk o;
     o.color = sum / float((to.x - from.x) * (to.y - from.y));
     uint2 middle = min(uint2((game + 0.5) * per), uint2(f.size) - 1);
-    o.depth = float2(DEPTH_READ(middle, 0), high - low);
+    o.depth = float2(depth.read(middle), high - low);
     return o;
 }
 
@@ -1353,9 +1351,12 @@ fragment float4 fragment_sixteen_bit(Plain in [[stage_in]], texture2d<float> col
     return float4(round(color.read(uint2(in.position.xy)).rgb * levels) / levels, 1.0);
 }
 
-// A twin's picture into every sample of it (`Renderer::restore_samples`).
-fragment float4 fragment_restore(Plain in [[stage_in]], texture2d<float> color [[texture(0)]]) {
-    return color.read(uint2(in.position.xy));
+// The twin's picture and depths as they were, into every sample of a multisampled pass opened over
+// them (`Renderer::open_pass`).
+struct Carried { float4 color [[color(0)]]; float depth [[depth(any)]]; };
+fragment Carried fragment_carry(Plain in [[stage_in]], texture2d<float> color [[texture(0)]], depth2d<float> depth [[texture(1)]]) {
+    uint2 p = uint2(in.position.xy);
+    return {color.read(p), depth.read(p)};
 }
 
 // The original hardware look's 3D over its sharp 2D picture (renderer.rs, `Crisp`), `under`:

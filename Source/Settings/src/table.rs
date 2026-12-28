@@ -222,7 +222,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "battery-msaa",
         default: "2",
         kind: Kind::Choice(&["1", "2", "4", "8"]),
-        description: "On battery (outside Low Power Mode), the most 3D edge smoothing used: 2 takes about a fifth less of the graphics chip's time than 4. Set it to msaa's value to keep full smoothing on battery.",
+        description: "On battery (outside Low Power Mode), the most 3D edge smoothing used: 2 is a little less work for the graphics chip than 4. Set it to msaa's value to keep full smoothing on battery.",
     },
     Setting {
         section: "Picture",

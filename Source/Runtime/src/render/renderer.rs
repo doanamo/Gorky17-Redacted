@@ -275,14 +275,8 @@ impl TextureCopy {
 /// A surface's high-resolution twin.
 struct Target {
     surface: u32,
-    /// The picture (with multisampling: resolved from `samples` at the end of every pass).
+    /// The picture, one sample a pixel (a multisampled pass ends resolved into it).
     color: Texture,
-    /// With multisampling: the picture with all its samples, which the GPU draws into.
-    samples: Option<Texture>,
-    /// The samples do not hold the picture, only `color` does: they were not kept at the end of a
-    /// frame (`end_frame`), or a pass was opened for the background, which is not drawn yet.
-    /// Whatever else is drawn first gets them back (`restore_samples`).
-    flat: bool,
     /// This frame's background was drawn over the whole twin (`plane_covers`).
     covered: bool,
     /// The original hardware look's: the picture with its 2D sharp (`Crisp`), once drawn into.
@@ -420,6 +414,31 @@ struct Pass {
     encoder: Encoder,
     /// It has written depths, which what reads the depth twin must find (`end_pass_for_depths`).
     depths: bool,
+    /// It is multisampled, in tile memory (`open_pass`).
+    many: bool,
+    /// Multisampled and opened for the background, which is not drawn yet: it has none of the
+    /// picture so far.
+    undrawn: bool,
+}
+
+/// A pipeline of the twins' passes: for those with one sample a pixel and for the multisampled ones
+/// (the same without multisampling).
+#[derive(Clone)]
+struct Sampled {
+    one: Pipeline,
+    many: Pipeline,
+}
+
+impl Sampled {
+    /// `make`: the pipeline for that many samples.
+    fn new(samples: usize, make: impl Fn(usize) -> Result<Pipeline, String>) -> Result<Sampled, String> {
+        let one = make(1)?;
+        Ok(Sampled { many: if samples > 1 { make(samples)? } else { one.clone() }, one })
+    }
+
+    fn of(&self, pass: &Option<Pass>) -> &Pipeline {
+        if pass.as_ref().is_some_and(|p| p.many) { &self.many } else { &self.one }
+    }
 }
 
 /// What a pass about to open draws over whole (`Renderer::open_pass`): not loaded for it.
@@ -673,8 +692,17 @@ pub struct Renderer {
     plain: bool,
     /// With `plain`: its sharp 2D.
     crisp: Option<Crisp>,
-    /// Samples per pixel (multisampling, `--msaa`); 1 = off.
+    /// Samples per pixel of the passes that draw the 3D scene (multisampling, `--msaa`); 1 = off.
     samples: usize,
+    /// What a multisampled pass draws into, colours and depths, in tile memory only.
+    drawn: Option<(Texture, Texture)>,
+    /// A picture and depths to end such a pass into while it reads the twin's (`open_pass`).
+    spare: Option<(Texture, Texture)>,
+    /// The twin's picture and depths into such a pass. With multisampling only.
+    carry: Option<Pipeline>,
+    /// The frame's light, mist or blur is laid over its 3D scene: what is drawn from then on has
+    /// one sample a pixel.
+    laid: bool,
     /// What `new` was asked for (`--no-perspective-textures`, `--msaa`, `--filter`), and the power
     /// the renderer was made for (`follow_power`): Low Power Mode (no multisampling), on battery
     /// (multisampling at most `battery-msaa`). The filter is always the one asked.
@@ -684,18 +712,18 @@ pub struct Renderer {
     filter: Filter,
     /// --filter metalfx: the scaler for the twins' size (made when first needed).
     upscaler: Option<Upscaler>,
-    paint_upscaled: Pipeline,
+    paint_upscaled: Sampled,
     /// The location's background drawn from its whole map, upscaled once (background_plane.rs),
     /// and its depths.
-    plane: Pipeline,
-    plane_depth: Pipeline,
+    plane: Sampled,
+    plane_depth: Sampled,
     /// After `plane_depth`: each sample on its own side of the scenery's edges. With multisampling only.
     plane_depth_edges: Option<Pipeline>,
     /// The background sprites over the plane (`plane_sprite`), and their frames upscaled as the
     /// map, by look and scale (colours, shape).
-    plane_sprite: Pipeline,
+    plane_sprite: Sampled,
     /// A scorch mark over the plane (renderer/scorch.rs).
-    scorch: Pipeline,
+    scorch: Sampled,
     plane_sprite_looks: HashMap<(u64, usize), Option<(Texture, Texture)>>,
     plane_sprite_scalers: HashMap<((usize, usize), usize), Option<Upscaler>>,
     /// The scenery's depths for the shadow pass from the map (`scenery_values`).
@@ -703,7 +731,7 @@ pub struct Renderer {
     /// The background's depths upscaled and their edges cut along its upscaled colours
     /// (`make_background_map`): `depth_range_x`, `depth_range_y`, `recut_votes`, `recut_depths`, `recut_edges`.
     depth_upscale: [Retained<ProtocolObject<dyn MTLComputePipelineState>>; 5],
-    paint_overlay: Pipeline,
+    paint_overlay: Sampled,
     targets: Vec<Target>,
     depth: Texture,
     /// The depth twin has been filled from guest memory (or cleared) at least once.
@@ -732,7 +760,7 @@ pub struct Renderer {
     textures: HashMap<u32, TextureCopies>,
     /// 16-bit texel to BGRA 8, all 65536 values, by channel masks (`convert_texel`).
     texel_tables: HashMap<[u32; 4], Vec<u32>>,
-    pipelines: HashMap<BlendKey, Pipeline>,
+    pipelines: HashMap<BlendKey, Sampled>,
     /// The blends still being compiled ahead (`BlendsAhead`); None once all have come.
     blends_ahead: Option<std::sync::mpsc::Receiver<CompiledBlend>>,
     depth_states: HashMap<(u32, bool), Retained<ProtocolObject<dyn MTLDepthStencilState>>>,
@@ -747,17 +775,15 @@ pub struct Renderer {
     fonts: HashMap<u64, FontMaking>,
     /// `--dump-textures` (a study, texture_study.rs).
     texture_dump: Option<crate::testing::texture_study::TextureDump>,
-    clear_pipelines: [Pipeline; 3],
-    paint: Pipeline,
-    paint_depth: Pipeline,
+    clear_pipelines: [Sampled; 3],
+    paint: Sampled,
+    paint_depth: Sampled,
     shrink: Pipeline,
     shrink_color: Pipeline,
     /// A twin's picture in the 16-bit colours of the original's screen (`encode_copy`).
     sixteen_bit: Pipeline,
-    /// A twin's samples made from its picture (`restore_samples`).
-    restore: Pipeline,
     /// The hardware zoom's stretch (`stretch`), and the same from MetalFX's picture.
-    stretch: Pipeline,
+    stretch: Sampled,
     /// The shadow maps' pass with `--shadow-debug` (`shadow_pass`): multiplies the twin by the
     /// shader's colours.
     shadow: Pipeline,
@@ -783,12 +809,12 @@ pub struct Renderer {
     /// The floating dust's pipeline and light (renderer/dust.rs).
     dust: dust::Dust,
     /// The embers' pipeline (renderer/embers.rs); None within once it failed.
-    embers: Option<Option<Pipeline>>,
+    embers: Option<Option<Sampled>>,
     /// The blood's pipelines and pictures (renderer/blood.rs).
     blood: blood::Blood,
     /// The volumetric fires (`fire_pass`).
     fire: fire::Fire,
-    stretch_upscaled: Pipeline,
+    stretch_upscaled: Sampled,
     pass: Option<Pass>,
     /// Guest memory as it was at Lock, by surface.
     locked: HashMap<u32, Vec<u16>>,
@@ -982,7 +1008,7 @@ unsafe impl Send for BlendsAhead {}
 /// A blend compiled ahead, on its way to the renderer; the last one is a model's drawn apart
 /// (`apart.rs`), without blending.
 enum CompiledBlend {
-    Frame(BlendKey, Pipeline),
+    Frame(BlendKey, Sampled),
     Apart(BlendKey, Pipeline),
 }
 // SAFETY: a Metal pipeline state may be used from any thread (Apple's documentation).
@@ -1006,7 +1032,7 @@ impl BlendsAhead {
     fn compile(self, sender: std::sync::mpsc::Sender<CompiledBlend>) {
         let Ok(metal) = crate::platform::mac::display::metal() else { return };
         for key in BlendsAhead::keys() {
-            let Ok(pipeline) = blend_pipeline(&metal.device, &self.library, self.samples, false, key) else { return };
+            let Ok(pipeline) = Sampled::new(self.samples, |n| blend_pipeline(&metal.device, &self.library, n, false, key)) else { return };
             if sender.send(CompiledBlend::Frame(key, pipeline)).is_err() {
                 return;
             }
@@ -1024,28 +1050,29 @@ impl BlendsAhead {
 pub struct Shaders {
     samples: usize,
     library: Retained<ProtocolObject<dyn MTLLibrary>>,
-    pipelines: HashMap<BlendKey, Pipeline>,
-    clear_pipelines: [Pipeline; 3],
-    paint: Pipeline,
-    paint_upscaled: Pipeline,
-    plane: Pipeline,
-    plane_depth: Pipeline,
+    pipelines: HashMap<BlendKey, Sampled>,
+    clear_pipelines: [Sampled; 3],
+    paint: Sampled,
+    paint_upscaled: Sampled,
+    plane: Sampled,
+    plane_depth: Sampled,
     /// After `plane_depth`: each sample on its own side of the scenery's edges. With multisampling only.
     plane_depth_edges: Option<Pipeline>,
-    plane_sprite: Pipeline,
+    plane_sprite: Sampled,
     /// A scorch mark over the plane (renderer/scorch.rs).
-    scorch: Pipeline,
+    scorch: Sampled,
     plane_scenery: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
     depth_upscale: [Retained<ProtocolObject<dyn MTLComputePipelineState>>; 5],
-    paint_overlay: Pipeline,
-    paint_depth: Pipeline,
+    paint_overlay: Sampled,
+    paint_depth: Sampled,
     shrink: Pipeline,
     shrink_color: Pipeline,
     sixteen_bit: Pipeline,
-    restore: Pipeline,
+    /// With multisampling only.
+    carry: Option<Pipeline>,
     crisp: Option<Crisp>,
-    stretch: Pipeline,
-    stretch_upscaled: Pipeline,
+    stretch: Sampled,
+    stretch_upscaled: Sampled,
     shadow: Pipeline,
     shadow_light: Pipeline,
     shadow_light_low: Pipeline,
@@ -1070,21 +1097,17 @@ impl Shaders {
     fn compile(affine: bool, samples: u32, plain: bool, w: usize) -> Result<Shaders, String> {
         let device = &crate::platform::mac::display::metal()?.device;
         let samples = [8, 4, 2, 1].into_iter().find(|&n| n <= samples.max(1) as usize && device.supportsTextureSampleCount(n)).unwrap_or(1);
-        let (depth_texture_type, depth_read) = if samples > 1 { ("depth2d_ms<float>", "depth.read(p, s)") } else { ("depth2d<float>", "depth.read(p)") };
         let source = SHADER
             .replace("INTERPOLATION", if affine { "[[center_no_perspective]]" } else { "" })
-            .replace("DEPTH_TEXTURE", depth_texture_type)
             .replace("SAMPLES", &samples.to_string());
         // The surfaces' width (widescreen.rs): GAME_W game pixels across.
-        let source = format!("#define DEPTH_READ(p, s) {depth_read}\n#define GAME_W {w}.0\n#define GAME_HALF_W {}.0\n#define GAME_LAST {}\n#define GAME_COLS {w}\n{source}", w / 2, w - 1);
+        let source = format!("#define GAME_W {w}.0\n#define GAME_HALF_W {}.0\n#define GAME_LAST {}\n#define GAME_COLS {w}\n{source}", w / 2, w - 1);
         let library = device
             .newLibraryWithSource_options_error(&NSString::from_str(&source), None)
             .map_err(|e| format!("the Direct3D shader doesn't compile: {e}"))?;
-        let pipeline = |vertex: &str, fragment: &str, colors: &[MTLPixelFormat], depth: bool, mask: MTLColorWriteMask| -> Result<Pipeline, String> {
+        // `twin`: a pass into the twins, with that many samples.
+        let pipeline = |vertex: &str, fragment: &str, colors: &[MTLPixelFormat], twin: Option<usize>, mask: MTLColorWriteMask| -> Result<Pipeline, String> {
             let d = MTLRenderPipelineDescriptor::new();
-            if depth {
-                d.setRasterSampleCount(samples); // the passes into the twins
-            }
             d.setVertexFunction(Some(&*function(&library, vertex)?));
             d.setFragmentFunction(Some(&*function(&library, fragment)?));
             for (i, f) in colors.iter().enumerate() {
@@ -1093,27 +1116,31 @@ impl Shaders {
                 a.setPixelFormat(*f);
                 a.setWriteMask(mask);
             }
-            if depth {
+            if let Some(samples) = twin {
+                d.setRasterSampleCount(samples);
                 d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
             }
             device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline {fragment}: {e}"))
         };
         let bgra = [MTLPixelFormat::BGRA8Unorm];
+        let sampled = |vertex: &str, fragment: &str, mask: MTLColorWriteMask| Sampled::new(samples, |n| pipeline(vertex, fragment, &bgra, Some(n), mask));
         let clear_pipelines = [
-            pipeline("vertex_clear", "fragment_clear", &bgra, true, MTLColorWriteMask::All),
-            pipeline("vertex_clear", "fragment_clear", &bgra, true, MTLColorWriteMask::None),
-            pipeline("vertex_clear", "fragment_clear", &bgra, true, MTLColorWriteMask::All),
+            sampled("vertex_clear", "fragment_clear", MTLColorWriteMask::All)?,
+            sampled("vertex_clear", "fragment_clear", MTLColorWriteMask::None)?,
+            sampled("vertex_clear", "fragment_clear", MTLColorWriteMask::All)?,
         ];
-        let paint = pipeline("vertex_full", "fragment_paint", &bgra, true, MTLColorWriteMask::All)?;
-        let paint_upscaled = pipeline("vertex_full", "fragment_paint_upscaled", &bgra, true, MTLColorWriteMask::All)?;
-        let plane = pipeline("vertex_full", "fragment_background_plane", &bgra, true, MTLColorWriteMask::All)?;
-        let plane_depth = pipeline("vertex_full", "fragment_plane_depth", &bgra, true, MTLColorWriteMask::None)?;
-        let plane_depth_edges = if samples > 1 { Some(pipeline("vertex_full", "fragment_plane_depth_edges", &bgra, true, MTLColorWriteMask::None)?) } else { None };
-        // What lies over the plane, premultiplied: a background sprite (its colours blended by its
-        // upscaled shape, two frames crossfaded) and a scorch mark.
-        let over_plane = |fragment: &str| -> Result<Pipeline, String> {
+        let paint = sampled("vertex_full", "fragment_paint", MTLColorWriteMask::All)?;
+        let paint_upscaled = sampled("vertex_full", "fragment_paint_upscaled", MTLColorWriteMask::All)?;
+        let plane = sampled("vertex_full", "fragment_background_plane", MTLColorWriteMask::All)?;
+        let plane_depth = sampled("vertex_full", "fragment_plane_depth", MTLColorWriteMask::None)?;
+        let many = |fragment: &str, mask: MTLColorWriteMask| (samples > 1).then(|| pipeline("vertex_full", fragment, &bgra, Some(samples), mask)).transpose();
+        let plane_depth_edges = many("fragment_plane_depth_edges", MTLColorWriteMask::None)?;
+        let carry = many("fragment_carry", MTLColorWriteMask::All)?;
+        // What lies over the twin's picture, premultiplied: a background sprite (its colours blended
+        // by its upscaled shape, two frames crossfaded), a scorch mark, the interface.
+        let over_twin = |fragment: &str| Sampled::new(samples, |n| {
             let d = MTLRenderPipelineDescriptor::new();
-            d.setRasterSampleCount(samples);
+            d.setRasterSampleCount(n);
             d.setVertexFunction(Some(&*function(&library, "vertex_full")?));
             d.setFragmentFunction(Some(&*function(&library, fragment)?));
             // SAFETY: index 0 exists.
@@ -1126,9 +1153,10 @@ impl Shaders {
             a.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
             d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
             device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline {fragment}: {e}"))
-        };
-        let plane_sprite = over_plane("fragment_plane_sprite")?;
-        let scorch = over_plane("fragment_scorch")?;
+        });
+        let plane_sprite = over_twin("fragment_plane_sprite")?;
+        let scorch = over_twin("fragment_scorch")?;
+        let paint_overlay = over_twin("fragment_paint_overlay")?;
         let plane_scenery = device
             .newComputePipelineStateWithFunction_error(&*function(&library, "plane_scenery")?)
             .map_err(|e| format!("no pipeline plane_scenery: {e}"))?;
@@ -1136,54 +1164,25 @@ impl Shaders {
             device.newComputePipelineStateWithFunction_error(&*function(&library, name)?).map_err(|e| format!("no pipeline {name}: {e}"))
         };
         let depth_upscale = [kernel("depth_range_x")?, kernel("depth_range_y")?, kernel("recut_votes")?, kernel("recut_depths")?, kernel("recut_edges")?];
-        let overlay_pipeline = |fragment: &str| -> Result<Pipeline, String> {
-            let d = MTLRenderPipelineDescriptor::new();
-            d.setRasterSampleCount(samples);
-            d.setVertexFunction(Some(&*function(&library, "vertex_full")?));
-            d.setFragmentFunction(Some(&*function(&library, fragment)?));
-            // SAFETY: attachment 0 exists.
-            let a = unsafe { d.colorAttachments().objectAtIndexedSubscript(0) };
-            a.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
-            // Premultiplied: the shader's colour plus what shows through its alpha.
-            a.setBlendingEnabled(true);
-            a.setSourceRGBBlendFactor(MTLBlendFactor::One);
-            a.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-            a.setSourceAlphaBlendFactor(MTLBlendFactor::One);
-            a.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
-            d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
-            device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline {fragment}: {e}"))
-        };
-        let paint_overlay = overlay_pipeline("fragment_paint_overlay")?;
-
-        let paint_depth = pipeline("vertex_full", "fragment_paint_depth", &bgra, true, MTLColorWriteMask::None)?;
-        let shrink = pipeline("vertex_full", "fragment_shrink", &[MTLPixelFormat::BGRA8Unorm, MTLPixelFormat::RG32Float], false, MTLColorWriteMask::All)?;
-        let shrink_color = pipeline("vertex_full", "fragment_shrink_color", &[MTLPixelFormat::BGRA8Unorm], false, MTLColorWriteMask::All)?;
-        let restore = {
-            let d = MTLRenderPipelineDescriptor::new();
-            d.setRasterSampleCount(samples);
-            d.setVertexFunction(Some(&*function(&library, "vertex_full")?));
-            d.setFragmentFunction(Some(&*function(&library, "fragment_restore")?));
-            // SAFETY: attachment 0 exists.
-            unsafe { d.colorAttachments().objectAtIndexedSubscript(0) }.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
-            device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_restore: {e}"))?
-        };
-        let sixteen_bit = pipeline("vertex_full", "fragment_sixteen_bit", &bgra, false, MTLColorWriteMask::All)?;
+        let paint_depth = sampled("vertex_full", "fragment_paint_depth", MTLColorWriteMask::None)?;
+        let shrink = pipeline("vertex_full", "fragment_shrink", &[MTLPixelFormat::BGRA8Unorm, MTLPixelFormat::RG32Float], None, MTLColorWriteMask::All)?;
+        let shrink_color = pipeline("vertex_full", "fragment_shrink_color", &[MTLPixelFormat::BGRA8Unorm], None, MTLColorWriteMask::All)?;
+        let sixteen_bit = pipeline("vertex_full", "fragment_sixteen_bit", &bgra, None, MTLColorWriteMask::All)?;
         let crisp = match plain {
             true => Some(Crisp {
                 before: None,
                 over: None,
-                paint: pipeline("vertex_full", "fragment_paint", &bgra, false, MTLColorWriteMask::All)?,
-                stretch: pipeline("vertex_full", "fragment_stretch", &bgra, false, MTLColorWriteMask::All)?,
-                lay: pipeline("vertex_full", "fragment_lay_3d", &bgra, false, MTLColorWriteMask::All)?,
-                whole: pipeline("vertex_full", "fragment_whole", &bgra, false, MTLColorWriteMask::Alpha)?,
+                paint: pipeline("vertex_full", "fragment_paint", &bgra, None, MTLColorWriteMask::All)?,
+                stretch: pipeline("vertex_full", "fragment_stretch", &bgra, None, MTLColorWriteMask::All)?,
+                lay: pipeline("vertex_full", "fragment_lay_3d", &bgra, None, MTLColorWriteMask::All)?,
+                whole: pipeline("vertex_full", "fragment_whole", &bgra, None, MTLColorWriteMask::Alpha)?,
             }),
             false => None,
         };
-        let stretch = pipeline("vertex_full", "fragment_stretch", &bgra, true, MTLColorWriteMask::All)?;
-        let stretch_upscaled = pipeline("vertex_full", "fragment_stretch_upscaled", &bgra, true, MTLColorWriteMask::All)?;
+        let stretch = sampled("vertex_full", "fragment_stretch", MTLColorWriteMask::All)?;
+        let stretch_upscaled = sampled("vertex_full", "fragment_stretch_upscaled", MTLColorWriteMask::All)?;
         let shadow = {
             let d = MTLRenderPipelineDescriptor::new();
-            d.setRasterSampleCount(samples);
             d.setVertexFunction(Some(&*function(&library, "vertex_full")?));
             d.setFragmentFunction(Some(&*function(&library, "fragment_shadow")?));
             // SAFETY: attachment 0 exists.
@@ -1197,8 +1196,8 @@ impl Shaders {
             a.setDestinationAlphaBlendFactor(MTLBlendFactor::One);
             device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_shadow: {e}"))?
         };
-        let shadow_light = pipeline("vertex_full", "fragment_shadow_light", &[MTLPixelFormat::RG32Float], false, MTLColorWriteMask::All)?;
-        let shadow_light_low = pipeline("vertex_full", "fragment_shadow_light_low", &[MTLPixelFormat::RGBA32Float], false, MTLColorWriteMask::All)?;
+        let shadow_light = pipeline("vertex_full", "fragment_shadow_light", &[MTLPixelFormat::RG32Float], None, MTLColorWriteMask::All)?;
+        let shadow_light_low = pipeline("vertex_full", "fragment_shadow_light_low", &[MTLPixelFormat::RGBA32Float], None, MTLColorWriteMask::All)?;
         let outline = {
             let d = MTLRenderPipelineDescriptor::new();
             d.setVertexFunction(Some(&*function(&library, "vertex_3d")?));
@@ -1216,10 +1215,9 @@ impl Shaders {
             unsafe { d.colorAttachments().objectAtIndexedSubscript(0) }.setPixelFormat(MTLPixelFormat::R32Uint);
             device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_outline_added: {e}"))?
         };
-        let light_upscale = pipeline("vertex_full", "fragment_light_upscale", &[MTLPixelFormat::RG32Float], false, MTLColorWriteMask::All)?;
+        let light_upscale = pipeline("vertex_full", "fragment_light_upscale", &[MTLPixelFormat::RG32Float], None, MTLColorWriteMask::All)?;
         let apply_light = {
             let d = MTLRenderPipelineDescriptor::new();
-            d.setRasterSampleCount(samples);
             d.setVertexFunction(Some(&*function(&library, "vertex_full")?));
             d.setFragmentFunction(Some(&*function(&library, "fragment_apply_light")?));
             // SAFETY: attachment 0 exists.
@@ -1234,15 +1232,13 @@ impl Shaders {
             d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
             device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_apply_light: {e}"))?
         };
-        let [a, b, c] = clear_pipelines;
-        let clear_pipelines = [a?, b?, c?];
         let mut pipelines = HashMap::new();
         if plain {
             for key in game_blends() {
-                pipelines.insert(key, blend_pipeline(device, &library, samples, plain, key)?);
+                pipelines.insert(key, Sampled::new(samples, |n| blend_pipeline(device, &library, n, plain, key))?);
             }
         }
-        Ok(Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_depth_edges, plane_sprite, scorch, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, restore, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light })
+        Ok(Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_depth_edges, plane_sprite, scorch, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, carry, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light })
     }
 }
 
@@ -1272,7 +1268,7 @@ impl Renderer {
     /// `asked`: whether affine, the multisampling and the filter (`Renderer::asked`).
     fn make(asked: (bool, u32, Filter), fixed_scale: Option<f32>, plain: bool, shaders: Shaders) -> Result<Renderer, String> {
         let (affine, _, filter) = asked;
-        let Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_depth_edges, plane_sprite, scorch, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, restore, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light } = shaders;
+        let Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_depth_edges, plane_sprite, scorch, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, carry, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light } = shaders;
         let metal = crate::platform::mac::display::metal()?;
         let (device, queue) = (metal.device.clone(), metal.queue.clone());
         let size = match fixed_scale {
@@ -1280,7 +1276,7 @@ impl Renderer {
             Some(s) if plain => ((cols() as f32 * s).round() as u32, (H as f32 * s).round() as u32),
             _ => wanted_size(fixed_scale),
         };
-        let depth = depth_texture(&device, size, samples)?;
+        let depth = depth_texture(&device, size)?;
         let shrunk_color = texture(&device, MTLPixelFormat::BGRA8Unorm, cols(), H, MTLTextureUsage::RenderTarget, MTLStorageMode::Shared)?;
         let shrunk_depth = texture(&device, MTLPixelFormat::RG32Float, cols(), H, MTLTextureUsage::RenderTarget, MTLStorageMode::Shared)?;
         let white = texture(&device, MTLPixelFormat::BGRA8Unorm, 1, 1, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared)?;
@@ -1336,7 +1332,10 @@ impl Renderer {
             shrink,
             shrink_color,
             sixteen_bit,
-            restore,
+            carry,
+            drawn: None,
+            spare: None,
+            laid: false,
             stretch,
             stretch_upscaled,
             shadow,
@@ -1461,10 +1460,15 @@ impl Renderer {
 
     /// `encoder` for a draw that covers the whole twin as `covers` says: a pass opened for it does
     /// not load what the draw replaces. The colours may be drawn later in the pass, by a draw that
-    /// says the same (`plane_depths`, then `plane_colours`, which clears `Target::flat`).
+    /// says the same (`plane_depths`, then `plane_colours`, which clears `Pass::undrawn`).
+    ///
+    /// With multisampling the passes that draw the 3D scene are multisampled in tile memory only: each
+    /// ends resolved into the twin's one-sample picture and depths (sample 0's, the pixel's own), and
+    /// starts from them where it doesn't cover them. What is laid over the finished scene is
+    /// worked out once a pixel anyway, so from the light on (`laid`) a frame's passes have one sample.
     fn open_pass(&mut self, target: Mem, depth: Option<Mem>, covers: Covers) -> Encoder {
         if let Some(p) = &self.pass {
-            if p.surface == target.surface && (covers.colours || self.target_index(p.surface).is_none_or(|i| !self.targets[i].flat)) {
+            if p.surface == target.surface && (covers.colours || !p.undrawn) {
                 return p.encoder.clone();
             }
             self.end_pass();
@@ -1472,53 +1476,79 @@ impl Renderer {
         let new = self.target_index(target.surface).is_none();
         if new {
             let (w, h) = (self.size.0 as usize, self.size.1 as usize);
-            let color = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private)
-                .expect("Direct3D on Metal: no texture for a render target");
-            let samples = (self.samples > 1).then(|| {
-                multisampled(&self.device, MTLPixelFormat::BGRA8Unorm, (w as u32, h as u32), self.samples).expect("Direct3D on Metal: no multisampled texture")
-            });
-            self.targets.push(Target { surface: target.surface, color, samples, flat: false, covered: false, crisp: None, newer: false, lagging: false, marked: vec![false; cols() * H], unread: false, painted: vec![0; cols() * H], drawn: vec![true; cols() * H], pending: Vec::new(), interface: false, painted_shift: [0.0; 2], letters: Default::default() });
+            let color = twin_texture(&self.device, w, h).expect("Direct3D on Metal: no texture for a render target");
+            self.targets.push(Target { surface: target.surface, color, covered: false, crisp: None, newer: false, lagging: false, marked: vec![false; cols() * H], unread: false, painted: vec![0; cols() * H], drawn: vec![true; cols() * H], pending: Vec::new(), interface: false, painted_shift: [0.0; 2], letters: Default::default() });
         }
         let index = self.target_index(target.surface).expect("target");
-        // Without samples the picture is all there is: loaded, for whoever draws before the background.
-        let cover_colours = covers.colours && self.targets[index].samples.is_some() && !new;
-        if cover_colours {
-            self.targets[index].flat = true;
-        } else if self.targets[index].flat {
-            self.restore_samples(index);
-        }
+        // What comes from guest memory, and what waits to be laid over the scene, needs one sample.
+        let fill = new || !self.depth_ready && !covers.depths;
+        let waiting = [self.pending_light, self.mist.pending, self.motion_blur.pending.map(|p| p.0)].into_iter().flatten().any(|m| m.surface == target.surface);
+        self.laid |= waiting;
+        let many = self.samples > 1 && !fill && !self.laid;
+        // The picture and depths a multisampled pass starts from, and it ends into others.
+        let mut carried = None;
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
-        // SAFETY: attachment 0 exists; the textures are live.
-        unsafe {
-            let c = pass.colorAttachments().objectAtIndexedSubscript(0);
-            let t = &self.targets[index];
-            match &t.samples {
-                // Multisampled: drawn with all samples, resolved into the picture at the end of
-                // the pass, which also says whether they are kept (`end_pass`).
-                Some(m) => {
-                    c.setTexture(Some(m));
-                    c.setResolveTexture(Some(&t.color));
-                    c.setStoreAction(MTLStoreAction::Unknown);
-                }
-                None => {
-                    c.setTexture(Some(&t.color));
-                    c.setStoreAction(MTLStoreAction::Store);
-                }
+        if many {
+            let (w, h) = (self.size.0 as usize, self.size.1 as usize);
+            let (colours, depths) = self.drawn.get_or_insert_with(|| {
+                let make = |format| multisampled(&self.device, format, self.size, self.samples, MTLStorageMode::Memoryless).expect("Direct3D on Metal: no multisampled texture");
+                (make(MTLPixelFormat::BGRA8Unorm), make(MTLPixelFormat::Depth32Float))
+            }).clone();
+            if !(covers.colours && covers.depths) {
+                let spare = self.spare.take().unwrap_or_else(|| {
+                    (twin_texture(&self.device, w, h).expect("Direct3D on Metal: no texture for a render target"), depth_texture(&self.device, self.size).expect("Direct3D on Metal: no depth texture"))
+                });
+                carried = Some((std::mem::replace(&mut self.targets[index].color, spare.0), std::mem::replace(&mut self.depth, spare.1)));
             }
-            c.setLoadAction(if new || cover_colours { MTLLoadAction::Clear } else { MTLLoadAction::Load });
-            c.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
-            let d = pass.depthAttachment();
-            d.setTexture(Some(&self.depth));
-            d.setLoadAction(if self.depth_ready && !covers.depths { MTLLoadAction::Load } else { MTLLoadAction::Clear });
-            d.setClearDepth(1.0);
-            d.setStoreAction(MTLStoreAction::Unknown);
+            // SAFETY: attachment 0 exists; the textures are live.
+            unsafe {
+                let c = pass.colorAttachments().objectAtIndexedSubscript(0);
+                c.setTexture(Some(&colours));
+                c.setResolveTexture(Some(&self.targets[index].color));
+                c.setLoadAction(MTLLoadAction::Clear);
+                c.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
+                // The end says what is kept (`close_pass`).
+                c.setStoreAction(MTLStoreAction::Unknown);
+                let d = pass.depthAttachment();
+                d.setTexture(Some(&depths));
+                d.setResolveTexture(Some(&self.depth));
+                d.setDepthResolveFilter(MTLMultisampleDepthResolveFilter::Sample0);
+                d.setLoadAction(MTLLoadAction::Clear);
+                d.setClearDepth(1.0);
+                d.setStoreAction(MTLStoreAction::Unknown);
+            }
+        } else {
+            // SAFETY: as above.
+            unsafe {
+                let c = pass.colorAttachments().objectAtIndexedSubscript(0);
+                c.setTexture(Some(&self.targets[index].color));
+                c.setLoadAction(if new { MTLLoadAction::Clear } else { MTLLoadAction::Load });
+                c.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
+                c.setStoreAction(MTLStoreAction::Store);
+                let d = pass.depthAttachment();
+                d.setTexture(Some(&self.depth));
+                d.setLoadAction(if self.depth_ready && !covers.depths { MTLLoadAction::Load } else { MTLLoadAction::Clear });
+                d.setClearDepth(1.0);
+                d.setStoreAction(MTLStoreAction::Unknown);
+            }
         }
         let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
         encoder.setViewport(MTLViewport { originX: 0.0, originY: 0.0, width: self.size.0 as f64, height: self.size.1 as f64, znear: 0.0, zfar: 1.0 });
         // Pretransformed vertices aren't clipped in depth by Direct3D: clamp instead.
         encoder.setDepthClipMode(MTLDepthClipMode::Clamp);
-        self.pass = Some(Pass { surface: target.surface, commands, encoder: encoder.clone(), depths: covers.depths || !self.depth_ready });
+        self.pass = Some(Pass { surface: target.surface, commands, encoder: encoder.clone(), depths: covers.depths || !self.depth_ready, many, undrawn: many && covers.colours && covers.depths });
+        if let (Some((colours, depths)), Some(carry)) = (carried, &self.carry) {
+            encoder.setRenderPipelineState(carry);
+            encoder.setDepthStencilState(Some(&self.depth_state(8, true)));
+            // SAFETY: textures 0 and 1 as the shader declares them, the twin's size.
+            unsafe {
+                encoder.setFragmentTexture_atIndex(Some(&colours), 0);
+                encoder.setFragmentTexture_atIndex(Some(&depths), 1);
+                encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+            }
+            self.spare = Some((colours, depths));
+        }
         if self.pending_light.is_some_and(|m| m.surface == target.surface) {
             self.pending_light = None;
             self.apply_light(&encoder);
@@ -1543,6 +1573,11 @@ impl Renderer {
                 self.paint_depths(&encoder, &all, None, false, [0.0; 2]);
             }
             self.depth_ready = true;
+        }
+        if fill && self.samples > 1 && !self.laid {
+            // Filled from guest memory: the 3D scene's pass follows.
+            self.end_pass();
+            return self.open_pass(target, depth, covers);
         }
         encoder
     }
@@ -1608,18 +1643,17 @@ impl Renderer {
         self.timing.2 = std::time::Duration::ZERO;
     }
 
-    /// The open pass ends, its samples and depths kept for the next one.
+    /// The open pass ends, its picture and depths kept for the next one.
     fn end_pass(&mut self) {
         self.close_pass(false);
     }
 
     /// The frame's last pass ends. Where its background covered the twin (`Target::covered`) the
-    /// next frame's will too, but for a change of scene: the samples and the depths, which that
-    /// frame would only draw over, are not kept, just the picture resolved from them. For
-    /// anything else drawn next `open_pass` makes the samples from the picture (`flat`) and the
-    /// depths from guest memory (`depth_ready`).
+    /// next frame's will too, but for a change of scene: the depths, which that frame would only draw
+    /// over, are not kept. For anything else drawn next `open_pass` makes them from guest memory (`depth_ready`).
     fn end_frame(&mut self) {
         self.close_pass(true);
+        self.laid = false;
         for t in &mut self.targets {
             t.covered = false;
         }
@@ -1627,8 +1661,7 @@ impl Renderer {
 
     /// Before a command buffer that reads the depth twin and is committed ahead of the open pass:
     /// that pass ends only if the reader needs something of it, the depths or the bodies'
-    /// outlines (`draw_outlines`). Otherwise it goes on, and the multisampled twin is not stored and
-    /// loaded once more.
+    /// outlines (`draw_outlines`). Otherwise it goes on, and the twin is not stored and loaded once more.
     fn end_pass_for_depths(&mut self) {
         if self.pass.as_ref().is_some_and(|p| p.depths) || !self.outline_draws.is_empty() {
             self.end_pass();
@@ -1646,23 +1679,17 @@ impl Renderer {
         if let Some(p) = self.pass.take() {
             // An option that reads the depths back needs them (`lock`).
             let last_depths = last && !crate::state().original_depth_lock && self.exact_depth.is_none();
-            let target = self.targets.iter_mut().find(|t| t.surface == p.surface);
-            let covered = target.as_ref().is_some_and(|t| t.covered && !t.flat);
-            if let Some(t) = target.filter(|t| t.samples.is_some()) {
-                let action = if t.flat {
-                    MTLStoreAction::DontCare // nothing of the picture in them yet
-                } else if last && covered {
-                    t.flat = true;
-                    MTLStoreAction::MultisampleResolve
-                } else {
-                    MTLStoreAction::StoreAndMultisampleResolve
-                };
-                // SAFETY: attachment 0 was given an unknown store action (`open_pass`).
-                unsafe { p.encoder.setColorStoreAction_atIndex(action, 0) };
-            }
+            let covered = !p.undrawn && self.targets.iter().any(|t| t.surface == p.surface && t.covered);
             let drop_depths = last_depths && covered;
-            // SAFETY: as was the depth.
-            unsafe { p.encoder.setDepthStoreAction(if drop_depths { MTLStoreAction::DontCare } else { MTLStoreAction::Store }) };
+            // SAFETY: attachment 0 exists; it and the depth were given unknown store actions (`open_pass`).
+            unsafe {
+                if p.many {
+                    // (Undrawn: the twin's picture stays as it is.)
+                    p.encoder.setColorStoreAction_atIndex(if p.undrawn { MTLStoreAction::DontCare } else { MTLStoreAction::MultisampleResolve }, 0);
+                }
+                let keep = if p.many { MTLStoreAction::MultisampleResolve } else { MTLStoreAction::Store };
+                p.encoder.setDepthStoreAction(if drop_depths { MTLStoreAction::DontCare } else { keep });
+            }
             if drop_depths {
                 self.depth_ready = false;
                 self.depth_mixed.fill(true);
@@ -1673,30 +1700,6 @@ impl Renderer {
             p.commands.commit();
             self.committed("pass", &p.commands);
         }
-    }
-
-    /// Target `index`'s samples made from its picture (`Target::flat`), in a command buffer
-    /// committed ahead of the pass about to open: every sample of a pixel gets its colour.
-    fn restore_samples(&mut self, index: usize) {
-        let t = &mut self.targets[index];
-        t.flat = false;
-        let Some(samples) = &t.samples else { return };
-        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
-        let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
-        // SAFETY: attachment 0 exists; the textures are live, and texture 0 as the shader declares it.
-        unsafe {
-            let c = pass.colorAttachments().objectAtIndexedSubscript(0);
-            c.setTexture(Some(samples));
-            c.setLoadAction(MTLLoadAction::DontCare); // one triangle over all
-            c.setStoreAction(MTLStoreAction::Store);
-            let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
-            encoder.setRenderPipelineState(&self.restore);
-            encoder.setFragmentTexture_atIndex(Some(&t.color), 0);
-            encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
-            encoder.endEncoding();
-        }
-        commands.commit();
-        self.committed("restore", &commands);
     }
 
     /// The number of `object` among the open pass's outlines, even, or of the weapon in its hands,
@@ -2366,7 +2369,7 @@ impl Renderer {
 
     /// A pass over the whole twin: `values` (640×480) as buffer 0, `params` (the shader's
     /// `Fit` or `Stretch`) as buffer 1.
-    fn full_pass_with<T: Copy, P>(&self, encoder: &Encoder, pipeline: &Pipeline, values: &[T], params: &P, depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>) {
+    fn full_pass_with<T: Copy, P>(&self, encoder: &Encoder, pipeline: &Sampled, values: &[T], params: &P, depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>) {
         let buffer = self.values_buffer(std::mem::size_of_val(values));
         // SAFETY: a buffer no command buffer uses (`values_buffer`), of that many values.
         unsafe { contents_mut::<T>(&buffer, values.len()) }.copy_from_slice(values);
@@ -2391,8 +2394,8 @@ impl Renderer {
 
     /// The pass over the whole twin with `buffer` (640×480 values) as buffer 0 and `params` as
     /// buffer 1.
-    fn encode_full<P>(&self, encoder: &Encoder, pipeline: &Pipeline, buffer: &Buffer, params: &P, depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>) {
-        encoder.setRenderPipelineState(pipeline);
+    fn encode_full<P>(&self, encoder: &Encoder, pipeline: &Sampled, buffer: &Buffer, params: &P, depth: Retained<ProtocolObject<dyn MTLDepthStencilState>>) {
+        encoder.setRenderPipelineState(pipeline.of(&self.pass));
         encoder.setDepthStencilState(Some(&depth));
         // Only the twin pixels of the game pixels in `scissor` (one game pixel more on every
         // side for the filter's edges), put back to the whole twin afterwards.
@@ -2589,8 +2592,8 @@ impl Renderer {
         self.settle_light();
         self.end_pass();
         // With `--shadow-debug` straight into the twin (the shader's colours). Otherwise only the
-        // light, into a one-sample texture: the multisampled twin isn't loaded, stored and resolved
-        // once more for it (most of this pass's cost), its next pass multiplies it (`apply_light`).
+        // light, into a texture of its own: the twin isn't loaded and stored once more for it, its next
+        // pass multiplies it (`apply_light`).
         let debug = crate::state().shadow_debug != 0;
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
         let (w, h) = (self.targets[index].color.width(), self.targets[index].color.height());
@@ -2610,25 +2613,18 @@ impl Renderer {
         unsafe {
             let c = pass.colorAttachments().objectAtIndexedSubscript(0);
             let t = &self.targets[index];
-            match (&t.samples, if low.is_some() { &self.light_low } else { light }) {
-                (_, Some(l)) if !debug => {
+            match if low.is_some() { &self.light_low } else { light } {
+                Some(l) if !debug => {
                     // Every pixel that is read is written (one triangle over the whole texture, or its own part).
                     c.setTexture(Some(l));
                     c.setLoadAction(MTLLoadAction::DontCare);
-                    c.setStoreAction(MTLStoreAction::Store);
                 }
-                (Some(m), _) => {
-                    c.setTexture(Some(m));
-                    c.setResolveTexture(Some(&t.color));
-                    c.setLoadAction(MTLLoadAction::Load);
-                    c.setStoreAction(MTLStoreAction::StoreAndMultisampleResolve);
-                }
-                (None, _) => {
+                _ => {
                     c.setTexture(Some(&t.color));
                     c.setLoadAction(MTLLoadAction::Load);
-                    c.setStoreAction(MTLStoreAction::Store);
                 }
             }
+            c.setStoreAction(MTLStoreAction::Store);
         }
         let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
@@ -2786,7 +2782,7 @@ impl Renderer {
             self.wrote_depths();
         }
         let state = self.cached_depth_state(8, flags & 2 != 0);
-        encoder.setRenderPipelineState(&self.clear_pipelines[pipeline]);
+        encoder.setRenderPipelineState(self.clear_pipelines[pipeline].of(&self.pass));
         encoder.setDepthStencilState(Some(&state));
         encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
         let c = [(color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff].map(|v| v as f32 / 255.0);
@@ -2915,7 +2911,7 @@ impl Renderer {
                 t.copies[t.current].used = Some(pass.commands.clone());
             }
         }
-        encoder.setRenderPipelineState(&pipeline);
+        encoder.setRenderPipelineState(pipeline.of(&self.pass));
         encoder.setDepthStencilState(Some(&depth_state));
         encoder.setCullMode(MTLCullMode::None);
         encoder.setTriangleFillMode(if state(D3DRENDERSTATE_FILLMODE, 3) == 3 { MTLTriangleFillMode::Fill } else { MTLTriangleFillMode::Lines });
@@ -3181,7 +3177,7 @@ impl Renderer {
     }
 
     /// The pipeline for a blend (D3DBLEND factors) and our one vertex format.
-    fn pipeline(&mut self, key: BlendKey) -> Pipeline {
+    fn pipeline(&mut self, key: BlendKey) -> Sampled {
         // A pass that writes no colour is the same whatever its blend.
         let key = if key.colour { key } else { BlendKey::opaque(false) };
         while !self.pipelines.contains_key(&key) && BlendsAhead::keys().any(|k| k == key) {
@@ -3192,7 +3188,7 @@ impl Renderer {
         if let Some(p) = self.pipelines.get(&key) {
             return p.clone();
         }
-        let p = blend_pipeline(&self.device, &self.library, self.samples, self.plain, key).expect("Direct3D on Metal: no pipeline");
+        let p = Sampled::new(self.samples, |n| blend_pipeline(&self.device, &self.library, n, self.plain, key)).expect("Direct3D on Metal: no pipeline");
         self.pipelines.insert(key, p.clone());
         p
     }
@@ -3552,8 +3548,11 @@ impl Renderer {
         }
         let covers = Covers { colours: self.plane_covers(&params), depths: false };
         let encoder = self.open_pass(target, depth, covers);
-        self.encode_plane(&encoder, &self.plane, &map, &params, self.depth_state(8, false));
-        (self.targets[index].flat, self.targets[index].covered) = (false, covers.colours);
+        self.encode_plane(&encoder, self.plane.of(&self.pass), &map, &params, self.depth_state(8, false));
+        self.targets[index].covered = covers.colours;
+        if let Some(p) = &mut self.pass {
+            p.undrawn = false;
+        }
         true
     }
 
@@ -3589,8 +3588,8 @@ impl Renderer {
         let covered = self.plane_covers(&params);
         let encoder = self.open_pass(target, Some(depth), Covers { colours: covered, depths: covered });
         self.wrote_depths();
-        self.encode_plane(&encoder, &self.plane_depth, &map, &params, self.depth_state(8, true));
-        if let (Some(pipeline), Some(edges)) = (&self.plane_depth_edges, self.background_map.as_ref().and_then(|m| m.fine_edges.as_ref())) {
+        self.encode_plane(&encoder, self.plane_depth.of(&self.pass), &map, &params, self.depth_state(8, true));
+        if let (Some(pipeline), Some(edges)) = (self.plane_depth_edges.as_ref().filter(|_| self.pass.as_ref().is_some_and(|p| p.many)), self.background_map.as_ref().and_then(|m| m.fine_edges.as_ref())) {
             // SAFETY: texture 1 is the shader's edges, the size of its depths.
             unsafe { encoder.setFragmentTexture_atIndex(Some(edges), 1) };
             self.encode_plane(&encoder, pipeline, &map, &params, self.depth_state(8, true));
@@ -3652,7 +3651,7 @@ impl Renderer {
         params[26] = t.clamp(0.0, 1.0);
         let depth_state = self.depth_state(8, false);
         let encoder = self.encoder(target, depth);
-        encoder.setRenderPipelineState(&self.plane_sprite);
+        encoder.setRenderPipelineState(self.plane_sprite.of(&self.pass));
         encoder.setDepthStencilState(Some(&depth_state));
         encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
         encoder.setScissorRect(scissor);
@@ -4023,6 +4022,12 @@ impl Renderer {
     /// Which pass of a model faded as a whole the next draws are (render/whole_fade.rs).
     pub fn set_model_pass(&mut self, pass: ModelPass) {
         self.model_pass = pass;
+        // Drawn over the finished scene, its colours look for its own depths in a later pass: both with
+        // one sample, as an edge's samples have depths of their own.
+        if pass == ModelPass::Depths && self.samples > 1 && !self.laid && crate::render::shadows::map::is_light_laid() {
+            self.end_pass();
+            self.laid = true;
+        }
         if pass != ModelPass::Front {
             (self.own.area, self.own.lit, self.own.misty, self.own.burnt) = (None, false, false, false);
         }
@@ -4157,8 +4162,8 @@ impl Renderer {
         let shift = self.world().unwrap_or([0.0; 2]);
         if depth.is_some_and(|d| d.surface == surface.surface) {
             // No colours: a background still to come goes on covering them.
-            let flat = self.target_index(target.surface).is_some_and(|i| self.targets[i].flat);
-            let encoder = self.open_pass(target, depth, Covers { colours: flat, depths: false });
+            let undrawn = self.pass.as_ref().is_some_and(|p| p.surface == target.surface && p.undrawn);
+            let encoder = self.open_pass(target, depth, Covers { colours: undrawn, depths: false });
             self.paint_depths(&encoder, after, before, repaint, shift);
             if repaint {
                 self.depth_cache_current = Some(surface.surface);
@@ -4664,10 +4669,8 @@ impl Renderer {
         crate::platform::mac::display::save_png_bgra(path, &rows, shown.min(w), h)
     }
 
-    /// The power changed (vsync.rs): the renderer is made again for it. In Low Power Mode
-    /// without multisampling, on
-    /// battery with at most `battery-msaa` samples (2: about a fifth less GPU time than 4), as
-    /// asked otherwise.
+    /// The power changed (vsync.rs): the renderer is made again for it. In Low Power Mode without
+    /// multisampling, on battery with at most `battery-msaa` samples, as asked otherwise.
     /// Multisampling is part of the pipelines, so everything is made again; the twins are shrunk
     /// into guest memory first and made again from it, as for a new window size. The frame
     /// count and the window's copies carry over (the window's events count on them).
@@ -4704,7 +4707,7 @@ impl Renderer {
         next.asked = self.asked;
         next.power = power;
         next.size = self.size;
-        next.depth = depth_texture(&next.device, next.size, next.samples).expect("Direct3D on Metal: no depth texture");
+        next.depth = depth_texture(&next.device, next.size).expect("Direct3D on Metal: no depth texture");
         next.frames = self.frames;
         next.shown_made = self.shown_made;
         next.shown = std::mem::take(&mut self.shown);
@@ -4752,7 +4755,8 @@ impl Renderer {
         crate::render::fonts::drop_drawn();
         crate::render::portraits::drop_drawn();
         crate::render::pictures::drop_drawn();
-        self.depth = depth_texture(&self.device, wanted, self.samples).expect("Direct3D on Metal: no depth texture");
+        (self.drawn, self.spare) = (None, None);
+        self.depth = depth_texture(&self.device, wanted).expect("Direct3D on Metal: no depth texture");
         self.depth_ready = false;
         self.depth_mixed.fill(false);
         eprintln!("gorky17: Direct3D on Metal: now {}x{}", wanted.0, wanted.1);
@@ -5181,23 +5185,26 @@ pub(crate) fn shared_texture(device: &ProtocolObject<dyn MTLDevice>, w: usize, h
     texture(device, MTLPixelFormat::BGRA8Unorm, w, h, usage | MTLTextureUsage::ShaderRead, MTLStorageMode::Shared)
 }
 
-fn depth_texture(device: &ProtocolObject<dyn MTLDevice>, size: (u32, u32), samples: usize) -> Result<Texture, String> {
-    if samples > 1 {
-        return multisampled(device, MTLPixelFormat::Depth32Float, size, samples);
-    }
+/// A twin's picture.
+fn twin_texture(device: &ProtocolObject<dyn MTLDevice>, w: usize, h: usize) -> Result<Texture, String> {
+    texture(device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private)
+}
+
+fn depth_texture(device: &ProtocolObject<dyn MTLDevice>, size: (u32, u32)) -> Result<Texture, String> {
     let (w, h) = (size.0 as usize, size.1 as usize);
     texture(device, MTLPixelFormat::Depth32Float, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private)
 }
 
-/// A multisampled texture the GPU draws into and reads (`samples` per pixel), in GPU memory.
-fn multisampled(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, size: (u32, u32), samples: usize) -> Result<Texture, String> {
+/// A multisampled texture the GPU draws into (`samples` per pixel): memoryless, it exists only
+/// during a pass, in tile memory.
+fn multisampled(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, size: (u32, u32), samples: usize, storage: MTLStorageMode) -> Result<Texture, String> {
     // SAFETY: plain descriptor setters.
     unsafe {
         let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, size.0 as usize, size.1 as usize, false);
         d.setTextureType(MTLTextureType::MTLTextureType2DMultisample);
         d.setSampleCount(samples);
-        d.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
-        d.setStorageMode(MTLStorageMode::Private);
+        d.setUsage(MTLTextureUsage::RenderTarget);
+        d.setStorageMode(storage);
         device.newTextureWithDescriptor(&d).ok_or_else(|| format!("no {}x{} texture with {samples} samples", size.0, size.1))
     }
 }

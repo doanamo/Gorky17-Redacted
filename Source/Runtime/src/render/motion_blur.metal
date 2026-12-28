@@ -20,8 +20,8 @@ vertex MotionOut vertex_motion(uint id [[vertex_id]], const device MotionVertex 
 }
 
 // A moving point's motion, in twin pixels, where it is seen: not behind the scenery or another body.
-fragment float2 fragment_motion(MotionOut in [[stage_in]], DEPTH_TEXTURE depth [[texture(0)]], constant MotionBlur &b [[buffer(0)]]) {
-    float seen = DEPTH_READ(uint2(in.position.xy), 0);
+fragment float2 fragment_motion(MotionOut in [[stage_in]], depth2d<float> depth [[texture(0)]], constant MotionBlur &b [[buffer(0)]]) {
+    float seen = depth.read(uint2(in.position.xy));
     if (in.position.z > seen + 2.0 * fwidth(in.position.z) + 4.0 / 65535.0) discard_fragment();
     return in.motion * b.game;
 }
@@ -60,7 +60,7 @@ static int motion_steps(float far) {
 // take, the points in front whose motion crosses the pixel, looked for along the longest motion near.
 fragment float4 fragment_motion_blur(Plain in [[stage_in]], texture2d<float> colour [[texture(0)]], texture2d<float> light [[texture(1)]],
                                      texture2d<float> mist [[texture(2)]], texture2d<float> motions [[texture(3)]], texture2d<float> tiles [[texture(4)]],
-                                     DEPTH_TEXTURE depth [[texture(5)]], constant MotionBlur &b [[buffer(0)]]) {
+                                     depth2d<float> depth [[texture(5)]], constant MotionBlur &b [[buffer(0)]]) {
     float2 at = in.position.xy, last = b.size - 1.0;
     float2 own = motions.read(uint2(at)).xy;
     if (b.debug != 0) return float4(0.5 + own / (20.0 * b.game), length(own) > 0.0 ? 1.0 : 0.5, 1.0);
@@ -72,7 +72,7 @@ fragment float4 fragment_motion_blur(Plain in [[stage_in]], texture2d<float> col
     float2 longest = tiles.read(uint2(tile)).xy * b.game;
     float far = length(longest);
     if (far < 1.0) return float4(0.0);
-    float here = DEPTH_READ(uint2(at), 0);
+    float here = depth.read(uint2(at));
     // A still pixel at a moving body's edge holds some of its colour (the twin's samples resolved): it
     // moves with it, or a thin line of the outline would stay behind, sharp. So does a hole of a
     // pixel in a body, where the nearest of its samples lies in front of the motion drawn there.
@@ -83,7 +83,7 @@ fragment float4 fragment_motion_blur(Plain in [[stage_in]], texture2d<float> col
             const int2 around[8] = { {-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1} };
             uint2 p = uint2(clamp(int2(at) + around[i], int2(0), int2(last)));
             float2 m = motions.read(p).xy;
-            float d = DEPTH_READ(p, 0);
+            float d = depth.read(p);
             moving += any(m != 0.0);
             if (length(m) > length(most)) most = m;
             if (d < here + 4.0 / 65535.0 && length(m) > length(own)) {
@@ -103,7 +103,7 @@ fragment float4 fragment_motion_blur(Plain in [[stage_in]], texture2d<float> col
             float t = (float(i) + grain) / float(steps) - 0.5;
             float2 p = clamp(at + own * t, float2(0.5), last + 0.5);
             // Not what is in front: that is not this body's.
-            float w = motion_shutter(abs(t) * 2.0) * saturate(1.5 + (DEPTH_READ(uint2(p), 0) - here) / MOTION_APART);
+            float w = motion_shutter(abs(t) * 2.0) * saturate(1.5 + (depth.read(uint2(p)) - here) / MOTION_APART);
             if (w <= 0.0) continue;
             sum += w * motion_colour(p, colour, light, mist, b);
             all += w;
@@ -117,7 +117,7 @@ fragment float4 fragment_motion_blur(Plain in [[stage_in]], texture2d<float> col
         float2 way = longest * ((float(i) + grain) / float(steps) - 0.5);
         float2 p = clamp(at + way, float2(0.5), last + 0.5);
         float moves = length(motions.read(uint2(p)).xy);
-        float front = saturate(0.5 + (here - DEPTH_READ(uint2(p), 0)) / MOTION_APART);
+        float front = saturate(0.5 + (here - depth.read(uint2(p))) / MOTION_APART);
         if (moves < 1.0 || front <= 0.0) continue;
         // A shorter motion passes fewer samples, each for more of the time.
         float w = front * motion_shutter(length(way) * 2.0 / moves) * min(far / moves, 4.0);

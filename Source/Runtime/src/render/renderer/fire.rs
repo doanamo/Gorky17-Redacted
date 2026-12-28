@@ -28,7 +28,7 @@ pub(super) struct Pipelines {
     remains: Kind,
     trail: Kind,
     /// A picture over the twin.
-    over: Pipeline,
+    over: Sampled,
 }
 
 impl Pipelines {
@@ -143,7 +143,7 @@ impl Ahead {
             }
             self.library.newFunctionWithName_constantValues_error(&NSString::from_str(name), &values).map_err(|e| format!("no {name}: {e}"))
         };
-        let make = |function_made: Retained<ProtocolObject<dyn MTLFunction>>, fragment: &str, formats: &[MTLPixelFormat], twin: bool, added: bool| -> Result<Pipeline, String> {
+        let make = |function_made: Retained<ProtocolObject<dyn MTLFunction>>, fragment: &str, formats: &[MTLPixelFormat], twin: Option<usize>, added: bool| -> Result<Pipeline, String> {
             let d = MTLRenderPipelineDescriptor::new();
             d.setVertexFunction(Some(&*function(&self.library, "vertex_fire")?));
             d.setFragmentFunction(Some(&*function_made));
@@ -157,8 +157,8 @@ impl Ahead {
                     a.setDestinationRGBBlendFactor(MTLBlendFactor::One);
                 }
             }
-            if twin {
-                d.setRasterSampleCount(self.samples);
+            if let Some(samples) = twin {
+                d.setRasterSampleCount(samples);
                 d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
             }
             device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline {fragment}: {e}"))
@@ -170,9 +170,9 @@ impl Ahead {
             }
             Ok(Kind {
                 kernels: kernels.try_into().map_err(|_| "kernels missing")?,
-                picture: make(of(grid, "fragment_fire")?, "fragment_fire", &[MTLPixelFormat::RG11B10Float, MTLPixelFormat::RG16Float, MTLPixelFormat::R32Float], false, false)?,
-                upscale: make(of(grid, "fragment_fire_upscale")?, "fragment_fire_upscale", &[MTLPixelFormat::RG11B10Float, MTLPixelFormat::RG16Float], false, false)?,
-                upscale_added: make(of(grid, "fragment_fire_upscale")?, "fragment_fire_upscale", &[MTLPixelFormat::RG11B10Float, MTLPixelFormat::RG16Float], false, true)?,
+                picture: make(of(grid, "fragment_fire")?, "fragment_fire", &[MTLPixelFormat::RG11B10Float, MTLPixelFormat::RG16Float, MTLPixelFormat::R32Float], None, false)?,
+                upscale: make(of(grid, "fragment_fire_upscale")?, "fragment_fire_upscale", &[MTLPixelFormat::RG11B10Float, MTLPixelFormat::RG16Float], None, false)?,
+                upscale_added: make(of(grid, "fragment_fire_upscale")?, "fragment_fire_upscale", &[MTLPixelFormat::RG11B10Float, MTLPixelFormat::RG16Float], None, true)?,
             })
         };
         let quality = crate::state().fire_quality;
@@ -184,7 +184,7 @@ impl Ahead {
             blast: kind(quality.blast())?,
             remains: kind(quality.remains())?,
             trail: kind(quality.trail())?,
-            over: make(function(&self.library, "fragment_fire_over")?, "fragment_fire_over", &[MTLPixelFormat::BGRA8Unorm], true, false)?,
+            over: Sampled::new(self.samples, |n| make(function(&self.library, "fragment_fire_over")?, "fragment_fire_over", &[MTLPixelFormat::BGRA8Unorm], Some(n), false))?,
         })
     }
 }
@@ -841,7 +841,7 @@ impl Renderer {
         if let Some(volume) = self.fire.volumes.get_mut(&number) {
             volume.laid = true;
         }
-        encoder.setRenderPipelineState(&pipelines.over);
+        encoder.setRenderPipelineState(pipelines.over.of(&self.pass));
         encoder.setDepthStencilState(Some(&self.depth_state(8, false)));
         encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
         encoder.setScissorRect(rect);

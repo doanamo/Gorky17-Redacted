@@ -2,7 +2,7 @@
 //! with its motions instead of its colours, the twin blurred along them into a picture of its own,
 //! and that laid over the twin as the first draw of its next pass, after the shadow pass's light
 //! and the mist. Those two are not in the twin yet when it is blurred: the shader adds them to what
-//! it reads, which spares the multisampled twin a pass.
+//! it reads, which spares the twin a pass.
 
 use super::*;
 use crate::render::motion_blur::{Frame, TILE};
@@ -41,7 +41,7 @@ impl MotionBlur {
 impl Renderer {
     fn motion_blur_pipelines(&mut self) -> Option<[Pipeline; 3]> {
         if self.motion_blur.pipelines.is_none() {
-            let make = |vertex: &str, fragment: &str, format: MTLPixelFormat, depth: bool, samples: usize| -> Result<Pipeline, String> {
+            let make = |vertex: &str, fragment: &str, format: MTLPixelFormat, depth: bool| -> Result<Pipeline, String> {
                 let d = MTLRenderPipelineDescriptor::new();
                 d.setVertexFunction(Some(&*function(&self.library, vertex)?));
                 d.setFragmentFunction(Some(&*function(&self.library, fragment)?));
@@ -50,14 +50,13 @@ impl Renderer {
                 if depth {
                     d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
                 }
-                d.setRasterSampleCount(samples);
                 self.device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline {fragment}: {e}"))
             };
             let made = (|| {
                 Ok::<_, String>([
-                    make("vertex_motion", "fragment_motion", MTLPixelFormat::RG16Float, true, 1)?,
-                    make("vertex_full", "fragment_motion_blur", MTLPixelFormat::BGRA8Unorm, false, 1)?,
-                    make("vertex_full", "fragment_apply_motion_blur", MTLPixelFormat::BGRA8Unorm, true, self.samples)?,
+                    make("vertex_motion", "fragment_motion", MTLPixelFormat::RG16Float, true)?,
+                    make("vertex_full", "fragment_motion_blur", MTLPixelFormat::BGRA8Unorm, false)?,
+                    make("vertex_full", "fragment_apply_motion_blur", MTLPixelFormat::BGRA8Unorm, true)?,
                 ])
             })();
             self.motion_blur.pipelines = Some(made.map_err(|e| eprintln!("gorky17: warning: the motion blur: {e}")).ok());

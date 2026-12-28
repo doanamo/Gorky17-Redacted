@@ -144,8 +144,8 @@ vertex BloodPoint vertex_blood_drop(uint id [[vertex_id]], uint drop [[instance_
     return o;
 }
 
-fragment float2 fragment_blood_drop(BloodPoint in [[stage_in]], constant BloodSpray &s [[buffer(1)]], DEPTH_TEXTURE depth [[texture(0)]]) {
-    if (DEPTH_READ(uint2(in.position.xy + s.first), 0) < in.depth) discard_fragment();
+fragment float2 fragment_blood_drop(BloodPoint in [[stage_in]], constant BloodSpray &s [[buffer(1)]], depth2d<float> depth [[texture(0)]]) {
+    if (depth.read(uint2(in.position.xy + s.first)) < in.depth) discard_fragment();
     float2 off = float2(max(abs(in.off.x) - in.reach, 0.0), in.off.y) / BLOOD_WIDE;
     float near = saturate(1.0 - dot(off, off));
     float w = near * near * near;
