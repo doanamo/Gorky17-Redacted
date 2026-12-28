@@ -52,6 +52,14 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
   holds more samples. Three samples are enough for a slope, so the first frame of a battle (three heroes' feet) has it;
   waiting for a fourth moved the shadows once, a fraction of a second in. Check: `ReplayBattle.sh` of a
   `05__lab_generatorentrance` battle with `--log-shadow` (`scenery line` stays near 1.3).
+- **Feet behind scenery measure what hides them, not the ground**, so they are left out: the scenery's Z there lies 0.016
+  or more before the feet's own, while the ground under feet in view is never more than 0.013 before them. That the hidden
+  ones scatter and lose to the ground's samples does not hold where a location's first feet all pass behind one thing:
+  the line jumped between the silos' tops and the water while the boat of the arrival sailed behind them (their shadow
+  went out at once), and in the observatory the telescope took the heroes' shadows off the floor. A refitted line is
+  also eased in over about half a second, never jumped to. Check: `--log-shadow` with `OpeningClicks.txt` (`scenery line`
+  goes from 0 to an offset near 0.020 once and stays) and `--level 03_museum_observator` with clicks behind the
+  telescope.
 - **Each character stands at its own depth against the painted ground:** the scenery's Z under a character's feet lies
   off the location's line by an amount of its own, the same wherever it walks (museum guard battle: from −0.0052 to +0.0062
   in Z, the Z-buffer's steps being 0.0023; the Trabant battle's far left Garcia +0.0101; a barrel on the raised plate in

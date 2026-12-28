@@ -14,11 +14,11 @@
 //! render/shadows/penumbra.rs, when a caster is registered) keeps the feet until the caster's first draw;
 //! `before_draw` (ddraw.rs, at each Direct3D draw) then reads the Z-buffer in guest memory under
 //! them, where the game has written only the scenery's depths this frame. Each distinct pair is a
-//! sample (`Calibration`); the line is fitted to them, leaving out feet hidden behind scenery or
-//! over a step in the depth picture. A new location (`new_location`, from depth_calibration.rs)
-//! starts again. The walk's orthographic camera flattens the world: the ground faces the camera
-//! (all feet at about one depth, height toward the camera), so there only the offset is
-//! measured (`note_feet`).
+//! sample (`Calibration`) unless scenery before the feet hides them; the line is fitted to them,
+//! leaving out feet over a step in the depth picture, and the shadows follow it (`scenery_line`). A
+//! new location (`new_location`, from depth_calibration.rs) starts again. The walk's orthographic
+//! camera flattens the world: the ground faces the camera (all feet at about one depth, height toward
+//! the camera), so there only the offset is measured (`note_feet`).
 
 use bridge::location::DRAWING_OBJECT;
 use crate::render::clouds;
@@ -50,6 +50,13 @@ const KEEP: f32 = 0.01;
 /// offset the ground around him passed for a lower floor, which his shadow does not reach. Feet
 /// behind scenery lie 0.02 off or more.
 const FEET_KEEP: f32 = 0.015;
+/// Feet are hidden where the scenery's Z lies more than this before their own: the Z test hides them
+/// there too. The ground under feet in view was never found more than 0.013 before them (in 16
+/// locations, walks and battles), what hides feet 0.016 or more.
+const HIDDEN: f32 = 0.015;
+/// How fast the line the shadows use follows a refit (a second's share is 1 − e^−this): settled in
+/// about half a second.
+const LINE_FOLLOWS: f64 = 7.0;
 /// The fewest samples for a fit, and the depth spread a slope needs; with less, the slope stays 1
 /// and only the offset is measured. Three, so that a battle's first frame (three heroes' feet)
 /// already gives the slope: with a fourth needed, the shadows moved once a fraction of a second
@@ -75,6 +82,17 @@ impl Line {
     pub fn depth(&self, z: f32) -> f32 {
         (z - self.offset) / self.slope
     }
+
+    /// This line moved toward `to` by a `share` of the way: every depth's Z moves by that share.
+    fn toward(self, to: Line, share: f32) -> Line {
+        Line { slope: self.slope + (to.slope - self.slope) * share, offset: self.offset + (to.offset - self.offset) * share }
+    }
+}
+
+/// Whether feet at camera depth `depth` are hidden by scenery of Z `z` at their place on screen: `z` is
+/// then not that of the ground they stand on.
+fn hidden(depth: f32, z: f32) -> bool {
+    z < SCREEN_DEPTH * depth - HIDDEN
 }
 
 /// The samples of one location: (camera depth of the feet, scenery Z under them).
@@ -93,8 +111,13 @@ impl Calibration {
     /// the same scenery Z) add nothing, so standing still counts once and walking counts per
     /// pixel walked, on visible ground as behind scenery. (Keyed by the depths instead, the
     /// walk's flat ground, the same pair at every step, counted once and lost to the feet seen
-    /// behind objects.)
+    /// behind objects.) Hidden feet add nothing at all: where a location's first feet all pass
+    /// behind one thing (the boat of the arrival, behind the silos), they agreed on its depth, and
+    /// the line jumped between it and the ground.
     pub fn add(&mut self, x: f32, y: f32, depth: f32, z: f32) {
+        if hidden(depth, z) {
+            return;
+        }
         let key = (x.round() as i32, y.round() as i32, (z * 1e4).round() as i32);
         if !self.seen.insert(key) {
             return;
@@ -117,8 +140,8 @@ impl Calibration {
 }
 
 /// The line through the samples, leaving out those far off it: start from slope 1 and the most
-/// common offset (the middle of the 2 × `KEEP` window holding the most samples: feet on visible
-/// ground agree, feet behind scenery scatter), keep the samples within `KEEP`, fit again (least
+/// common offset (the middle of the 2 × `KEEP` window holding the most samples: feet on the
+/// ground agree, feet over a pit or past a ledge scatter), keep the samples within `KEEP`, fit again (least
 /// squares) and repeat. With too little depth spread among those kept, only the offset (slope 1:
 /// the walk's orthographic camera puts all feet at about one depth). The `previous` line is
 /// refined the same way and wins unless the fresh start keeps more samples: where the true slope
@@ -177,6 +200,9 @@ struct State {
     /// Per caster, its feet's camera depth and the scenery's Z under them (`before_draw`;
     /// `feet_offset`), eased over the frames they are measured.
     feet_offsets: HashMap<Object, (f32, f32)>,
+    /// The line the shadows use, on its way to the calibration's, and when it was last asked for
+    /// (seconds; `follow_line`).
+    shown: Option<(Line, f64)>,
     /// Feet waiting for their caster's first draw: (object, screen x, y, camera depth).
     pending: Vec<(Object, f32, f32, f32)>,
     /// Draws since the last log line (`--log-shadow`).
@@ -187,7 +213,7 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     let mut s = STATE.lock().unwrap();
-    f(s.get_or_insert_with(|| State { calibration: Calibration::default(), feet_offsets: HashMap::new(), pending: Vec::new(), logged: 0 }))
+    f(s.get_or_insert_with(|| State { calibration: Calibration::default(), feet_offsets: HashMap::new(), shown: None, pending: Vec::new(), logged: 0 }))
 }
 
 /// A location is loading (`measure_zbuffer_depths`): its depth picture is a new one.
@@ -195,6 +221,7 @@ pub fn new_location() {
     with(|s| {
         s.calibration = Calibration::default();
         s.feet_offsets.clear();
+        s.shown = None;
         s.pending.clear();
     });
 }
@@ -238,7 +265,7 @@ pub fn before_draw(zbuffer: &crate::render::renderer::Mem) {
         let line = s.calibration.current();
         let ground = smoothed_depth(zbuffer, x, y, w as i32, h as i32);
         let off = ground - (line.slope * depth + line.offset);
-        if off.abs() < FEET_KEEP {
+        if off.abs() < FEET_KEEP && !hidden(depth, ground) {
             s.feet_offsets
                 .entry(object)
                 .and_modify(|(d, z)| {
@@ -315,9 +342,22 @@ fn smoothed_depth(zbuffer: &crate::render::renderer::Mem, x: f32, y: f32, w: i32
 /// How far `smooth_depths` (shadows/map.metal) reaches each way, in game pixels.
 const SMOOTH_REACH: i32 = 4;
 
-/// The scenery's line for this location (the shadow pass).
-pub fn scenery_line() -> Line {
-    with(|s| s.calibration.current())
+/// The scenery's line for this location, for the shadow pass at `now` (seconds). A location's first
+/// line counts at once; a later one is eased in, as a jump would move every shadow at once.
+pub fn scenery_line(now: f64) -> Line {
+    with(|s| {
+        let line = follow_line(s.shown, s.calibration.current(), now);
+        s.shown = Some((line, now));
+        line
+    })
+}
+
+/// The line to use at `now` on the way from the one `shown` at an earlier time to `to`.
+fn follow_line(shown: Option<(Line, f64)>, to: Line, now: f64) -> Line {
+    match shown {
+        Some((from, at)) => from.toward(to, (1.0 - (-LINE_FOLLOWS * (now - at).max(0.0)).exp()) as f32),
+        None => to,
+    }
 }
 
 /// How fast a caster's feet depths follow their new measurements (a share per draw).
@@ -332,7 +372,7 @@ const FEET_EASE: f32 = 0.2;
 /// its feet (`renderer.metal`, `fragment_shadow`).
 pub fn feet_offset(object: Object) -> Option<f32> {
     with(|s| {
-        let line = s.calibration.current();
+        let line = s.shown.map_or(s.calibration.current(), |(l, _)| l);
         s.feet_offsets.get(&object).map(|&(d, z)| z - (line.slope * d + line.offset))
     })
 }
@@ -1138,12 +1178,13 @@ fn shadow_pass(own: bool) -> bool {
     }
     let s = crate::state();
     if let (Some((view, light, map_commands)), Some((target, Some(z)))) = (view, s.ddraw.target_and_depth()) {
+        let now = s.frame_time().as_secs_f64();
         let cols = crate::game::widescreen::width() as usize;
         let Some(m) = s.ddraw.metal.as_mut() else {
             return true;
         };
         let (scenery, version) = timed("Z-buffer values (CPU)", || m.scenery_values(z));
-        let line = scenery_line();
+        let line = scenery_line(now);
         let feet = crate::render::shadows::penumbra::feet();
         // The shader's feet buffer: the feet, then each one's ground (`penumbra::grounds`).
         let feet_and_grounds: Vec<[f32; 4]> = feet.iter().copied().chain(crate::render::shadows::penumbra::grounds()).collect();
@@ -1809,6 +1850,30 @@ mod tests {
         assert_eq!(l.slope, 1.0);
         assert!((l.offset - 0.0021).abs() < 1e-4, "{l:?}");
         assert!(kept >= 30, "{kept}");
+    }
+
+    #[test]
+    fn calibration_ignores_feet_all_hidden_by_one_thing() {
+        // The boat of the arrival: at first all feet pass behind the silos, at one depth.
+        let mut c = Calibration::default();
+        for i in 0..60 {
+            c.add(430.0, 100.0 + i as f32, 0.506, 0.4363);
+        }
+        assert_eq!(c.current(), Line::GAME);
+        c.add(429.0, 170.0, 0.5005, 0.5249);
+        assert!((c.current().offset - 0.0244).abs() < 1e-4, "{:?}", c.current());
+    }
+
+    #[test]
+    fn a_refitted_line_is_eased_in() {
+        let (a, b) = (Line::GAME, Line { slope: 1.2, offset: 0.1 });
+        assert_eq!(follow_line(None, b, 5.0), b);
+        assert_eq!(follow_line(Some((a, 5.0)), b, 5.0), a);
+        // The same whatever the frame rate.
+        let half = follow_line(Some((a, 5.0)), b, 5.1);
+        let twice = follow_line(Some((follow_line(Some((a, 5.0)), b, 5.05), 5.05)), b, 5.1);
+        assert!((half.offset - twice.offset).abs() < 1e-5 && half.offset > 0.04 && half.offset < 0.06, "{half:?}");
+        assert!((follow_line(Some((a, 5.0)), b, 6.0).offset - 0.1).abs() < 1e-3);
     }
 
     #[test]
