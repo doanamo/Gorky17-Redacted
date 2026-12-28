@@ -48,6 +48,9 @@ const CALM: f32 = 3.0;
 const FIGHT: f32 = 4.0;
 /// The most, however far off: past it a wall close before the camera would be a smear.
 const MOST: f32 = 5.0;
+/// How strong the lens is on a walking map, as a share: the player looks for ways and things all over it, and
+/// a tower or a roof that rises toward the camera fills much of the picture.
+const WALK: f32 = 0.6;
 /// The logarithm of the furthest distance over the nearest, between which the lens is made for the
 /// picture's own (`reach`). Under it a camera sees nearly one distance and has little to blur; above it
 /// the furthest is a small part of the picture.
@@ -184,13 +187,15 @@ struct Focus<W = WorldObject> {
     look: Option<(Pointed, f32)>,
     /// How far the picture reaches (`reach`), as the lens is made for now.
     reach: f32,
+    /// How far off the map's corner was (`moved`).
+    corner: f32,
     /// Where each character last was, and when.
     seen: HashMap<W, (Place, f64)>,
 }
 
 impl<W> Default for Focus<W> {
     fn default() -> Focus<W> {
-        Focus { zone: None, at: 0.0, scenery: None, look: None, reach: 0.0, seen: HashMap::new() }
+        Focus { zone: None, at: 0.0, scenery: None, look: None, reach: 0.0, corner: 0.0, seen: HashMap::new() }
     }
 }
 
@@ -258,6 +263,21 @@ impl<W: Copy + Eq + std::hash::Hash> Focus<W> {
         };
         self.zone = Some(zone);
         zone
+    }
+
+    /// The map's corner is `corner` away now. A walking map's distances count from the view's middle: as it
+    /// scrolls, what is sharp goes along with the map.
+    fn moved(&mut self, corner: f32) {
+        let by = corner - self.corner;
+        self.corner = corner;
+        let go = |d: f32| (d.exp() + by).max(1e-4).ln();
+        if by != 0.0 {
+            self.zone = self.zone.map(|z| Zone { span: z.span.map(go), ..z });
+            self.look = self.look.map(|(l, heed)| (Pointed { distance: go(l.distance), ..l }, heed));
+            for (place, _) in self.seen.values_mut() {
+                place.span = place.span.map(|d| (d + by).max(1e-4));
+            }
+        }
     }
 
     /// The mouse points at `place` (None while it doesn't count) for `seconds` more.
@@ -391,11 +411,7 @@ fn floor(found: ground::Found, view: View) -> [f32; 4] {
 
 /// The frame's depth of field, after the scene and its fires and blood (render/shadows/penumbra.rs, `upload`).
 pub fn pass() {
-    let battle = BATTLE_RUNNING.get() != 0;
-    // The walking maps are drawn with no perspective, as from endlessly far: out of focus in parts
-    // they look like a model on a table.
-    let has_distance = PERSPECTIVE.get() || battle;
-    if !wanted() || !has_distance || CURRENT_SCREEN.get() != SCREEN_LOCATION || crate::render::original_look::drawing() || crate::render::enemy_pictures::recording() {
+    if !wanted() || CURRENT_SCREEN.get() != SCREEN_LOCATION || crate::render::original_look::drawing() || crate::render::enemy_pictures::recording() {
         return;
     }
     let s = crate::state();
@@ -441,6 +457,7 @@ pub fn pass() {
             focus.zone = None;
         }
         focus.reach = if focus.zone.is_none() { shown } else { focus.reach + (shown - focus.reach) * (1.0 - (-REFITS * seconds as f32).exp()) };
+        focus.moved(way.at + way.down * view.screen_point([0.0, 0.0])[1]);
         let floor = ground.map_or([0.0; 4], |found| floor(found, view));
         let jumped = focus.zone.is_none();
         if jumped {
@@ -465,7 +482,8 @@ pub fn pass() {
         }
         // Zoomed in the picture is larger, and its blur with it.
         let size = s.depth_of_field_strength * view.zoom;
-        Some(Params { way: [way.at, way.down, way.deep], span, floor, gain: gain * zone.open * size, most: MOST * size.max(0.1), frame: zone.frame, edges: [EDGES * zone.open * size, 1.0 / (FADES * view.centre[0]), 1.0 / (FADES * 0.5 * PANEL)] })
+        let lens = if PERSPECTIVE.get() || BATTLE_RUNNING.get() != 0 { size } else { WALK * size };
+        Some(Params { way: [way.at, way.down, way.deep], span, floor, gain: gain * zone.open * lens, most: MOST * lens.max(0.1), frame: zone.frame, edges: [EDGES * zone.open * size, 1.0 / (FADES * view.centre[0]), 1.0 / (FADES * 0.5 * PANEL)] })
     });
     let (Some(params), Some(m)) = (params, s.ddraw.metal.as_mut()) else { return };
     m.depth_of_field_pass(target, &params);
@@ -554,5 +572,17 @@ mod tests {
         let way = Way::walk(ground, View { camera: [100, 50], centre: [320.0, 240.0], zoom: 1.0 });
         assert!((way.of(240.0, 0.5) - FROM).abs() < 0.01, "{}", way.of(240.0, 0.5));
         assert!(way.of(100.0, 0.5) > FROM && way.of(240.0, 0.45) < FROM);
+    }
+
+    #[test]
+    fn what_is_sharp_goes_along_as_a_walking_map_scrolls() {
+        let mut focus = Focus::<u32> { zone: Some(Zone { span: [2900f32.ln(), 3000f32.ln()], frame: [0.0; 4], open: CALM }), ..Focus::default() };
+        focus.moved(0.0);
+        focus.moved(-200.0);
+        let span = focus.zone.unwrap().span.map(f32::exp);
+        assert!((span[0] - 2700.0).abs() < 0.1 && (span[1] - 2800.0).abs() < 0.1, "{span:?}");
+        // In perspective nothing moves.
+        focus.moved(-200.0);
+        assert_eq!(focus.zone.unwrap().span.map(f32::exp), span);
     }
 }

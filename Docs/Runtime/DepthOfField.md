@@ -30,10 +30,13 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
   logarithm of the furthest over the nearest distance runs from 0.14 (`05__lab_incubus`) to 0.9 (`03__museum_fatman`)
   over a whole map, and in the frame it is often half of that. A real lens would do nothing in the one and smear the
   other. So the blur is set by how far what the frame shows reaches, and follows as the view scrolls.
-- **`01__port_heavy`** is a battle drawn without perspective: its distances are worked out from the picture's row and
-  the height the depth stands for, as if seen from about as far as other battles.
-- **The walking maps have none:** drawn without perspective, they look like a model on a table once parts are blurred.
-  The rooms in perspective have it.
+- **Without perspective** (the walking maps but for some rooms, and the battle `01__port_heavy`) the distances are
+  worked out from the picture's row and the height the depth stands for, as if seen from about as far as battles are.
+  They count from the view's middle, so what is sharp is moved along with the map as it scrolls, or it would trail
+  behind the party.
+- **On those walking maps the lens is weaker:** the player looks for ways and things all over them, and a tower or a
+  roof that rises toward the camera fills much of the picture, which at a battle's strength is a smear. The blur of the
+  frame's edges is the same.
 - **Where nothing is painted** (cracks in a floor, the void around the scenery) the depth is the far end. The ground's
   depth on that row is taken instead, or a crack in a sharp floor would blur.
 

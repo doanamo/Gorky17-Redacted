@@ -614,7 +614,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "depth-of-field",
         default: "true",
         kind: Kind::Switch,
-        description: "What lies nearer or further than the fight and the edges of the picture go out of focus, as in films. The focus follows the mouse a little, and closes in on the attacker and the target during an attack. Off: as the original, sharp everywhere.",
+        description: "The edges of the picture and what lies nearer or further than the characters go out of focus, as in films. The focus follows the mouse a little, and closes in on the attacker and the target during an attack. Off: as the original, sharp everywhere.",
     },
     Setting {
         section: "Lighting",
