@@ -12,6 +12,7 @@ One file per topic, in `Docs/Runtime/`. Find a section with `grep -n '^#' Docs/R
 | `Screenshots.md` | The original's look drawn again, for F1 to F3. |
 | `Light.md` | Shadow maps, the game's own shadows, the scenery's light on characters, and the clouds' shadows. |
 | `Mist.md` | The ground mist: where it lies, its wisps and drift, its light, the fluid that walkers, blasts and the scenery move. |
+| `DepthOfField.md` | The depth of field: what is sharp in a fight, the lens for each camera, and the blur. |
 | `Dust.md` | The floating dust: which rooms have it, the room behind the picture, the specks, the fluid that walkers stir, and the light. |
 | `Fire.md` | The simulated fire on burning characters and ground, from flame throwers, Molotovs and explosions, and the fires, embers and scorch marks explosions leave: what burns, the fluid, its picture and light. |
 | `Blood.md` | A hit's blood: the liquid in flight, the film on the ground, how it is drawn, and the order of the late pass. |

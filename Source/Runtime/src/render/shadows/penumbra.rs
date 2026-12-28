@@ -442,11 +442,13 @@ pub fn upload() -> Flow {
         crate::render::shadows::map::light_laid();
         crate::render::mist::pass();
         crate::render::motion_blur::pass();
-        crate::render::dust::pass();
         crate::render::blood::pass();
         crate::render::fire::pass();
         crate::render::embers::pass();
         crate::render::renderer::smaa::pass();
+        crate::render::depth_of_field::pass();
+        // The specks have a blur of their own, by where they float.
+        crate::render::dust::pass();
         return done;
     }
     // The clouds alone, under the game's own shadows, and the ground mist.
@@ -454,11 +456,13 @@ pub fn upload() -> Flow {
     crate::render::shadows::map::light_laid();
     crate::render::mist::pass();
     crate::render::motion_blur::pass();
-    crate::render::dust::pass();
     crate::render::blood::pass();
     crate::render::fire::pass();
     crate::render::embers::pass();
     crate::render::renderer::smaa::pass();
+    crate::render::depth_of_field::pass();
+    // The specks have a blur of their own, by where they float.
+    crate::render::dust::pass();
     let factor = crate::state().shadow_penumbra;
     let mut s = STATE.lock().unwrap();
     if let Some(l) = s.levels.take() {

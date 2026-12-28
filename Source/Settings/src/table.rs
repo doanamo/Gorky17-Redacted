@@ -610,6 +610,20 @@ pub const SETTINGS: &[Setting] = &[
         description: "How bright the specks of dust are, 0-2.",
     },
     Setting {
+        section: "Lighting",
+        name: "depth-of-field",
+        default: "true",
+        kind: Kind::Switch,
+        description: "What lies nearer or further than the characters goes slightly out of focus, as in films. The focus leans a little toward the mouse, and closes in on the attacker and the target during an attack. Off: as the original, sharp everywhere.",
+    },
+    Setting {
+        section: "Lighting",
+        name: "depth-of-field-strength",
+        default: "1",
+        kind: Kind::Number { min: 0.0, max: 2.0 },
+        description: "How strong the blur out of focus is, 0-2.",
+    },
+    Setting {
         section: "Motion",
         name: "smooth-camera",
         default: "true",

@@ -52,7 +52,7 @@ use super::unit_cards;
 use crate::game::motion::claw_lift;
 use bridge::Flow;
 use bridge::battle::{AIM_MODE, BATTLE_SUMMARY, CURRENT_MODE, GAME_OVER_MODE, GRID, NORMAL_MODE, Unit, VICTORY_MODE, attack_start};
-use super::enemy_moves;
+use super::{attack_focus, enemy_moves};
 use bridge::characters::{ACTION_QUEUE_LENGTH, ACTION_WAIT, Character};
 use bridge::items::Item;
 use bridge::location::location_mode_draw;
@@ -150,7 +150,7 @@ fn has_card(unit: Unit) -> bool {
 
 /// The units with a card on the tiles a hit at `to` from `from` covers, each once, without units
 /// away.
-fn covered(weapon: Item, from: (i32, i32), to: (i32, i32)) -> Vec<Unit> {
+pub(super) fn covered(weapon: Item, from: (i32, i32), to: (i32, i32)) -> Vec<Unit> {
     let Some(grid) = GRID.get() else { return Vec::new() };
     let mut units: Vec<Unit> = Vec::new();
     for (x, y) in weapon.hit_tiles(from, to) {
@@ -170,7 +170,7 @@ fn health(unit: Unit) -> Option<i32> {
 }
 
 /// The indexes of an action queue's steps from `first` to `end` (not included).
-fn steps(first: u32, end: u32) -> impl Iterator<Item = u32> {
+pub(super) fn steps(first: u32, end: u32) -> impl Iterator<Item = u32> {
     let count = (end + ACTION_QUEUE_LENGTH - first) % ACTION_QUEUE_LENGTH;
     (0..count).map(move |k| (first + k) % ACTION_QUEUE_LENGTH)
 }
@@ -202,6 +202,9 @@ pub fn start(this: u32, attacker: Option<Unit>, from_x: i32, from_y: i32, to_x: 
     {
         // Before anything reads the steps' waits.
         claw_lift::attack_queued(attacker.character(), first, attacker.character().queue_write().get());
+        if let Some(weapon) = weapon {
+            attack_focus::queued(attacker, first, attacker.character().queue_write().get(), (from_x, from_y), (to_x, to_y), weapon);
+        }
     }
     if result == 0
         && unit_cards::enabled()
@@ -233,7 +236,7 @@ pub fn start(this: u32, attacker: Option<Unit>, from_x: i32, from_y: i32, to_x: 
 }
 
 /// True while a living unit acts: an action queued or busy.
-fn acting(unit: Unit) -> bool {
+pub(super) fn acting(unit: Unit) -> bool {
     unit.away().get() == 0 && (unit.action().get().is_some() || unit.busy().get() > 0)
 }
 

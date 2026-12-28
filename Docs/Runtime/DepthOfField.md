@@ -1,0 +1,47 @@
+# The depth of field
+
+Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_field.rs` (what is sharp, and the lens),
+`game/battle/attack_focus.rs` (who attacks whom now), `depth_of_field.metal` and `render/renderer/depth_of_field.rs`
+(the blur); effect: `Features.md`; cost: `Performance.md`, "Cost of the options". Off with `--no-depth-of-field`.
+
+## What is sharp
+- **A zone, not one distance:** the player must be able to read the whole fight, so everything between the nearest and
+  the furthest character in the picture is sharp, and only what lies beyond them on either side blurs.
+- **An attack** closes the zone in on the attacker, those it hits and the square aimed at (all there is with an attack
+  on empty ground), and opens the lens further. An enemy's attack is queued with its plan, long before it plays: it
+  counts from the first of its two waits (0x32 and 0x33), when the game's camera goes there too, and after its last step
+  while a rocket may still fly or a target plays its hit or death. One killed is no longer among the shadow casters the
+  places come from, so its last place is kept.
+- **The mouse** leans the zone toward the scenery pointed at, only while the player is in control: in the enemies' turn
+  it lies where it was left. What is pointed at gets sharp however far it is; the characters far from it may blur by no
+  more than a fixed trace, whatever the lens.
+- **Sharp comes sooner than blurred:** an end of the zone that moves outward goes some three times as fast as one that
+  moves inward, so whoever acts next is sharp in time.
+
+## The lens
+- **Depths are distances:** in perspective the game's depth is the distance from the camera, for characters exactly and
+  for the painted scenery nearly (the ground fitted through its depths, `ground.rs`, starts within about 0.1 of 0).
+- **Every picture has its own lens:** battles are seen through long lenses of very different length and pitch. The
+  logarithm of the furthest over the nearest distance runs from 0.14 (`05__lab_incubus`) to 0.9 (`03__museum_fatman`)
+  over a whole map, and in the frame it is often half of that. A real lens would do nothing in the one and smear the
+  other. So the blur is set by how far what the frame shows reaches, and follows as the view scrolls.
+- **`01__port_heavy`** is a battle drawn without perspective: its distances are worked out from the picture's row and
+  the height the depth stands for, as if seen from about as far as other battles.
+- **The walking maps have none:** drawn without perspective, they look like a model on a table once parts are blurred.
+  The rooms in perspective have it.
+- **Where nothing is painted** (cracks in a floor, the void around the scenery) the depth is the far end. The ground's
+  depth on that row is taken instead, or a crack in a sharp floor would blur.
+
+## The blur
+- **When:** after the scene, its fires, blood and embers, before the late pass's effects, the texts and the interface,
+  which stay sharp. The floating dust comes after it: its specks have a blur of their own by where they float.
+- **Two layers** at half the twin's size: what lies behind the zone never spreads over what is sharp before it, and what
+  lies before the zone spreads over all behind it. The foreground gets less, as its characters must still be known.
+- **Edges:** a pixel at a sharp body's edge holds some of the body's colour but may have the depth behind it. Blurred by
+  that depth it would cost the outline its smoothness, so it is as sharp as the sharpest pixel beside it.
+- **What is cheap matters:** tiles tell where nothing is out of focus, the samples' places are a table (their sines
+  worked out for each pixel took several milliseconds), and the twin's multisampled depths are read again only beside an
+  edge.
+- **Checking:** `--depth-of-field-debug 1` tints what is out of focus, blue behind the zone and red before it; `2` logs
+  the zone, the attacks and the place pointed at each frame. An attack at the back with men in front: a replay of
+  `03__museum_lumber`. The mouse: `03__museum_child`, pointing at the back wall, then near the camera.

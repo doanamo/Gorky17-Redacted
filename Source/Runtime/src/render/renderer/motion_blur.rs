@@ -34,6 +34,11 @@ impl MotionBlur {
         MotionBlur { pipelines: None, pictures: None, tiles: Reuse::new(), meshes: Reuse::new(), lists: Reuse::new(), pending: None }
     }
 
+    /// The blurred picture while it waits to be laid over the twin of `surface`.
+    pub(super) fn waiting(&self, surface: u32) -> Option<Texture> {
+        self.pending.filter(|p| p.0.surface == surface).and(self.pictures.as_ref()).map(|p| p.2.clone())
+    }
+
     /// The twins have another size.
     pub(super) fn resized(&mut self) {
         self.pictures = None;
