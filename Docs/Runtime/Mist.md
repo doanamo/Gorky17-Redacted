@@ -125,7 +125,9 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   mist changed shape at once. `no_pattern_jumps_as_another_turns_over` checks all of them.
 - **The drift** goes from right to left on screen, a little toward the camera, unless the location's entry gives
   another way; its pace swells and ebbs (two slow sines summed into the way gone, so it never turns back). All from the
-  game's clock, so a deterministic run draws the same mist.
+  frame's time (`State::frame_time`: the refresh the frame waited for; in a deterministic run the game's clock, so it
+  draws the same mist). By the clock as it is drawn, 2 to 25 ms after that refresh when the GPU is busy, the banks
+  jittered back and forth against an even drift.
 - **Its pace is the location's** (`mist.rs`, `IN_PORT` and the others): the port's is the fastest, the city's and the
   museum's grounds' a little calmer, that of the large interiors (the scrolling ones with their fights, the silos, the
   reactor) slow, and that of the small rooms slower still. It scales the clock of all the patterns, so swell,
@@ -263,8 +265,14 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   the fluid's step; the others that are not at rest (paths, banks, wisps on their way back) only creep and ease back,
   every fourth step. The picture for the GPU is rewritten the same way. A grid at rest is not stepped, uploaded or
   sampled.
-- **Steady and the same in every run:** steps of 1/60 s from the game's clock, at most four a frame, whatever the frame
+- **Steady and the same in every run:** steps of 1/60 s of the frame's time, at most eight a frame, whatever the frame
   rate; the mist never feeds back into the game.
+- **Shown between its last two steps**, by the time not stepped yet, so up to a step late: a frame is rarely a whole
+  number of steps long, and with the last step shown as it is the wisps around a walker went on by one step in one
+  frame and by none or two in the next (`the_picture_goes_on_evenly_in_uneven_frames`).
+- **A picture of it is written only once no frame reads it:** several frames may draw with the same one (none was
+  stepped in between), so it is kept until the last of them is done. Given back after the first, it was overwritten
+  while a slow GPU still read it, for a grid that had moved on.
 - **Check:** `--ground-mist-debug 4` shows the fluid alone (carried to the right redder, down the picture greener, less
   mist darker, churned up paler). The unit test `preview` writes pictures of a walk past a crate and of a blast, seen
   from above, and prints what the fluid costs a frame:

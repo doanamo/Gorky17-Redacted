@@ -387,7 +387,7 @@ fn attack(kind: i32, from: (i32, i32), to: (i32, i32), landed: bool, sets_off: b
     if !here() {
         return;
     }
-    let now = crate::state().clock.now().as_secs_f64();
+    let now = crate::state().frame_time().as_secs_f64();
     let log = crate::state().ground_mist_debug == 9;
     STATE.with_borrow_mut(|s| {
         s.attacks.retain(|a| now - a.at < REMEMBERED);
@@ -438,7 +438,7 @@ pub fn pass() {
     let s = crate::state();
     let Some((target, Some(depths))) = s.ddraw.target_and_depth() else { return };
     let Some(found) = ground::now() else { return };
-    let seconds = s.clock.now().as_secs_f64();
+    let seconds = s.frame_time().as_secs_f64();
     let (strength, debug) = (s.ground_mist_strength, s.ground_mist_debug);
     let standing = crate::render::shadows::penumbra::standing();
     // Where each stands on the scenery: its depth there, before the renderer is borrowed. None for

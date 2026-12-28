@@ -757,6 +757,16 @@ pub struct State {
     pub texts: game::texts::Texts,
 }
 
+impl State {
+    /// The frame's time since the start, for all that moves by itself in the picture: the refresh
+    /// the last `Flip` waited for. A frame is drawn a varying time after that, the more so the
+    /// slower the frames, so what moves by the clock as it is drawn goes by uneven steps
+    /// (game/motion/frame_time.rs). Deterministic runs: the clock.
+    pub fn frame_time(&self) -> std::time::Duration {
+        self.frame_at.unwrap_or_else(|| self.clock.now())
+    }
+}
+
 /// Whether --save-screens saves the n-th picture (`State::screens_every`, `screens_from`).
 pub fn save_now(every: u32, from: u32, n: u32) -> bool {
     n >= from && n % every == 0

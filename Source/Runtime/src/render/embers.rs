@@ -317,7 +317,7 @@ fn squares(left: &Left, metre: f32, ways: &Ways, all: &mut Vec<Corner>) {
 /// The frame's embers, after the 3D scene's bodies (render/shadows/penumbra.rs, `upload`), under the fires' smoke.
 pub fn pass() {
     let state = crate::state();
-    let now = state.clock.now().as_secs_f64();
+    let now = state.frame_time().as_secs_f64();
     let corners = STATE.with_borrow_mut(|s| {
         // After a pause of the picture they burn on from where they were.
         let gone = s.last.map_or(0.0, |last| (now - last).clamp(0.0, 0.25) as f32);

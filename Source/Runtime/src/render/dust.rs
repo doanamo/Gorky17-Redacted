@@ -138,7 +138,7 @@ pub fn pass() {
     let Some((target, Some(depths))) = s.ddraw.target_and_depth() else { return };
     let Some((key, width, height)) = map_for_light() else { return };
     let Some(camera) = camera() else { return };
-    let seconds = s.clock.now().as_secs_f64();
+    let seconds = s.frame_time().as_secs_f64();
     let strength = (s.floating_dust_strength * STRENGTH).min(MOST);
     let log = s.log_shadow;
     let view = View::now();

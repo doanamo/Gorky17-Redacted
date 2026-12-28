@@ -335,8 +335,13 @@ impl Renderer {
         self.mist.sources = Some(sources);
         commands.commit();
         if let Some((_, t)) = self.mist.flow.take_if(|_| frame.flow.is_some()) {
-            // Kept in use until this command buffer is done; the latest stays at hand.
-            self.mist.flows.keep(t.clone(), commands.clone());
+            // Kept in use until this command buffer is done; the latest stays at hand. A picture an
+            // earlier frame drew with too is kept once, by its last use: by the earlier it was
+            // given back, and overwritten, while the GPU still read it for the later.
+            match self.mist.flows.items.iter_mut().find(|(kept, _)| Retained::as_ptr(kept) == Retained::as_ptr(&t)) {
+                Some(kept) => kept.1 = commands.clone(),
+                None => self.mist.flows.keep(t.clone(), commands.clone()),
+            }
             self.mist.flow = frame.flow.as_ref().map(|f| (f.version, t));
         }
         self.committed("mist", &commands);

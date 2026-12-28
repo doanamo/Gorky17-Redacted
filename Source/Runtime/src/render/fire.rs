@@ -316,7 +316,7 @@ pub fn draw(who: Character) -> bool {
     if !wanted() {
         return false;
     }
-    let now = crate::state().clock.now().as_secs_f64();
+    let now = crate::state().frame_time().as_secs_f64();
     let number = STATE.with_borrow_mut(|s| {
         // The renderer's pass comes earlier in each frame: without one there is no fire of ours.
         if s.passed != Some(s.frame) {
@@ -830,7 +830,7 @@ pub fn pass() {
     }
     let state = crate::state();
     let grid = state.fire_quality.grid();
-    let now = state.clock.now().as_secs_f64();
+    let now = state.frame_time().as_secs_f64();
     let Some(ways) = Ways::now() else { return };
     let Some((target, depth)) = state.ddraw.target_and_depth() else { return };
     let Some(m) = state.ddraw.metal.as_mut() else { return };

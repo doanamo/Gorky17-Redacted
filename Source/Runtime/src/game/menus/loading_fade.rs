@@ -81,7 +81,7 @@ pub fn before_draw() {
     let (level, brightens) = (FADE_LEVEL.get(), FADE_TARGET.get() == 0.0);
     fade.instead = brightens && level > 0.0 && (fade.instead || fade.last.is_none());
     // The time of the refresh, as everything drawn between ticks (frame_time.rs).
-    fade.step(s.frame_at.unwrap_or_else(|| s.clock.now()).as_secs_f64());
+    fade.step(s.frame_time().as_secs_f64());
     if fade.instead {
         GAME_LEVEL.set(Some(level));
         FADE_LEVEL.set(0.0);

@@ -8,8 +8,10 @@
 //! are kept turning; all of it is carried along by the flow itself. A walker shoves the mist from
 //! under its feet into banks beside its way, each footfall throws a puff aside that rolls up into
 //! a pair of whirls, and the mist creeps back into a trodden path from its banks as a heavy gas
-//! does. The steps are of one length whatever the frame rate, only the cells where anything moves
-//! are stepped, and a grid at rest costs nothing.
+//! does. The steps are of one length whatever the frame rate, and the picture shows the fluid
+//! between its last two, by the time left over: shown as the last step left it, it would go on by
+//! one step in one frame and by none or two in the next. Only the cells where anything moves are
+//! stepped, and a grid at rest costs nothing.
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -23,7 +25,7 @@ const ACROSS: usize = 176;
 const DOWN: usize = 112;
 /// The fluid's step, seconds, and the most steps in a frame (a slower frame's wake falls behind).
 const STEP: f32 = 1.0 / 60.0;
-const STEPS: u32 = 4;
+const STEPS: u32 = 8;
 /// How far around a character's feet the mist takes its speed (map pixels across; a ground's
 /// circle is flatter on the picture, by `flat`), how much of its speed (legs are no wall), how
 /// fast (a second, at walking pace and above), and the pace that counts as walking (map pixels a
@@ -253,9 +255,16 @@ pub struct Wake<Who> {
     moving: Option<[usize; 4]>,
     /// Those among them where the mist still flows: only these take the fluid's whole step.
     flowing: Option<[usize; 4]>,
-    /// The cells whose picture is not as at rest, and whether those that only settle have
-    /// changed since they were painted.
-    painted: Option<[usize; 4]>,
+    /// What the picture shows, as the step before the last left it and as the last did: per cell
+    /// how far the mist was carried (across, down the picture), how much more of it there is than
+    /// at rest, and how much it is churned up.
+    shown: [[Vec<f32>; 4]; 2],
+    /// The cells where those two may differ, and those whose picture is not painted yet.
+    between: Option<[usize; 4]>,
+    unpainted: Option<[usize; 4]>,
+    /// The cells where `shown` is not as at rest, and whether those that only settle have
+    /// changed since they were noted there.
+    noted: Option<[usize; 4]>,
     settled: bool,
     picture: Flow,
 }
@@ -292,7 +301,10 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             owed: 0.0,
             moving: None,
             flowing: None,
-            painted: None,
+            shown: std::array::from_fn(|_| std::array::from_fn(|_| vec![0.0; cells])),
+            between: None,
+            unpainted: None,
+            noted: None,
             settled: false,
             picture: Flow { version: 0, width: ACROSS, height: DOWN, bytes: Vec::new() },
         };
@@ -368,6 +380,9 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             self.wake_up(at, TRODDEN * wide * 2.0, flat);
         }
         if self.moving.is_none() {
+            if self.noted.is_some() {
+                self.rest();
+            }
             self.owed = 0.0;
             return false;
         }
@@ -377,25 +392,24 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             self.owed -= STEP;
             steps += 1;
             self.step(&walkers, flat);
+            self.note(flat);
         }
         self.owed = self.owed.min(STEP);
-        if steps > 0 {
-            if walkers.is_empty() && self.moving.is_none() {
-                self.fields.iter_mut().for_each(|f| f.fill(0.0));
-                self.cleared.fill(0.0);
-                self.blown.fill(0.0);
-                self.pressure.fill(0.0);
-                self.unsmeared.fill(0.0);
-                self.picture.bytes.clear();
-                return false;
-            }
-            self.paint(flat);
-        } else if self.picture.bytes.is_empty() {
-            // The grid moved on with the view in a frame without a step: its picture is of where
-            // it lay before.
-            self.paint(flat);
+        if steps > 0 && walkers.is_empty() && self.moving.is_none() {
+            self.rest();
+            return false;
         }
-        !self.picture.bytes.is_empty()
+        self.paint(self.owed / STEP);
+        true
+    }
+
+    /// All of it at rest, and no picture.
+    fn rest(&mut self) {
+        for field in self.fields.iter_mut().chain([&mut self.cleared, &mut self.blown, &mut self.pressure, &mut self.unsmeared]).chain(self.shown.iter_mut().flatten()) {
+            field.fill(0.0);
+        }
+        (self.between, self.unpainted, self.noted, self.settled) = (None, None, None, false);
+        self.picture.bytes.clear();
     }
 
     /// For the log: the fastest flow (map pixels a second), the farthest the mist is carried (map
@@ -439,8 +453,10 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         self.corner = wanted;
         self.stand();
         self.picture.bytes.clear();
-        let Some(moving) = self.moving else { return };
-        for field in self.fields.iter_mut().chain([&mut self.pressure, &mut self.cleared, &mut self.blown, &mut self.unsmeared]) {
+        if self.moving.is_none() && self.noted.is_none() {
+            return;
+        }
+        for field in self.fields.iter_mut().chain([&mut self.pressure, &mut self.cleared, &mut self.blown, &mut self.unsmeared]).chain(self.shown.iter_mut().flatten()) {
             self.spare.fill(0.0);
             for y in 0..DOWN as i32 {
                 let from_y = y + by[1];
@@ -457,7 +473,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             std::mem::swap(field, &mut self.spare);
         }
         // The rim is never stepped: at rest, or what came onto it would drive the flow for good.
-        for field in self.fields.iter_mut().chain([&mut self.pressure, &mut self.cleared, &mut self.blown]) {
+        for field in self.fields.iter_mut().chain([&mut self.pressure, &mut self.cleared, &mut self.blown]).chain(self.shown.iter_mut().flatten()) {
             for x in 0..ACROSS {
                 (field[x], field[(DOWN - 1) * ACROSS + x]) = (0.0, 0.0);
             }
@@ -467,8 +483,9 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         }
         let moved = |v: usize, by: i32, most: usize| (v as i32 - by).clamp(1, most as i32 - 2) as usize;
         let shifted = |m: [usize; 4]| [moved(m[0], by[0], ACROSS), moved(m[1], by[1], DOWN), moved(m[2], by[0], ACROSS), moved(m[3], by[1], DOWN)];
-        self.moving = Some(shifted(moving));
-        self.flowing = self.flowing.map(shifted);
+        for cells in [&mut self.moving, &mut self.flowing, &mut self.between, &mut self.noted] {
+            *cells = cells.map(shifted);
+        }
     }
 
     /// The cells within `reach` map pixels of the map point `at` are stepped from now on, with
@@ -849,41 +866,74 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         }
     }
 
-    /// The picture for the GPU: per cell how far the mist was carried (each way 0.5 for none, 0 and
-    /// 1 for `REACH` either way), two fifths of how much of it there is (0.4 at rest), and how
-    /// much it is churned up (1 for `CHURNED`), 16 bits each.
-    fn paint(&mut self, flat: f32) {
-        let short = |v: f32| ((v.clamp(0.0, 1.0) * 65535.0) as u16).to_le_bytes();
-        let bytes = &mut self.picture.bytes;
-        if bytes.is_empty() {
-            // At rest everywhere.
-            *bytes = [short(0.5), short(0.5), short(0.4), short(0.0)].concat().repeat(ACROSS * DOWN);
-            self.painted = None;
+    /// What the step just taken shows, next to what the one before it did (`shown`).
+    fn note(&mut self, flat: f32) {
+        let [before, now] = &mut self.shown;
+        if let Some([x0, y0, x1, y1]) = self.between {
+            for (before, now) in before.iter_mut().zip(now.iter()) {
+                for y in y0..=y1 {
+                    let row = y * ACROSS + x0..=y * ACROSS + x1;
+                    before[row.clone()].copy_from_slice(&now[row]);
+                }
+            }
         }
-        // The cells that flow; when the others were stepped, those too, and the ones painted last
+        // The cells that flow; when the others were stepped, those too, and the ones noted last
         // that are at rest again.
-        // (Not by the count of steps: a frame of two steps each time can pass every fourth by.)
-        let whole = std::mem::take(&mut self.settled) || self.painted.is_none();
-        let [x0, y0, x1, y1] = match (if whole { self.moving } else { self.flowing }, self.painted.filter(|_| whole)) {
-            (Some(a), Some(b)) => [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])],
-            (Some(a), None) | (None, Some(a)) => a,
-            (None, None) => return,
-        };
-        if whole {
-            self.painted = self.moving;
-        }
+        let whole = std::mem::take(&mut self.settled) || self.noted.is_none();
+        let cells = if whole { both(self.moving, self.noted) } else { self.flowing };
+        self.noted = if whole { self.moving } else { both(self.noted, cells) };
+        // What the last step changed is painted once more, as that step left it.
+        self.unpainted = both(self.unpainted, both(self.between, cells));
+        self.between = cells;
+        let Some([x0, y0, x1, y1]) = cells else { return };
         let [_, _, x, y, extra, lift] = &self.fields;
-        let (cleared, blown, solid) = (&self.cleared, &self.blown, &self.solid);
         for row in y0..=y1 {
             for i in row * ACROSS + x0..=row * ACROSS + x1 {
+                now[0][i] = x[i];
+                now[1][i] = y[i];
+                now[2][i] = amount(&self.cleared, &self.blown, &self.solid, extra, x, y, i, flat) - 1.0;
+                now[3][i] = lift[i];
+            }
+        }
+    }
+
+    /// The picture for the GPU, of the fluid `share` of the way from the step before the last to
+    /// the last: per cell how far the mist was carried (each way 0.5 for none, 0 and 1 for `REACH`
+    /// either way), two fifths of how much of it there is (0.4 at rest), and how much it is
+    /// churned up (1 for `CHURNED`), 16 bits each.
+    fn paint(&mut self, share: f32) {
+        let short = |v: f32| ((v.clamp(0.0, 1.0) * 65535.0) as u16).to_le_bytes();
+        let bytes = &mut self.picture.bytes;
+        let fresh = bytes.is_empty();
+        if fresh {
+            // At rest everywhere but where anything is noted.
+            *bytes = [short(0.5), short(0.5), short(0.4), short(0.0)].concat().repeat(ACROSS * DOWN);
+            self.unpainted = self.noted;
+        }
+        let Some([x0, y0, x1, y1]) = both(self.unpainted.take(), self.between) else {
+            self.picture.version += fresh as u64;
+            return;
+        };
+        let [before, now] = &self.shown;
+        for row in y0..=y1 {
+            for i in row * ACROSS + x0..=row * ACROSS + x1 {
+                let [x, y, more, lift] = std::array::from_fn(|k| before[k][i] + (now[k][i] - before[k][i]) * share);
                 let texel = &mut bytes[i * 8..i * 8 + 8];
-                texel[0..2].copy_from_slice(&short(0.5 + 0.5 * x[i] / REACH));
-                texel[2..4].copy_from_slice(&short(0.5 + 0.5 * y[i] / REACH));
-                texel[4..6].copy_from_slice(&short(0.4 * amount(cleared, blown, solid, extra, x, y, i, flat)));
-                texel[6..8].copy_from_slice(&short(lift[i] / CHURNED));
+                texel[0..2].copy_from_slice(&short(0.5 + 0.5 * x / REACH));
+                texel[2..4].copy_from_slice(&short(0.5 + 0.5 * y / REACH));
+                texel[4..6].copy_from_slice(&short(0.4 * (1.0 + more)));
+                texel[6..8].copy_from_slice(&short(lift / CHURNED));
             }
         }
         self.picture.version += 1;
+    }
+}
+
+/// The cells of either: the least range with both in it.
+fn both(a: Option<[usize; 4]>, b: Option<[usize; 4]>) -> Option<[usize; 4]> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some([a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]),
+        (a, b) => a.or(b),
     }
 }
 
@@ -981,6 +1031,33 @@ mod tests {
         };
         let (slow, fast) = (run(30.0), run(120.0));
         assert!((slow - fast).abs() < 0.15, "{slow:?} {fast:?}");
+    }
+
+    #[test]
+    fn the_picture_goes_on_evenly_in_uneven_frames() {
+        // A jet of mist over open ground, in frames of uneven lengths, none a whole number of
+        // steps: what the picture shows goes on by the time each took, not by whole steps.
+        let shown = |lengths: &[f64], frames: usize| {
+            let mut wake = open();
+            let gust = Gust { at: [512.0, 320.0], toward: [1.0, 0.0], reach: 60.0, jet: 120.0, ..Gust::default() };
+            wake.frame([512.0, 320.0], 0.0, &[], &[gust], 0.5);
+            let i = cell_of(&wake, [512.0, 320.0]);
+            let mut time = 0.0;
+            lengths.iter().cycle().take(frames).map(|length| {
+                time += length;
+                wake.frame([512.0, 320.0], time, &[], &[], 0.5);
+                (time, (u16::from_le_bytes([wake.picture.bytes[i * 8], wake.picture.bytes[i * 8 + 1]]) as f32 / 65535.0 - 0.5) * 2.0 * REACH)
+            }).collect::<Vec<(f64, f32)>>()
+        };
+        // The same moments in frames of a tenth of a step.
+        let even = shown(&[1.0 / 600.0], 800);
+        for lengths in [&[0.021, 0.027, 0.024, 0.031][..], &[0.0333, 0.0501, 0.0332, 0.0668], &[0.0166, 0.0167, 0.0168], &[0.007, 0.0095]] {
+            for (time, x) in shown(lengths, 24) {
+                let there = even.iter().min_by(|a, b| (a.0 - time).abs().total_cmp(&(b.0 - time).abs())).expect("many").1;
+                assert!((x - there).abs() < 0.25, "{lengths:?} at {time:.4}: {x} against {there}");
+            }
+        }
+        assert!(even.last().expect("many").1 > 5.0, "the jet carries the mist: {:?}", even.last());
     }
 
     #[test]

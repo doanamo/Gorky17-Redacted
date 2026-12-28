@@ -15,7 +15,8 @@ own pose blending already is. Player view and switches: `Features.md`.
   computes the fraction the game's way from the refresh's time instead (`frame_time.rs`: the display link's `timestamp`,
   or the timer's refresh), 0 when the last tick fell between the refresh and the drawing, the game's own for a frame
   more than a tick late and in deterministic runs; the game's value is put back after the drawing. `--fraction-at-draw`
-  keeps the game's.
+  keeps the game's. What the port moves by itself (mist, clouds, dust, fire, embers, blood) goes by the same refresh's
+  time (`State::frame_time`), never by the clock as it is drawn.
 - **The game's blending:** only model poses are blended by the fraction (between keyframes, and into the next
   animation). The hold at the end of an animation change is the original's (`Todo.md`).
 - **Deterministic runs:** the location takes two refreshes per frame, because the virtual clock moves on every timer

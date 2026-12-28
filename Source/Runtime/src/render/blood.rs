@@ -296,7 +296,7 @@ fn bed([column, row]: [usize; 2]) -> Vec<f32> {
 impl State {
     /// Both liquids go on by the time since the last frame.
     fn go_on(&mut self) {
-        let clock = crate::state().clock.now().as_secs_f64();
+        let clock = crate::state().frame_time().as_secs_f64();
         let gone = self.last.map_or(0.0, |last| (clock - last).clamp(0.0, 0.25) as f32);
         self.last = Some(clock);
         self.left = (self.left + gone).min(MOST_STEPS as f32 * STEP);

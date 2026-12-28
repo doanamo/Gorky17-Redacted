@@ -155,7 +155,7 @@ pub fn with_clouds<R>(draw: impl FnOnce(Option<(&Params, &Share)>) -> R) -> R {
             state.place = Some(Place::new(name, found));
         }
         let place = state.place.as_ref().expect("made above");
-        let params = place.params(View::now(), s.clock.now().as_secs_f64(), (s.cloud_shadow_strength * STRENGTH).min(MOST), if s.god_rays { s.god_ray_strength * RAYS } else { 0.0 }, s.cloud_shadow_debug);
+        let params = place.params(View::now(), s.frame_time().as_secs_f64(), (s.cloud_shadow_strength * STRENGTH).min(MOST), if s.god_rays { s.god_ray_strength * RAYS } else { 0.0 }, s.cloud_shadow_debug);
         draw(Some((&params, &place.share)))
     })
 }

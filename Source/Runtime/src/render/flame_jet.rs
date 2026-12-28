@@ -130,7 +130,7 @@ fn drawn(particles: impl Iterator<Item = StreamParticle>, mouth: Option<StreamMo
     if !wanted() {
         return Flow::RunOriginal;
     }
-    let now = crate::state().clock.now().as_secs_f64();
+    let now = crate::state().frame_time().as_secs_f64();
     STATE.with_borrow_mut(|s| {
         let i = s.flames.iter().position(|f| f.stream == stream).or_else(|| {
             (s.flames.len() < MOST).then(|| {
