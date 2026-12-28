@@ -130,7 +130,7 @@ impl Transform {
 struct Part {
     /// The game's face list (the part's identity for its kept layout).
     list: Place,
-    faces: Vec<Face>,
+    faces: Rc<Vec<Face>>,
     transform: Transform,
     perspective: bool,
     /// Its own sharp-edge angle (degrees) instead of `--smooth-crease`: a model named in
@@ -168,6 +168,8 @@ struct Repeat {
 
 thread_local! {
     static PART: RefCell<Option<Rc<Part>>> = const { RefCell::new(None) };
+    /// The faces of the mesh about to be drawn, if `note_part` read them (`faces_of`).
+    static NOTED: RefCell<Option<(Place, Rc<Vec<Face>>)>> = const { RefCell::new(None) };
     static REPEAT: RefCell<Option<Repeat>> = const { RefCell::new(None) };
     static MODEL: std::cell::Cell<Option<Model>> = const { std::cell::Cell::new(None) };
     static BODY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -264,6 +266,7 @@ pub fn note_part(faces: Option<MeshFaces>, count: i32) {
     }
     REPEAT.set(None);
     PART.set(None);
+    NOTED.set(None);
     crate::render::motion_blur::forget_part();
     if !is_mesh_part_draw(caller()) {
         return;
@@ -277,6 +280,7 @@ pub fn note_part(faces: Option<MeshFaces>, count: i32) {
         return;
     }
     let Some(part) = read_part(faces, count) else { return };
+    NOTED.set(Some((part.list, part.faces.clone())));
     if moving {
         crate::render::motion_blur::note_part(object, part.list, &part.faces, &part.transform);
     }
@@ -537,19 +541,16 @@ fn smoothed_model(model: Model) -> Option<Named> {
     answer
 }
 
-fn read_part(faces: Option<MeshFaces>, count: i32) -> Option<Part> {
-    let (Some(list), Some(eye_at)) = (faces, MESH_EYE.get_checked()) else { return None };
-    if !(1..=20_000).contains(&count) {
-        return None;
-    }
-    // Which objects are smoothed is decided by `note_part` (`smoothed_object`: heroes, fighters
-    // and the named actors: crates, barrels and other scenery are made of
-    // flat panels the rounding bends; a list of what to smooth, not of what to leave). What a
-    // character carries is drawn as part of it.
-    let perspective = MESH_EYE_IS_POINT.get();
-    let eye = crate::render::shadows::map::point_values(eye_at);
+/// The faces of the mesh about to be drawn (`mesh_faces_a`, `mesh_faces_b`), for the shadow map: those
+/// `note_part` read, or read here. `eye`: the camera in the mesh's space, a point if `perspective`.
+pub fn faces_of(list: MeshFaces, count: u32, eye: [f32; 3], perspective: bool) -> Option<Rc<Vec<Face>>> {
+    let noted = NOTED.take().filter(|(at, faces)| *at == place(list) && faces.len() == count as usize);
+    noted.map(|(_, faces)| faces).or_else(|| read_faces(list, count, eye, perspective))
+}
+
+fn read_faces(list: MeshFaces, count: u32, eye: [f32; 3], perspective: bool) -> Option<Rc<Vec<Face>>> {
     let mut faces = Vec::with_capacity(count as usize);
-    for i in 0..count as u32 {
+    for i in 0..count {
         let face = list.face(i);
         let n = crate::render::shadows::map::point_values(face.normal());
         let value = eye[0] * n[0] + eye[1] * n[1] + eye[2] * n[2] + if perspective { face.d().get() } else { 0.0 };
@@ -564,6 +565,20 @@ fn read_part(faces: Option<MeshFaces>, count: i32) -> Option<Part> {
         }
         faces.push(fc);
     }
+    Some(Rc::new(faces))
+}
+
+fn read_part(faces: Option<MeshFaces>, count: i32) -> Option<Part> {
+    let (Some(list), Some(eye_at)) = (faces, MESH_EYE.get_checked()) else { return None };
+    if !(1..=20_000).contains(&count) {
+        return None;
+    }
+    // Which objects are smoothed is decided by `note_part` (`smoothed_object`: heroes, fighters
+    // and the named actors: crates, barrels and other scenery are made of
+    // flat panels the rounding bends; a list of what to smooth, not of what to leave). What a
+    // character carries is drawn as part of it.
+    let perspective = MESH_EYE_IS_POINT.get();
+    let faces = read_faces(list, count as u32, crate::render::shadows::map::point_values(eye_at), perspective)?;
     let ((a, ta), (b, tb)) = (crate::render::shadows::map::transform_values(VIEW_TRANSFORM), crate::render::shadows::map::transform_values(MESH_TRANSFORM));
     let transform = Transform { a, ta, b, tb };
     Some(Part { list: place(list), faces, transform, perspective, crease: None, ring: None, keep: None, weld: None, corner: None, spike: None, pieces: &[] })
@@ -675,10 +690,9 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
     let started = std::time::Instant::now();
     let out = if st.smooth_loop {
         LOOP_LAYOUTS.with_borrow_mut(|layouts| {
-            let ids = ids_hash(faces);
             let steps = st.smooth_steps;
             let keep = part.keep.unwrap_or(st.smooth_keep);
-            if layouts.get(&part.list).is_none_or(|x| x.faces != faces.len() || x.ids != ids || x.steps != steps) {
+            if layouts.get(&part.list).is_none_or(|x| x.steps != steps || !same_faces(&x.ids, faces)) {
                 let mut layout = loop_subdivision::build(faces, settings.crease_cos, part.ring, part.corner, part.spike, part.pieces, steps);
                 loop_subdivision::follow_texture(&mut layout, faces, keep);
                 layouts.insert(part.list, layout);
@@ -688,9 +702,8 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
     } else if settings.round > 0.0 {
         // The part's layout, worked out at its first drawing and kept.
         LAYOUTS.with_borrow_mut(|layouts| {
-            let ids = ids_hash(faces);
             let level = settings.level.clamp(2, 8);
-            let fresh = layouts.get(&part.list).is_none_or(|x| x.faces != faces.len() || x.ids != ids || x.level != level);
+            let fresh = layouts.get(&part.list).is_none_or(|x| x.level != level || !same_faces(&x.ids, faces));
             if fresh {
                 let layout = layout_for_draw(faces, &drawn, vertices, &part.transform, part.perspective, &settings, level);
                 if crate::state().log_smooth {
@@ -906,15 +919,14 @@ fn turn_label(faces: &[Face], turn: usize) -> Option<Vec<Face>> {
 /// its vertices' screen positions (not their colours or texture coordinates, which an effect
 /// pass changes).
 fn same_draw(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>) -> u64 {
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64 ^ kind as u64;
-    let mut add = |word: u32| hash = (hash ^ word as u64).wrapping_mul(0x0100_0000_01b3);
-    for &i in indices.unwrap_or_default() {
-        add(i as u32);
-    }
-    for v in vertices {
-        [v.x, v.y, v.z, v.rhw].iter().for_each(|f| add(f.to_bits()));
-    }
-    hash
+    // Four at a time: one after another each multiplication waits for the one before.
+    let mut lanes = [0xcbf2_9ce4_8422_2325_u64 ^ kind as u64, 1, 2, 3];
+    let mut add = |words: [u32; 4]| lanes = std::array::from_fn(|i| (lanes[i] ^ words[i] as u64).wrapping_mul(0x0100_0000_01b3));
+    let (fours, rest) = indices.unwrap_or_default().as_chunks::<4>();
+    fours.iter().for_each(|i| add(i.map(u32::from)));
+    rest.iter().for_each(|&i| add([i as u32, u32::MAX, 0, 0]));
+    vertices.iter().for_each(|v| add([v.x, v.y, v.z, v.rhw].map(f32::to_bits)));
+    lanes.iter().fold(0, |hash, lane| (hash ^ lane).wrapping_mul(0x0100_0000_01b3).rotate_left(23))
 }
 
 /// The game's vertex cache of the draw in progress (filled by the mesh routines' vertex
@@ -1198,9 +1210,39 @@ impl Projection {
         Some(p)
     }
 
+    /// Whether it misses none of the pairs by more than `share` of what `fit` allows.
+    fn holds(&self, pairs: &[([f32; 3], Vertex)], share: f32) -> bool {
+        let one = |(slope, offset): (f64, f64)| (slope as f32, offset as f32);
+        let (x, y, z, rhw) = (one(self.x), one(self.y), one(self.z), one(self.rhw));
+        pairs.iter().fold(pairs.len() >= 3, |fine, (c, v)| {
+            let near = if self.perspective { 1.0 / c[2] } else { 1.0 };
+            let depth = z.0 * c[2] + z.1;
+            fine & ((x.0 * (c[0] * near) + x.1 - v.x).abs() <= 0.02 * share)
+                & ((y.0 * (c[1] * near) + y.1 - v.y).abs() <= 0.02 * share)
+                & ((depth - v.z).abs() <= 1e-5 * share)
+                & ((rhw.0 / depth + rhw.1 - v.rhw).abs() <= 1e-4 * share * v.rhw.abs().max(1e-6))
+        })
+    }
+
     fn apply(&self, c: [f32; 3]) -> Option<Vertex> {
         let [x, y, z, rhw] = self.point(c)?;
         Some(Vertex { x, y, z, rhw, diffuse: 0, specular: 0, u: 0.0, v: 0.0 })
+    }
+
+    /// Points before the camera's `shift`, each onto the screen in its place: x, y, z, rhw. None if one
+    /// has no place there.
+    fn points(&self, points: &mut [[f32; 4]], shift: [f32; 3]) -> Option<()> {
+        let one = |(slope, offset): (f64, f64)| (slope as f32, offset as f32);
+        let (x, y, z, rhw) = (one(self.x), one(self.y), one(self.z), one(self.rhw));
+        let mut fine = true;
+        for p in points {
+            let c = [p[0] + shift[0], p[1] + shift[1], p[2] + shift[2]];
+            let near = if self.perspective { 1.0 / c[2] } else { 1.0 };
+            let depth = z.0 * c[2] + z.1;
+            fine &= (near.abs() <= 1e9) & (depth.abs() >= 1e-12);
+            *p = [x.0 * (c[0] * near) + x.1, y.0 * (c[1] * near) + y.1, depth, rhw.0 / depth + rhw.1];
+        }
+        fine.then_some(())
     }
 
     /// A camera point on the screen: x, y, z, rhw.
@@ -1324,7 +1366,7 @@ enum ExtraRecipe {
 pub struct Layout {
     /// Which part: its face count and a hash of its faces' position indices.
     faces: usize,
-    ids: u64,
+    ids: Vec<[u32; 3]>,
     round: f32,
     level: u32,
     /// `Settings::fill`.
@@ -1358,6 +1400,8 @@ pub struct ShadeLayout {
     groups: usize,
     pos: Vec<[u32; 3]>,
     positions: usize,
+    /// Per smooth group its position's number: a group is the corners at one position.
+    group_pos: Vec<u32>,
     sharp: Vec<[bool; 3]>,
     round: f32,
 }
@@ -1406,11 +1450,16 @@ pub fn shade_layout(faces: &[Face], is_sharp: &dyn Fn((u32, u32)) -> bool, sharp
             })
         })
         .collect();
-    ShadeLayout { group, groups: number.len(), pos, positions: pnumber.len(), sharp, round }
+    let mut group_pos = vec![0; number.len()];
+    for (g, p) in group.iter().flatten().zip(pos.iter().flatten()) {
+        group_pos[*g as usize] = *p;
+    }
+    ShadeLayout { group, groups: number.len(), pos, positions: pnumber.len(), group_pos, sharp, round }
 }
 
-fn ids_hash(faces: &[Face]) -> u64 {
-    faces.iter().flat_map(|f| f.position).fold(0xcbf2_9ce4_8422_2325u64, |h, p| (h ^ p as u64).wrapping_mul(0x100_0000_01b3))
+/// Whether the faces are those a layout was made for: the same position indices (`ids`).
+fn same_faces(ids: &[[u32; 3]], faces: &[Face]) -> bool {
+    ids.len() == faces.len() && ids.iter().zip(faces).all(|(i, f)| *i == f.position)
 }
 
 /// Rounds the sharp edges off (sharp edges smoothed only over the
@@ -1670,7 +1719,7 @@ pub fn build_layout(faces: &[Face], settings: &Settings, level: u32, screen: Opt
     let shade = shade_layout(faces, &|e| band_of.contains_key(&e), sharp_edge, t);
     Layout {
         faces: faces.len(),
-        ids: ids_hash(faces),
+        ids: faces.iter().map(|f| f.position).collect(),
         round: t,
         level,
         fill: settings.fill.clamp(0.0, 1.0),
@@ -1864,25 +1913,19 @@ fn mix4(a: [f32; 4], b: [f32; 4], s: f32) -> [f32; 4] {
 ///   colour), as the band's normal turns from one face to the other.
 pub struct Shade<'a> {
     layout: &'a ShadeLayout,
-    /// Per smooth group and per position: average (diffuse, specular).
+    /// Per smooth group and per position: average (diffuse, specular). A group or position with no visible
+    /// face (a culled face's corner) has its position's, else the part's average.
     group: Vec<[[f32; 4]; 2]>,
     position: Vec<[[f32; 4]; 2]>,
-    /// Which groups and positions had a visible face (a culled face's corners may have none:
-    /// then its position's, else the part's average).
-    seen_group: Vec<bool>,
-    seen_position: Vec<bool>,
-    mean: [[f32; 4]; 2],
 }
 
 /// A dropped `Shade`'s vectors and its sums, for the next part's (`Shade::new`).
 #[derive(Default)]
 struct ShadeVectors {
-    group_sums: Vec<([[f32; 4]; 2], f32)>,
-    position_sums: Vec<([[f32; 4]; 2], f32)>,
+    group_sums: Vec<([u32; 8], u32)>,
+    position_sums: Vec<([u32; 8], u32)>,
     group: Vec<[[f32; 4]; 2]>,
     position: Vec<[[f32; 4]; 2]>,
-    seen_group: Vec<bool>,
-    seen_position: Vec<bool>,
 }
 
 thread_local! {
@@ -1894,69 +1937,55 @@ impl Drop for Shade<'_> {
         SHADE_VECTORS.with_borrow_mut(|v| {
             v.group = std::mem::take(&mut self.group);
             v.position = std::mem::take(&mut self.position);
-            v.seen_group = std::mem::take(&mut self.seen_group);
-            v.seen_position = std::mem::take(&mut self.seen_position);
         });
     }
 }
 
 impl<'a> Shade<'a> {
     pub fn new(layout: &'a ShadeLayout, drawn: &[[u16; 3]], visible: &[usize], vertices: &[Vertex]) -> Shade<'a> {
-        let ShadeVectors { group_sums: mut group, position_sums: mut position, group: mut group_out, position: mut position_out, seen_group: mut seen_group_out, seen_position: mut seen_position_out } = SHADE_VECTORS.take();
-        group.clear();
-        group.resize(layout.groups, ([[0.0f32; 4]; 2], 0.0f32));
-        position.clear();
-        position.resize(layout.positions, ([[0.0f32; 4]; 2], 0.0f32));
+        let ShadeVectors { group_sums: mut groups, position_sums: mut positions, mut group, mut position } = SHADE_VECTORS.take();
+        const NONE: ([u32; 8], u32) = ([0; 8], 0);
+        let add = |to: &mut ([u32; 8], u32), x: ([u32; 8], u32)| {
+            to.0 = std::array::from_fn(|i| to.0[i] + x.0[i]);
+            to.1 += x.1;
+        };
+        groups.clear();
+        groups.resize(layout.groups, NONE);
         for (t, &f) in drawn.iter().zip(visible) {
-            for k in 0..3 {
-                let v = vertices[t[k] as usize];
-                let c = [unpack(v.diffuse), unpack(v.specular)];
-                for x in [&mut group[layout.group[f][k] as usize], &mut position[layout.pos[f][k] as usize]] {
-                    for (s, c) in x.0.iter_mut().zip(&c) {
-                        *s = std::array::from_fn(|i| s[i] + c[i]);
-                    }
-                    x.1 += 1.0;
-                }
+            for (&i, &g) in t.iter().zip(&layout.group[f]) {
+                let v = &vertices[i as usize];
+                let bytes = (v.diffuse as u64 | (v.specular as u64) << 32).to_le_bytes();
+                add(&mut groups[g as usize], (bytes.map(u32::from), 1));
             }
         }
-        let average = |x: &([[f32; 4]; 2], f32)| x.0.map(|c| c.map(|v| v / x.1.max(1.0)));
-        let total = position.iter().fold(([[0.0f32; 4]; 2], 0.0f32), |s, x| (std::array::from_fn(|i| std::array::from_fn(|j| s.0[i][j] + x.0[i][j])), s.1 + x.1));
-        seen_group_out.clear();
-        seen_group_out.extend(group.iter().map(|x| x.1 > 0.0));
-        seen_position_out.clear();
-        seen_position_out.extend(position.iter().map(|x| x.1 > 0.0));
-        group_out.clear();
-        group_out.extend(group.iter().map(average));
-        position_out.clear();
-        position_out.extend(position.iter().map(average));
+        positions.clear();
+        positions.resize(layout.positions, NONE);
+        let mut all = NONE;
+        for (&g, &p) in groups.iter().zip(&layout.group_pos) {
+            add(&mut positions[p as usize], g);
+            add(&mut all, g);
+        }
+        let average = |x: &([u32; 8], u32), none: [[f32; 4]; 2]| {
+            let [a, b, c, d, e, f, g, h] = x.0.map(|v| v as f32 / x.1 as f32);
+            if x.1 > 0 { [[a, b, c, d], [e, f, g, h]] } else { none }
+        };
+        let mean = average(&all, [[0.0; 4]; 2]);
+        position.clear();
+        position.extend(positions.iter().map(|x| average(x, mean)));
+        group.clear();
+        group.extend(groups.iter().zip(&layout.group_pos).map(|(x, &p)| average(x, position[p as usize])));
         SHADE_VECTORS.with_borrow_mut(|v| {
-            v.group_sums = group;
-            v.position_sums = position;
+            v.group_sums = groups;
+            v.position_sums = positions;
         });
-        Shade { layout, seen_group: seen_group_out, seen_position: seen_position_out, mean: average(&total), group: group_out, position: position_out }
-    }
-
-    /// Face `f`'s corners' diffuse and specular colours.
-    fn corners(&self, f: usize) -> [[[f32; 4]; 3]; 2] {
-        let l = self.layout;
-        let own: [[[f32; 4]; 2]; 3] = std::array::from_fn(|k| {
-            let (g, p) = (l.group[f][k] as usize, l.pos[f][k] as usize);
-            if self.seen_group[g] {
-                self.group[g]
-            } else if self.seen_position[p] {
-                self.position[p]
-            } else {
-                self.mean
-            }
-        });
-        std::array::from_fn(|x| own.map(|c| c[x]))
+        Shade { layout, group, position }
     }
 
     /// The colours at weights `w` of face `f`.
     pub fn colour(&self, f: usize, w: [f32; 3]) -> (u32, u32) {
         let l = self.layout;
-        let own = self.corners(f);
-        let mut c: [[f32; 4]; 2] = std::array::from_fn(|x| std::array::from_fn(|i| (0..3).map(|k| own[x][k][i] * w[k]).sum()));
+        let own = l.group[f].map(|g| self.group[g as usize]);
+        let mut c: [[f32; 4]; 2] = std::array::from_fn(|x| std::array::from_fn(|i| (0..3).map(|k| own[k][x][i] * w[k]).sum()));
         if l.round > 0.0 {
             // Each sharp edge's pull: 0 at the face's inner line (its opposite corner's weight
             // `round` there), 1 on the edge. On an edge only that edge's colour counts (its weight
@@ -1991,26 +2020,41 @@ impl<'a> Shade<'a> {
 
 /// The draw's projection, fitted to its vertices and the visible faces' corners.
 fn fit_draw(faces: &[Face], visible: &[usize], drawn: &[[u16; 3]], vertices: &[Vertex], transform: &Transform, perspective: bool) -> Option<Projection> {
-    thread_local! {
-        /// The pairs and which vertices are in them, kept from one part to the next.
-        static FIT: RefCell<(Vec<([f32; 3], Vertex)>, Vec<bool>)> = const { RefCell::new((Vec::new(), Vec::new())) };
+    /// The pairs and which vertices are in them, kept from one part to the next, and the last fit.
+    #[derive(Default)]
+    struct Fit {
+        pairs: Vec<([f32; 3], Vertex)>,
+        seen: Vec<bool>,
+        last: Option<Projection>,
     }
-    FIT.with_borrow_mut(|(pairs, seen)| {
+    thread_local! {
+        static FIT: RefCell<Fit> = RefCell::new(Fit::default());
+    }
+    let (turn, shift) = transform.combined();
+    FIT.with_borrow_mut(|Fit { pairs, seen, last }| {
         pairs.clear();
         seen.clear();
         seen.resize(vertices.len(), false);
         for (t, &f) in drawn.iter().zip(visible) {
             for k in 0..3 {
                 let i = t[k] as usize;
-                if !seen[i] {
-                    seen[i] = true;
-                    pairs.push((transform.apply(faces[f].at[k]), vertices[i]));
+                if !std::mem::replace(&mut seen[i], true) {
+                    let p = faces[f].at[k];
+                    pairs.push((std::array::from_fn(|r| turn[3 * r] * p[0] + turn[3 * r + 1] * p[1] + turn[3 * r + 2] * p[2] + shift[r]), vertices[i]));
                 }
             }
         }
-        Projection::fit(pairs, perspective)
+        // Every part is drawn by the same camera, so the last part's fit nearly always holds.
+        if !last.is_some_and(|l| l.perspective == perspective && l.holds(pairs, SAME_CAMERA)) {
+            *last = Projection::fit(pairs, perspective);
+        }
+        *last
     })
 }
+
+/// The last part's projection serves a part whose vertices it misses by no more than this share of
+/// what a fit of its own may miss them by (`Projection::fit`).
+const SAME_CAMERA: f32 = 0.2;
 
 /// A rounded layout for a part's draw, its edges' steps measured on the draw's screen.
 fn layout_for_draw(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform: &Transform, perspective: bool, settings: &Settings, level: u32) -> Layout {

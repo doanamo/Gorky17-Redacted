@@ -136,6 +136,17 @@ Performance.md; open work: Todo.md.
   layout also keeps each step's sums, so a frame turns only the original points to the camera and works the final ones
   out from the step before (four terms on an edge, where sums of the original points take up to a dozen); every face is
   cut alike and shares one set of weights.
+- **Nothing is smoothed twice, but nothing can be kept either:** in a battle each part is drawn once a frame (an effect
+  pass over a model is the exception) and its pose changes with nearly every frame, so the work is the number of points,
+  not repeats. Limbs have so few sides that nine in ten of the culled faces touch a drawn one, so nearly every final point
+  is wanted: all are worked out, which is cheaper than finding out which.
+- **Faces share vertices:** a final point is one vertex for all faces that show it with the colours of the same smooth groups
+  and the same place of the texture; only sharp edges and texture seams have several. Each face with points of its own had
+  half as many again, and every later stage (motion blur, outlines, the copy to the GPU) goes over the vertices. Where a
+  draw's texture coordinates are not those the layout was made with (the electrified pass, a barrel's label turned
+  another way), the texture can break elsewhere, so there each face keeps its own.
+- **One projection for all parts:** fitted to one part's vertices, it serves the next ones as long as it misses none of theirs
+  by more than a fifth of what a fit may miss.
 - **The texture follows the points** (`follow_texture`): Loop moves points along the surface as well as off it, most on
   coarse, uneven triangles. With the texture spread evenly in each original face it slides and bends at the old edges
   (the Judge's eyes became slanted wedges, straight stripes on weapons zigzags). So each point takes the texture from the

@@ -38,7 +38,7 @@ type Stencil = Vec<(u32, f32)>;
 #[derive(Default)]
 struct Sums {
     start: Vec<u32>,
-    from: Vec<u32>,
+    from: Vec<u16>,
     weight: Vec<f32>,
 }
 
@@ -47,7 +47,7 @@ impl Sums {
         let mut sums = Sums::default();
         sums.start.push(0);
         for &(p, w) in rules.iter().flatten() {
-            sums.from.push(p);
+            sums.from.push(p as u16);
             sums.weight.push(w);
         }
         let mut end = 0;
@@ -66,25 +66,49 @@ impl Sums {
     #[inline(always)]
     fn of(&self, i: usize, points: &[[f32; 4]]) -> [f32; 4] {
         let terms = self.start[i] as usize..self.start[i + 1] as usize;
-        self.from[terms.clone()].iter().zip(&self.weight[terms]).fold([0.0; 4], |s, (&p, &w)| {
-            let q = points[p as usize];
-            std::array::from_fn(|c| s[c] + q[c] * w)
-        })
+        sum(&self.from[terms.clone()], &self.weight[terms], points)
     }
+
+    /// Every sum of `points`, added to `out`.
+    #[inline(never)]
+    fn all(&self, points: &[[f32; 4]], out: &mut Vec<[f32; 4]>) {
+        out.extend(self.start.array_windows().map(|&[start, end]| {
+            let (from, weight) = (&self.from[start as usize..end as usize], &self.weight[start as usize..end as usize]);
+            // Most points lie on an edge (four terms) or have six neighbours: loops of a fixed length.
+            match (from.as_array::<7>(), weight.as_array::<7>(), from.as_array::<4>(), weight.as_array::<4>()) {
+                (Some(from), Some(weight), ..) => sum(from, weight, points),
+                (.., Some(from), Some(weight)) => sum(from, weight, points),
+                _ => sum(from, weight, points),
+            }
+        }));
+    }
+}
+
+#[inline(always)]
+fn sum(from: &[u16], weight: &[f32], points: &[[f32; 4]]) -> [f32; 4] {
+    from.iter().zip(weight).fold([0.0; 4], |s, (&p, &w)| {
+        let q = points[p as usize];
+        std::array::from_fn(|c| s[c] + q[c] * w)
+    })
+}
+
+/// The points on every edge of `points`, added to `out`.
+#[inline(never)]
+fn edge_points(points: &[[f32; 4]], edges: &[[u16; 4]], out: &mut Vec<[f32; 4]>) {
+    out.extend(edges.iter().map(|&e| edge_point(points, e)));
 }
 
 /// The point on an edge of `points` (`LoopLayout::edges`).
 #[inline(always)]
-fn edge_point(points: &[[f32; 4]], edge: [u32; 4]) -> [f32; 4] {
+fn edge_point(points: &[[f32; 4]], edge: [u16; 4]) -> [f32; 4] {
     let [a, b, c, d] = edge.map(|p| points[p as usize]);
     std::array::from_fn(|i| 0.375 * (a[i] + b[i]) + 0.125 * (c[i] + d[i]))
 }
 
 /// A part's subdivision, worked out once.
 pub struct LoopLayout {
-    /// Which part: its face count and a hash of its faces' position indices.
-    pub faces: usize,
-    pub ids: u64,
+    /// Which part: its faces' position indices.
+    pub ids: Vec<[u32; 3]>,
     pub steps: u32,
     /// Per slot (an original position): a face and corner holding it.
     slots: Vec<(u32, u8)>,
@@ -94,7 +118,7 @@ pub struct LoopLayout {
     /// the original positions have up to a dozen): first those points moved, then one on each
     /// edge, 3/8 of the first two and 1/8 of the others (`edge_point`).
     moved: Sums,
-    edges: Vec<[u32; 4]>,
+    edges: Vec<[u16; 4]>,
     /// The original positions' own final points (they keep their numbers), from the original
     /// positions: for the size kept.
     image: Sums,
@@ -102,15 +126,58 @@ pub struct LoopLayout {
     /// numbers among them, and per face the points (`weights.len()` each).
     weights: Vec<[f32; 3]>,
     corners: Vec<[u16; 3]>,
-    points: Vec<u32>,
+    points: Vec<u16>,
     /// Where each face's points take their texture from: weights in the face, as `points`
     /// (`follow_texture`; empty: from `weights`).
     texture: Vec<[f32; 3]>,
     shade: ShadeLayout,
+    /// The faces' points as vertices, shared where they are the same (`share_vertices`), and each
+    /// face with its own.
+    shared: Vertices,
+    alone: Vertices,
+    /// The faces' texture coordinates those were made with.
+    uv: Vec<[[f32; 2]; 3]>,
 }
 
-/// The points of a face cut three times, the most `--smooth-steps` allows.
-const MOST_POINTS: usize = 45;
+/// The vertices a part's faces are drawn with, whichever are visible.
+#[derive(Default)]
+struct Vertices {
+    /// Per face its points' vertices, in `LoopLayout::points`' order.
+    of_face: Vec<u16>,
+    blend: Vec<Blend>,
+    /// Per vertex its texture coordinates in the model, and a face it lies in.
+    uv: Vec<[f32; 2]>,
+    source: Vec<Source>,
+}
+
+/// How a vertex is made: its final point, and the smooth groups (`ShadeLayout::group`) whose colours it
+/// blends, by whole shares (its source's weights times `shares`).
+#[derive(Clone, Copy)]
+struct Blend {
+    point: u16,
+    groups: [u16; 3],
+    shares: [u8; 3],
+}
+
+/// How many shares a face's weights are counted in: `steps` halvings make them halves, quarters or eighths.
+fn shares(steps: u32) -> f32 {
+    (1 << steps.max(2)) as f32
+}
+
+/// A group's two colours for blending: each as two numbers holding every other channel in 16 bits, `scale`
+/// (256 over `shares`) for each step. Added and multiplied by shares as four numbers, one vector
+/// operation, they are 256ths, which 16 bits just hold.
+fn wide(colours: [[f32; 4]; 2], scale: f32) -> [u32; 4] {
+    let two = |low: f32, high: f32| (low * scale + 0.5) as u32 | ((high * scale + 0.5) as u32) << 16;
+    let [[a, b, c, d], [e, f, g, h]] = colours;
+    [two(a, c), two(e, g), two(b, d), two(f, h)]
+}
+
+/// Such colours in 256ths, a half added to each, back as Direct3D's two.
+#[inline(always)]
+fn narrow(c: [u32; 4]) -> [u32; 2] {
+    std::array::from_fn(|i| c[i] >> 8 & 0x00ff_00ff | c[i + 2] & 0xff00_ff00)
+}
 
 /// `smooth`'s work vectors, kept from one part to the next.
 #[derive(Default)]
@@ -120,10 +187,49 @@ struct Scratch {
     original: Vec<[f32; 4]>,
     short: Vec<[f32; 4]>,
     coarse: Vec<[f32; 4]>,
-    screen: Vec<[f32; 4]>,
     near_drawn: Vec<bool>,
     beside: Vec<usize>,
-    needed: Vec<bool>,
+    screen: Vec<[f32; 4]>,
+    /// The culled faces drawn, and which of their triangles (a bit each).
+    pieces: Vec<(usize, u64)>,
+    numbers: Numbers,
+    uv: Vec<[f32; 2]>,
+    colours: Vec<[u32; 4]>,
+}
+
+/// Some of a list's things numbered from 0 in the list's order: mark them, then `count`.
+#[derive(Default)]
+struct Numbers {
+    marked: Vec<bool>,
+    /// Per thing its number (of one not marked, the next one's).
+    number: Vec<u16>,
+    /// The things marked.
+    list: Vec<u16>,
+}
+
+impl Numbers {
+    fn clear(&mut self, things: usize) {
+        self.marked.clear();
+        self.marked.resize(things, false);
+    }
+
+    fn mark(&mut self, things: &[u16]) {
+        things.iter().for_each(|&i| self.marked[i as usize] = true);
+    }
+
+    /// Without a branch: which are marked follows no pattern the processor could guess.
+    fn count(&mut self) {
+        let things = self.marked.len();
+        self.number.resize(things, 0);
+        self.list.resize(things, 0);
+        let mut next = 0;
+        for ((i, &marked), number) in self.marked.iter().enumerate().zip(&mut self.number) {
+            *number = next as u16;
+            self.list[next] = i as u16;
+            next += marked as usize;
+        }
+        self.list.truncate(next);
+    }
 }
 
 thread_local! {
@@ -205,10 +311,10 @@ fn join_seams(faces: &[Face], piece: &[Option<&PieceRule>]) -> Vec<Face> {
     faces
 }
 
-/// The subdivision of `faces` (`steps` times; sharp from `crease_cos`; `ring`, `corner`, `spike` and
+/// The subdivision of `faces`, without its texture and vertices (`follow_texture`; `steps` times; sharp from `crease_cos`; `ring`, `corner`, `spike` and
 /// `pieces`: the edges and points a model of its own settings keeps, `Named`).
 pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<CornerRule>, spike: Option<SpikeRule>, pieces: &[PieceRule], steps: u32) -> LoopLayout {
-    let ids = ids_hash(faces);
+    let ids = faces.iter().map(|f| f.position).collect();
     let piece: Vec<Option<&PieceRule>> = faces.iter().map(|f| pieces.iter().find(|p| p.has(f))).collect();
     let joined = join_seams(faces, &piece);
     let faces = &joined[..];
@@ -433,7 +539,7 @@ pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<
             coarse = Sums::new(&stencils);
             moved = Sums::new(&rules[..n]);
             // A sharp or spike's edge's middle is the same sum with its ends as the points across.
-            last_edges = edges.iter().map(|(e, across)| if crease.contains_key(e) || at_wide(e) || across.len() != 2 { [e.0, e.1, e.0, e.1] } else { [e.0, e.1, across[0], across[1]] }).collect();
+            last_edges = edges.iter().map(|(e, across)| if crease.contains_key(e) || at_wide(e) || across.len() != 2 { [e.0, e.1, e.0, e.1] } else { [e.0, e.1, across[0], across[1]] }.map(|p| p as u16)).collect();
         } else {
             stencils = rules.iter().map(|r| combine(r, &stencils)).collect();
         }
@@ -457,11 +563,62 @@ pub fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<
     for (cut, points) in tris.chunks_exact(per_face.max(1)).zip(points.chunks_exact_mut(weights.len().max(1))) {
         for ((_, v, _), c) in cut.iter().zip(&corners) {
             for k in 0..3 {
-                points[c[k] as usize] = v[k];
+                points[c[k] as usize] = v[k] as u16;
             }
         }
     }
-    LoopLayout { faces: faces.len(), ids, steps, slots, coarse, moved, edges: last_edges, image, weights, corners, points, texture: Vec::new(), shade }
+    LoopLayout { ids, steps, slots, coarse, moved, edges: last_edges, image, weights, corners, points, texture: Vec::new(), shade, shared: Vertices::default(), alone: Vertices::default(), uv: Vec::new() }
+}
+
+/// Two faces' points are one vertex if their texture coordinates agree this closely: rounding, far
+/// below a texel.
+const SAME_POINT: f32 = 1e-5;
+
+/// Works out the layout's vertices: a point the faces around it draw alike, with the colours of the
+/// same smooth groups and the same place of the texture, is one vertex. With every face's points its own
+/// there would be half as many again, for this and every later step to go over.
+fn share_vertices(layout: &mut LoopLayout, faces: &[Face]) {
+    let n = layout.weights.len();
+    let (mut shared, mut alone) = (Vertices::default(), Vertices::default());
+    // The vertices at each final point.
+    let mut at_point: Vec<Vec<u16>> = vec![Vec::new(); layout.moved.len() + layout.edges.len()];
+    // The groups a vertex takes colours from, with their weights, in one order.
+    let look = |groups: [u16; 3], w: [f32; 3]| {
+        let mut c: [(u16, u32); 3] = std::array::from_fn(|k| if w[k] == 0.0 { (u16::MAX, 0) } else { (groups[k], w[k].to_bits()) });
+        c.sort_unstable();
+        c
+    };
+    for (f, face) in faces.iter().enumerate() {
+        for i in 0..n {
+            let (point, weights, groups) = (layout.points[f * n + i], layout.weights[i], layout.shade.group[f].map(|g| g as u16));
+            let t = if layout.texture.is_empty() { weights } else { layout.texture[f * n + i] };
+            let uv: [f32; 2] = std::array::from_fn(|c| face.uv[0][c] * t[0] + face.uv[1][c] * t[1] + face.uv[2][c] * t[2]);
+            let source = Source { face: f as u32, weights };
+            let blend = Blend { point, groups, shares: weights.map(|w| (w * shares(layout.steps)) as u8) };
+            alone.of_face.push(alone.blend.len() as u16);
+            alone.add(blend, uv, source);
+            let here = &mut at_point[point as usize];
+            let same = here.iter().copied().find(|&v| {
+                let v = v as usize;
+                look(shared.blend[v].groups, shared.source[v].weights) == look(groups, weights) && (0..2).all(|c| (shared.uv[v][c] - uv[c]).abs() <= SAME_POINT)
+            });
+            let vertex = same.unwrap_or_else(|| {
+                here.push(shared.blend.len() as u16);
+                shared.add(blend, uv, source);
+                shared.blend.len() as u16 - 1
+            });
+            shared.of_face.push(vertex);
+        }
+    }
+    (layout.shared, layout.alone, layout.uv) = (shared, alone, faces.iter().map(|f| f.uv).collect());
+}
+
+impl Vertices {
+    fn add(&mut self, blend: Blend, uv: [f32; 2], source: Source) {
+        self.blend.push(blend);
+        self.uv.push(uv);
+        self.source.push(source);
+    }
 }
 
 /// The points the subdivision starts from (`place`): the model's own, moved out by the size kept.
@@ -483,12 +640,9 @@ fn control_points(layout: &LoopLayout, faces: &[Face], keep: f32, place: &mut Ve
         while left > 0.0 {
             let k = left.min(1.0);
             short.clear();
-            short.extend((0..place.len()).map(|i| {
-                let s = layout.image.of(i, place);
-                std::array::from_fn(|c| original[i][c] - s[c])
-            }));
-            for (p, d) in place.iter_mut().zip(short.iter()) {
-                *p = std::array::from_fn(|c| p[c] + d[c] * k);
+            layout.image.all(place, short);
+            for ((p, s), o) in place.iter_mut().zip(short.iter()).zip(original.iter()) {
+                *p = std::array::from_fn(|c| p[c] + (o[c] - s[c]) * k);
             }
             left -= 1.0;
         }
@@ -516,7 +670,7 @@ fn shortened(w: [f32; 3], slide: [f32; 3]) -> [f32; 3] {
 /// face that it lies over. On an edge between two faces with one piece of the texture that is the
 /// mean of what the two say, so the picture has no break; on a seam or a border the point only
 /// slides along the edge, as far for both sides, as beyond it lies another piece of the texture.
-/// The original corners keep theirs.
+/// The original corners keep theirs. Then the layout's vertices.
 pub fn follow_texture(layout: &mut LoopLayout, faces: &[Face], keep: f32) {
     let (mut place, mut original, mut short) = (Vec::new(), Vec::new(), Vec::new());
     control_points(layout, faces, keep, &mut place, &mut original, &mut short);
@@ -544,7 +698,7 @@ pub fn follow_texture(layout: &mut LoopLayout, faces: &[Face], keep: f32) {
     let blend = |f: usize, w: [f32; 3]| -> [f32; 2] { std::array::from_fn(|c| (0..3).map(|k| faces[f].uv[k][c] * w[k]).sum()) };
     let corner: [usize; 3] = std::array::from_fn(|k| layout.weights.iter().position(|w| w[k] == 1.0).unwrap_or(0));
     // Which faces have each final point, and as which of theirs.
-    let mut owners: QuickMap<u32, Vec<(usize, usize)>> = QuickMap::default();
+    let mut owners: QuickMap<u16, Vec<(usize, usize)>> = QuickMap::default();
     for (at, &p) in layout.points.iter().enumerate() {
         owners.entry(p).or_default().push((at / n, at % n));
     }
@@ -593,24 +747,7 @@ pub fn follow_texture(layout: &mut LoopLayout, faces: &[Face], keep: f32) {
         }
     }
     layout.texture = texture;
-}
-
-/// What a face's points are blended from, per corner: diffuse, specular, texture coordinates.
-struct Corners {
-    diffuse: [[f32; 4]; 3],
-    specular: [[f32; 4]; 3],
-    uv: [[f32; 2]; 3],
-}
-
-impl Corners {
-    /// The point `at` (on the screen) with the face's colours at weights `w` and its texture at `t`.
-    #[inline(always)]
-    fn at(&self, [x, y, z, rhw]: [f32; 4], w: [f32; 3], t: [f32; 3]) -> Vertex {
-        let blend = |c: &[[f32; 4]; 3]| -> [f32; 4] { std::array::from_fn(|i| c[0][i] * w[0] + c[1][i] * w[1] + c[2][i] * w[2]) };
-        let uv = |i: usize| self.uv[0][i] * t[0] + self.uv[1][i] * t[1] + self.uv[2][i] * t[2];
-        let [diffuse, specular] = pack_two(blend(&self.diffuse), blend(&self.specular));
-        Vertex { x, y, z, rhw, diffuse, specular, u: uv(0), v: uv(1) }
-    }
+    share_vertices(layout, faces);
 }
 
 /// The part's drawn triangles subdivided (`drawn[t]` is visible face t's corners), or None to
@@ -619,15 +756,37 @@ impl Corners {
 /// `sources`: as `refine`'s.
 #[allow(clippy::too_many_arguments)]
 pub fn smooth(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform: &Transform, perspective: bool, layout: &LoopLayout, shading: bool, keep: f32, sources: Option<&mut Vec<Source>>) -> Option<(Vec<Vertex>, Vec<u16>)> {
+    // Points and vertices are numbered in 16 bits, those drawn as those of the layout.
+    if faces.len() * layout.weights.len() > u16::MAX as usize {
+        return None;
+    }
+    // Each cut's own code, its loops over a face's points and triangles of a fixed length.
+    let smooth = match layout.steps {
+        1 => smooth_with::<6, 4, 8>,
+        2 => smooth_with::<15, 16, 16>,
+        _ => smooth_with::<45, 64, 64>,
+    };
     let mut scratch = SCRATCH.take();
-    let out = smooth_with(&mut scratch, faces, drawn, vertices, transform, perspective, layout, shading, keep, sources);
+    let out = smooth(&mut scratch, faces, drawn, vertices, transform, perspective, layout, shading, keep, sources);
     SCRATCH.set(scratch);
     out
 }
 
+/// Something of each of a face's points or vertices, by its number in the face (`corners`). `P`: a power
+/// of two they fit in, so that looking one up (`% P`) needs no check.
+#[inline(always)]
+fn by_number<const N: usize, const P: usize, V: Copy + Default>(of_face: &[u16; N], value: impl Fn(u16) -> V) -> [V; P] {
+    let mut own = [V::default(); P];
+    for (own, &p) in own.iter_mut().zip(of_face) {
+        *own = value(p);
+    }
+    own
+}
+
+/// `smooth` for a layout of `N` points and `T` triangles a face (`P`: as `by_number`'s).
 #[allow(clippy::too_many_arguments)]
-fn smooth_with(s: &mut Scratch, faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform: &Transform, perspective: bool, layout: &LoopLayout, shading: bool, keep: f32, mut sources: Option<&mut Vec<Source>>) -> Option<(Vec<Vertex>, Vec<u16>)> {
-    let Scratch { visible, place, original, short, screen, near_drawn, beside, needed, coarse } = s;
+fn smooth_with<const N: usize, const T: usize, const P: usize>(s: &mut Scratch, faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform: &Transform, perspective: bool, layout: &LoopLayout, shading: bool, keep: f32, sources: Option<&mut Vec<Source>>) -> Option<(Vec<Vertex>, Vec<u16>)> {
+    let Scratch { visible, place, original, short, coarse, near_drawn, beside, screen, pieces, numbers, uv, colours } = s;
     visible.clear();
     visible.extend((0..faces.len()).filter(|&i| faces[i].visible));
     let visible = &visible[..];
@@ -644,7 +803,7 @@ fn smooth_with(s: &mut Scratch, faces: &[Face], drawn: &[[u16; 3]], vertices: &[
         *p = std::array::from_fn(|r| if r < 3 { turn[3 * r] * x + turn[3 * r + 1] * y + turn[3 * r + 2] * z } else { 0.0 });
     }
     coarse.clear();
-    coarse.extend((0..layout.coarse.len()).map(|i| layout.coarse.of(i, place)));
+    layout.coarse.all(place, coarse);
     // The faces the game culled beside a drawn one (sharing a position): see below.
     near_drawn.clear();
     near_drawn.resize(layout.shade.positions, false);
@@ -655,54 +814,19 @@ fn smooth_with(s: &mut Scratch, faces: &[Face], drawn: &[[u16; 3]], vertices: &[
     }
     beside.clear();
     beside.extend((0..faces.len()).filter(|&f| !faces[f].visible && (0..3).any(|k| near_drawn[layout.shade.pos[f][k] as usize])));
-    let per_face = layout.weights.len();
-    let points = |f: usize| &layout.points[f * per_face..(f + 1) * per_face];
-    let texture = |f: usize| if layout.texture.is_empty() { &layout.weights[..] } else { &layout.texture[f * per_face..(f + 1) * per_face] };
-    // Those faces' final points on the screen (x, y, z, rhw).
-    let moved = layout.moved.len();
-    needed.clear();
-    needed.resize(moved + layout.edges.len(), false);
-    for &p in visible.iter().chain(beside.iter()).flat_map(|&f| points(f)) {
-        needed[p as usize] = true;
-    }
+    let of_face = layout.points.as_chunks::<N>().0;
+    let corners: &[[u16; 3]; T] = layout.corners.as_slice().try_into().ok()?;
+    // Every final point on the screen (x, y, z, rhw): the faces drawn and those beside them have
+    // nearly all of them.
     screen.clear();
-    screen.resize(needed.len(), [0.0; 4]);
-    let on_screen = |[x, y, z, _]: [f32; 4]| projection.point([x + shift[0], y + shift[1], z + shift[2]]);
-    for (i, (at, _)) in screen[..moved].iter_mut().zip(&needed[..moved]).enumerate().filter(|x| *x.1.1) {
-        *at = on_screen(layout.moved.of(i, coarse))?;
-    }
-    for ((at, _), &edge) in screen[moved..].iter_mut().zip(&needed[moved..]).zip(&layout.edges).filter(|x| *x.0.1) {
-        *at = on_screen(edge_point(coarse, edge))?;
-    }
-    let shade = shading.then(|| Shade::new(&layout.shade, drawn, visible, vertices));
-    // Room for the drawn faces and some of the culled ones beside them.
-    let mut out_v: Vec<Vertex> = Vec::with_capacity(visible.len() * per_face * 5 / 4);
-    let mut out_i: Vec<u16> = Vec::with_capacity(visible.len() * layout.corners.len() * 15 / 4);
-    // Each face's points once, then its triangles by them.
-    for (t, &f) in drawn.iter().zip(visible) {
-        let own = t.map(|i| vertices[i as usize]);
-        let first = out_v.len();
-        if first + per_face > u16::MAX as usize {
-            return None;
-        }
-        let colours = match &shade {
-            Some(shade) => shade.corners(f),
-            None => [own.map(|c| unpack(c.diffuse)), own.map(|c| unpack(c.specular))],
-        };
-        let [diffuse, specular] = colours;
-        let look = Corners { diffuse, specular, uv: own.map(|c| [c.u, c.v]) };
-        out_v.extend(points(f).iter().zip(&layout.weights).zip(texture(f)).map(|((&p, &w), &t)| look.at(screen[p as usize], w, t)));
-        out_i.extend(layout.corners.iter().flatten().map(|&c| first as u16 + c));
-        if let Some(sources) = sources.as_deref_mut() {
-            sources.extend(layout.weights.iter().map(|&weights| Source { face: f as u32, weights }));
-        }
-    }
+    layout.moved.all(coarse, screen);
+    edge_points(coarse, &layout.edges, screen);
+    projection.points(screen, shift)?;
     // The faces the game culled next to a drawn one (sharing a position): the curved surface
     // can turn them toward the camera along the outline, where they would leave holes (at
     // Trantigne's helmet and chest, Sullivan's armpits). Their texture
     // coordinates come from the model, their colours from the shading's averages (the game lights
     // only the faces it draws). Faces turned fully away are left out.
-    let shade = shade.unwrap_or_else(|| Shade::new(&layout.shade, drawn, visible, vertices));
     // Only the pieces the curving turned toward the camera (wound as the drawn triangles are on
     // screen): the rest would show the back of thin open plates (the sphinx's head looked larger).
     let area = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
@@ -710,45 +834,116 @@ fn smooth_with(s: &mut Scratch, faces: &[Face], drawn: &[[u16; 3]], vertices: &[
         let [a, b, c] = t.map(|i| [vertices[i as usize].x, vertices[i as usize].y]);
         area(a, b, c).signum()
     });
+    pieces.clear();
+    let mut triangles = visible.len() * T;
     for &f in beside.iter() {
-        let mut at = [[0.0; 4]; MOST_POINTS];
-        for (at, &p) in at.iter_mut().zip(points(f)) {
-            *at = screen[p as usize];
+        let at: [[f32; 2]; P] = by_number(&of_face[f], |p| {
+            let [x, y, ..] = screen[p as usize];
+            [x, y]
+        });
+        // The sides from each triangle's first corner, then all the areas: the shape vector code takes.
+        let sides = corners.map(|t| {
+            let [a, b, c] = t.map(|c| at[c as usize % P]);
+            [b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]]
+        });
+        let turned = sides.map(|[bx, by, cx, cy]| (bx * cy - by * cx) * facing > 0.0);
+        let toward = turned.iter().rev().fold(0u64, |bits, &t| bits << 1 | t as u64);
+        if toward != 0 {
+            pieces.push((f, toward));
+            triangles += toward.count_ones() as usize;
         }
-        let mut look_here = None;
-        let mut number = [u16::MAX; MOST_POINTS];
-        for t in &layout.corners {
-            let [a, b, c] = t.map(|c| [at[c as usize][0], at[c as usize][1]]);
-            if area(a, b, c) * facing <= 0.0 {
-                continue;
-            }
-            let look = look_here.get_or_insert_with(|| {
-                let [diffuse, specular] = shade.corners(f);
-                Corners { diffuse, specular, uv: faces[f].uv }
-            });
-            for &c in t {
-                let number = &mut number[c as usize];
-                if *number == u16::MAX {
-                    if out_v.len() >= u16::MAX as usize {
-                        return None;
-                    }
-                    *number = out_v.len() as u16;
-                    out_v.push(look.at(at[c as usize], layout.weights[c as usize], texture(f)[c as usize]));
-                    if let Some(sources) = sources.as_deref_mut() {
-                        sources.push(Source { face: f as u32, weights: layout.weights[c as usize] });
-                    }
-                }
-                out_i.push(*number);
+    }
+    // The vertices of all of these, each once. A draw with other texture coordinates than the layout's
+    // vertices (an effect pass, a barrel's label turned another way) may break the texture where they
+    // don't, so there each face has its own.
+    let as_layout = drawn.iter().zip(visible).all(|(t, &f)| (0..3).all(|k| { let v = &vertices[t[k] as usize]; [v.u, v.v] == layout.uv[f][k] }));
+    let table = if as_layout && shading { &layout.shared } else { &layout.alone };
+    numbers.clear(table.blend.len());
+    let of_face = table.of_face.as_chunks::<N>().0;
+    for &f in visible {
+        numbers.mark(&of_face[f]);
+    }
+    for &(f, toward) in pieces.iter() {
+        let own = &of_face[f];
+        for (i, t) in corners.iter().enumerate() {
+            if toward >> i & 1 != 0 {
+                t.iter().for_each(|&c| numbers.marked[own[c as usize] as usize] = true);
             }
         }
     }
-    Some((out_v, out_i))
+    numbers.count();
+    let uv = if as_layout {
+        &table.uv
+    } else {
+        let mut corners: Vec<[[f32; 2]; 3]> = faces.iter().map(|f| f.uv).collect();
+        for (t, &f) in drawn.iter().zip(visible) {
+            corners[f] = t.map(|i| [vertices[i as usize].u, vertices[i as usize].v]);
+        }
+        uv.clear();
+        uv.extend(table.source.iter().enumerate().map(|(v, source)| {
+            let (c, t) = (&corners[source.face as usize], layout.texture.get(v).unwrap_or(&source.weights));
+            std::array::from_fn(|i| c[0][i] * t[0] + c[1][i] * t[1] + c[2][i] * t[2])
+        }));
+        &*uv
+    };
+    let shade = Shade::new(&layout.shade, drawn, visible, vertices);
+    let scale = 256.0 / shares(layout.steps);
+    colours.clear();
+    colours.extend(shade.group.iter().map(|&c| wide(c, scale)));
+    let groups = shade.group.len();
+    if !shading {
+        // Each corner's own, after the groups' (which the culled faces' corners keep).
+        colours.extend(layout.shade.group.iter().flatten().map(|&g| wide(shade.group[g as usize], scale)));
+        for (t, &f) in drawn.iter().zip(visible) {
+            for (k, &i) in t.iter().enumerate() {
+                let v = &vertices[i as usize];
+                colours[groups + 3 * f + k] = wide([unpack(v.diffuse), unpack(v.specular)], scale);
+            }
+        }
+    }
+    let (blend, colours, screen, uv) = (&table.blend[..], &colours[..], &screen[..], &uv[..]);
+    let out_v: Vec<Vertex> = numbers
+        .list
+        .iter()
+        .map(|&v| {
+            let v = v as usize;
+            let Blend { point, groups: from, shares } = blend[v];
+            let [a, b, c] = shares.map(u32::from);
+            let from = if shading { from.map(usize::from) } else { std::array::from_fn(|k| groups + 3 * table.source[v].face as usize + k) };
+            let [p, q, r] = from.map(|g| colours[g]);
+            let [diffuse, specular] = narrow(std::array::from_fn(|i| p[i] * a + q[i] * b + r[i] * c + 0x0080_0080));
+            let ([x, y, z, rhw], [u, v]) = (screen[point as usize], uv[v]);
+            Vertex { x, y, z, rhw, diffuse, specular, u, v }
+        })
+        .collect();
+    if let Some(sources) = sources {
+        sources.extend(numbers.list.iter().map(|&v| table.source[v as usize]));
+    }
+    // The triangles: every drawn face's, then the pieces.
+    let mut out_i: Vec<[u16; 3]> = Vec::with_capacity(triangles);
+    let own = |f: usize| -> [u16; P] { by_number(&of_face[f], |v| numbers.number[v as usize]) };
+    for &f in visible {
+        let own = own(f);
+        out_i.extend(corners.iter().map(|t| t.map(|c| own[c as usize % P])));
+    }
+    for &(f, toward) in pieces.iter() {
+        let own = own(f);
+        out_i.extend(corners.iter().enumerate().filter(|x| toward >> x.0 & 1 != 0).map(|(_, t)| t.map(|c| own[c as usize % P])));
+    }
+    Some((out_v, out_i.into_flattened()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::tests::cube_draw;
     use super::*;
+
+    /// `super::build`, drawable with the texture spread evenly.
+    fn build(faces: &[Face], crease_cos: f32, ring: Option<f32>, corner: Option<CornerRule>, spike: Option<SpikeRule>, pieces: &[PieceRule], steps: u32) -> LoopLayout {
+        let mut layout = super::build(faces, crease_cos, ring, corner, spike, pieces, steps);
+        share_vertices(&mut layout, faces);
+        layout
+    }
 
     #[test]
     fn a_subdivided_cube_has_no_cracks_and_stays_inside() {
@@ -862,7 +1057,7 @@ mod tests {
                 if layout.weights[i % n][2] > 0.0 && layout.weights[i % n][2] < 1.0 {
                     miss = miss.max((uv[0] - at[0]).abs()).max((uv[1] - at[1]).abs());
                 }
-                let first = *seen.entry(p).or_insert(uv);
+                let first = *seen.entry(p as u32).or_insert(uv);
                 gap = gap.max((uv[0] - first[0]).abs()).max((uv[1] - first[1]).abs());
             }
             (miss, gap)
@@ -938,7 +1133,7 @@ mod tests {
         let tube = PieceRule { texture: [0.0, 0.0, 1.0, 1.0], crease: 60.0, shape: PieceShape::Tube };
         let drawing = |faces: &[Face], pieces: &[PieceRule]| {
             let layout = build(faces, 60f32.to_radians().cos(), None, None, None, pieces, 2);
-            assert_eq!(layout.ids, ids_hash(faces), "the layout would be built anew at each drawing");
+            assert!(same_faces(&layout.ids, faces), "the layout would be built anew at each drawing");
             smooth(faces, &drawn, &vertices, &Transform::IDENTITY, false, &layout, false, 3.0, None).expect("subdivided").0
         };
         let apart = |a: &[Vertex], b: &[Vertex]| a.iter().zip(b).map(|(a, b)| (a.x - b.x).abs().max((a.y - b.y).abs())).fold(0.0, f32::max);
