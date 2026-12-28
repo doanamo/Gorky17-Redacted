@@ -178,7 +178,7 @@ pub(super) fn steps(first: u32, end: u32) -> impl Iterator<Item = u32> {
 /// The first `ACTION_WAIT` among the steps queued from `first` to `end`: the wait from an
 /// attack's animation to its hit (some attacks queue more after it: the rest of the animation,
 /// the Invisible's poisoning).
-fn hit_wait(character: Character, first: u32, end: u32) -> Option<u32> {
+pub(super) fn hit_wait(character: Character, first: u32, end: u32) -> Option<u32> {
     steps(first, end).find(|&index| character.queued(index).kind().get() == ACTION_WAIT)
 }
 

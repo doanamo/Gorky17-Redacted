@@ -7,7 +7,7 @@
 //! (`Focus::lean`), blurring no one by more than `LEANS`. While an attack plays
 //! (game/battle/attack_focus.rs) it closes in on the attacker, those it hits and the square aimed at, and
 //! the lens opens further. What gets sharp does so quickly, what blurs does so slowly (`Focus::follow`), but
-//! an attack's focus leaves gradually as a whole (`EASES`).
+//! an attack's focus leaves gradually as a whole (`EASES`), or along with the view when that moves on.
 //!
 //! **The mouse:** while the player is in control and no attack plays, the zone comes in toward the place
 //! pointed at instead, which gets sharp itself. It follows slowly, so it doesn't jump over each crate the
@@ -231,6 +231,8 @@ struct Focus<W = WorldObject> {
     zone: Option<Zone>,
     /// How long the focus has been leaving the last attack; None once it has left (`EASES`).
     leaving: Option<f32>,
+    /// The map point in the picture's middle and the zoom, a frame ago (`passed`).
+    view: Option<([f32; 2], f32)>,
     at: f64,
     scenery: Option<Scenery>,
     /// The place pointed at as the focus follows it, and how much it counts (0 to 1).
@@ -245,7 +247,7 @@ struct Focus<W = WorldObject> {
 
 impl<W> Default for Focus<W> {
     fn default() -> Focus<W> {
-        Focus { zone: None, leaving: None, at: 0.0, scenery: None, look: None, reach: 0.0, corner: 0.0, seen: HashMap::new() }
+        Focus { zone: None, leaving: None, view: None, at: 0.0, scenery: None, look: None, reach: 0.0, corner: 0.0, seen: HashMap::new() }
     }
 }
 
@@ -342,6 +344,15 @@ impl<W: Copy + Eq + std::hash::Hash> Focus<W> {
             for (place, _) in self.seen.values_mut() {
                 place.span = place.span.map(|d| (d + by).max(1e-4));
             }
+        }
+    }
+
+    /// The picture's middle, `half` of its width to either side, is at the map point `middle` now, at `zoom`. When the view moves on
+    /// from an attack, its focus leaves as far as the view has: it would blur all that comes into the picture.
+    fn passed(&mut self, middle: [f32; 2], zoom: f32, half: f32) {
+        if let (Some((was, before)), Some(t)) = (self.view.replace((middle, zoom)), &mut self.leaving) {
+            let scrolled = (middle[0] - was[0]).hypot(middle[1] - was[1]) * zoom / half;
+            *t += EASES * (scrolled + (zoom / before).ln().abs());
         }
     }
 
@@ -520,7 +531,7 @@ pub fn pass() {
         _ => return,
     };
     let now = s.frame_time().as_secs_f64();
-    let fights = attack_focus::under_way(now);
+    let fights = attack_focus::under_way();
     let plane = penumbra::grounds().first().copied();
     let width = 2.0 * view.centre[0];
     let axes = VIEW_TRANSFORM.matrix().values();
@@ -555,6 +566,11 @@ pub fn pass() {
                 let square = plane.and_then(|p| square_place(way, view, p, fight.square));
                 (fight, square)
             })
+            // The view may not have come to it yet.
+            .filter(|(fight, square)| {
+                let within = |[x, y, ..]: Frame| (0.0..width).contains(&x) && (0.0..PANEL).contains(&y);
+                square.is_some_and(|s| within(s.frame)) || bodies.iter().any(|b| b.2 && fight.who.contains(&b.0))
+            })
             .collect();
         let seconds = now - focus.at;
         focus.at = now;
@@ -563,6 +579,7 @@ pub fn pass() {
         }
         focus.reach = if focus.zone.is_none() { shown } else { focus.reach + (shown - focus.reach) * (1.0 - (-REFITS * seconds as f32).exp()) };
         focus.moved(way.at + way.down * view.screen_point([0.0, 0.0])[1]);
+        focus.passed(view.map_point(view.centre), view.zoom, view.centre[0]);
         let floor = ground.map_or([0.0; 4], |found| floor(found, view));
         let jumped = focus.zone.is_none();
         if jumped {
@@ -589,7 +606,7 @@ pub fn pass() {
         };
         let span = zone.span.map(f32::exp);
         if s.depth_of_field_debug >= 2 {
-            eprintln!("gorky17: depth of field: {now:.3} s, {} attacks, {} characters, sharp {:.4} to {:.4}, open {:.2}, reaches {:.3}, pointed at {:.4} ({:.2}), heights {:.4} to {:.4}, pointed {:.4}", fights.len(), bodies.len(), span[0], span[1], zone.open, focus.reach, focus.look.map_or(0.0, |l| l.0.distance.exp()), focus.look.map_or(0.0, |l| l.1), zone.heights[0], zone.heights[1], focus.look.map_or(0.0, |l| l.0.height));
+            eprintln!("gorky17: depth of field: {now:.3} s, {} attacks, {} characters, sharp {:.4} to {:.4}, open {:.2}, reaches {:.3}, pointed at {:.4} ({:.2}), heights {:.4} to {:.4}, pointed {:.4}, view {:?} x{:.2}", fights.len(), bodies.len(), span[0], span[1], zone.open, focus.reach, focus.look.map_or(0.0, |l| l.0.distance.exp()), focus.look.map_or(0.0, |l| l.1), zone.heights[0], zone.heights[1], focus.look.map_or(0.0, |l| l.0.height), view.camera, view.zoom);
         }
         // Zoomed in the picture is larger, and its blur with it.
         let size = s.depth_of_field_strength * view.zoom;
@@ -654,6 +671,23 @@ mod tests {
         assert!(gone[frames / 8] < 0.06 && (0.45..0.55).contains(&gone[frames / 2]) && gone[frames + 30] > 0.99, "{gone:?}");
         assert!(gone.windows(2).all(|w| (-1e-5..0.02).contains(&(w[1] - w[0]))), "{gone:?}");
         assert!(focus.leaving.is_none());
+    }
+
+    #[test]
+    fn the_focus_leaves_with_the_view() {
+        let (wide, narrow) = (Zone { span: [-1.5, -0.2], heights: [0.0; 2], frame: [0.0; 4], open: CALM }, Zone { span: [-1.0, -0.8], heights: [0.0; 2], frame: [0.0; 4], open: FIGHT });
+        // How far it has gone after a third of a second in which the view goes so far and zooms out from `zoom`.
+        let gone = |scrolls: f32, zoom: f32| {
+            let mut focus = Focus::<u32>::default();
+            focus.follow(narrow, true, 0.0);
+            for frame in 0..=20 {
+                let part = frame as f32 / 20.0;
+                focus.passed([scrolls * part, 0.0], zoom.powf(1.0 - part), 320.0);
+                focus.follow(wide, false, 1.0 / 60.0);
+            }
+            (focus.zone.unwrap().span[1] + 0.8) / 0.6
+        };
+        assert!(gone(0.0, 1.0) < 0.15 && gone(320.0, 1.0) > 0.85 && gone(0.0, 2.0) > 0.7, "{} {} {}", gone(0.0, 1.0), gone(320.0, 1.0), gone(0.0, 2.0));
     }
 
     #[test]

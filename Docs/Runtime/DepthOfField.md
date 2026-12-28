@@ -23,9 +23,14 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
   wherever in the frame they stand.
 - **Sharp comes sooner than blurred:** an end of the zone that moves outward goes some three times as fast as one that
   moves inward, so whoever acts next is sharp in time.
-- **The focus leaves an attack gradually,** zone and lens together along one curve that starts and ends gently: at the
-  usual speed for what gets sharp, the whole picture would snap into focus. It starts just after the attacker's last step,
-  while a rocket may still fly or a target plays its hit or death. Those stay sharp, as the zone only widens.
+- **The focus leaves an attack from its hit on, gradually:** zone and lens together along one curve that starts and
+  ends gently; at the usual speed for what gets sharp, the whole picture would snap into focus. The hit is the end of
+  the first wait (0x16) among the attacker's steps. The steps after it take up to some three seconds more, and in Lucky's
+  critical hits the camera zooms out and goes on during them. A rocket still in flight and a target's hit or death stay
+  sharp, as the zone only widens.
+- **It leaves with the view:** when that scrolls on or zooms out sooner, the focus goes as far as the view has, or all
+  that comes into the picture would be blurred. An attack out of the picture does not count: the view has yet to come
+  to it.
 
 ## The lens
 - **Depths are distances:** in perspective the game's depth is the distance from the camera, for characters exactly and
@@ -69,6 +74,6 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
 - **What is cheap matters:** tiles tell where nothing is out of focus, the samples' places are a table (their sines
   worked out for each pixel took several milliseconds), and the twin's depths are read again only beside an edge.
 - **Checking:** `--depth-of-field-debug 1` tints what is out of focus, blue behind the zone and red before it; `2` logs
-  the zone, the attacks and the place pointed at each frame. An attack at the back with men in front: a replay of
+  the zone, the attacks, the place pointed at and the view each frame. An attack at the back with men in front: a replay of
   `03__museum_lumber`. The mouse: `03__museum_child`, pointing at the back wall, then near the camera. The scenery's
   line: `03__museum_corner`, where the ground under an attack must not be tinted.
