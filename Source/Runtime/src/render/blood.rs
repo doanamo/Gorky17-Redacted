@@ -1,8 +1,8 @@
 //! blood.rs: the blood of a hit as a liquid (Direct3D on Metal only, in battles only).
 //!
 //! **How** (`Runtime/Blood.md`): a hit throws a spray of particles that hold together as a liquid
-//! does (spray.rs). What reaches the ground becomes part of a thin film of blood there, which
-//! spreads, runs together and dries (film.rs) and stays for the rest of the battle. The film is
+//! does (spray.rs). What reaches the ground leaves its mark in a thin film of blood there, where
+//! drops join into puddles, lie still and dry (film.rs) for the rest of the battle. The film is
 //! drawn over the painted scenery before anything stands on it, as the scorch marks (scorch.rs);
 //! what still flies is drawn after the bodies, as one surface.
 //!
@@ -32,17 +32,13 @@ pub mod spray;
 use film::{CELL, CELLS, Film, PATCH, TILES};
 use spray::{Landed, Spray};
 
-/// A step of both liquids, in seconds, and the most of them in a frame.
+/// A step of the liquid in flight, in seconds, and the most of them in a frame.
 pub const STEP: f32 = 1.0 / 120.0;
 const MOST_STEPS: u32 = 8;
 /// A tile's side in metres: a man is two tiles tall (fire_burst.rs).
 pub const TILE: f32 = METRES_TALL / 2.0;
 /// The most hits whose blood is in flight at once: the oldest lands at once.
 const MOST: usize = 12;
-/// How high the ground's painted relief is taken to be, from its dark cracks to its bright tops (mm).
-const RELIEF: f32 = 1.7;
-/// How far around a map pixel its brightness is compared with the ground's, in map pixels.
-const AROUND: usize = 4;
 /// How long a speck in flight is drawn along its way, in seconds, as a picture is exposed for a moment.
 const EXPOSED: f32 = 0.007;
 
@@ -100,7 +96,7 @@ pub struct Drawn {
 }
 
 /// What the film's draw needs (`Renderer::blood_film`).
-pub struct Sheet {
+pub struct Sheet<'a> {
     /// The camera as seen from the grid (`Ways::through`), and the projection's size.
     pub camera: [Vector; 4],
     pub screen: [f32; 2],
@@ -114,8 +110,8 @@ pub struct Sheet {
     pub now: f32,
     /// The map points the blood lies within: left, top, right, bottom.
     pub bounds: [f32; 4],
-    /// The patches that changed (`Film::pictures`), and the heights, if they did.
-    pub changed: Vec<([usize; 2], Vec<[u16; 2]>)>,
+    /// The patches that changed (`Film::changed`), and the heights, if they did.
+    pub changed: Vec<([usize; 2], &'a [[u16; 2]])>,
     pub heights: Option<Vec<f32>>,
     /// Nothing of an earlier sheet is left in it.
     pub new: bool,
@@ -251,50 +247,8 @@ fn shade(c: u16) -> f32 {
     0.21 * (c >> 11) as f32 / 31.0 + 0.72 * (c >> 5 & 63) as f32 / 63.0 + 0.07 * (c & 31) as f32 / 31.0
 }
 
-/// How the ground lies in a patch of the film (mm): the painted ground's dark places are its cracks.
-fn bed([column, row]: [usize; 2]) -> Vec<f32> {
-    let flat = || vec![0.0; PATCH * PATCH];
-    // The patch's corners on the map; within it the picture is even enough.
-    let corner = |i: usize, j: usize| grid_on_map(((column + i) * PATCH) as f64 / CELLS as f64, ((row + j) * PATCH) as f64 / CELLS as f64);
-    let (Some(a), Some(b), Some(c), Some(d), Some(found)) = (corner(0, 0), corner(1, 0), corner(0, 1), corner(1, 1), ground::now()) else { return flat() };
-    let edge = |k: usize, pick: fn(f32, f32) -> f32| pick(pick(a[k], b[k]), pick(c[k], d[k]));
-    let room = AROUND as f32 + 2.0;
-    let within = |v: f32, k: usize| v.clamp(0.0, found.size[k]) as usize;
-    let rect = [within(edge(0, f32::min) - room, 0), within(edge(1, f32::min) - room, 1), within(edge(0, f32::max) + room, 0), within(edge(1, f32::max) + room, 1)];
-    let (wide, high) = (rect[2].saturating_sub(rect[0]), rect[3].saturating_sub(rect[1]));
-    if wide < 4 || high < 4 || wide * high > 1 << 20 {
-        return flat();
-    }
-    let shades: Vec<f32> = map_part(rect).0.iter().map(|&c| shade(c)).collect();
-    // Sums over everything up and left, for the mean around each pixel.
-    let mut sums = vec![0.0f32; (wide + 1) * (high + 1)];
-    for y in 0..high {
-        let mut line = 0.0;
-        for x in 0..wide {
-            line += shades[y * wide + x];
-            sums[(y + 1) * (wide + 1) + x + 1] = sums[y * (wide + 1) + x + 1] + line;
-        }
-    }
-    let over: Vec<f32> = (0..wide * high).map(|n| {
-        let (x, y) = (n % wide, n / wide);
-        let (x0, x1, y0, y1) = (x.saturating_sub(AROUND), (x + AROUND + 1).min(wide), y.saturating_sub(AROUND), (y + AROUND + 1).min(high));
-        let sum = sums[y1 * (wide + 1) + x1] - sums[y0 * (wide + 1) + x1] - sums[y1 * (wide + 1) + x0] + sums[y0 * (wide + 1) + x0];
-        let mean = sum / ((x1 - x0) * (y1 - y0)) as f32;
-        // By how much darker or brighter it is than what is around it.
-        ((shades[n] - mean) / (mean + 0.06)).clamp(-0.5, 0.5) * RELIEF
-    }).collect();
-    (0..PATCH * PATCH).map(|n| {
-        let (s, t) = ((n % PATCH) as f32 / PATCH as f32, (n / PATCH) as f32 / PATCH as f32);
-        let on = |k: usize| (a[k] * (1.0 - s) + b[k] * s) * (1.0 - t) + (c[k] * (1.0 - s) + d[k] * s) * t - rect[k] as f32 - 0.5;
-        let (x, y) = (on(0).clamp(0.0, wide as f32 - 1.001), on(1).clamp(0.0, high as f32 - 1.001));
-        let (i, j, s, t) = (x as usize, y as usize, x.fract(), y.fract());
-        let line = |j: usize| over[j * wide + i] * (1.0 - s) + over[j * wide + i + 1] * s;
-        line(j) * (1.0 - t) + line(j + 1) * t
-    }).collect()
-}
-
 impl State {
-    /// Both liquids go on by the time since the last frame.
+    /// What flies goes on by the time since the last frame, and what lands stays where it fell.
     fn go_on(&mut self) {
         let clock = crate::state().frame_time().as_secs_f64();
         let gone = self.last.map_or(0.0, |last| (clock - last).clamp(0.0, 0.25) as f32);
@@ -308,18 +262,15 @@ impl State {
                 spray.step(STEP, |place| self.heights.at(place), &mut landed);
             }
             for l in landed.drain(..) {
-                self.film.land(l.at, l.way, l.volume, self.now, &bed);
-            }
-            if self.film.flows() {
-                self.film.step(STEP, self.now, &bed);
+                self.film.land(l.at, l.way, l.volume, self.now);
             }
         }
-        self.now += if self.sprays.is_empty() && !self.film.flows() { std::mem::take(&mut self.left) } else { 0.0 };
+        self.now += if self.sprays.is_empty() { std::mem::take(&mut self.left) } else { 0.0 };
         self.sprays.retain(|s| !s.over());
     }
 }
 
-/// The film over the scenery just drawn (background_plane.rs), once a frame; both liquids go on before it.
+/// The film over the scenery just drawn (background_plane.rs), once a frame; what flies goes on before it.
 pub fn draw(renderer: &mut Renderer, target: Mem, depth: Mem, view: View, clip: [i32; 4]) {
     STATE.with_borrow_mut(|state| {
         let Some(s) = state.as_mut() else { return };
@@ -353,7 +304,7 @@ pub fn draw(renderer: &mut Renderer, target: Mem, depth: Mem, view: View, clip: 
             lies: [(0.18 * metre).max(1.5 * step), (0.40 * metre).max(3.0 * step)],
             now: s.now / film::TIME_STEP,
             bounds,
-            changed: s.film.pictures(),
+            changed: s.film.changed(),
             heights: s.heights.changed.take().then(|| s.heights.found.iter().map(|h| h.get().unwrap_or(0.0)).collect()),
             new: std::mem::take(&mut s.new),
         };

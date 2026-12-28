@@ -90,7 +90,7 @@ impl Renderer {
             }
         };
         if !sheet.changed.is_empty() {
-            let cells: Vec<[u16; 2]> = sheet.changed.iter().flat_map(|c| c.1.iter().copied()).collect();
+            let cells: Vec<[u16; 2]> = sheet.changed.iter().map(|c| c.1).collect::<Vec<_>>().concat();
             let from = buffer(&self.device, &cells);
             for (i, (place, _)) in sheet.changed.iter().enumerate() {
                 put(&film, &from, i * PATCH * PATCH * 4, 4, place.map(|v| v * PATCH), PATCH);

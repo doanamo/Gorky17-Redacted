@@ -33,21 +33,24 @@ game's own blood is drawn.
   cancelled each other, so each starts a little out from the middle on its own side.
 - **All motion between neighbours is damped,** also where they part: damped only where they meet, a drop at rest shook itself to pieces.
 - **Most of it flies away from the attacker,** a good third back, unlike the original's, which all goes toward the attacker.
+- **Its simulation costs next to nothing** (a hit has a few hundred particles for half a second); drawing it costs a fixed bit, for a pass of
+  its own.
 - **Drawn as one surface:** the particles are summed up in a picture, tested against the scene's depth one by one, and where the sum passes a
   threshold there is liquid. It is laid over the scene after the bodies and before the volumetric fires.
 
 ## On the ground
 - **A thin film** on a sheet of cells of 9.4 mm over the battle's grid (32 tiles each way, 96 cells a tile), in patches of 64 × 64 made where blood
-  falls. It flows by the slope of its surface, held by the ground the more the thinner it lies (shallow water with the friction taken
-  implicitly, which stays stable in films this thin). What leaves a cell enters the next, so no blood is lost.
-- **Ragged rims:** blood wets dry ground only from a certain depth on, which differs from place to place; a drop's mark runs out further some ways
-  than others, the more the harder it fell, and is longer the flatter it came in. Particles that land hard throw up specks.
-- **The ground's relief is guessed from the picture:** what is darker than its surroundings is taken for a crack, up to 1.7 mm deep in all, so blood
-  gathers in the joints between tiles. A painted shadow's edge counts as relief too.
-- **It must come to rest:** without a lowest speed and clotting (twice as thick two seconds after the last fresh blood, then ever thicker) a puddle on
-  uneven ground creeps on for minutes and costs time in every frame. A patch at rest isn't stepped.
+  falls. Nothing flows on it: a drop leaves its mark as it lands, and only patches in which blood landed go to the GPU again.
+- **A drop spreads once, as it lands:** its mark has room up to a depth that is greatest in the middle. What finds none, as wet blood already stands
+  there, goes over a wider and slightly deeper mark, until all of it fits. So drops on each other join into a puddle that grows at its rim,
+  and no blood is lost.
+- **Why no flow:** simulated as shallow water, the film took most of the blood's time on the game thread, for over a second after each hit, as its
+  patches were stepped, turned into pictures and uploaded in every frame. A drop's mark hardly changes after it lands, so
+  settled blood looks almost the same without it. What is missing is the last creep outward after landing, and blood drawn into the painted joints.
+- **Ragged rims:** a drop's mark runs out further some ways than others, the more the harder it fell, and is longer the flatter it came in; and
+  the ground lets blood run out further in some places. Particles that land hard throw up specks.
 - **It dries in the shader,** from the time each cell was last wetted: the thin first, a puddle in about half a minute, from wet and red to dull and brown.
-  Fresh blood runs over blood that has set.
+  Fresh blood lies over blood that has set, and wets it again.
 - **A battle has room for 700 patches;** past them ground without blood takes none.
 
 ## Drawing the film
@@ -76,8 +79,8 @@ game's own blood is drawn.
 ## Checking
 - **A real hit:** `ReproBlood.sh` (a shotgun on the spider, at frame ~1125); `--no-fluid-blood` for the original's.
 - **Anywhere:** `--repair-items "400;bleed 7 9"` spills a usual hit's blood over a tile, `bleed sullivan` a hit's from
-  the level's fighter of that name, as much as it would spill. `--level 03__museum_stairs` with `--no-ground-mist` shows the joints
-  between tiles, the stairs and a statue; `--level 01__port_heavy` is the battle without perspective.
+  the level's fighter of that name, as much as it would spill. `--level 03__museum_stairs` with `--no-ground-mist` shows a tiled
+  floor, the stairs and a statue; `--level 01__port_heavy` is the battle without perspective.
 - `--log-fire` prints each hit's place, way, amount and ground height, and a creature's volume.
 - **The order:** `ReproRocket.sh` with `--save-screens` from frame 1488 shows the number "38" over the explosion; `--log-objects` lists the
   order (`--no-fluid-blood`: the original's).
