@@ -28,7 +28,7 @@ use bridge::characters::Character;
 use bridge::models::{DRAWN_PART, MESH_TRANSFORM, MeshFaces, ModelPart, PERSPECTIVE, PERSPECTIVE_SCALE, VIEW_TRANSFORM};
 use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH};
 
-use crate::render::{blast_fire, fire_burst, flame_jet, ground_fire, rocket_trail, smoke_cloud};
+use crate::render::{blast_fire, fire_burst, flame_jet, gas_spray, ground_fire, rocket_trail, smoke_cloud};
 use crate::render::shadows::map::{SCREEN_DEPTH, point_values, transform_values};
 
 /// How finely the fires are worked out and drawn (`--fire-quality`): everything goes by the cells,
@@ -131,7 +131,7 @@ pub enum Shape {
     Remains,
     /// A rocket's flame and the smoke it leaves along its way: a burst fed from the nozzle (`FIRE_SMOKE` and `FIRE_TRAIL` too).
     Trail,
-    /// Smoke without fire, of a grenade, a shot or the guided missile: a burst of it (`FIRE_SMOKE` and `FIRE_COLD` too).
+    /// Smoke without fire, of a grenade, a shot or the guided missile, and the Medusa's gas: a burst of it (`FIRE_SMOKE` and `FIRE_COLD` too).
     Cloud,
 }
 
@@ -326,6 +326,7 @@ pub fn new_location() {
     blast_fire::new_location();
     rocket_trail::new_location();
     smoke_cloud::new_location();
+    gas_spray::new_location();
     STATE.with_borrow_mut(|s| {
         s.fires.clear();
         s.seen.clear();
@@ -714,8 +715,8 @@ pub enum Fuel {
     Burst { puffs: Vec<Puff>, middle: Vector, swells: f32, pool: [f32; 2] },
     /// A rocket's: the gas its nozzle shot out since the last step, in the same cells, and where the nozzle is, w how strong the light of its flame.
     Trail { puffs: Vec<Puff>, flame: [f32; 4] },
-    /// Cold smoke: the puffs that give it off, in the same cells, where it comes from, and its colour.
-    Cloud { puffs: Vec<Puff>, middle: Vector, colour: Vector },
+    /// Cold smoke: the puffs that give it off, in the same cells, where it comes from, its colour, and how strongly it glows in it by itself.
+    Cloud { puffs: Vec<Puff>, middle: Vector, colour: Vector, glow: f32 },
 }
 
 impl Fuel {
@@ -730,10 +731,10 @@ impl Fuel {
             Fuel::Cloud { middle, .. } => [middle[0], middle[1], middle[2], 0.0],
         }
     }
-    /// The shader's `Fire::colour`: cold smoke's.
+    /// The shader's `Fire::colour`: cold smoke's, and its glow.
     pub fn colour(&self) -> [f32; 4] {
         match self {
-            Fuel::Cloud { colour: [r, g, b], .. } => [*r, *g, *b, 0.0],
+            Fuel::Cloud { colour: [r, g, b], glow, .. } => [*r, *g, *b, *glow],
             _ => [1.0, 1.0, 1.0, 0.0],
         }
     }
@@ -765,7 +766,7 @@ impl Frame {
 /// A fire for the renderer (`Renderer::fire_pass`): its box and what feeds it, lengths in the
 /// flow's cells.
 pub struct Burn {
-    /// A body's from 1 on; the ground's is `ground_fire::NUMBER`, a flame thrower's from `flame_jet::NUMBER` on, a burst's from `fire_burst::NUMBER` on, what it leaves from `blast_fire::NUMBER` on, a rocket's trail from `rocket_trail::NUMBER` on, a cloud of smoke from `smoke_cloud::NUMBER` on.
+    /// A body's from 1 on; the ground's is `ground_fire::NUMBER`, a flame thrower's from `flame_jet::NUMBER` on, a burst's from `fire_burst::NUMBER` on, what it leaves from `blast_fire::NUMBER` on, a rocket's trail from `rocket_trail::NUMBER` on, a cloud of smoke from `smoke_cloud::NUMBER` on, a spray of gas from `gas_spray::NUMBER` on.
     pub number: u64,
     pub grid: Grid,
     pub new: bool,
@@ -945,6 +946,7 @@ pub fn pass() {
         // (Before the bursts: a rocket's explosion covers the end of its trail.)
         burns.extend(rocket_trail::burns(now, gone, &ways));
         burns.extend(smoke_cloud::burns(now, gone, &ways));
+        burns.extend(gas_spray::burns(now, gone, &ways));
         burns.extend(flame_jet::burns(now, gone, &ways));
         burns.extend(fire_burst::burns(now, gone, &ways));
         burns.extend(blast_fire::burns(now, gone, &ways));
@@ -957,6 +959,7 @@ pub fn pass() {
         fire_burst::passed(s.passed.is_some());
         rocket_trail::passed(s.passed.is_some());
         smoke_cloud::passed(s.passed.is_some());
+        gas_spray::passed(s.passed.is_some());
         // The ground's, the flame throwers' and the bursts' are laid over the scene at once, also while they burn down with
         // nothing left of the game's; the bodies' where their status is drawn. But the blood and the rockets'
         // trails, which the late pass draws first (blood.rs), lie under them.

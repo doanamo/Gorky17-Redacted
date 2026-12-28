@@ -220,7 +220,9 @@ pub fn install() {
         // Every attack moves the ground mist when its effect starts (render/mist/attacks.rs).
         bridge::effects::attack_effect_start::replace(|attacker, effect| {
             if let Some(e) = effect {
-                render::smoke_cloud::attack_starts((e.from_x().get(), e.from_y().get()), (e.to_x().get(), e.to_y().get()));
+                let (from, to) = ((e.from_x().get(), e.from_y().get()), (e.to_x().get(), e.to_y().get()));
+                render::smoke_cloud::attack_starts(from, to);
+                render::gas_spray::attack_starts(attacker, from, to);
             }
             if let Some(e) = effect
                 && bridge::effects::FLAME_EFFECTS.contains(&e.kind().get())
@@ -470,10 +472,11 @@ pub fn install() {
         }),
         characters::character_draw::replace(|this| {
             render::enemy_pictures::before_draw(this);
-            match claw_lift::draw(this) {
+            // The Medusa's gas instead of the flash on her mouth (render/gas_spray.rs).
+            render::gas_spray::without_flash(this, || match claw_lift::draw(this) {
                 Flow::RunOriginal => shock_fade::draw(this),
                 done => done,
-            }
+            })
         }),
         characters::character_turn_step::replace(turn_speed::step),
         menu::menu_draw_items::replace(|| wide_menu::draw_wrapper(menu::menu_draw_items::original, false)),

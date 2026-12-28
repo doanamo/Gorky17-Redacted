@@ -1,8 +1,8 @@
 # Fire
 
-The fire on a burning character, on ground set alight, from a flame thrower, behind a rocket, where a Molotov breaks and where something explodes, and the smoke of grenades, shots and the guided missile. Direct3D (Metal) only, not in F1's original looks, in battles
+The fire on a burning character, on ground set alight, from a flame thrower, behind a rocket, where a Molotov breaks and where something explodes, the smoke of grenades, shots and the guided missile, and the gas the Medusa sprays. Direct3D (Metal) only, not in F1's original looks, in battles
 only. Modules: `render/fire.rs` (what burns of a body, the fire's box, the camera), `render/ground_fire.rs` (the burning
-ground), `render/flame_jet.rs` (the flame thrower), `render/fire_burst.rs` (the Molotov and explosions), `render/rocket_trail.rs` (rockets), `render/smoke_cloud.rs` (smoke without fire), `render/blast_fire.rs` and `render/embers.rs` (what explosions and flame throwers leave), `render/renderer/fire.rs` (the passes), `render/fire.metal` (the fluid and the picture); effect: `Features.md`;
+ground), `render/flame_jet.rs` (the flame thrower), `render/fire_burst.rs` (the Molotov and explosions), `render/rocket_trail.rs` (rockets), `render/smoke_cloud.rs` (smoke without fire), `render/gas_spray.rs` (the Medusa's gas), `render/blast_fire.rs` and `render/embers.rs` (what explosions and flame throwers leave), `render/renderer/fire.rs` (the passes), `render/fire.metal` (the fluid and the picture); effect: `Features.md`;
 cost: `Performance.md`, "Cost of the options". The game's own flame, which it replaces: `Motion.md`, "The flame and the
 characters in front".
 
@@ -139,6 +139,16 @@ characters in front".
 - **The guided missile's** is a cloud too, not a rocket's trail: it falls straight down from far above, and a trail's box lies along the ground. It is fed as it passes through a box over its target.
 - **The squares again:** a grenade's thins out from 0.45 s on, as the next turn's grid comes up soon after.
 
+## The Medusa's gas
+- **Original:** her stun attack (her Short Attack) hangs a gun's flash model on her mouth (the attachment `paszcza`) with the pictures "gas", a flat yellow flash that turns with
+  her head for some 1.7 s, mostly past whom she hits. It is a step of her action queue (`ACTION_EFFECT`), not an effect object, and no other attack has these pictures, so they tell it (`Character::hung_gas`).
+- **Cold smoke that glows** (`FIRE_COLD` with a glow in its colour's fourth value), shot from her mouth in one puff a step, in a box half as large as a grenade's. A glow as strong all
+  through makes one flat colour of it: it goes by the gas's thickness and its own shade, and falls off from her mouth. It thins out sooner than other smoke, or a steady spray piles up into a wall.
+- **It must splash off whom it hits:** nothing stops the fluid (a body hides it only from the eye), and aimed at a large creature it was lost within. The puffs slide around an upright post as wide as the squares the target
+  covers, to both sides and up. She aims at where the target stands, not at the square hit: a large one's body is over none of its squares' middles.
+- **Her head is over the target or past it** as she leans in, so the way from her mouth to it may point back at her: the aim never leaves the attack's own way by much.
+- **Its light** is given to `lights.rs` as a gun's is (`Light.md`, "Light from attacks and fire").
+
 ## What an explosion or a flame thrower leaves burning
 - **Original:** nothing. The port's fire does no damage, so it must not be taken for the napalm's: flames that stand apart on bare
   ground, no low fire that fills the squares.
@@ -267,7 +277,7 @@ Module: `render/scorch.rs`, `scorch.metal`; the original leaves none. They need 
   the whole fire some 4 to 7 % less, as two thirds of its time are the pictures.
 - **Memory:** Metal rounds a volume's width and height up (80 × 96 × 80 cells take the room of 128 × 128 × 80), so count
   with `allocatedSize`, not with cells.
-- `--log-fire` prints a line per fire and frame (0 is the ground, numbers from 4294967296 on are flame throwers, from 8589934592 on Molotovs and explosions, from 12884901888 on what these leave burning, from 17179869184 on rockets' trails, from 21474836480 on smoke without fire): what feeds it, its box, its move, its strength and its place on screen.
+- `--log-fire` prints a line per fire and frame (0 is the ground, numbers from 4294967296 on are flame throwers, from 8589934592 on Molotovs and explosions, from 12884901888 on what these leave burning, from 17179869184 on rockets' trails, from 21474836480 on smoke without fire, from 25769803776 on the Medusa's gas): what feeds it, its box, its move, its strength and its place on screen.
 - A burning hero: `Build/Game --background --deterministic --skip-videos --level 01__port_trabant --repair-items
   "1200;state Sullivan 1" --save-screens DIR --screens-from 1230 --screens-every 10 --quit-after-frames 1290` (with
   `--saves` and `--game-folder`; `Source/Verify/Inputs/BattleStatusScroll.txt` as `--input` scrolls the camera). Other names for
@@ -280,4 +290,6 @@ Module: `render/scorch.rs`, `scorch.metal`; the original leaves none. They need 
   breath: `--level 04__city_hotelroof` with `BattleSqueaker.txt`, from frame 1190.
 - Rockets: `--level 01__port_courtyard --skip-dialogues` with `Source/Verify/Inputs/BattleEndTurns.txt` as `--input`: the SmokeRider fires at frame 830, and Jet Elmer
   at 880 and twice from 1074 on in `--level 04__city_factoryentrance`; `ReproRocket.sh --skip-dialogues` has the launcher's at 780.
+- The Medusa's gas: a replay in which she stuns (`attack medusa medusa_s` in its `replay.txt`), with `ReplayBattle.sh REPLAY --from "N heroes" --to "N enemies" --deterministic --effect-lights`. As an enemy
+  (`--level "03__museum_medusa'sdeath"`) she prefers her other attack.
 - Death: the console's `weaken` and the turn ended while they burn, with `--no-simultaneous-enemies --no-skip-death-wait`.

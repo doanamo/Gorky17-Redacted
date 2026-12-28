@@ -425,7 +425,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "volumetric-fire",
         default: "true",
         kind: Kind::Switch,
-        description: "Burning characters carry a small, realistic fire on their shoulders and arms that moves with them, napalm burns low over the ground, the flamethrower shoots a rolling jet, Molotovs burst into a ball of fire, explosions leave black smoke, rockets trail a flame and rolling smoke, and stun and gas grenades, guns and the guided missile give off real clouds of smoke; fire lights what is near. Off: the original's flat flames and smoke.",
+        description: "Burning characters carry a small, realistic fire on their shoulders and arms that moves with them, napalm burns low over the ground, the flamethrower shoots a rolling jet, Molotovs burst into a ball of fire, explosions leave black smoke, rockets trail a flame and rolling smoke, stun and gas grenades, guns and the guided missile give off real clouds of smoke, and the Medusa's stun attack sprays glowing gas; fire lights what is near. Off: the original's flat flames, smoke and gas.",
     },
     Setting {
         section: "Effects",
@@ -628,7 +628,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "effect-lights",
         default: "true",
         kind: Kind::Switch,
-        description: "Lets gunshots, explosions, beams, electricity and fire light the ground and the characters in battles, and the characters and the scenery cast shadows in that light. Off: as the original, effects light nothing.",
+        description: "Lets gunshots, explosions, beams, electricity, fire and the Medusa's gas light the ground and the characters in battles, and the characters and the scenery cast shadows in that light. Off: as the original, effects light nothing.",
     },
     Setting {
         section: "Lighting",

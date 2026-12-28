@@ -533,6 +533,22 @@ pub fn electric_current_draw(this: WorldObject);
 #[game_function(0x004a_44e0, untyped, guess)]
 pub fn electric_current_create();
 
+/// 3D draw of a thrown brain (+0x50).
+#[game_function(0x004a_48e0, untyped, sure)]
+pub fn brain_draw();
+
+/// Tick of a thrown brain (+0x24): its place += its way, its turn grows; past the target's distance it hits (+0xc4).
+#[game_function(0x004a_49d0, untyped, sure)]
+pub fn brain_update();
+
+/// A thrown brain hits (+0xc4): `explosion_create` and a grenade's sound where it is, then its weapon's hit.
+#[game_function(0x004a_4b20, untyped, sure)]
+pub fn brain_hit();
+
+/// Cdecl (from point, tile, target tile, target point): makes a thrown brain (attack kind 0x20; class 0x50ac68, a projectile with the model "brain", constructor f_004a4650) and runs its first tick.
+#[game_function(0x004a_4b50, untyped, sure)]
+pub fn brain_create();
+
 /// Late draw of an eye laser: a textured strip from the target point (+0x2f0) to the attacker's attachment named at +0x304 (character_attachment_point, every drawing), attack_laser_scale wide.
 #[game_function(0x004a_4f80, untyped, guess)]
 pub fn eye_laser_draw();
@@ -679,3 +695,7 @@ pub fn smoke_trail_add();
 /// Late draw of a smoke trail: each puff of the ring with sprite_draw_world, size and alpha falling along the trail; hooked (blood.rs: under the volumetric fires).
 #[game_function(0x004c_d4a0, fastcall, sure, hook = replace)]
 pub fn smoke_trail_draw(trail: WorldObject);
+
+/// Cdecl (point): an explosion's sprite effect ("explosion1") at the point, a little over it with Direct3D.
+#[game_function(0x004d_0610, untyped, sure)]
+pub fn explosion_create();

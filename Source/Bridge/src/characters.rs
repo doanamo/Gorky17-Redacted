@@ -32,6 +32,9 @@ pub struct Character {
     /// runs the steps in order, see `action`).
     #[at(0x30cc)]
     queue_read: u32,
+    /// How many models hang on its attachments (`hung`).
+    #[at(0x30d0)]
+    hung_count: u32,
     /// Non-zero while a cutscene hides it ("away"), and for good once it has died
     /// (`character_die`).
     #[at(0x3114)]
@@ -99,6 +102,10 @@ pub struct Character {
     /// pass over the model.
     #[at(0x3268)]
     ice: i32,
+    /// What hangs on its attachments (`hung_count` of them, at most HUNG_MOST): its weapon, an attack's
+    /// flash (`character_hang`), drawn after its body by `character_draw_weapon`.
+    #[at(0x32c8, stride = 0x4c)]
+    hung: [Hung],
     /// The queued step it is doing, if any: `character_update` (f_004262d0) asks each tick
     /// whether it is done (f_00424df0), then starts the next.
     #[at(0x2_4568)]
@@ -178,6 +185,33 @@ pub struct Attachment {
     /// Its animation player.
     #[at(0x8, inline)]
     animation: crate::models::AnimationPlayer,
+}
+
+/// A model that hangs on an attachment of a character.
+#[game_struct]
+pub struct Hung {
+    /// The model; `character_draw_weapon` passes over the place while it is 0.
+    #[at(0x4)]
+    model: u32,
+    /// The pictures laid on the model, one a tick, where it glows (a gun's flash).
+    #[at(0x10)]
+    pictures: u32,
+}
+
+/// The most that hang on a character at once.
+pub const HUNG_MOST: u32 = 8;
+/// The pictures "gas" once the first attack has loaded them (0 before): only the Medusa's stun attack
+/// (`wp_medusashort.ss`) has them, on the flash "chaingun" that hangs on her attachment `MEDUSA_MOUTH`
+/// while she sprays.
+pub const GAS_PICTURES: Var<u32> = Var::at(0x006b_66b0);
+pub const MEDUSA_MOUTH: &[u8] = b"paszcza";
+
+impl Character {
+    /// The gas that hangs on the Medusa's mouth during her stun attack.
+    pub fn hung_gas(self) -> Option<Hung> {
+        let gas = GAS_PICTURES.get();
+        (gas != 0).then(|| (0..self.hung_count().get().min(HUNG_MOST)).map(|i| self.hung(i)).find(|h| h.pictures().get() == gas && h.model().get() != 0)).flatten()
+    }
 }
 
 impl Attachment {
@@ -554,7 +588,7 @@ pub fn character_queue_wait();
 /// `set_model_transform` for every character alike, so a model's size over it compares characters.
 pub const CHARACTER_SCALE: Var<f32> = Var::at(0x0051_e24c);
 
-/// Draws the weapon in a character's hands as a model of its own (object_draw from 0x429768); called by character_draw_model (0x42a1ba) after the body.
+/// Draws what hangs on a character's attachments (`Character::hung`: the weapon in its hands, an attack's flash) as models of their own (object_draw from 0x429768); called by character_draw_model (0x42a1ba) after the body.
 #[game_function(0x0042_94f0, untyped, guess)]
 pub fn character_draw_weapon();
 
@@ -652,8 +686,8 @@ pub const ACTION_PLAY_THROUGH: u32 = 0x13;
 /// A queued step that calls a function (at +4) with the character and a value (+8): an attack's
 /// hit is `attack_effect_start`; done at once.
 pub const ACTION_CALL: u32 = 0x1f;
-/// A queued step that starts an effect at one of the model's attachments by name (the muzzle
-/// flash at "two_hands"); done at once.
+/// A queued step that hangs an effect's model on one of the attachments by name (the muzzle
+/// flash at "two_hands"), or takes it away (`character_hang`); done at once.
 pub const ACTION_EFFECT: u32 = 0x20;
 /// A queued step that puts the character on a grid square (`unit_grid_move`; heroes and
 /// fighters only): an enemy's plan queues one at its attack square and one at its last square.
@@ -676,6 +710,10 @@ pub fn character_draw_fading();
 /// A character's screen rectangle (vtable +0x5c, called per object only by the location's tick at 0x4202e2): projects the model (set_model_transform, then 0x44c210) and its four attachments into the screen rectangle and the nearest depth (the screen_ fields); screen_rects.rs calls it again when drawing the selection brackets and the status.
 #[game_function(0x0042_a930, thiscall, sure)]
 pub fn character_screen_rect(this: Character);
+
+/// Thiscall on a character (attachment name, model, mode, pictures, offset, turn, scale): hangs a model on the attachment (`Character::hung`), or with no model takes away the one hung there last; the step `ACTION_EFFECT` calls it. Mode 1 and 2 add the pictures' colours to the picture (a flash), 0 is a solid thing.
+#[game_function(0x0042_ac30, untyped, sure)]
+pub fn character_hang();
 
 /// Thiscall on a region (map x, y): whether the point lies in its polygon.
 #[game_function(0x0047_97f0, thiscall, sure)]

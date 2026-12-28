@@ -216,7 +216,7 @@ pub struct State {
     /// --no-vignette; render/colour_grade.rs), `--vignette-strength` times.
     pub vignette: bool,
     pub vignette_strength: f32,
-    /// `--effect-lights`: shots, blasts, beams and fire light the scenery and the bodies, which throw shadows
+    /// `--effect-lights`: shots, blasts, beams, fire and the Medusa's gas light the scenery and the bodies, which throw shadows
     /// (the default; off with --no-effect-lights; render/effect_lights.rs), `--effect-light-strength` times.
     pub effect_lights: bool,
     pub effect_light_strength: f32,
@@ -673,7 +673,7 @@ pub struct State {
     /// `--volumetric-fire`: a simulated fire on what is uppermost of a burning character instead of
     /// the game's flame over it, low over burning ground, from a flame thrower, where a Molotov breaks and where something explodes (the default; off with
     /// --no-volumetric-fire; render/fire.rs, render/ground_fire.rs, render/flame_jet.rs,
-    /// render/fire_burst.rs, render/rocket_trail.rs).
+    /// render/fire_burst.rs, render/rocket_trail.rs), and the smoke and gas of render/smoke_cloud.rs and render/gas_spray.rs.
     pub volumetric_fire: bool,
     /// `--explosion-embers`: explosions throw embers about, which burn on where they land for up to ten seconds (the
     /// default; off with --no-explosion-embers; render/embers.rs).

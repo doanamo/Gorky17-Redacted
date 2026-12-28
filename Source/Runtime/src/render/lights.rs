@@ -224,7 +224,7 @@ fn mean_colour(t: Texels, [x0, y0, x1, y1]: [u32; 4], alpha: bool) -> [f32; 3] {
     sum.map(|v| v / count.max(1.0))
 }
 
-/// A light of the port's own where the game draws none (a gun's muzzle: effect_lights.rs): where on
+/// A light of the port's own where the game draws none (a gun's muzzle: effect_lights.rs; the Medusa's gas: gas_spray.rs): where on
 /// screen (game pixels) and at what depth, its colour (linear, with its strength, as `Light`'s) and how
 /// far it reaches in the mist (game pixels at the ground).
 #[derive(Clone, Copy, Debug)]
@@ -246,6 +246,7 @@ pub fn pass() {
     let lit = match crate::render::ground::now() {
         Some(found) if crate::render::mist::here() || crate::render::effect_lights::here() => {
             crate::render::effect_lights::muzzles();
+            crate::render::gas_spray::light();
             let state = crate::state();
             frame(found, crate::render::ground::floors().as_deref(), View::now(), state.frame_time().as_secs_f64(), state.ground_mist_debug == 9)
         }

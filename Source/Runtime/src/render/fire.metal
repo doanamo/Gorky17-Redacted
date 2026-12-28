@@ -17,7 +17,7 @@
 // - a rocket's trail (FIRE_BURST, FIRE_SMOKE and FIRE_TRAIL), in a long box along its way: gas shot from its nozzle burns
 //   for a moment and leaves pale smoke;
 // - a cloud of smoke (FIRE_BURST, FIRE_SMOKE and FIRE_COLD), of a grenade, a shot or the guided missile: its puffs give off
-//   smoke and no heat.
+//   smoke and no heat. The Medusa's gas is one too, which glows.
 
 constant int3 FIRE_LOW [[function_constant(0)]];
 constant float FIRE_DETAIL [[function_constant(1)]];    // how fine the grid is next to the finest: the wisps finer than it go by the cells
@@ -41,7 +41,7 @@ struct Fire {
     float4 origin;      // the box's first corner in the world, in cells; w: 1 in a new fire
     float4 head;        // the middle of a person's head from there, in cells, and its radius; w 0: none. A flame thrower's: its muzzle.
                         // A burst's: its middle on the ground, w how much its gas still swells (0 to 1). A rocket's: its flame, w how strong its light is
-    float4 colour;      // cold smoke's
+    float4 colour;      // cold smoke's; w: how strongly it glows by itself, the most where it comes from (`head`)
 };
 
 // The puffs of a flame thrower's flame (`FIRE_JET`), one after another from the muzzle on, or the
@@ -457,7 +457,8 @@ kernel void fire_burn(texture3d<float> flow [[texture(0)]], texture3d<float> hea
         smoke += (1.0 - smoke) * (1.0 - exp(-dt * 60.0 * smoothstep(0.0, 0.06, gas.r) * (1.0 - smoothstep(0.1, 0.36, gas.r))));
         smoke = max(smoke * exp(-dt * 0.9) - dt * 0.05, 0.0);
     } else if (FIRE_COLD) {
-        smoke = max(smoke * exp(-dt * 0.5) - dt * 0.05, 0.0);
+        // (A gas that glows is soon thin.)
+        smoke = max(smoke * exp(-dt * (f.colour.w > 0.0 ? 2.2 : 0.5)) - dt * 0.05, 0.0);
     } else if (FIRE_SMOKE) {
         // What cools leaves its soot behind, which thins out in the end.
         // (Not at once, or the ball is wrapped in it before it has burned.)
@@ -836,6 +837,8 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], depth2d<float> depth [
             if (FIRE_TRAIL || FIRE_COLD) thick *= f.step.w;
             if (thick > 0.0) {
                 float3 light = (FIRE_COLD ? FIRE_COLD_COLOUR * f.colour.rgb : FIRE_SMOKE_COLOUR) * (1.0 - (FIRE_COLD ? 0.92 : 0.95) * found.y) * saturate(0.75 + (FIRE_COLD ? 0.5 : 1.1) * curls.w);
+                // (A gas's own glow: where it is thick and fresh, less in its folds and on its far side, or it is one flat colour.)
+                if (FIRE_COLD && f.colour.w > 0.0) light += f.colour.w * f.colour.rgb * thick * thick * (1.0 - 0.75 * found.y) * saturate(0.55 + 1.1 * curls.w) * (0.04 + 0.96 * exp(-1.9 * length(here)));
                 // (The fire's reaches only what no smoke hides from it.)
                 if (within.w > 1e-3) {
                     float3 to = (within.xyz - p) / metre;

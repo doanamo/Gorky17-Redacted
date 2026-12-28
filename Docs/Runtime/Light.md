@@ -276,6 +276,8 @@ Direct3D (Metal) only, in battles, with the shadow maps. Modules: `render/lights
   is no more than a fifth weaker than the rifle's, or its shadows are hardly seen. It stands before the shooter's "two_hands", clear of
   the shooter and the target, so both throw their shadows away from it. It eases out over half a second, far longer than a real
   flash, or its shadows are hardly seen; it stays where the shot was, as the gun moves on. Between a burst's shots it goes quickly, so the burst flickers.
+- **So does the Medusa's gas** (`Fire.md`), which the port draws itself: it lights as long as she sprays, from a little before and over her mouth, clear of her
+  and of whom she hits. On a nearly black floor it shows little, as all these lights add to what is painted.
 - **Counted in metres:** a battle's camera space is stretched unlike along its three axes (some six times in depth), so
   places are divided by what a metre is along each (`Ways::sides`); undivided, a light's reach is a flat disc.
 - **Two cubes of depths,** for the two strongest lights; a shot has one as long as it lasts, however strong
