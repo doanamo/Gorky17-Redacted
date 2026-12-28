@@ -7,6 +7,8 @@ use super::*;
 /// How wide the mean is that a light has to outshine, and the three glows (game pixels), each with how
 /// much smaller than the game's its picture is.
 const AROUND: (f32, usize) = (20.0, 8);
+/// How wide the place is whose brightness the eye is used to.
+const PLACE: (f32, usize) = (60.0, 8);
 const GLOWS: [(f32, usize); 3] = [(2.0, 1), (7.0, 4), (17.0, 8)];
 
 pub(super) struct Bloom {
@@ -22,6 +24,7 @@ struct Pictures {
     small: Texture,
     lights: Texture,
     around: Blurred,
+    place: Blurred,
     glows: [Blurred; 3],
 }
 
@@ -43,6 +46,37 @@ impl Bloom {
         self.pictures = None;
         self.pending = None;
     }
+}
+
+/// One full draw of `pipeline` into `into`.
+fn draw(commands: &CommandBuffer, pipeline: &Pipeline, into: &Texture, from: &[&Texture], values: &[f32; 4]) {
+    let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+    // SAFETY: attachment 0 exists; textures and the buffer as the shaders declare them (four floats each).
+    unsafe {
+        let c = pass.colorAttachments().objectAtIndexedSubscript(0);
+        c.setTexture(Some(into));
+        c.setLoadAction(MTLLoadAction::DontCare);
+        c.setStoreAction(MTLStoreAction::Store);
+        let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return };
+        encoder.setRenderPipelineState(pipeline);
+        for (i, t) in from.iter().enumerate() {
+            encoder.setFragmentTexture_atIndex(Some(t), i);
+        }
+        encoder.setFragmentBytes_length_atIndex(NonNull::from(values).cast(), std::mem::size_of_val(values), 0);
+        encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+        encoder.endEncoding();
+    }
+}
+
+/// The twin's `colour` at the game's size (`Pictures::small`).
+fn shrink(commands: &CommandBuffer, small: &Pipeline, colour: &Texture, pictures: &Pictures) {
+    draw(commands, small, &pictures.small, &[colour], &[colour.width() as f32 / cols() as f32, colour.height() as f32 / H as f32, 0.0, 0.0]);
+}
+
+/// `from` blurred into `b`, with a look-up every `pace` game pixels.
+fn spread_out(commands: &CommandBuffer, blur: &Pipeline, from: &Texture, b: &Blurred, pace: f32) {
+    draw(commands, blur, &b.across, &[from, &b.across], &[pace / cols() as f32, 0.0, b.spread / pace, 0.0]);
+    draw(commands, blur, &b.both, &[&b.across, &b.both], &[0.0, pace / H as f32, b.spread / pace, 0.0]);
 }
 
 impl Renderer {
@@ -79,9 +113,34 @@ impl Renderer {
                 texture(&self.device, MTLPixelFormat::RGBA16Float, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok()
             };
             let blurred = |(spread, less): (f32, usize)| Some(Blurred { across: made(w.div_ceil(less), h)?, both: made(w.div_ceil(less), h.div_ceil(less))?, spread });
-            self.bloom.pictures = (|| Some(Pictures { small: made(w, h)?, lights: made(w, h)?, around: blurred(AROUND)?, glows: [blurred(GLOWS[0])?, blurred(GLOWS[1])?, blurred(GLOWS[2])?] }))();
+            self.bloom.pictures = (|| Some(Pictures { small: made(w, h)?, lights: made(w, h)?, around: blurred(AROUND)?, place: blurred(PLACE)?, glows: [blurred(GLOWS[0])?, blurred(GLOWS[1])?, blurred(GLOWS[2])?] }))();
         }
         self.bloom.pictures.clone()
+    }
+
+    /// How bright `target`'s twin as it is now is around each place (`Pictures::around`, `place`).
+    pub fn surroundings_pass(&mut self, target: Mem) {
+        let Some(index) = self.target_index(target.surface) else { return };
+        if !self.depth_ready || self.plain {
+            return;
+        }
+        let Some([small, blur, ..]) = self.bloom_pipelines() else { return };
+        let Some(pictures) = self.bloom_pictures() else { return };
+        self.settle_light();
+        self.end_pass();
+        let colour = self.targets[index].color.clone();
+        let Some(commands) = command_buffer(&self.queue) else { return };
+        shrink(&commands, &small, &colour, &pictures);
+        spread_out(&commands, &blur, &pictures.small, &pictures.around, 2.0);
+        // From what is blurred already, a pixel of it a step.
+        spread_out(&commands, &blur, &pictures.around.both, &pictures.place, PLACE.1 as f32);
+        commands.commit();
+        self.committed("surroundings", &commands);
+    }
+
+    /// How bright each place is, for the colour grade; None before the first `surroundings_pass`.
+    pub(super) fn place_brightness(&self) -> Option<Texture> {
+        self.bloom.pictures.as_ref().map(|p| p.place.both.clone())
     }
 
     /// The glow of `target`'s twin as it is now, in a command buffer of its own, laid over the twin when its
@@ -98,36 +157,11 @@ impl Renderer {
         self.end_pass();
         let colour = self.targets[index].color.clone();
         let Some(commands) = command_buffer(&self.queue) else { return };
-        let draw = |pipeline: &Pipeline, into: &Texture, from: &[&Texture], values: &[f32; 4]| {
-            let pass = MTLRenderPassDescriptor::renderPassDescriptor();
-            // SAFETY: attachment 0 exists; textures and the buffer as the shaders declare them (four floats each).
-            unsafe {
-                let c = pass.colorAttachments().objectAtIndexedSubscript(0);
-                c.setTexture(Some(into));
-                c.setLoadAction(MTLLoadAction::DontCare);
-                c.setStoreAction(MTLStoreAction::Store);
-                let Some(encoder) = commands.renderCommandEncoderWithDescriptor(&pass) else { return };
-                encoder.setRenderPipelineState(pipeline);
-                for (i, t) in from.iter().enumerate() {
-                    encoder.setFragmentTexture_atIndex(Some(t), i);
-                }
-                encoder.setFragmentBytes_length_atIndex(NonNull::from(values).cast(), std::mem::size_of_val(values), 0);
-                encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
-                encoder.endEncoding();
-            }
-        };
-        // A look-up at every second pixel of what is blurred, between two of them; at every one for a narrow blur.
-        let spread_out = |from: &Texture, b: &Blurred| {
-            let pace = if b.spread > 4.0 { 2.0 } else { 1.0 };
-            let (w, h) = (cols() as f32, H as f32);
-            draw(&blur, &b.across, &[from, &b.across], &[pace / w, 0.0, b.spread / pace, 0.0]);
-            draw(&blur, &b.both, &[&b.across, &b.both], &[0.0, pace / h, b.spread / pace, 0.0]);
-        };
-        draw(&small, &pictures.small, &[&colour], &[colour.width() as f32 / cols() as f32, colour.height() as f32 / H as f32, strength, 0.0]);
-        spread_out(&pictures.small, &pictures.around);
-        draw(&lights, &pictures.lights, &[&pictures.small, &pictures.around.both], &[0.0; 4]);
+        shrink(&commands, &small, &colour, &pictures);
+        draw(&commands, &lights, &pictures.lights, &[&pictures.small, &pictures.around.both, &pictures.place.both], &[0.0; 4]);
         for glow in &pictures.glows {
-            spread_out(&pictures.lights, glow);
+            // A look-up at every second pixel, between two of them; at every one for a narrow blur.
+            spread_out(&commands, &blur, &pictures.lights, glow, if glow.spread > 4.0 { 2.0 } else { 1.0 });
         }
         commands.commit();
         self.committed("bloom", &commands);

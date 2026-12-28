@@ -36,16 +36,23 @@ fragment float4 fragment_bloom_blur(Plain in [[stage_in]], texture2d<float> from
     return float4(sum / all, 1.0);
 }
 
-// What glows: what is far brighter than all around it (a lamp, a screen), so pale ground and mist
-// under wide light do not, and faintly what is nearly white however wide it is (a fire). The brighter a
-// place is, the less: a lamp in a lit room stands out of nothing, and its walls would burn out.
-fragment float4 fragment_bloom_lights(Plain in [[stage_in]], texture2d<float> small [[texture(0)]], texture2d<float> around [[texture(1)]]) {
+// How far the eye has got used to the light of the place around (0-1), by the mean there, some 60 game pixels
+// wide: not at all in the dark parts most pictures are made of, wholly in the lab's lit halls.
+static float used_to_light(float3 mean) {
+    return smoothstep(0.09, 0.24, max(mean.r, max(mean.g, mean.b)));
+}
+
+// What glows: what is far brighter than all around it (a lamp, a screen, a flame), so pale ground and mist
+// under wide light do not, and what is nearly white. In a bright place next to nothing: its walls would burn
+// out. What is around was looked at before the fires were drawn, so a wide one stands out as a small light does.
+fragment float4 fragment_bloom_lights(Plain in [[stage_in]], texture2d<float> small [[texture(0)]], texture2d<float> around [[texture(1)]],
+                                      texture2d<float> place [[texture(2)]]) {
     constexpr sampler blend(coord::normalized, filter::linear, address::clamp_to_edge);
-    float3 c = small.read(uint2(in.position.xy)).rgb;
-    float3 near = around.sample(blend, in.position.xy / float2(small.get_width(), small.get_height())).rgb;
+    float2 at = in.position.xy / float2(small.get_width(), small.get_height());
+    float3 c = small.read(uint2(in.position.xy)).rgb, near = around.sample(blend, at).rgb;
     float bright = max(c.r, max(c.g, c.b)), usual = max(near.r, max(near.g, near.b));
-    float light = max(smoothstep(0.07, 0.36, bright - 2.2 * usual), 0.4 * smoothstep(0.65, 1.0, bright));
-    return float4(c * light * (1.0 - 0.85 * smoothstep(0.06, 0.30, usual)), 1.0);
+    float light = max(smoothstep(0.07, 0.36, bright - 2.2 * usual), smoothstep(0.65, 1.0, bright));
+    return float4(c * light * (1.0 - 0.92 * used_to_light(place.sample(blend, at).rgb)), 1.0);
 }
 
 // The glow, near, wider and widest, over the twin.
@@ -53,12 +60,10 @@ fragment float4 fragment_apply_bloom(Plain in [[stage_in]], float4 under [[color
                                      texture2d<float> wide [[texture(1)]], texture2d<float> widest [[texture(2)]], constant Bloom &b [[buffer(0)]]) {
     constexpr sampler blend(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 at = in.position.xy / (b.scale * float2(tight.get_width(), tight.get_height()));
-    float3 glow = b.strength * (0.14 * tight.sample(blend, at).rgb + 0.17 * wide.sample(blend, at).rgb + 0.19 * widest.sample(blend, at).rgb);
+    float3 glow = b.strength * (0.26 * tight.sample(blend, at).rgb + 0.32 * wide.sample(blend, at).rgb + 0.36 * widest.sample(blend, at).rgb);
     if (all(glow < 2e-6)) discard_fragment();
     // A grain under one of the picture's 256 levels, against bands in the dark.
     float grain = fract(52.9829189 * fract(dot(floor(in.position.xy), float2(0.06711056, 0.00583715)))) - 0.5;
-    // Into what is left up to white, so nothing bright burns out.
-    float3 was = under.rgb * under.rgb;
-    float3 c = sqrt(was + glow * (1.0 - was));
+    float3 c = sqrt(under.rgb * under.rgb + glow);
     return float4(saturate(c + grain / 255.0 * saturate((c - under.rgb) * 255.0)), under.a);
 }

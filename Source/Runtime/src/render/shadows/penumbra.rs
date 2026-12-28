@@ -443,6 +443,7 @@ pub fn upload() -> Flow {
         crate::render::mist::pass();
         crate::render::motion_blur::pass();
         crate::render::blood::pass();
+        crate::render::bloom::look_around();
         crate::render::fire::pass();
         crate::render::embers::pass();
         crate::render::renderer::smaa::pass();
@@ -459,6 +460,7 @@ pub fn upload() -> Flow {
     crate::render::mist::pass();
     crate::render::motion_blur::pass();
     crate::render::blood::pass();
+    crate::render::bloom::look_around();
     crate::render::fire::pass();
     crate::render::embers::pass();
     crate::render::renderer::smaa::pass();

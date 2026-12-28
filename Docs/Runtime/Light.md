@@ -346,25 +346,29 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
 Direct3D (Metal) only, not in F1's original look. Modules: `render/bloom.rs`, `bloom.metal`, `render/renderer/bloom.rs`;
 effect: `Features.md`; cost: `Performance.md`, "Cost of the options".
 - **What glows is far brighter than what surrounds it,** not merely bright: the paintings are dark, with next to nothing
-  near white, so a plain threshold low enough for the lamps also takes pale ground and mist, and the whole street glows. The mean of
-  some 20 game pixels around is what a light has to outshine. What is nearly white glows faintly however wide it is, for fires.
-- **Less in lit places:** the brighter the mean around, the less glows, and the glow only fills what is left up to white.
-  Otherwise the lab's lamplit walkway, pale walls and columns against the dark, burned out to white.
+  near white, so a plain threshold low enough for the lamps also takes pale ground and mist, and the whole street glows.
+  The mean of some 20 game pixels around is what a light has to outshine. What is nearly white glows too.
+- **The eye gets used to a bright place** (`used_to_light`): the mean of some 60 game pixels around decides how much of the
+  glow is left, next to nothing in the lab's lit halls, whose pale walls and turquoise floor would burn out. It is each place's
+  own, not the whole picture's: a small lamp in the dark keeps its glow with a bright hall in view, and nothing
+  brightens or dims all over as the view scrolls. The museum's lights lie at 0.06 to 0.09 (linear), the lab's at 0.2 and over.
+- **The surroundings are looked at before the fires are drawn** (`look_around`): by its own light a wide fire stands in as
+  bright a place as the lab's walkway, and would hardly glow.
 - **At the game's own size:** lights are found in the scene shrunk to one pixel for each of the game's, so the glow is as
   wide at any resolution and costs the same.
 - **When:** after the scene, its fires and the depth of field, before the texts, the brackets and the interface, which must
   not glow. **Known gap:** the effects the game draws after the shadows (its muzzle flashes and sprites) come later too
   and have no glow.
-- **Check:** with and without `--no-bloom`, the monitors in the museum's hall glow, `04_city`'s ground and the walkway in
-  `05_laboratory` do not.
+- **Check:** with and without `--no-bloom`, the monitors in the museum's hall glow and so does burning ground (`Fire.md`);
+  `04_city`'s ground and the walkway in `05_laboratory` do not.
 
 ## Colour grade
 Direct3D (Metal) only, not in F1's original look; the last step over the scene (`render/colour_grade.rs`).
 - **Its aim is the original's saturation,** which the mist, the clouds' shadows and the light take some of. Dull colours
   gain the most and vivid ones hardly, so uniforms and paint do not turn garish.
-- **Contrast comes from below:** the darker parts get deeper and what is lit keeps its brightness. Lit parts made brighter
-  glare in a bright place: the lab's turquoise floor, already the brightest of the game, rose by 15 %. What is nearly
-  black stays as it is, or characters in shadow vanish.
+- **Contrast:** the darker parts get deeper, and what is lit in a dark place brighter. In a bright place (`used_to_light`,
+  as for the bloom) what is lit gets a little dimmer instead: brightened too, the lab's turquoise floor, the
+  brightest of the game, glared. What is nearly black stays as it is, or characters in shadow vanish.
 - **Nothing gets bluer:** the light has a trace of warmth. Cool shadows made the mist look blue.
 - **Check:** `--save-screens` with `--start-look hardware`, with and without `--no-colour-grade`: the chroma over the
   brightness lies between the ungraded picture's and about the original's.

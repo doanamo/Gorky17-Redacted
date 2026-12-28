@@ -208,7 +208,7 @@ pub struct State {
     /// render/bloom.rs), `--bloom-strength` times.
     pub bloom: bool,
     pub bloom_strength: f32,
-    /// `--colour-grade`: the scene's darker parts deeper and its dull colours richer (the default;
+    /// `--colour-grade`: more contrast by how bright each place is, and dull colours richer (the default;
     /// off with --no-colour-grade; render/colour_grade.rs), `--colour-grade-strength` times.
     pub colour_grade: bool,
     pub colour_grade_strength: f32,
