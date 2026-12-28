@@ -141,7 +141,8 @@ scenery past what 4:3 shows; the interface keeps its 4:3 layout, scaled or centr
   like the victory and game-over texts, and a turn text still shows when the battle ends in the enemies' turn. So the
   victory and game-over texts are moved only inside those modes' own draws, never by which mode is current. Check:
   `WideTurn.txt` with `--victory 1135` or `--game-over 1135` at 854: "Enemy Turn" stays in the middle.
-- **Game over** copies the screen after a 90-tick wait, during which the width can change; the copy is drawn centred.
+- **Game over** copies the screen after a 90-tick wait, during which the width can change; the copy is drawn centred
+  (in full colour: `Direct3D.md`, "Full colour", "The game over's picture").
   The copy goes into the interface pass and the texts over it in 3D, so with the interface on the GPU that pass is read
   while the copy is up (`game_over_still`); unread, the live battle shows behind the texts. The game draws no cursor in
   this mode, though the mouse's height picks the answer; the port adds the pointer (`--no-game-over-cursor`).

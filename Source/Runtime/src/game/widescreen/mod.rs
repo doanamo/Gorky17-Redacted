@@ -41,6 +41,7 @@ use bridge::battle::{
     ScreenMessage, VICTORY_MODE,
 };
 use crate::game::motion::camera_return;
+use crate::render::screen_copies::Tint;
 use bridge::camera::{
     CAMERA, CAMERA_BELOW_MAP, CAMERA_BELOW_MAP_ON, CAMERA_CENTRE_X, CENTRE_PARTY_CAMERA_MOVE, CENTRE_UNIT_CAMERA_MOVE, FOLLOW_CAMERA_MOVE, CAMERA_UNCLAMPED, Camera, CameraGlide, SCRIPTLET_CAMERA_JUMP, ZOOM, ZOOM_TARGET,
 };
@@ -1607,7 +1608,7 @@ static GAME_OVER_LOGGED: AtomicU32 = AtomicU32::new(0);
 
 /// Where a picture `picture` wide goes in a frame `frame` wide: centred (negative when wider), and
 /// the columns left uncovered on each side.
-fn game_over_place(picture: i32, frame: i32) -> (i32, i32) {
+pub fn game_over_place(picture: i32, frame: i32) -> (i32, i32) {
     let x = (frame - picture) / 2;
     (x, x.max(0))
 }
@@ -1623,7 +1624,8 @@ pub fn game_over_still() -> bool {
 pub static ORIGINAL_GAME_OVER_CURSOR: AtomicBool = AtomicBool::new(false);
 
 /// Replacement hook for `screen_rect_draw`, only for `game_over_draw`'s call: the game over's
-/// picture (`game_over_frame`), then the pointer over it. The game draws no cursor in this mode,
+/// picture (`game_over_frame`), which the renderer then shows in full colour
+/// (render/screen_copies.rs), and the pointer over it. The game draws no cursor in this mode,
 /// though the mouse picks the choice; the pointer goes where the battle's modes draw theirs.
 pub fn game_over_picture(this: TextCanvas, x: i32, y: i32, picture: ScreenPicture) -> Flow {
     if caller() != GAME_OVER_PICTURE_DRAW {
@@ -1632,6 +1634,7 @@ pub fn game_over_picture(this: TextCanvas, x: i32, y: i32, picture: ScreenPictur
     if let Flow::RunOriginal = game_over_frame(this, x, y, picture) {
         bridge::canvas::screen_rect_draw::original(this, x, y, picture);
     }
+    crate::render::screen_copies::still_drawn(this, picture);
     if let (Some(sprites), false) = (MOUSE_SPRITES.get(), ORIGINAL_GAME_OVER_CURSOR.load(Ordering::Relaxed)) {
         draw_sprite_frame(sprites, MOUSE_X.get(), MOUSE_Y.get(), POINTER_FRAME, None);
     }
@@ -1746,7 +1749,7 @@ pub fn game_over_text_x(x: f32) -> f32 {
     }
 }
 
-// The screen copies (`screen_copy`, `screen_copy_for_fade`, `screen_copy_for_fade_2`) and the
+// The screen copies (`screen_copy`, `screen_copy_for_fade`, `screen_copy_for_red_fade`) and the
 // fade (`fade_draw`, its rows through copied MMX code: `width >> 2` steps of 4 pixels) have an
 // MMX path, taken when the game may use MMX (`MMX_ON`), and a plain one (`fade_row`:
 // `width >> 1` steps of 2 pixels). A width not a multiple of 4 (854)
@@ -1757,8 +1760,9 @@ pub fn game_over_text_x(x: f32) -> f32 {
 pub enum CopyUse {
     /// `screen_copy`.
     Copy,
-    /// `screen_copy_for_fade`, with its argument.
-    CopyForFade(u32),
+    /// `screen_copy_for_fade` or `screen_copy_for_red_fade`, with its argument and what it tints
+    /// the picture faded to.
+    CopyForFade(u32, Tint),
     /// `fade_draw`, with its arguments.
     Fade { first: u32, share: u32 },
 }
@@ -1784,10 +1788,10 @@ pub fn without_mmx(what: &str, screen: CopyUse, original: impl FnOnce() -> u32) 
     } else if let Some(r) = crate::state().ddraw.metal.as_mut() {
         // The copy is of the frame as shown, the interface the window draws included.
         r.next_lock_is_copy(match screen {
-            CopyUse::CopyForFade(0) => &[(0, false), (1, true)],
-            CopyUse::CopyForFade(1) => &[(2, true), (3, false)],
-            CopyUse::CopyForFade(2) => &[(2, false)],
-            _ => &[(0, false)],
+            CopyUse::CopyForFade(0, tint) => vec![(0, Tint::None), (1, tint)],
+            CopyUse::CopyForFade(1, tint) => vec![(2, tint), (3, Tint::None)],
+            CopyUse::CopyForFade(2, _) => vec![(2, Tint::None)],
+            _ => vec![(0, Tint::None)],
         });
     }
     if crate::state().log_camera {

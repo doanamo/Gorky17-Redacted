@@ -9,7 +9,7 @@
 //! The bridge's `camera`, `console`, `effects` and `input` share their names with runtime modules,
 //! so their functions are named with the `bridge::` path.
 
-use crate::render::{self, depth_calibration, empty_locks, fonts, screen_copies, text_edges};
+use crate::render::{self, depth_calibration, empty_locks, fonts, screen_copies, screen_copies::Tint, text_edges};
 use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, critical_hit_camera, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, flammable_fire, grandma_turn, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_gun_recharge, stun_resistance, stun_turns, turn_speed, unit_cards, uzi_burst, weapon_levels};
 use crate::game::items::{bag_rows, chest_take, dynamic_loot, empty_chests, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, loading_fade, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
@@ -524,10 +524,10 @@ pub fn install() {
         bridge::camera::return_control::replace(camera_return::return_control),
         fades::screen_copy::replace(|| widescreen::without_mmx("screen_copy", CopyUse::Copy, fades::screen_copy::original)),
         fades::screen_copy_for_fade::replace(|which| {
-            widescreen::without_mmx("screen_copy_for_fade", CopyUse::CopyForFade(which), || fades::screen_copy_for_fade::original(which))
+            widescreen::without_mmx("screen_copy_for_fade", CopyUse::CopyForFade(which, Tint::Grey), || fades::screen_copy_for_fade::original(which))
         }),
-        fades::screen_copy_for_fade_2::replace(|which| {
-            widescreen::without_mmx("screen_copy_for_fade_2", CopyUse::CopyForFade(which), || fades::screen_copy_for_fade_2::original(which))
+        fades::screen_copy_for_red_fade::replace(|which| {
+            widescreen::without_mmx("screen_copy_for_red_fade", CopyUse::CopyForFade(which, Tint::Red), || fades::screen_copy_for_red_fade::original(which))
         }),
         fades::screen_copy_fill::replace(screen_copies::filled),
         fades::screen_copy_free::entry(screen_copies::freed),

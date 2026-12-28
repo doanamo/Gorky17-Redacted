@@ -6,8 +6,8 @@ use crate::{Caller, Var};
 /// Whether the game may use MMX (set at start from the CPU's features).
 pub const MMX_ON: Var<bool> = Var::at(0x0065_9114);
 
-/// Draws the location once, copies it (f_004815a0) and presents darker copies (f_00481810) for a given time, until a key or click.
-#[game_function(0x0041_ef60, untyped, guess)]
+/// Draws the location once, copies it (screen_copy_for_red_fade) and fades the copy to red (fade_draw) over the given number of 30ths of a second, until a key or click; game_over_update's.
+#[game_function(0x0041_ef60, untyped, sure)]
 pub fn fade_out_location();
 
 /// Starts the location's fade from FADE_LEVEL toward `target` (0 the picture, 1 black) by `step` a tick; the load slot's click sets the level to 1 and fades in to 0 by -0.05, which load_game then makes -0.1, so the loaded location appears out of black in ten ticks.
@@ -17,6 +17,10 @@ pub fn fade_to(target: f32, step: f32);
 /// Turns a row of the copy grey, by its colours' brightness (to, from, pixels).
 #[game_function(0x0048_0c70, untyped, sure)]
 pub fn grey_row();
+
+/// Turns a row of the copy red: grey_row's brightness in the red channel alone (to, from, pixels).
+#[game_function(0x0048_0d70, untyped, sure)]
+pub fn red_row();
 
 /// One row of the fade: a row of one of the copy's pictures mixed with that of the next, 614400 bytes in.
 #[game_function(0x0048_0e40, untyped, guess)]
@@ -38,9 +42,9 @@ pub fn screen_copy() -> u32;
 #[game_function(0x0048_1360, cdecl, guess, hook = replace)]
 pub fn screen_copy_for_fade(which: u32) -> u32;
 
-/// The same as screen_copy_for_fade (fade_out_location's).
-#[game_function(0x0048_15a0, cdecl, guess, hook = replace)]
-pub fn screen_copy_for_fade_2(which: u32) -> u32;
+/// The same as screen_copy_for_fade, but in red (red_row) where that is grey: the game over's fade (fade_out_location).
+#[game_function(0x0048_15a0, cdecl, sure, hook = replace)]
+pub fn screen_copy_for_red_fade(which: u32) -> u32;
 
 /// Fills one of the copy buffer's four pictures with a colour (-1: white).
 #[game_function(0x0048_17e0, cdecl, sure, hook = replace)]

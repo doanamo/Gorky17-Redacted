@@ -4207,6 +4207,11 @@ impl Renderer {
                 self.recycle([before, after]);
                 return;
             }
+            if let Some(still) = self.draw_still(surface, depth) {
+                self.unlock_with(surface, target, depth, overlay, &still, &after);
+                self.recycle([before, after]);
+                return;
+            }
         }
         let squeeze = crate::render::screen_copies::take_squeeze().filter(|s| !is_depth && self.squeeze_ready(s, &mut after));
         self.unlock_with(surface, target, depth, overlay, &before, &after);
@@ -4439,6 +4444,7 @@ impl Renderer {
         if self.log {
             eprintln!("bridge: flip front {:#x} back {:#x}", front.surface, back.surface);
         }
+        self.leave_still();
         self.settle_light();
         self.end_frame();
         // The outlines are this frame's: a flame in the next, with no body drawn, must not find them.

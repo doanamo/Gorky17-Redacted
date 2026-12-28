@@ -274,13 +274,22 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
 - **Transitions** (`screen_copies.rs`, `renderer/screen_copies.rs`): the game copies the finished screen into a 16-bit
   640×480 buffer of four pictures and draws from it the squeeze into a battle (`change_location`: each row of picture 0
   stretched, its halves moving apart over the spinner) and the fades (`fade_draw`: two neighbouring pictures mixed; 1 is
-  picture 0 in grey, 2 the next location, so a cross-fade goes through grey). The port keeps the frame as the window shows
+  picture 0 in grey, 2 the next location, so a cross-fade goes through grey). The game over's fade
+  (`fade_out_location`) copies with a twin of that function, whose picture 1 has the brightness in the red channel
+  alone (`red_row`). Both take the brightness as 151 red, 76 green and 28 blue of 256: red and green are swapped from
+  the usual weights, so red things come out bright. The port keeps the frame as the window shows
   it at each copy, 8 bits a channel at the twin's size, and draws the same frames from that: the squeeze's rows and gaps
   are noted from the game's own row copies, the fade's share from its call. The game still writes its 16-bit frames, so
   memory holds the same picture and the twin is not read back; read back, the spinner counted as the interface's and was
   painted with the sharp filter. Check: `ReproBattle.sh --background --deterministic --metal-scale 2 --widescreen-width 854
   --no-wide-menu --save-screens DIR --screens-from 264 --screens-every 1 --quit-after-frames 300` (the squeeze, up to
   frame 291) with and without `--no-full-colour`; the fade: `Runtime/Interface.md`, "The fade after a battle".
+- **The game over's picture** is the game's own copy of the back buffer after the fade, so 640×480 in 32 reds, and of
+  the frame before the last. The port draws the fade's last frame again in its place (`draw_still`), also when a key
+  cut the fade short, and paints only what the game draws after it (the pointer). Check: `ReproBattle.sh --background
+  --deterministic --game-over 700 --widescreen-width 854 --no-wide-menu --metal-scale 2 --quit-after-frames 960
+  --save-screens DIR --screens-from 878 --screens-every 1`: from frame 882 green and blue fall evenly to 0 at 941, the
+  picture stays the same from there on under the texts, and with `--no-full-colour` they fall the same way.
 - **Limits:** the Software Renderer, F1's original look and the other filters keep 16 bits (the transitions are in full
   colour with every filter). Check: `--save-screens` with
   and without `--no-full-colour`, the darkest areas brightened.

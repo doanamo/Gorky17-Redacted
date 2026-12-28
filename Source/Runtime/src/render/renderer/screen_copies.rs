@@ -1,14 +1,30 @@
 //! The squeeze and the fades drawn from the copied frame (render/screen_copies.rs, screen_copies.metal).
 
 use super::*;
-use crate::render::screen_copies::Squeeze;
+use crate::render::screen_copies::{Squeeze, Tint};
 
 /// A picture of the game's copy buffer.
 #[derive(Clone)]
 struct Copied {
     picture: Texture,
-    /// Drawn in grey.
-    grey: bool,
+    tint: Tint,
+}
+
+/// Two pictures mixed, as a fade's frame shows them.
+#[derive(Clone)]
+struct Mix {
+    pictures: [Copied; 2],
+    /// The first one's share (0-1).
+    share: f32,
+}
+
+/// The game over's picture as drawn in the Lock being made.
+struct Still {
+    /// Guest memory with it, before anything was drawn over it.
+    memory: Vec<u16>,
+    /// Its left edge in the frame and its width, in game pixels.
+    x: i32,
+    width: i32,
 }
 
 /// What the renderer keeps of the game's copies of the screen, until the game frees them.
@@ -16,10 +32,14 @@ struct Copied {
 pub(super) struct ScreenCopies {
     /// The copy buffer's four pictures (`fade_draw`), those known in full colour.
     pictures: [Option<Copied>; 4],
-    /// The next Lock copies the screen into these (picture, in grey).
-    copying: Vec<(usize, bool)>,
+    /// The next Lock copies the screen into these.
+    copying: Vec<(usize, Tint)>,
     /// The fade's frame being drawn: its first picture and that one's share (0-1).
     fade: Option<(usize, f32)>,
+    /// The last frame of a fade to red, which the game over shows on (`still_drawn`), and whether
+    /// it has yet.
+    red: Option<(Mix, bool)>,
+    still: Option<Still>,
     /// None within once it failed.
     pipelines: Option<Option<[Sampled; 2]>>,
 }
@@ -31,14 +51,15 @@ impl Renderer {
     }
 
     /// The next `lock` reads the picture for the game's copy of the screen (`screen_copy` and
-    /// the two for fades), into its `pictures` (which, and whether in grey): guest memory gets
+    /// the two for fades), into its `pictures` (which, and in what tint): guest memory gets
     /// the frame as the window shows it (`interface_into_memory`).
-    pub fn next_lock_is_copy(&mut self, pictures: &[(usize, bool)]) {
+    pub fn next_lock_is_copy(&mut self, pictures: Vec<(usize, Tint)>) {
         self.copy_next = true;
-        for &(i, _) in pictures {
+        self.screen_copies.red = None;
+        for &(i, _) in &pictures {
             self.screen_copies.pictures[i] = None;
         }
-        self.screen_copies.copying = if self.full_colour_copies() { pictures.to_vec() } else { Vec::new() };
+        self.screen_copies.copying = if self.full_colour_copies() { pictures } else { Vec::new() };
     }
 
     /// The next `lock` is a fade's frame (the game's `fade_draw`): it writes the whole picture
@@ -58,7 +79,7 @@ impl Renderer {
         let Some(p) = self.screen_copies.pictures.get_mut(picture) else { return };
         *p = shared_texture(&self.device, 1, 1, MTLTextureUsage::ShaderRead).ok().map(|t| {
             replace(&t, 1, 1, &[widen565(colour)]);
-            Copied { picture: t, grey: false }
+            Copied { picture: t, tint: Tint::None }
         });
     }
 
@@ -94,8 +115,8 @@ impl Renderer {
         });
         match made {
             Ok(picture) => {
-                for (i, grey) in copying {
-                    self.screen_copies.pictures[i] = Some(Copied { picture: picture.clone(), grey });
+                for (i, tint) in copying {
+                    self.screen_copies.pictures[i] = Some(Copied { picture: picture.clone(), tint });
                 }
             }
             Err(e) => eprintln!("gorky17: warning: a transition in 16-bit colours: {e}"),
@@ -125,11 +146,63 @@ impl Renderer {
     pub(super) fn draw_fade(&mut self, surface: Mem, depth: Option<Mem>) -> bool {
         let Some((first, share)) = self.screen_copies.fade.take() else { return false };
         let (Some(a), Some(b)) = (self.screen_copies.pictures[first].clone(), self.screen_copies.pictures[first + 1].clone()) else { return false };
+        let red = b.tint == Tint::Red;
+        let mix = Mix { pictures: [a, b], share };
+        let drawn = self.draw_mix(surface, depth, &mix, 0, crate::game::widescreen::active() as i32);
+        self.screen_copies.red = (drawn && red).then_some((mix, false));
+        drawn
+    }
+
+    /// `mix` drawn over the whole twin of `surface`, `width` game pixels wide from column `x` on,
+    /// black beside it. False without a pipeline.
+    fn draw_mix(&mut self, surface: Mem, depth: Option<Mem>, mix: &Mix, x: i32, width: i32) -> bool {
         let Some([pipeline, _]) = self.screen_copy_pipelines() else { return false };
-        let width = crate::game::widescreen::active() as f32;
-        let values = [self.size.0 as f32 * width / cols() as f32, self.size.1 as f32, share, 0.0, a.grey as u32 as f32, b.grey as u32 as f32, 0.0, 0.0];
+        let pixel = self.size.0 as f32 / cols() as f32;
+        let [a, b] = &mix.pictures;
+        let values = [width as f32 * pixel, self.size.1 as f32, mix.share, x as f32 * pixel, a.tint as u32 as f32, b.tint as u32 as f32, 0.0, 0.0];
         self.draw_copied(surface, depth, &pipeline, [&a.picture, &b.picture], &values, None);
         true
+    }
+
+    /// Whether the game over's picture is known in full colour.
+    pub fn has_still(&self) -> bool {
+        self.screen_copies.red.is_some() && self.full_colour_copies()
+    }
+
+    /// The game drew the game over's picture into the Lock being made, over all before it: guest
+    /// memory is `memory` now. The picture is `width` wide from column `x` on.
+    pub fn still_drawn(&mut self, memory: Vec<u16>, x: i32, width: i32) {
+        // In a pass left unread, all drawn is noted, and shown over what the twin has.
+        if !self.interface_blind() {
+            self.screen_copies.still = Some(Still { memory, x, width });
+        }
+    }
+
+    /// The game over's picture, if the Lock ending now drew it, over the twin of `surface`: the
+    /// fade's last frame again, so nothing changes where the fade ends. Gives guest memory as it
+    /// was then: only what the game wrote after it is left to paint.
+    pub(super) fn draw_still(&mut self, surface: Mem, depth: Option<Mem>) -> Option<Vec<u16>> {
+        let still = self.screen_copies.still.take()?;
+        let (mix, _) = self.screen_copies.red.clone()?;
+        // The location's 3D, still being drawn behind the picture, goes under it.
+        self.lay_3d();
+        if !self.draw_mix(surface, depth, &mix, still.x, still.width) {
+            return None;
+        }
+        self.screen_copies.red = Some((mix, true));
+        // Memory holds the game's 16-bit picture, not the twin's: a Lock that reads it gets the
+        // twin's first, and the next background is painted whole.
+        if let Some(i) = self.target_index(surface.surface) {
+            (self.targets[i].lagging, self.targets[i].unread) = (true, true);
+        }
+        Some(still.memory)
+    }
+
+    /// At a Flip: the game over's picture goes once its screen is left.
+    pub(super) fn leave_still(&mut self) {
+        if self.screen_copies.red.as_ref().is_some_and(|&(_, shown)| shown) && !crate::game::widescreen::game_over_still() {
+            self.screen_copies.red = None;
+        }
     }
 
     /// Whether the squeeze's frame can be drawn (`draw_squeeze`): then what the game drew of its copy

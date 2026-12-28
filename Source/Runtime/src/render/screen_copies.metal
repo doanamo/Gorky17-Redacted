@@ -1,16 +1,21 @@
 // --- The squeeze and the fades (render/screen_copies.rs) ---
 
-// Two copied frames mixed. `size.xy`: the frame's size in twin pixels, `z`: the first's share;
-// `grey`: which of them are drawn in grey, by the game's own weights.
-struct Fade { float4 size; float4 grey; };
+// A copied frame's colour in its `tint` (screen_copies.rs, `Tint`: 0 as it is, 1 grey, 2 red), by
+// the game's own weights: it takes red for the brightest channel.
+static float3 tinted(float3 c, float tint) {
+    float light = dot(c, float3(151.0, 76.0, 28.0) / 256.0);
+    return tint == 0.0 ? c : tint == 1.0 ? float3(light) : float3(light, 0.0, 0.0);
+}
+
+// Two copied frames mixed. `size.xy`: their size in twin pixels, `z`: the first's share, `w`:
+// their left edge, black beside them; `tints.xy`: their tints.
+struct Fade { float4 size; float4 tints; };
 fragment float4 fragment_fade(Plain in [[stage_in]], texture2d<float> first [[texture(0)]], texture2d<float> second [[texture(1)]],
                               constant Fade &p [[buffer(0)]]) {
     constexpr sampler s(coord::normalized, filter::linear, address::clamp_to_edge);
-    const float3 weights = float3(76.0, 151.0, 28.0) / 255.0;
-    float2 at = in.position.xy / p.size.xy;
-    float3 a = first.sample(s, at).rgb, b = second.sample(s, at).rgb;
-    a = mix(a, float3(dot(a, weights)), p.grey.x);
-    b = mix(b, float3(dot(b, weights)), p.grey.y);
+    float2 at = float2(in.position.x - p.size.w, in.position.y) / p.size.xy;
+    if (p.size.w > 0.0 && (at.x < 0.0 || at.x >= 1.0)) return float4(0.0, 0.0, 0.0, 1.0);
+    float3 a = tinted(first.sample(s, at).rgb, p.tints.x), b = tinted(second.sample(s, at).rgb, p.tints.y);
     return float4(mix(b, a, p.size.z), 1.0);
 }
 
