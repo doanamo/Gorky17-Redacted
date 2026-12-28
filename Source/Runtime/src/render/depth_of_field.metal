@@ -1,13 +1,14 @@
 // --- The depth of field (render/depth_of_field.rs; Runtime/DepthOfField.md) ---
 // `size`: the twin's; `game`: a game pixel's size in its pixels; `way`: a point's distance from the
-// camera is way.x + way.y * its row (game pixels) + way.z * its depth; `floor`: the level ground's depth
+// camera is way.x + way.y * its row (game pixels) + way.z * its depth; `line`: where line.z is 1, the
+// scenery's depth z is the characters' line.x + line.y * z, and it is told from them by its depths, upscaled ones where line.w is 1; `floor`: the level ground's depth
 // is floor.x + floor.y / (floor.z + floor.w * the row), not known where floor.z is 0; `frame`: the part of the
 // frame (left, top, right, bottom in game pixels) clear of the blur toward its edges, which is edges.x game
 // pixels once a point lies 1 / edges.yz past it; `rise`: the height of depth 0 and by how much it
 // grows with the depth, the lowest and the highest that are sharp (walking maps); `span`: the distances that are
 // sharp; `gain`: game pixels of blur for each share of its distance a point lies off them; `most`: the
 // most; `light`, `mist`, `motion`: 1 where these still wait to be laid over the twin; `debug` 1: near red, far blue.
-struct DepthOfField { float4 way; float4 floor; float4 frame; float4 rise; float4 edges; float2 size; float2 game; float2 span; float gain; float most; uint light; uint mist; uint motion; uint debug; };
+struct DepthOfField { float4 way; float4 line; float4 floor; float4 frame; float4 rise; float4 edges; float2 size; float2 game; float2 span; float gain; float most; uint light; uint mist; uint motion; uint debug; };
 
 // The blurred picture's pixels are 2 of the twin's a side; a tile is 8 of those.
 #define DOF_TILE 8
@@ -31,16 +32,23 @@ constant float2 dof_spiral[DOF_TAPS] = {
 // How much of the most blur what lies before the sharp distances gets: a character there must still be known.
 #define DOF_BEFORE 0.6
 
-// How far out of focus what is seen at twin pixel `at` with depth `z` is: a radius in twin pixels,
+// Whether twin pixel `at` with depth `z` shows the scenery, whose depths are not the characters' (`line`).
+static bool is_painted(float2 at, float z, const device float *scenery, texture2d<float> fine, texture2d<float> low,
+                       constant Plane &plane, constant Fit &fit, constant DepthOfField &f) {
+    return f.line.z != 0.0 && (z >= 1.0 || !before_scenery(game_position(at, fit), z, scenery, fine, low, plane, f.line.w != 0.0));
+}
+
+// How far out of focus what is seen at twin pixel `at` with depth `z`, the scenery's if `painted`, is: a radius in twin pixels,
 // below 0 for what lies before the sharp distances. The first of the way off them hardly blurs, so
 // the zone has no edge to be seen on the ground.
-static float out_of_focus(float2 at, float z, constant DepthOfField &f) {
+static float out_of_focus(float2 at, float z, bool painted, constant DepthOfField &f) {
     float row = at.y / f.game.y;
     // Nothing is painted there, in a crack of the floor or around the scenery: as far as the ground would be.
     bool nothing = z >= 1.0;
     if (nothing) {
         z = f.floor.x + f.floor.y / max(f.floor.z + f.floor.w * row, 1e-3);
     }
+    if (painted) z = f.line.x + f.line.y * z;
     float d = max(f.way.x + f.way.y * row + f.way.z * z, 1e-4);
     if (nothing && f.floor.z == 0.0) d = f.span.y;   // the ground isn't known
     float off = d > f.span.y ? 1.0 - f.span.y / d : (d < f.span.x ? 1.0 - f.span.x / d : 0.0);
@@ -77,13 +85,15 @@ static float3 focus_colour(float2 at, texture2d<float> colour, texture2d<float> 
 // edge of something sharp holds only what lies around it, or the sharp thing's colour would glow in the blur.
 fragment float4 fragment_focus_half(Plain in [[stage_in]], texture2d<float> colour [[texture(0)]], texture2d<float> light [[texture(1)]],
                                     texture2d<float> mist [[texture(2)]], texture2d<float> motion [[texture(3)]], depth2d<float> depth [[texture(4)]],
-                                    constant DepthOfField &f [[buffer(0)]]) {
+                                    texture2d<float> fine [[texture(5)]], texture2d<float> low [[texture(6)]], const device float *scenery [[buffer(1)]],
+                                    constant Plane &plane [[buffer(2)]], constant Fit &fit [[buffer(3)]], constant DepthOfField &f [[buffer(0)]]) {
     float2 middle = floor(in.position.xy) * 2.0 + 1.0;
     const float2 corners[4] = { {-0.5, -0.5}, {0.5, -0.5}, {-0.5, 0.5}, {0.5, 0.5} };
     float off[4], most = 0.0, least = 1e4;
     for (int i = 0; i < 4; i++) {
         float2 p = clamp(middle + corners[i], float2(0.5), f.size - 0.5);
-        off[i] = out_of_focus(p, depth.read(uint2(p)), f);
+        float z = depth.read(uint2(p));
+        off[i] = out_of_focus(p, z, is_painted(p, z, scenery, fine, low, plane, fit, f), f);
         if (abs(off[i]) > abs(most)) most = off[i];
         least = min(least, abs(off[i]));
     }
@@ -174,7 +184,8 @@ fragment Focused fragment_focus_blur(Plain in [[stage_in]], texture2d<float> hal
 // twin's pixel is sharp and nothing before it is spread over it.
 fragment float4 fragment_focus_layer(Plain in [[stage_in]], texture2d<float> far [[texture(0)]], texture2d<float> near [[texture(1)]],
                                      texture2d<float> tiles [[texture(2)]], depth2d<float> depth [[texture(3)]], texture2d<float> half_size [[texture(4)]],
-                                     constant DepthOfField &f [[buffer(0)]]) {
+                                     texture2d<float> fine [[texture(5)]], texture2d<float> low [[texture(6)]], const device float *scenery [[buffer(1)]],
+                                     constant Plane &plane [[buffer(2)]], constant Fit &fit [[buffer(3)]], constant DepthOfField &f [[buffer(0)]]) {
     constexpr sampler blend(coord::pixel, filter::linear, address::clamp_to_edge);
     float2 at = in.position.xy, most = tiles.read(uint2(at * 0.5) / DOF_TILE).xy;
     if (most.y < 0.125 && f.debug == 0) discard_fragment();
@@ -189,7 +200,8 @@ fragment float4 fragment_focus_layer(Plain in [[stage_in]], texture2d<float> far
         const float2 around[5] = { {0, 0}, {-1, 0}, {1, 0}, {0, -1}, {0, 1} };
         for (int i = 0; i < 5; i++) {
             float2 p = clamp(at + around[i], float2(0.5), f.size - 0.5);
-            float o = out_of_focus(p, depth.read(uint2(p)), f);
+            float z = depth.read(uint2(p));
+            float o = out_of_focus(p, z, is_painted(p, z, scenery, fine, low, plane, fit, f), f);
             if (i == 0) own = o;
             off = min(off, abs(o));
         }

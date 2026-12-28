@@ -833,10 +833,10 @@ constant float BELOW = 1.5;
 // Whether what is seen at game position `g` with depth `d` stands before the scenery: a character or
 // an object (its depth is the camera depth).
 static bool before_scenery(float2 g, float d, const device float *scenery, texture2d<float> fine, texture2d<float> low,
-                           constant Plane &plane, constant ShadowParams &s) {
+                           constant Plane &plane, bool fine_scenery) {
     uint2 gp = game_pixel(g);
     float zs = scenery[gp.y * GAME_COLS + gp.x];
-    if (s.fine_scenery != 0) {
+    if (fine_scenery) {
         // The scenery's depth as the depth twin got it from the upscaled map (`fragment_plane_depth`,
         // edges cut along the colours), unless a background sprite wrote its own here (the
         // scenery's game-pixel depth is then not the map's).
@@ -864,7 +864,7 @@ static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> ma
     float d = depth.read(uint2(pixel));
     if (d >= 1.0 || debug == 3) return float4(1.0);
     float2 g = game_position(pixel, f);
-    bool character = before_scenery(g, d, scenery, fine, low, plane, s);
+    bool character = before_scenery(g, d, scenery, fine, low, plane, s.fine_scenery != 0);
     // A vertex's screen depth is 0.998 x its camera depth (render/shadows/map.rs, SCREEN_DEPTH).
     float camera_depth = character ? d / 0.998 : scenery_depth(g, s, feet, smooth);
     if (debug == 1) return character ? float4(1.0, 0.3, 0.3, 1.0) : float4(0.3, 1.0, 0.3, 1.0);
@@ -1179,7 +1179,7 @@ static float cloud_light(float2 pixel, float d, const device float *scenery, tex
     float2 g = game_position(pixel, f);
     // By the upscaled depths: by the game's own, every step of a car's bonnet passed for a character's
     // edge and stood out as a line.
-    bool character = before_scenery(g, d, scenery, fine, low, plane, s);
+    bool character = before_scenery(g, d, scenery, fine, low, plane, s.fine_scenery != 0);
     float2 at, below, place; float up;
     location_place(g, cloud_depth(g, d, character, c, smooth), c.camera, c.centre, c.map_size, c.pull, c.kind, c.z0, c.height, c.focal, c.pitch_sin, c.pitch_cos, c.rise, at, below, place, up);
     float share = character ? cloud_share(below, c, sky).y : cloud_share(at, c, sky).x;

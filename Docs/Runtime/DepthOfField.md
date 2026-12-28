@@ -6,15 +6,17 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
 
 ## What is sharp
 - **A zone, not one distance:** the player must be able to read the whole fight, so the zone starts from the nearest and
-  the furthest character in the picture. Its ends then come in toward its middle, by no more than blurs a character at
-  one of them by some one game pixel, whatever the lens: narrow enough to be seen, and everyone is still known.
+  the furthest character in the picture. Its ends then come in toward its middle, but hardly blur a character at one
+  of them, whatever the lens. A big one near the camera (Jet Elmer) has its head at the near end wherever it stands: a
+  game pixel of blur there was plain to see in the middle of the picture.
 - **An attack** closes the zone in on the attacker, those it hits and the square aimed at (all there is with an attack
   on empty ground), and opens the lens further. An enemy's attack is queued with its plan, long before it plays: it
   counts from the first of its two waits (0x32 and 0x33), when the game's camera goes there too, and after its last step
   while a rocket may still fly or a target plays its hit or death. One killed is no longer among the shadow casters the
   places come from, so its last place is kept.
 - **The mouse** takes the place of that middle, only while the player is in control: in the enemies' turn it lies where
-  it was left. What is pointed at gets sharp however far it is.
+  it was left. What is pointed at gets sharp however far it is. A character pointed at is sharp whole, also near the
+  frame's edges; the scenery painted behind it would take the focus past it.
 - **The frame's edges** blur too, as with a lens whose sharp surface is curved: a battle's camera looks down so steeply
   that the fight's left and right are as far off as the fight itself, so distance alone would leave the sides sharp. It
   is a band along the edges, strong at the edge itself and gone some way in, moved a little toward the mouse. Wider, it
@@ -26,6 +28,11 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
 ## The lens
 - **Depths are distances:** in perspective the game's depth is the distance from the camera, for characters exactly and
   for the painted scenery nearly (the ground fitted through its depths, `ground.rs`, starts within about 0.1 of 0).
+- **The scenery's depths are not the characters':** they lie on a line with them that is each battle's own, which the
+  shadows measure under the feet (`shadows/map.rs`, `scenery_line`). In most battles the two nearly agree; in
+  `03__museum_corner` the ground lies behind the feet on it by as much as the whole picture reaches, so with the
+  characters sharp all of the ground was not. The scenery's depths are taken to the characters' first, for the zone, the
+  mouse and the lens as in the shader, which tells the two apart as the shadow pass does (`before_scenery`).
 - **Every picture has its own lens:** battles are seen through long lenses of very different length and pitch. The
   logarithm of the furthest over the nearest distance runs from 0.14 (`05__lab_incubus`) to 0.9 (`03__museum_fatman`)
   over a whole map, and in the frame it is often half of that. A real lens would do nothing in the one and smear the
@@ -61,4 +68,5 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
   worked out for each pixel took several milliseconds), and the twin's depths are read again only beside an edge.
 - **Checking:** `--depth-of-field-debug 1` tints what is out of focus, blue behind the zone and red before it; `2` logs
   the zone, the attacks and the place pointed at each frame. An attack at the back with men in front: a replay of
-  `03__museum_lumber`. The mouse: `03__museum_child`, pointing at the back wall, then near the camera.
+  `03__museum_lumber`. The mouse: `03__museum_child`, pointing at the back wall, then near the camera. The scenery's
+  line: `03__museum_corner`, where the ground under an attack must not be tinted.

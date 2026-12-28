@@ -32,6 +32,7 @@ struct Pictures {
 #[repr(C)]
 struct Lens {
     way: [f32; 4],
+    line: [f32; 4],
     floor: [f32; 4],
     frame: [f32; 4],
     rise: [f32; 4],
@@ -120,7 +121,7 @@ impl Renderer {
 
     /// What of `target`'s twin as it is now is out of focus, in a command buffer of its own, and laid over the
     /// twin when its next pass opens (`apply_depth_of_field`).
-    pub fn depth_of_field_pass(&mut self, target: Mem, params: &Params) {
+    pub fn depth_of_field_pass(&mut self, target: Mem, depths: Option<Mem>, params: &Params) {
         let Some(index) = self.target_index(target.surface) else { return };
         if !self.depth_ready || self.plain {
             return;
@@ -135,8 +136,12 @@ impl Renderer {
         let colour = self.targets[index].color.clone();
         let (w, h) = (colour.width(), colour.height());
         let Some(pictures) = self.depth_of_field_pictures(w, h) else { return };
+        // The scenery's depths, which tell it from what stands before it, and the same upscaled, as in `shadow_pass`.
+        let scenery = params.line.zip(depths).map(|(line, z)| (line, self.scenery_values(z).0));
+        let fine = self.plane_depth_state.as_ref().zip(self.background_map.as_ref()).and_then(|(p, m)| Some((m.fine_depths.clone()?, m.depths.as_ref()?.0.clone(), p.params)));
         let lens = Lens {
             way: [params.way[0], params.way[1], params.way[2], 0.0],
+            line: scenery.as_ref().map_or([0.0; 4], |(line, _)| [line[0], line[1], 1.0, fine.is_some() as u32 as f32]),
             floor: params.floor,
             frame: params.frame,
             rise: params.rise,
@@ -152,6 +157,10 @@ impl Renderer {
             debug: crate::state().depth_of_field_debug & 1,
         };
         let white = self.white.clone();
+        // Stand-ins the shader doesn't read.
+        let scenery = scenery.map_or_else(|| new_buffer(&self.device, 16), |(_, b)| b);
+        let (fine_depths, low_depths, plane) = fine.unwrap_or_else(|| (white.clone(), white.clone(), [0.0; 18]));
+        let fit = self.shifted_fit(self.world_shift.unwrap_or([0.0; 2]));
         let [light, mist, motion] = [light, mist, motion].map(|t| t.unwrap_or_else(|| white.clone()));
         let Some(commands) = command_buffer(&self.queue) else { return };
         let steps: [(&Pipeline, &[&Texture], &[&Texture]); 5] = [
@@ -178,6 +187,11 @@ impl Renderer {
                 for (i, t) in from.iter().enumerate() {
                     encoder.setFragmentTexture_atIndex(Some(t), i);
                 }
+                encoder.setFragmentTexture_atIndex(Some(&fine_depths), 5);
+                encoder.setFragmentTexture_atIndex(Some(&low_depths), 6);
+                encoder.setFragmentBuffer_offset_atIndex(Some(&scenery), 0, 1);
+                encoder.setFragmentBytes_length_atIndex(NonNull::from(&plane).cast(), std::mem::size_of_val(&plane), 2);
+                encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 3);
                 encoder.setFragmentBytes_length_atIndex(NonNull::from(&lens).cast(), std::mem::size_of::<Lens>(), 0);
                 encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
                 encoder.endEncoding();
