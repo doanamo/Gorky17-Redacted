@@ -17,7 +17,8 @@ use crate::platform::mac::display::FadePicture;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 
-/// How the window or a picture shows the game; F1 goes through them in this order.
+/// How the window or a picture shows the game; F1 switches between the port's and the original one
+/// the setting `old-look` names.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Look {
     /// The original with its Software Renderer.
@@ -29,9 +30,9 @@ pub enum Look {
 }
 
 impl Look {
-    /// The setting `start-look`'s names.
-    pub fn parse(text: &str) -> Option<Look> {
-        [Look::Software, Look::Hardware, Look::Improved].into_iter().find(|l| l.name() == text)
+    /// The setting `old-look`'s names.
+    pub fn parse_original(text: &str) -> Option<Look> {
+        [Look::Software, Look::Hardware].into_iter().find(|l| l.name() == text)
     }
 
     /// Its name in the settings, the log and the screenshots' file names.
@@ -56,11 +57,12 @@ impl Look {
         self != Look::Improved
     }
 
-    /// The look F1 goes to from this one; a game without Direct3D (`--no-metal`) has no hardware look.
+    /// The look F1 goes to from this one: the original one the player chose, or back to the port's.
+    /// A game without Direct3D (`--no-metal`) has no hardware look, so there it is the software one.
     fn next(self) -> Look {
         match self {
+            Look::Improved if hardware_possible() => crate::state().original_look,
             Look::Improved => Look::Software,
-            Look::Software if hardware_possible() => Look::Hardware,
             _ => Look::Improved,
         }
     }
@@ -94,7 +96,7 @@ pub fn drawn() -> Look {
     if drawing() { *DRAWN.lock().unwrap() } else { Look::Improved }
 }
 
-/// The setting `start-look` (main.rs), one of the original's: the window shows it from the
+/// The setting `start-look` (main.rs) is the original's: the window shows `look` from the
 /// game's first frame, as after F1 in the main menu, without a fade. Set before the game runs: no
 /// location is loaded yet, so the camera and the projection need no switch (`switch`); the way
 /// back moves the camera of a location loaded meanwhile (`widescreen::look_started`).
@@ -476,7 +478,7 @@ pub fn depths_written() {
 const FADE_TIME: Duration = Duration::from_millis(400);
 
 /// The switch between the looks under way: the picture of `look`, one of the original's, over the
-/// frames of the live one, from `from` opaque at `start` (`Clock::now`) to `to` (1: the window
+/// port's frames, from `from` opaque at `start` (`Clock::now`) to `to` (1: the window
 /// shows `look` then, 0: the live one alone).
 #[derive(Clone, Copy)]
 struct Fade {
@@ -501,20 +503,17 @@ impl Fade {
     }
 }
 
-/// F1 (comparison_shots.rs): fades to the next look and returns it. Between the port's look and an
-/// original one the original's picture fades, from where a fade under way is (the two original
-/// looks show the same view, so one takes over the other's fade). To the port's, the port's
-/// drawing (and widescreen) return at once, under the original's picture fading out. Between the
-/// original looks the new one's picture fades in over the other's frames.
+/// F1 (comparison_shots.rs): fades to the other look and returns it. The original's picture fades
+/// over the port's frames, from where a fade under way is. To the port's, the port's drawing (and
+/// widescreen) return at once, under the original's picture fading out.
 pub fn switch() -> Look {
     let now = crate::state().clock.now();
     let under_way = *FADE.lock().unwrap();
     let (live, shown) = (live_look(), shown_look());
     let next = shown.next();
-    let over_port = under_way.filter(|_| live == Look::Improved).map(|f| f.opacity(now));
-    let from = if next.original() { over_port.unwrap_or(0.0) } else { over_port.unwrap_or(1.0) };
+    let from = under_way.map_or(if next.original() { 0.0 } else { 1.0 }, |f| f.opacity(now));
     let mut start = now;
-    if !next.original() && live.original() {
+    if live.original() {
         *LIVE.lock().unwrap() = Look::Improved;
         RECTS_STALE.store(true, Relaxed);
         crate::state().ddraw.forget_painted();
@@ -539,11 +538,9 @@ pub fn fade_frame() {
     if (fade.to == 1.0 && alpha >= 1.0) || (fade.to == 0.0 && alpha <= 0.0) {
         *FADE.lock().unwrap() = None;
         if fade.to == 1.0 {
-            let before = std::mem::replace(&mut *LIVE.lock().unwrap(), fade.look);
-            if !before.original() {
-                RECTS_STALE.store(true, Relaxed);
-                crate::game::widescreen::look_switched(true);
-            }
+            *LIVE.lock().unwrap() = fade.look;
+            RECTS_STALE.store(true, Relaxed);
+            crate::game::widescreen::look_switched(true);
         }
         return;
     }

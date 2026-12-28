@@ -35,8 +35,9 @@
   Studies without the game (`--dump-video`) read no file.
 - **Renamed settings:** every file is read with an old name as its new one (the crate's `RENAMED`), unless it also gives
   the new one, so a replay recorded before a rename keeps that feature as recorded and the player's file is written with
-  the new name. A setting folded into another (`clean-loading-screen`, now part of widescreen) has no new name: it is
-  warned of and changes nothing.
+  the new name. A value that is now two settings' (`SPLIT_VALUES`: `start-look = hardware`, now `original` with
+  `old-look = hardware`) is read as both. A setting folded into another (`clean-loading-screen`, now part of widescreen)
+  has no new name: it is warned of and changes nothing.
 - **Which file:** `--settings FILE`, else `Settings.ini` in the saves folder (`--saves DIR` moves it too, so tests read
   their own, missing: the defaults); `--no-settings` reads none. The root is the parent of the exe's folder when an exe
   is given on the command line, as given, not where a link to the exe leads (a worktree's game folder holds links to the

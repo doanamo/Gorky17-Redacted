@@ -3,8 +3,8 @@
 ## The original's look drawn again (comparison screenshots)
 - **Two original looks:** the software one (the game's Software Renderer) and the hardware one (the game's Direct3D as a
   graphics card of the time drew it); "the original's look" below is either. They share the 640 view, the original
-  interface and the ticks, and differ only in the drawing. F1 goes improved, software, hardware, improved; a game
-  without Direct3D (`--no-metal`) has no hardware look.
+  interface and the ticks, and differ only in the drawing. F1 switches between the port's look and the one the
+  setting `old-look` names; a game without Direct3D (`--no-metal`) has no hardware look and shows the software one.
 - **The hardware look** has a renderer of its own (`Renderer::original`), in the port's place while it draws: affine
   textures (the game turns perspective correction off), the game's textures and filters, no multisampling, no mipmaps,
   the game's shadow squares, every Lock as the game makes it, the finished picture rounded to 16 bits. The setting
@@ -93,9 +93,8 @@
   checkerboard (opacity 0.5); in the window they pulse as in the original.
 - **F1, the original's look in the window** (`original_look::live`; the setting `start-look` shows one from the first
   frame, as F1 in the main menu: no location is loaded yet, so the camera and projection need no switch): the switch
-  fades at one speed, 0.4 s the whole way (a key during a fade goes on to the next look from where the fade is, taking
-  only the way left: spread over the whole 0.4 s, F1 pressed again and again left the picture hanging between the looks;
-  between the two original looks the new one's picture fades in over the other's frames). Its message
+  fades at one speed, 0.4 s the whole way (a key during a fade turns back from where the fade is, taking only the way
+  left: spread over the whole 0.4 s, F1 pressed again and again left the picture hanging between the looks). Its message
   (`quick_save::look_toast`) keeps to the 640 frame's top left in a wide frame too, where the original's picture fading
   in the middle has it: at the wide frame's own top left the two pictures' messages stood half the extra width apart and
   every switch jumped between them: meanwhile each frame's original picture is drawn too and the window draws it over

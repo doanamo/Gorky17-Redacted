@@ -9,9 +9,9 @@
 //! folder, as `<date>_<time>_improved.png`, `_hardware.png` and `_software.png`, with a short message on screen (quick_save.rs' toast). The interface is in
 //! both pictures unless Space has hidden it (bare_screen.rs).
 //!
-//! F1 switches the window from the port's look to the original software, the original hardware and
-//! back to the port's, fading in 0.4 s
-//! (`original_look::switch`), with a short message saying which.
+//! F1 switches the window between the port's look and the original's, software or hardware as the
+//! setting `old-look` says, fading in 0.4 s (`original_look::switch`), with a short message
+//! saying which.
 //!
 //! The keys come from `window.rs` (real keys) and `user32.rs` (scripted keys) through `key`, which
 //! swallows them; a key is taken up in the game thread before the next frame is drawn

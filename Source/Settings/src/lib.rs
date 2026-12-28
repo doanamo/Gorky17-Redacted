@@ -75,8 +75,15 @@ pub const RENAMED: &[(&str, &str)] = &[
 
 /// Values an old name (`RENAMED`) gave that its new one says otherwise: (old name, value, new value).
 const RENAMED_VALUES: &[(&str, &str, &str)] = &[
-    ("start-in-original-look", "true", "software"),
+    ("start-in-original-look", "true", "original"),
     ("start-in-original-look", "false", "improved"),
+];
+
+/// Values of a setting that are now a value of it and one of a second setting: (name, value, new
+/// value, second setting, its value). The second setting's own value wins when a file gives it.
+const SPLIT_VALUES: &[(&str, &str, &str, &str, &str)] = &[
+    ("start-look", "software", "original", "old-look", "software"),
+    ("start-look", "hardware", "original", "old-look", "hardware"),
 ];
 
 /// The player's file's opening comment.
@@ -132,10 +139,11 @@ pub fn defaults() -> Vec<(&'static str, &'static str)> {
 }
 
 /// The settings in a settings file's text: (name, value), an old name as its new one
-/// (`RENAMED`), and the lines that are no setting.
+/// (`RENAMED`), an old value as its new ones (`SPLIT_VALUES`), and the lines that are no setting.
 pub fn parse(text: &str) -> (Vec<(&str, &str)>, Vec<String>) {
     let (settings, problems) = parse_lines(text);
     let given = |name: &str| settings.iter().any(|&(n, _)| n == name);
+    let has_value = |name: &str| settings.iter().any(|&(n, v)| n == name && !v.is_empty());
     let renamed = settings
         .iter()
         .filter_map(|&(name, value)| match RENAMED.iter().find(|r| r.0 == name) {
@@ -143,6 +151,11 @@ pub fn parse(text: &str) -> (Vec<(&str, &str)>, Vec<String>) {
             Some(&(_, new)) => Some((new, RENAMED_VALUES.iter().find(|v| (v.0, v.1) == (name, value)).map_or(value, |v| v.2))),
             None => Some((name, value)),
         })
+        .flat_map(|(name, value)| match SPLIT_VALUES.iter().find(|v| (v.0, v.1) == (name, value)) {
+            Some(&(_, _, new, second, its)) => [Some((name, new)), (!has_value(second)).then_some((second, its))],
+            None => [Some((name, value)), None],
+        })
+        .flatten()
         .collect();
     (renamed, problems)
 }
@@ -390,7 +403,9 @@ mod tests {
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(settings, [("high-quality-soundtrack", "false"), ("weaker-decoy", "true")], "the new name wins when both are given");
         assert!(switches("soundtrack = true\n").0.iter().all(|s| s != "--no-high-quality-soundtrack"), "a replay's old name keeps its feature");
-        assert_eq!(parse("start-in-original-look = true\n").0, [("start-look", "software")], "the old name's value as the new one says it");
+        assert_eq!(parse("start-in-original-look = true\n").0, [("start-look", "original")], "the old name's value as the new one says it");
+        assert_eq!(parse("start-look = hardware\n").0, [("start-look", "original"), ("old-look", "hardware")], "an old value as the two settings say it");
+        assert_eq!(parse("start-look = hardware\nold-look = software\n").0, [("start-look", "original"), ("old-look", "software")], "the second setting's own value wins");
     }
 
     #[test]

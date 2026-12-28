@@ -250,7 +250,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "hardware-look-resolution",
         default: "1024x768",
         kind: Kind::Choice(&["640x480", "800x600", "1024x768", "1280x960", "1600x1200"]),
-        description: "Resolution of the 3D in the original hardware look (F1), whatever the screen's size: 1024x768 makes a fair comparison with the improved look, 640x480 is the only size the original game offered.",
+        description: "Resolution of the 3D in the original hardware look (old-look = hardware), whatever the screen's size: 1024x768 makes a fair comparison with the improved look, 640x480 is the only size the original game offered.",
     },
     Setting {
         section: "Picture",
@@ -1187,8 +1187,15 @@ pub const SETTINGS: &[Setting] = &[
         section: "Input",
         name: "start-look",
         default: "improved",
-        kind: Kind::Choice(&["improved", "software", "hardware"]),
-        description: "The look the game starts in: improved, or the original game with its software renderer (software) or a graphics card (hardware). F1 switches between them.",
+        kind: Kind::Choice(&["improved", "original"]),
+        description: "The look the game starts in: improved or original. F1 switches between the two.",
+    },
+    Setting {
+        section: "Input",
+        name: "old-look",
+        default: "software",
+        kind: Kind::Choice(&["software", "hardware"]),
+        description: "The original look F1 switches to: the game as its own software renderer draws it (software) or as a graphics card of the time did (hardware).",
     },
     Setting {
         section: "Input",

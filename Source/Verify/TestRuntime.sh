@@ -1038,31 +1038,37 @@ group_direct3d() {
     # its frame 1200 is flipped as with the Software Renderer (no full-size GPU
     # picture saved with it, as in the look switch below), with no switch made.
     use_new_game_save "$d/BattleStartOriginal"; mkdir -p "$d/StartOriginalScreens"
-    run "$d/start_original.txt" --trace-game --deterministic --skip-intro-videos --metal --metal-scale 2 --start-look software --load 1 --input Source/Verify/Inputs/BattleStartOriginal.txt --quit-after-frames 1200 --save-screens "$d/StartOriginalScreens" --screens-every 1200 --saves "$d/BattleStartOriginal"
+    run "$d/start_original.txt" --trace-game --deterministic --skip-intro-videos --metal --metal-scale 2 --start-look original --load 1 --input Source/Verify/Inputs/BattleStartOriginal.txt --quit-after-frames 1200 --save-screens "$d/StartOriginalScreens" --screens-every 1200 --saves "$d/BattleStartOriginal"
     expect "start in the original's look: frames saved" "$(ls "$d/StartOriginalScreens" | paste -sd, -) $(grep -c 'the window switches' "$d/start_original.txt")" "frame_001200.png 0"
     # The same in the original hardware look (`_hardware`), its 3D at the resolution asked for.
     use_new_game_save "$d/BattleStartHardware"; mkdir -p "$d/StartHardwareScreens"
-    run "$d/start_hardware.txt" --trace-game --deterministic --skip-intro-videos --metal --metal-scale 2 --start-look hardware --hardware-look-resolution 1600x1200 --load 1 --input Source/Verify/Inputs/BattleStartOriginal.txt --quit-after-frames 1200 --save-screens "$d/StartHardwareScreens" --screens-every 1200 --saves "$d/BattleStartHardware"
+    run "$d/start_hardware.txt" --trace-game --deterministic --skip-intro-videos --metal --metal-scale 2 --start-look original --old-look hardware --hardware-look-resolution 1600x1200 --load 1 --input Source/Verify/Inputs/BattleStartOriginal.txt --quit-after-frames 1200 --save-screens "$d/StartHardwareScreens" --screens-every 1200 --saves "$d/BattleStartHardware"
     expect "start in the hardware look: frames saved" "$(ls "$d/StartHardwareScreens" | paste -sd, -) $(file -b "$d/StartHardwareScreens/frame_001200_hardware.png" | grep -oE '[0-9]+ x [0-9]+' | head -1) $(grep -oE '^gorky17: Direct3D on Metal: [0-9x]+, affine' "$d/start_hardware.txt" | awk '{ print $5 }' | head -1)" "frame_001200.png,frame_001200_hardware.png 2560 x 1920 1600x1200,"
-    # F1 at 1140, 1220 and 1300 (BattleLookSwitch.txt): the window fades to the original software
-    # look (0.4 s; the fade itself is the window's, display.rs' unit test), shows it alone by 1200
-    # (frames flipped as with the Software Renderer: no full-size GPU picture saved with them),
-    # the original hardware look by 1280 (`_hardware`), and the port's again after, with its letters drawn again in the smooth fonts (`_shown`, fonts.rs).
-    # F2 at 1130, 1210 and 1290 saves one picture each, of the look shown: the port's frame at 2160p
-    # (2880x2160 for a 640 frame), then the original's at 640x480 and 2560x1920.
-    use_new_game_save "$d/BattleLookSwitch"; mkdir -p "$d/LookSwitchScreens"
-    run "$d/look_switch.txt" --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Verify/Inputs/BattleLookSwitch.txt --quit-after-frames 1370 --save-screens "$d/LookSwitchScreens" --screens-from 1200 --screens-every 80 --saves "$d/BattleLookSwitch"
-    expect "look switch: software, hardware, improved" "$(grep -oE 'the window switches to the [a-z]+ look' "$d/look_switch.txt" | awk '{ print $6 }' | paste -sd, -)" "software,hardware,improved"
-    expect "look switch: frames saved" "$(ls "$d/LookSwitchScreens" | paste -sd, -)" "frame_001200.png,frame_001280.png,frame_001280_hardware.png,frame_001360.png,frame_001360_full.png,frame_001360_shown.png"
-    expect "screenshot of the look shown: one each" "$(grep -c '^gorky17: screenshot saved' "$d/look_switch.txt" | tr -d ' ') $(ls "$d/BattleLookSwitch/Screenshots" | sed -E 's/^[0-9_-]+_//' | paste -sd, -)" "3 improved.png,software.png,hardware.png"
-    expect "screenshot of the look shown: sizes" "$(for f in "$d"/BattleLookSwitch/Screenshots/*.png; do file -b "$f" | grep -oE '[0-9]+ x [0-9]+' | head -1; done | paste -sd, -)" "2880 x 2160,640 x 480,2560 x 1920"
+    # F1 at 1140 and 1220 (BattleLookSwitch.txt), with each original look (--old-look): the
+    # window fades to it (0.4 s; the fade itself is the window's, display.rs' unit test), shows it
+    # alone by 1200 (frames flipped as with the Software Renderer: no full-size GPU picture saved
+    # with them; the hardware look's own, `_hardware`), and the port's again by 1280, with its letters
+    # drawn again in the smooth fonts (`_shown`, fonts.rs). F2 at 1130 and 1210 saves one picture
+    # each, of the look shown: the port's frame at 2160p (2880x2160 for a 640 frame), then the
+    # original's at 640x480 (software) or 2560x1920 (hardware).
+    local look
+    for look in software hardware; do
+        local own="" size="640 x 480"
+        if [ "$look" = hardware ]; then own="frame_001200_hardware.png,"; size="2560 x 1920"; fi
+        use_new_game_save "$d/BattleLookSwitch_$look"; mkdir -p "$d/LookSwitchScreens_$look"
+        run "$d/look_switch_$look.txt" --deterministic --skip-intro-videos --metal --metal-scale 2 --old-look "$look" --input Source/Verify/Inputs/BattleLookSwitch.txt --quit-after-frames 1290 --save-screens "$d/LookSwitchScreens_$look" --screens-from 1200 --screens-every 80 --saves "$d/BattleLookSwitch_$look"
+        expect "look switch: $look and back" "$(grep -oE 'the window switches to the [a-z]+ look' "$d/look_switch_$look.txt" | awk '{ print $6 }' | paste -sd, -)" "$look,improved"
+        expect "look switch: frames saved ($look)" "$(ls "$d/LookSwitchScreens_$look" | paste -sd, -)" "frame_001200.png,${own}frame_001280.png,frame_001280_full.png,frame_001280_shown.png"
+        expect "screenshot of the look shown: one each ($look)" "$(grep -c '^gorky17: screenshot saved' "$d/look_switch_$look.txt" | tr -d ' ') $(ls "$d/BattleLookSwitch_$look/Screenshots" | sed -E 's/^[0-9_-]+_//' | paste -sd, -)" "2 improved.png,$look.png"
+        expect "screenshot of the look shown: sizes ($look)" "$(for f in "$d/BattleLookSwitch_$look"/Screenshots/*.png; do file -b "$f" | grep -oE '[0-9]+ x [0-9]+' | head -1; done | paste -sd, -)" "2880 x 2160,$size"
+    done
     # F1 in the inventory and back (InventoryLookSwitch.txt): the original software look and its message
     # drawn with the Software Renderer on a screen that never sets the rasterizer's target, to the
     # end; back in the port's look the message shows 20 frames on (most of its place differs from
     # the frame before any F1), not painted over by the inventory's unlock.
     use_new_game_save "$d/InventoryLookSwitch"; mkdir -p "$d/InventoryLookScreens"
     run "$d/inventory_look_switch.txt" --deterministic --skip-intro-videos --metal --metal-scale 2 --load 1 --input Source/Verify/Inputs/InventoryLookSwitch.txt --quit-after-frames 520 --save-screens "$d/InventoryLookScreens" --screens-from 280 --screens-every 40 --saves "$d/InventoryLookSwitch"
-    expect "look switch in the inventory: to the end" "$code $(grep -oE "the window switches to the [a-z]+ look|fatal" "$d/inventory_look_switch.txt" | awk '{ print /fatal/ ? $0 : $6 }' | paste -sd, -)" "4 software,hardware,improved"
+    expect "look switch in the inventory: to the end" "$code $(grep -oE "the window switches to the [a-z]+ look|fatal" "$d/inventory_look_switch.txt" | awk '{ print /fatal/ ? $0 : $6 }' | paste -sd, -)" "4 software,improved"
     expect "look switch in the inventory: message shown" "$(python3 -I Tools/Analysis/Scripts/SameRegion.py "$d/InventoryLookScreens/frame_000280_full.png" "$d/InventoryLookScreens/frame_000520_full.png" 34 13 408 40 2>&1 | awk '/RESULT/ { split($4, s, "="); print (s[2] < 0.8 ? "yes" : "no (" $4 ")") }')" "yes"
     use_new_game_save "$d/BattleLoad1"
     run "$d/direct3d_textures1.txt" --trace-game --deterministic --skip-intro-videos --metal --metal-scale 2 --texture-scale 1 --input Source/Verify/Inputs/Battle.txt --quit-after-frames 1200 --saves "$d/BattleLoad1"
