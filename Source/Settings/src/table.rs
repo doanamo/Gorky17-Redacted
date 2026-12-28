@@ -976,9 +976,9 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         section: "Battle pace",
         name: "walk-speed",
-        default: "130",
+        default: "100",
         kind: Kind::Integer { min: 100, max: 200 },
-        description: "How fast characters walk in battles, in percent of the original's speed, 100-200 (100: as the original).",
+        description: "How fast characters walk in battles, in percent of the original's speed, 100-200 (100: as the original; 130 suits those who find battles slow).",
     },
     Setting {
         section: "Battle pace",

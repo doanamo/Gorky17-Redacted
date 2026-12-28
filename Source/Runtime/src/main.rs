@@ -251,7 +251,7 @@ pub struct State {
     /// (default 125; turn_speed.rs); 100 is the original.
     pub turn_speed: u32,
     /// `--walk-speed PERCENT`: characters walk at that share of their speed in a battle
-    /// (default 130; walk_speed.rs); 100 is the original.
+    /// (default 100, the original; walk_speed.rs).
     pub walk_speed: u32,
     /// --no-smooth-turning: characters turn at one speed from start to end in a battle, as the
     /// original (turn_speed.rs; by default they gather speed and slow down).

@@ -164,7 +164,7 @@ own pose blending already is. Player view and switches: `Features.md`.
   over from the stride. The game's players run on untouched and make the footstep sounds; the stride starts some
   frames before the walk's first (7.5 at the original's speed), which keeps it in step with them. Animated attachments move with the body.
 - **The original's feet slide all the way:** the standing foot goes back only about two thirds as fast as the body goes
-  on (a third to a half slower, by model; at the port's faster walk in a battle as much). Quicker steps alone would
+  on (a third to a half slower, by model; at a faster `--walk-speed` as much). Quicker steps alone would
   need four a second.
 - **Port, the feet** (`feet.rs`; off: `--no-planted-feet`): each foot is held at its place in the world from its landing
   to its lifting. The legs are found in the model: the bones that have points near the ground for a fifth of the walk
@@ -175,12 +175,16 @@ own pose blending already is. Player view and switches: `Features.md`.
   when its leg can't reach farther (8% over its longest in the animation). A quarter power of the missing length is
   made up by quicker steps (about 1.3 times), which the game's player gets too, for the sounds. As the walk ends, one
   foot after the other steps into the standing pose.
-- **Whose feet:** models with two legs. The hound (four) and Garcia (his blocks share no point with his legs, and by
-  distance alone his legs come out wrong) keep the walk above, their feet sliding as in the original.
+- **Whose feet:** the heroes', the soldiers' and those monsters' whose model gives exactly two legs with a thigh and a
+  shin; the log's `feet:` lines name each model met. All others keep the walk above, their feet sliding as in the
+  original: those with more parts on the ground (the hound, the Sphinx, the Cutter Pill, the Squeaker) and some on two
+  legs whose legs aren't found: Garcia (his blocks share no point with his legs, and by distance alone his legs come
+  out wrong), the Needle, the Incubus and the Invisible.
 - **A model's scale** in the world is `MODEL_SCALE` (the location's) times its own (`Model::size`, 22 to 45).
-- **Port, the speed** (`walk_speed.rs`): in a battle the walk's speed (character +0x30e0, set as the walking animation
-  starts) is raised for each call of `character_update`, 130% by default, and the walk's animation gets as many frames
-  more through `animation_player_tick`, so feet and footstep sounds keep to the ground. The easing's ticks stay. Out of
+- **Port, the speed** (`walk_speed.rs`): the original's by default, as the longer strides of planted feet make a faster
+  walk look hurried. With `--walk-speed` over 100 the walk's speed (character +0x30e0, set as the walking animation
+  starts) is raised in a battle for each call of `character_update`, and the walk's animation gets as many frames more
+  through `animation_player_tick`, so feet and footstep sounds keep to the ground. The easing's ticks stay. Out of
   battle the speed is the original's, as cutscenes are timed by it. A walk doesn't wait for its turn, so its turn goes
   as much faster (`EnemyTurns.md`, "Turning").
 - **Limit:** there are no animations for setting off or stopping: the poses are mixed number by number, so the

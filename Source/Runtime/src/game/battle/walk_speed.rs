@@ -1,14 +1,15 @@
-//! walk_speed.rs: characters walk faster in a battle.
+//! walk_speed.rs: characters can walk faster in a battle, and step quicker anywhere.
 //!
 //! A character moves by its walk's speed each tick (`Character::walk_speed`, set as its walking
 //! animation starts) while the animation goes on by a frame. While it walks in a battle, the
 //! speed is raised for the one call of its tick (`character_update`) and the animation gets as
-//! many frames more (and those of quicker steps, feet.rs), so the feet, the footsteps' sounds and stride.rs keep to the ground.
+//! many frames more, so the feet, the footsteps' sounds and stride.rs keep to the ground. The
+//! frames of quicker steps (feet.rs) are added here too, in and out of battle.
 //! turn_speed.rs turns a walking character as much faster: a walk ends however far its turn has
 //! come, so with less time it would leave the character facing another way.
 //!
 //! Out of battle the original's speed stays: cutscenes are timed by it.
-//! `--walk-speed PERCENT` sets the share of the original's speed (100 is the original).
+//! `--walk-speed PERCENT` sets the share of the original's speed (default 100, the original).
 
 use bridge::battle::BATTLE_RUNNING;
 use bridge::characters::Character;
