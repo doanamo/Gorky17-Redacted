@@ -25,7 +25,7 @@
 //!
 //! `--no-fluid-blood` keeps the original particles and order. Hooks: `character_hit_blood`,
 //! `particle_hit_init`, `particles_draw`, and `draw_screen` for the order;
-//! `smoke_trail_draw`, as a rocket's trail is ordered with the blood.
+//! `smoke_trail_draw`, as a missile's trail is ordered with the blood.
 
 use crate::render::fire_burst::world;
 use crate::state;
@@ -137,12 +137,16 @@ pub fn beneath(object: WorldObject) -> bool {
     object.as_particle_hit().is_some() || crate::render::fire_burst::any() && object.is_smoke_trail()
 }
 
-/// Hook on `smoke_trail_draw`: its last puff is drawn at once, as a hit's last drop (`draw`).
+/// Hook on `smoke_trail_draw`: its last puff is drawn at once, as a hit's last drop (`draw`); none of it where
+/// the simulated smoke stands for it (rocket_trail.rs).
 pub fn draw_trail(trail: WorldObject) -> Flow<()> {
+    let ours = crate::render::rocket_trail::stands_for(trail);
     if state().original_blood {
-        return Flow::RunOriginal;
+        return if ours { Flow::Done(()) } else { Flow::RunOriginal };
     }
-    smoke_trail_draw::original(trail);
+    if !ours {
+        smoke_trail_draw::original(trail);
+    }
     sprite_batch_flush();
     crate::render::fire::beneath_drawn(Some(bridge::place(trail)));
     Flow::Done(())

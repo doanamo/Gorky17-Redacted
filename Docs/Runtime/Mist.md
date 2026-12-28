@@ -320,8 +320,8 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   napalm, matches) keeps the mist away longest. The Ion Rifle and the Energy Thrower cut a lane. Liquid nitrogen and
   gas make mist instead of taking it. A blow of a blade, a claw or a bat stirs a small patch where it lands; an attack
   with no row of its own counts as such a blow.
-- **A light that comes up strong where none was** (`lights::bursts`) is a blast too: what the game draws going off
-  without an attack. An attack's own flash can add to its row's gust.
+- **A light that comes up strong where none or a faint one was** (`lights::bursts`; a rocket's flame goes before its
+  explosion) is a blast too: what the game draws going off without an attack. An attack's own flash can add to its row's gust.
 - **Check:** `--ground-mist-debug 9` prints each attack (the class, the two places on the map, the time);
   `ReproBattle.sh` with `INPUT=Source/Verify/Inputs/BattleRocket.txt` and `--repair-items "turn;equip cw_missile.s
   Sullivan"` (or another weapon, with its ammo) fires it in the first battle, `--ground-mist-debug 2` shows the

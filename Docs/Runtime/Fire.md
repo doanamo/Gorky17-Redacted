@@ -1,8 +1,8 @@
 # Fire
 
-The fire on a burning character, on ground set alight, from a flame thrower, where a Molotov breaks and where something explodes. Direct3D (Metal) only, not in F1's original looks, in battles
+The fire on a burning character, on ground set alight, from a flame thrower, behind a rocket, where a Molotov breaks and where something explodes. Direct3D (Metal) only, not in F1's original looks, in battles
 only. Modules: `render/fire.rs` (what burns of a body, the fire's box, the camera), `render/ground_fire.rs` (the burning
-ground), `render/flame_jet.rs` (the flame thrower), `render/fire_burst.rs` (the Molotov and explosions), `render/blast_fire.rs` and `render/embers.rs` (what explosions and flame throwers leave), `render/renderer/fire.rs` (the passes), `render/fire.metal` (the fluid and the picture); effect: `Features.md`;
+ground), `render/flame_jet.rs` (the flame thrower), `render/fire_burst.rs` (the Molotov and explosions), `render/rocket_trail.rs` (rockets), `render/blast_fire.rs` and `render/embers.rs` (what explosions and flame throwers leave), `render/renderer/fire.rs` (the passes), `render/fire.metal` (the fluid and the picture); effect: `Features.md`;
 cost: `Performance.md`, "Cost of the options". The game's own flame, which it replaces: `Motion.md`, "The flame and the
 characters in front".
 
@@ -112,6 +112,21 @@ characters in front".
 - **Its wisps are coarser** than flames' and drift slower, so ways take longer strides through smoke alone, and step back where they meet a flame.
 - **The player must see the squares again:** it thins out from 0.9 s on and is gone after 2.9 s.
 
+## Rockets
+- **Original:** one class (`Rocket`) for Jet Elmer's, the SmokeRider's and the rocket launcher's: a flat animated flame on its tail, and a trail, an
+  object of its own that outlives it: a ring of 32 white puffs that jitter in place. The guided missile and the Fang's shot (a blob of poison, no
+  rocket) have trails of the same class; the port leaves theirs alone.
+- **A burst with smoke fed along its way** (`FIRE_TRAIL`): each step the nozzle shoots a few puffs of hot gas backwards, spread over the way it came since
+  the last. They burn for less than half a metre, and what cools is smoke, all at once.
+- **Its box does not follow it.** A rocket flies straight, from a known start to a known end, so a long box turned along that way stands on the ground from the
+  first frame, and the smoke stays where it was left. Its cells are larger for a way too long for it; only the tiles with gas cost anything.
+- **The flame must start sooty.** Fresh gas is clear, as at a flame's root, and at a rocket's speed it begins to glow only far behind the nozzle.
+- **Noise by places in the world,** not by places in a puff: each step's puffs are new ones, and every stretch of the trail would look the same.
+- **Pale smoke fades by getting clearer.** Eaten away by noise, as the black smoke, it breaks into crumbs. It widens by a slow swelling: the whirls that mix
+  air into a stream this thin are smaller than the cells.
+- **Its light is known, not summed up:** the flame is a few cells in a long box, which the lights' coarse looks miss or hit by chance.
+- **Drawn before the explosion,** which covers its end. The game's flat flame is drawn with no size (`ROCKET_EXHAUST_SIZE`), as one routine draws it and the rocket.
+
 ## What an explosion or a flame thrower leaves burning
 - **Original:** nothing. The port's fire does no damage, so it must not be taken for the napalm's: flames that stand apart on bare
   ground, no low fire that fills the squares.
@@ -167,7 +182,8 @@ Module: `render/scorch.rs`, `scorch.metal`; the original leaves none. They need 
   another one. On the larger pixels a wisp seen once in each stride fell into dots: the lower levels look twice, in longer
   strides. The ground's box is 64 × 32 × 64, 48 × 24 × 48 and 40 × 16 × 40, a flame
   thrower's 72 × 48 × 72, 56 × 40 × 56 and 48 × 32 × 48 in slightly larger cells than a body's, a Molotov's and an explosion's
-  64 × 72 × 64, 56 × 64 × 56 and 40 × 48 × 40 in nearly twice as large ones, an explosion's the largest.
+  64 × 72 × 64, 56 × 64 × 56 and 40 × 48 × 40 in nearly twice as large ones, an explosion's the largest, a rocket's trail's 160 × 40 × 32,
+  128 × 32 × 24 and 96 × 24 × 24 in cells about as large as a Molotov's.
 - **The gas takes a byte each** for heat and soot (and an explosion's smoke and its shade), which all lie between 0 and 1: fetching it is most of a picture's work,
   and half floats took over a third longer with nothing to be seen for it.
 - **A step** (1/60 s of the game's clock, at most three a frame): the flow carries itself; heat lifts it, whirls are kept
@@ -239,7 +255,7 @@ Module: `render/scorch.rs`, `scorch.metal`; the original leaves none. They need 
   the whole fire some 4 to 7 % less, as two thirds of its time are the pictures.
 - **Memory:** Metal rounds a volume's width and height up (80 × 96 × 80 cells take the room of 128 × 128 × 80), so count
   with `allocatedSize`, not with cells.
-- `--log-fire` prints a line per fire and frame (0 is the ground, numbers from 4294967296 on are flame throwers, from 8589934592 on Molotovs and explosions, from 12884901888 on what these leave burning): what feeds it, its box, its move, its strength and its place on screen.
+- `--log-fire` prints a line per fire and frame (0 is the ground, numbers from 4294967296 on are flame throwers, from 8589934592 on Molotovs and explosions, from 12884901888 on what these leave burning, from 17179869184 on rockets' trails): what feeds it, its box, its move, its strength and its place on screen.
 - A burning hero: `Build/Game --background --deterministic --skip-videos --level 01__port_trabant --repair-items
   "1200;state Sullivan 1" --save-screens DIR --screens-from 1230 --screens-every 10 --quit-after-frames 1290` (with
   `--saves` and `--game-folder`; `Source/Verify/Inputs/BattleStatusScroll.txt` as `--input` scrolls the camera). Other names for
@@ -249,4 +265,6 @@ Module: `render/scorch.rs`, `scorch.metal`; the original leaves none. They need 
 - A flame thrower: `Source/Verify/Repro/ReproBattle.sh --repair-items "1000;equip cw_flame_thrower.s Sullivan;ammo ca_napalm.s Sullivan 9"`
   with `Source/Verify/Inputs/BattleFlameThrower.txt` as `INPUT` burns the spider from frame 1395 to 1580. With `cw_napalm_launcher.s` and the same ammo it is napalm, which hits shortly before frame 1480. With `1000;equip cw_molotov.s Sullivan` it is a Molotov, from frame 1450, with `cw_grenade.s` an explosion. The Reverend Insect's
   breath: `--level 04__city_hotelroof` with `BattleSqueaker.txt`, from frame 1190.
+- Rockets: `--level 01__port_courtyard --skip-dialogues` with `Source/Verify/Inputs/BattleEndTurns.txt` as `--input`: the SmokeRider fires at frame 830, and Jet Elmer
+  at 880 and twice from 1074 on in `--level 04__city_factoryentrance`; `ReproRocket.sh --skip-dialogues` has the launcher's at 780.
 - Death: the console's `weaken` and the turn ended while they burn, with `--no-simultaneous-enemies --no-skip-death-wait`.

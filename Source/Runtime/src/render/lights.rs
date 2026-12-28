@@ -34,8 +34,10 @@ pub const MOST: usize = 8;
 const GLOW: f32 = 600.0;
 const FULL: f32 = 3.5;
 const DEEP: f32 = 1.5;
-/// A light that comes up at least this strong where none was is a blast (`bursts`).
+/// A light that comes up at least this strong where none was, or one weaker than `FAINT` of it (the flame of the
+/// rocket that explodes there), is a blast (`bursts`).
 const BURST: f32 = 1.6;
+const FAINT: f32 = 0.33;
 /// How far it reaches, in game pixels at the ground: this, and as much again as it is wide.
 const REACH: f32 = 34.0;
 /// Lights nearer than this to each other (in the pattern's unit, a 640-pixel picture's width) are one.
@@ -223,16 +225,19 @@ pub fn frame(found: Found, floors: Option<&crate::render::ground::Floors>, view:
             }
             let mut light = Light { place: [place[0], place[1], place[2].max(0.0)], colour, reach };
             // The stronger of the new one and one fading out near it, where the new one is.
+            let mut was = 0.0;
             let near = |l: &Light| (l.place[0] - light.place[0]).hypot(l.place[1] - light.place[1]) < SAME * unit;
             if let Some(i) = s.lights[..fading].iter().position(near) {
                 let old = s.lights.swap_remove(i);
+                was = old.colour.iter().copied().fold(0.0, f32::max);
                 fading -= 1;
                 // What comes last takes the removed one's place: a new light, if any, goes behind the fading ones.
                 if i < fading && fading < s.lights.len() {
                     s.lights.swap(i, fading);
                 }
                 light.colour = std::array::from_fn(|k| old.colour[k].max(light.colour[k]));
-            } else if strength > BURST {
+            }
+            if strength > BURST && was < FAINT * strength {
                 s.bursts.push((light.place, ((strength - BURST) / (FULL - BURST)).min(1.0)));
             }
             s.lights.push(light);

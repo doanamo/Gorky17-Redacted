@@ -622,7 +622,7 @@ pub struct State {
     /// `--volumetric-fire`: a simulated fire on what is uppermost of a burning character instead of
     /// the game's flame over it, low over burning ground, from a flame thrower, where a Molotov breaks and where something explodes (the default; off with
     /// --no-volumetric-fire; render/fire.rs, render/ground_fire.rs, render/flame_jet.rs,
-    /// render/fire_burst.rs).
+    /// render/fire_burst.rs, render/rocket_trail.rs).
     pub volumetric_fire: bool,
     /// `--explosion-embers`: explosions throw embers about, which burn on where they land for up to ten seconds (the
     /// default; off with --no-explosion-embers; render/embers.rs).

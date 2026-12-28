@@ -285,7 +285,7 @@
 - **Port** (`aim_ahead.rs`, part of the simultaneous enemy moves): at an attack's first wait (0x32), its turn and
   `ACTION_PLAY` step are moved ahead of the waits (only for the usual steps: the waits, 5, the turn, the animation, then
   one or more waits and the hit within three steps; Garcia's attack has two waits in a row (45 ticks in all), the Fang's
-  too (22 and 35) and no flash, its hit launching its rocket; the Invisible's has two steps done at once after the
+  too (22 and 35) and no flash, its hit launching its blob of poison; the Invisible's has two steps done at once after the
   animation, `fighter_set_opacity` 255 and its fade-in (0x2d), which move with it, so it appears while its target shows
   instead of after), so it winds up while its reach and hit area show. The ticks the animation runs are counted (the
   blend included); the waits to the hit are set to the ticks it has still to run (the first takes them, any later one
@@ -316,7 +316,7 @@
   of a soldier's animation frame and step each tick showed the blend and the hit frames above. Also run:
   `04__city_highway` (Lucy held, the Reverend Insect winding up), `05__lab_group3` (Nato and the captain's Energy
   Thrower), `03__museum_monitor` (Jet Elmer's rockets and Garcia wind up, never held), `03__museum_osdn` (the Fang aims
-  while the RC28 attacks, from about frame 4206 with `BattleCrossing.txt`, its arm level at the target, and its rocket
+  while the RC28 attacks, from about frame 4206 with `BattleCrossing.txt`, its arm level at the target, and its shot
   leaves at about 4416, just after its hold ends at 4408), `01__port_silos` (RC28), the hotel entrance (the Squeakers
   and the Reverend Insect wind up), the replay of a player's turn in the crossing
   (`ReplayBattle.sh … --from "last enemies"`: all seven soldiers that wait aim ahead; in another, Specnaz 2 aims while

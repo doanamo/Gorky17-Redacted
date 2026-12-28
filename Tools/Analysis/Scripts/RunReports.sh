@@ -56,7 +56,8 @@ readonly_run Reports -postScript ExportCallGraph.java "$out/CallGraph.json" \
     -postScript Decompile.java "out=$out/Decompiled/Characters.c" 0x42a2e0 0x42a080 0x44f260 0x4adb20 0x44d310 \
     -postScript Decompile.java "out=$out/Decompiled/FacingArrow.c" 0x453380 0x453040 \
     -postScript Decompile.java "out=$out/Decompiled/Effects.c" 0x49b6e0 0x49b6f0 0x49ca40 0x49bab0 0x49b980 0x49c3f0 0x49c620 0x49d440 0x4a8760 0x4a8990 0x49eec0 0x49ed60 0x49f520 0x49f360 0x4a49d0 0x49df20 0x4cd4a0 0x4cd2b0 0x4cce20 0x4cca30 0x4cc8b0 0x4c8d50 0x4c8c20 0x4cb8b0 0x4cb800 0x4cb9d0 0x4cc1b0 0x4cc040 0x4cfd70 0x4cfd50 0x4d0ea0 0x4d0df0 0x4260a0 0x425f10 0x4a6a70 0x4a7350 0x4a7260 0x4a7ac0 0x4a7a70 0x4aa7e0 0x4aa730 0x45e150 0x44f400 \
-    -postScript Decompile.java "out=$out/Decompiled/EnemyEffects.c" 0x4863c0 0x49fdc0 0x4a0270 0x4a0bf0 0x4a0fb0 0x4a1840 0x4a18d0 0x4a2d00 0x4a3000 0x4a3ba0 0x4a3c30 0x4a4f00 0x4a4f80 0x4a5c80 0x4a6280 0x4a9030 0x4a9150 0x4a9820 0x4a9b90
+    -postScript Decompile.java "out=$out/Decompiled/EnemyEffects.c" 0x4863c0 0x49fdc0 0x4a0270 0x4a0bf0 0x4a0fb0 0x4a1840 0x4a18d0 0x4a2d00 0x4a3000 0x4a3ba0 0x4a3c30 0x4a4f00 0x4a4f80 0x4a5c80 0x4a6280 0x4a9030 0x4a9150 0x4a9820 0x4a9b90 \
+    -postScript Decompile.java "out=$out/Decompiled/Rockets.c" 0x49bfb0 0x49eac0 0x4a8450 0x49d8d0 0x4cd0b0 0x4cd3d0 0x49b0a0
 L=$logs/Reports.out.txt
 # The game's clock (Runtime/Motion.md, "The tick and draw loop"): main_loop starts
 # the ticks at the rate 0x51c7c0 (30.0 = 0x41f00000; the debug keys 8 and 7 set 0, one tick per
@@ -102,6 +103,13 @@ expect "effects: particle classes (+0x24 0x4cc8b0)" "$(grep -c '+0x24 0x4cc8b0 '
 expect "effects: projectile ticks move +0x2e0 and the spin +0x320" "$(grep -c 'pfVar1 = (float \*)(param_1 + 0xb8);' "$EF" | tr -d ' '),$(grep -c 'param_1\[200\] = (int)((float)param_1\[0xd1\] + (float)param_1\[200\]);' "$EF" | tr -d ' ')" "4,3"
 expect "effects: projectile sprite and model drawn at +0x2e0" "$(grep -c 'FUN_0045e150(param_1 + 0x2e0,\|FUN_0044f400(param_1 + 0x2e0,' "$EF" | tr -d ' ')" 4
 expect "effects: particles of 0x2c bytes (update, draw)" "$(grep -c 'pfVar6 = pfVar6 + 0xb;' "$EF" | tr -d ' ')" 2
+# Rockets (Runtime/Fire.md, "Rockets"): three projectile classes make a smoke trail (f_004cd0b0); only class 0x509320 is a
+# rocket, the others are the guided missile ("pocisk") and the Fang's poison ("trucizna"); rocket_draw reads the
+# exhaust's size (0x6c592c) once.
+RK=$out/Decompiled/Rockets.c
+expect "rockets: classes that make a smoke trail" "$(grep -c 'FUN_004cd0b0(DAT_006c59ec,s_Trail1_005296b8);' "$RK" | tr -d ' ')" 3
+expect "rockets: their classes and names" "$(grep -oE 'PTR_FUN_00509320|PTR_FUN_00509eac|PTR_FUN_0050b1f8|s_trucizna|s_pocisk' "$RK" | sort | paste -sd, -)" "PTR_FUN_00509320,PTR_FUN_00509eac,PTR_FUN_0050b1f8,s_pocisk,s_trucizna"
+expect "rockets: the exhaust's size, read once" "$(grep -c '_DAT_006c592c' "$EF" | tr -d ' ')" 1
 expect "effects: sparks at +0x348" "$(grep -c 'pfVar6 = (float \*)(param_1 + 0x348);' "$EF" | tr -d ' ')" 1
 # The enemies' attack effects (Runtime/Motion.md, "Projectiles and effects between ticks", enemy
 # attacks): attack_effect_start makes the hand stream for 3 attack kinds and the spray, the
@@ -452,7 +460,7 @@ echo "== Our names for the game's functions (the bridge's #[game_function] decla
 $P/CheckFunctionNames.py Source/Bridge/src "$out/Functions.json" > "$logs/FunctionNames.txt"
 L=$logs/FunctionNames.txt
 expect "function names: well-formed, real, unique, sorted" "$(num $L 'RESULT names' 'problems=[0-9]+')" "problems=0"
-expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=599 sure=388 guess=211"
+expect "function names: named, sure, guessed" "$(num $L 'RESULT names' 'names=[0-9]+ sure=[0-9]+ guess=[0-9]+')" "names=601 sure=390 guess=211"
 
 echo "== Phase 3: the game's videos (AsfInfo.py: streams in the ASF headers)"
 $P/AsfInfo.py "$(dirname "$EXE")"/avi/*.asf > "$logs/Videos.txt"

@@ -563,11 +563,11 @@ group_rocket() {
     # spider. The rocket (class 0x509320, rocket_draw f_0049c3f0) flies for about 38
     # drawings, then explodes; effects.rs draws the effects between ticks (--log-camera prints
     # "effects:" lines, which EffectsLog.py reads): without it they stood still on every other
-    # drawing.
+    # drawing. (--no-volumetric-fire: the game's own trail, for which simulated smoke stands otherwise, rocket_trail.rs.)
     use_new_game_save "$d/RocketLoad"
-    run "$d/rocket.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleRocket.txt --quit-after-script 260 --quit-after-frames 4000 --log-camera \
+    run "$d/rocket.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleRocket.txt --quit-after-script 260 --quit-after-frames 4000 --log-camera --no-volumetric-fire \
         --repair-items "turn;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/RocketLoad"
-    run "$d/rocket_tick.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleRocket.txt --quit-after-script 260 --quit-after-frames 4000 --log-camera --no-smooth-projectiles \
+    run "$d/rocket_tick.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleRocket.txt --quit-after-script 260 --quit-after-frames 4000 --log-camera --no-volumetric-fire --no-smooth-projectiles \
         --repair-items "turn;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5" --saves "$d/RocketLoad"
     local R="$d/rocket.txt"
     expect "rocket: the weapon and rockets made, equipped" "$(grep -E '^gorky17: repair: ' "$R" | sed 's/^gorky17: repair: //' | paste -sd'|' -)" \

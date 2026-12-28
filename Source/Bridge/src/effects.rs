@@ -16,6 +16,30 @@ pub struct Projectile {
     spin: f32,
 }
 
+/// A rocket (class 0x509320, made by `rocket_create`, a projectile of its own kind): Jet Elmer's, the SmokeRider's and the
+/// rocket launcher's. The Fang's poison (class 0x509eac) and the guided missile (class 0x50b1f8) have trails of the same class, but are none.
+#[game_struct]
+pub struct Rocket {
+    /// Where it is: its tail.
+    #[at(0x2e0, inline)]
+    position: Point,
+    /// Where it flies (a length of 1).
+    #[at(0x2ec, inline)]
+    direction: Point,
+    /// Where it started.
+    #[at(0x330, inline)]
+    start: Point,
+    /// How far from there it hits.
+    #[at(0x340)]
+    reach: f32,
+    /// Its smoke trail (class 0x5094b0), an object of its own that outlives it.
+    #[at(0x394)]
+    trail: Option<WorldObject>,
+}
+
+/// How large a rocket's flat exhaust is (a tuning variable, times the world scale and the rocket's own size): `rocket_draw` reads it at each drawing.
+pub const ROCKET_EXHAUST_SIZE: Var<f32> = Var::at(0x006c_592c);
+
 /// A particle system (vtable +0x24 is particles_update).
 #[game_struct]
 pub struct Particles {
@@ -309,7 +333,11 @@ impl WorldObject {
         let particles = Particles(self.0);
         particles.is_hit().then_some(particles)
     }
-    /// Whether it is the smoke trail of a rocket or missile, by its vtable's tick update.
+    /// The object as a rocket, by its vtable's tick update.
+    pub fn as_rocket(self) -> Option<Rocket> {
+        self.has_entry(0x24, rocket_update::FUNCTION).then(|| Rocket(self.0))
+    }
+    /// Whether it is the smoke trail of a rocket, a missile or the Fang's poison, by its vtable's tick update.
     pub fn is_smoke_trail(self) -> bool {
         self.has_entry(0x24, smoke_trail_update::FUNCTION)
     }
@@ -413,13 +441,21 @@ pub fn projectile_draw_model();
 #[game_function(0x0049_bab0, untyped, guess)]
 pub fn projectile_draw_sprite();
 
-/// Late draw of the rocket launcher's missile (+0x54 of class 0x509320): the projectile sprite, the model at +0x2e0 with angles +0x2f8, its exhaust behind it (from +0x2e0 minus the direction +0x2ec).
-#[game_function(0x0049_c3f0, untyped, guess)]
-pub fn rocket_draw();
+/// Late draw of a rocket (+0x54 of class 0x509320): the projectile's sprite (it has none), the model at +0x2e0 with angles +0x2f8, its exhaust behind it (a flat animated flame, placed a little back from +0x2e0 along the direction +0x2ec, ROCKET_EXHAUST_SIZE large); hooked (render/rocket_trail.rs).
+#[game_function(0x0049_c3f0, fastcall, sure, hook = replace)]
+pub fn rocket_draw(this: Rocket);
+
+/// Tick of a rocket (+0x24 of class 0x509320): projectile_update, then smoke_trail_add a little behind it; tells its trail when it is gone.
+#[game_function(0x0049_c620, untyped, sure)]
+pub fn rocket_update();
 
 /// Tick of a thrown projectile (+0x24: grenades, Molotov, napalm): x, y, z at +0x2e0 on an arc from the start +0x330 by the time +0x390, spin +0x320.
 #[game_function(0x0049_ca40, untyped, guess)]
 pub fn projectile_update_arc();
+
+/// Cdecl: makes a rocket (class 0x509320, constructor f_0049bfb0) with its smoke trail and light; called by `attack_effect_start` for Jet Elmer's (kind 0x10), the SmokeRider's (0x13, 0x14) and the rocket launcher's (0x17), and once by a script.
+#[game_function(0x0049_d8d0, untyped, guess)]
+pub fn rocket_create();
 
 /// Tick of a hand stream (`HandStream`, class 0x50a870; attack kind 0x19 the flamethrower; 0x1d and 0x2b are never started): up to 180 particles of 0x1c bytes move by their velocity; every few ticks a new one starts ahead of the origin, at its height, along the line from the origin toward the attacker's "two_hands" (height left out) turned by the stream's angle, its reach scaled by the world scale; the mouth object follows that point. Hooked (gun_height.rs: a hero's new particles moved to the muzzle).
 #[game_function(0x0049_fdc0, thiscall, guess, hook = replace)]
@@ -592,7 +628,7 @@ pub fn particle_hit_init(
 #[game_function(0x004c_ce20, thiscall, guess, hook = replace)]
 pub fn particles_draw(this: Particles) -> u32;
 
-/// Tick of a smoke trail (class 0x5094b0, behind rockets and missiles): adds a puff, jitters the 32 puffs of a ring at +0x320 (16 bytes each) by random steps (three rand calls a puff, `SMOKE_TRAIL_RAND`).
+/// Tick of a smoke trail (class 0x5094b0, behind rockets, the guided missile and the Fang's poison): adds a puff, jitters the 32 puffs of a ring at +0x320 (16 bytes each) by random steps (three rand calls a puff, `SMOKE_TRAIL_RAND`).
 #[game_function(0x004c_d2b0, untyped, guess)]
 pub fn smoke_trail_update();
 

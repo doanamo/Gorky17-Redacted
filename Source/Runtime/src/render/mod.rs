@@ -45,5 +45,6 @@ pub mod lights;
 pub mod flame;
 pub mod fire;
 pub mod scorch;
+pub mod rocket_trail;
 pub mod blood;
 pub mod textures;
