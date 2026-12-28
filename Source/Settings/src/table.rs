@@ -642,7 +642,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "colour-grade",
         default: "true",
         kind: Kind::Switch,
-        description: "Makes the lit parts of the scenery a little brighter and dull colours a little richer; the dark parts stay dark. Off: as the original, the colours as painted.",
+        description: "Makes the darker parts of the scene a little deeper, so the lit parts stand out, and dull colours a little richer. Off: as the original, the colours as painted.",
     },
     Setting {
         section: "Lighting",

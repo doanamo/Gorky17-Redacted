@@ -1,5 +1,5 @@
-//! The colour grade of the finished scene: lit parts a little brighter, dull colours a little richer, the
-//! darks as they are. The interface and the texts, drawn later, keep their colours.
+//! The colour grade of the finished scene: the darker parts deeper, so the lit ones stand out, and dull
+//! colours a little richer. The interface and the texts, drawn later, keep their colours.
 //! The draw: renderer/colour_grade.rs, colour_grade.metal. `--no-colour-grade`, `--colour-grade-strength`
 //! (Runtime/Light.md, "Colour grade").
 

@@ -37,13 +37,15 @@ fragment float4 fragment_bloom_blur(Plain in [[stage_in]], texture2d<float> from
 }
 
 // What glows: what is far brighter than all around it (a lamp, a screen), so pale ground and mist
-// under wide light do not, and what is nearly white however wide it is (a fire).
+// under wide light do not, and faintly what is nearly white however wide it is (a fire). The brighter a
+// place is, the less: a lamp in a lit room stands out of nothing, and its walls would burn out.
 fragment float4 fragment_bloom_lights(Plain in [[stage_in]], texture2d<float> small [[texture(0)]], texture2d<float> around [[texture(1)]]) {
     constexpr sampler blend(coord::normalized, filter::linear, address::clamp_to_edge);
     float3 c = small.read(uint2(in.position.xy)).rgb;
     float3 near = around.sample(blend, in.position.xy / float2(small.get_width(), small.get_height())).rgb;
     float bright = max(c.r, max(c.g, c.b)), usual = max(near.r, max(near.g, near.b));
-    return float4(c * max(smoothstep(0.07, 0.36, bright - 2.2 * usual), smoothstep(0.65, 1.0, bright)), 1.0);
+    float light = max(smoothstep(0.07, 0.36, bright - 2.2 * usual), 0.4 * smoothstep(0.65, 1.0, bright));
+    return float4(c * light * (1.0 - 0.85 * smoothstep(0.06, 0.30, usual)), 1.0);
 }
 
 // The glow, near, wider and widest, over the twin.
@@ -51,10 +53,12 @@ fragment float4 fragment_apply_bloom(Plain in [[stage_in]], float4 under [[color
                                      texture2d<float> wide [[texture(1)]], texture2d<float> widest [[texture(2)]], constant Bloom &b [[buffer(0)]]) {
     constexpr sampler blend(coord::normalized, filter::linear, address::clamp_to_edge);
     float2 at = in.position.xy / (b.scale * float2(tight.get_width(), tight.get_height()));
-    float3 glow = b.strength * (0.26 * tight.sample(blend, at).rgb + 0.32 * wide.sample(blend, at).rgb + 0.36 * widest.sample(blend, at).rgb);
+    float3 glow = b.strength * (0.14 * tight.sample(blend, at).rgb + 0.17 * wide.sample(blend, at).rgb + 0.19 * widest.sample(blend, at).rgb);
     if (all(glow < 2e-6)) discard_fragment();
     // A grain under one of the picture's 256 levels, against bands in the dark.
     float grain = fract(52.9829189 * fract(dot(floor(in.position.xy), float2(0.06711056, 0.00583715)))) - 0.5;
-    float3 c = sqrt(under.rgb * under.rgb + glow);
+    // Into what is left up to white, so nothing bright burns out.
+    float3 was = under.rgb * under.rgb;
+    float3 c = sqrt(was + glow * (1.0 - was));
     return float4(saturate(c + grain / 255.0 * saturate((c - under.rgb) * 255.0)), under.a);
 }
