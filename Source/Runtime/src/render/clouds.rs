@@ -287,6 +287,43 @@ pub fn pattern() -> Vec<u16> {
     texels(scaled(&noise(5))).zip(texels(ranked(&shapes))).flat_map(|(n, s)| [n, s]).collect()
 }
 
+/// A side of the wisps' pattern (`wisps`).
+pub const WISPS: usize = PATTERN / 2;
+
+/// The plain noise of `pattern` for the mist's wisps, `WISPS` a side: small enough for the GPU's cache.
+/// Its texels are fitted so that what the shader's linear filter makes of them is the whole pattern, as
+/// near as it goes: the means of 2 x 2 texels would be three times as far off, and softer.
+pub fn wisps(pattern: &[u16]) -> Vec<u16> {
+    let whole: Vec<f32> = pattern.iter().step_by(2).map(|&v| v as f32 / 65535.0).collect();
+    let means = |of: &[f32]| -> Vec<f32> {
+        (0..WISPS * WISPS)
+            .map(|i| {
+                let j = i / WISPS * 2 * PATTERN + i % WISPS * 2;
+                0.25 * (of[j] + of[j + 1] + of[j + PATTERN] + of[j + PATTERN + 1])
+            })
+            .collect()
+    };
+    let mut fitted = means(&whole);
+    for _ in 0..3 {
+        let off: Vec<f32> = doubled(&fitted).iter().zip(&whole).map(|(made, wanted)| wanted - made).collect();
+        fitted.iter_mut().zip(means(&off)).for_each(|(v, off)| *v += 1.5 * off);
+    }
+    fitted.into_iter().map(|v| (v.clamp(0.0, 1.0) * 65535.0) as u16).collect()
+}
+
+/// `WISPS` a side made `PATTERN` a side as a linear filter makes it: each texel lies a quarter of the
+/// way from the middle of the nearest to that of the next.
+fn doubled(values: &[f32]) -> Vec<f32> {
+    let near = |v: usize| (v / 2, (v / 2 + if v.is_multiple_of(2) { WISPS - 1 } else { 1 }) % WISPS);
+    (0..PATTERN * PATTERN)
+        .map(|i| {
+            let ((x, beside), (y, beyond)) = (near(i % PATTERN), near(i / PATTERN));
+            let row = |y: usize| 0.75 * values[y * WISPS + x] + 0.25 * values[y * WISPS + beside];
+            0.75 * row(y) + 0.25 * row(beyond)
+        })
+        .collect()
+}
+
 const BILLOWS: f32 = 0.4;
 
 /// The values spread over 0 to 1.
@@ -360,6 +397,14 @@ fn billows() -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wisps_small_pattern_gives_the_whole_ones_values() {
+        let pattern = pattern();
+        let small: Vec<f32> = wisps(&pattern).into_iter().map(|v| v as f32 / 65535.0).collect();
+        let off = doubled(&small).iter().zip(pattern.iter().step_by(2)).map(|(made, &wanted)| (made - wanted as f32 / 65535.0).abs()).fold(0.0, f32::max);
+        assert!(off < 0.008, "{off}");
+    }
 
     #[test]
     fn lamps_leave_the_sky_a_smaller_share() {

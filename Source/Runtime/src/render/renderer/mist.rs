@@ -18,8 +18,10 @@ const COLUMN: usize = 4;
 const LEVELS: usize = 16;
 
 pub(super) struct Mist {
-    /// `mist_light` and the grid it fills; None once the kernel failed.
-    lighting: Option<Option<fire::Kernel>>,
+    /// `mist_fill` and `mist_light`, and the grids they fill: how much mist each cell has, and its
+    /// light; None once the kernels failed.
+    lighting: Option<Option<[fire::Kernel; 2]>>,
+    dense: Option<Texture>,
     lights: Option<Texture>,
     /// `fragment_mist_low`, `fragment_mist_even`, `fragment_mist_upscale` and `fragment_apply_mist`;
     /// None once they failed.
@@ -28,13 +30,14 @@ pub(super) struct Mist {
     /// the twin's size.
     low: Option<(Texture, Texture, Texture, Texture)>,
     pub(super) full: Option<Texture>,
-    /// The painted light of the map it is of, and the pattern (the clouds').
+    /// The painted light of the map it is of, and the patterns: the clouds', and the wisps' own.
     glow: Option<(u64, Texture)>,
     /// How the drift goes around the scenery of the map it is of.
     around: Option<(u64, Texture)>,
     /// The floors of the walking map it is of.
     floors: Option<(u64, Texture)>,
     pattern: Option<Texture>,
+    wisps: Option<Texture>,
     /// The lumps' pattern, in space, and a stand-in for the shadow map where there is none.
     detail: Option<Texture>,
     no_shadows: Option<Texture>,
@@ -65,7 +68,7 @@ struct Sources {
     volume: [f32; 8],
     plane: PlaneParams,
     scenery: Buffer,
-    pattern: Texture,
+    wisps: Texture,
     glow: Texture,
     flow: Texture,
     detail: Texture,
@@ -95,7 +98,7 @@ const BLEND_BY_ALPHA: (u32, u32) = (5, 6);
 
 impl Mist {
     pub(super) fn new() -> Mist {
-        Mist { lighting: None, lights: None, pipelines: None, low: None, full: None, glow: None, around: None, floors: None, pattern: None, detail: None, no_shadows: None, flows: Reuse::new(), flow: None, pending: None, rays: false, fresh: false, sources: None, through: Vec::new(), again: false }
+        Mist { lighting: None, dense: None, lights: None, pipelines: None, low: None, full: None, glow: None, around: None, floors: None, pattern: None, wisps: None, detail: None, no_shadows: None, flows: Reuse::new(), flow: None, pending: None, rays: false, fresh: false, sources: None, through: Vec::new(), again: false }
     }
 
     /// The twins have another size: the mist's pictures are made anew.
@@ -186,18 +189,20 @@ impl Renderer {
         self.mist.pipelines.clone().flatten()
     }
 
-    /// The kernel that works out the light in the mist, and the grid it fills.
-    fn mist_lights(&mut self) -> Option<(fire::Kernel, Texture)> {
+    /// The kernels that work out how much mist there is and the light in it, and the grids they fill.
+    fn mist_lights(&mut self) -> Option<([fire::Kernel; 2], Texture, Texture)> {
         if self.mist.lighting.is_none() {
-            let made = function(&self.library, "mist_light").and_then(|f| self.device.newComputePipelineStateWithFunction_error(&f).map_err(|e| format!("no pipeline mist_light: {e}")));
+            let make = |name: &str| function(&self.library, name).and_then(|f| self.device.newComputePipelineStateWithFunction_error(&f).map_err(|e| format!("no pipeline {name}: {e}")));
+            let made = make("mist_fill").and_then(|fill| Ok([fill, make("mist_light")?]));
             self.mist.lighting = Some(made.map_err(|e| eprintln!("gorky17: warning: the light in the mist: {e}")).ok());
         }
         // One column more each way: they lie fixed on the map, up to a column off the screen.
         let size = [cols().div_ceil(COLUMN) + 1, H.div_ceil(COLUMN) + 1, LEVELS];
         if self.mist.lights.as_ref().is_none_or(|t| [t.width(), t.height(), t.depth()] != size) {
+            self.mist.dense = fire::volume_texture(&self.device, MTLPixelFormat::R16Float, size, MTLStorageMode::Private);
             self.mist.lights = fire::volume_texture(&self.device, MTLPixelFormat::RGBA16Float, size, MTLStorageMode::Private);
         }
-        Some((self.mist.lighting.clone()??, self.mist.lights.clone()?))
+        Some((self.mist.lighting.clone()??, self.mist.dense.clone()?, self.mist.lights.clone()?))
     }
 
     /// The mist over `target`'s twin as it is now (render/mist.rs, after the 3D scene's bodies): worked
@@ -211,7 +216,7 @@ impl Renderer {
         if self.mist_pipelines().is_none() {
             return;
         }
-        let Some((lighting, lights)) = self.mist_lights() else { return };
+        let Some(([filling, lighting], dense, lights)) = self.mist_lights() else { return };
         let device = self.device.clone();
         if self.mist.glow.as_ref().is_none_or(|g| g.0 != frame.glow.key) {
             let g = &frame.glow;
@@ -229,8 +234,11 @@ impl Renderer {
             _ => {}
         }
         if self.mist.pattern.is_none() {
-            use crate::render::clouds::{PATTERN, pattern};
-            self.mist.pattern = filled(&device, MTLPixelFormat::RG16Unorm, PATTERN, PATTERN, &pattern().iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>());
+            use crate::render::clouds::{PATTERN, WISPS, pattern, wisps};
+            let bytes = |values: &[u16]| values.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+            let values = pattern();
+            self.mist.wisps = filled(&device, MTLPixelFormat::R16Unorm, WISPS, WISPS, &bytes(&wisps(&values)));
+            self.mist.pattern = filled(&device, MTLPixelFormat::RG16Unorm, PATTERN, PATTERN, &bytes(&values));
         }
         if let Some(f) = frame.flow.as_ref().filter(|f| self.mist.flow.as_ref().is_none_or(|have| have.0 != f.version)) {
             let fits = |t: &Texture| (t.width(), t.height()) == (f.width, f.height);
@@ -266,7 +274,7 @@ impl Renderer {
         if self.mist.no_shadows.is_none() {
             self.mist.no_shadows = texture(&device, MTLPixelFormat::Depth32Float, 1, 1, MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok();
         }
-        let (Some((_, glow)), Some((_, around)), Some(pattern), Some(detail), Some(no_shadows)) = (self.mist.glow.clone(), self.mist.around.clone(), self.mist.pattern.clone(), self.mist.detail.clone(), self.mist.no_shadows.clone()) else { return };
+        let (Some((_, glow)), Some((_, around)), Some(pattern), Some(wisps), Some(detail), Some(no_shadows)) = (self.mist.glow.clone(), self.mist.around.clone(), self.mist.pattern.clone(), self.mist.wisps.clone(), self.mist.detail.clone(), self.mist.no_shadows.clone()) else { return };
         // The shadow pass's map and parameters; without it stand-ins the shader doesn't read.
         let (shadow_map, shadow_params) = match &frame.shadows {
             Some((map, params)) => (map.clone(), params.clone()),
@@ -314,10 +322,9 @@ impl Renderer {
         let on_map = [0, 1].map(|i| -frame.params[i].rem_euclid(COLUMN as f32));
         let volume = [on_map[0], on_map[1], COLUMN as f32, 6.0 * frame.params[25], lights.width() as f32, lights.height() as f32, lights.depth() as f32, 0.0];
         let Some(encoder) = commands.computeCommandEncoder() else { return };
-        encoder.setComputePipelineState(&lighting);
-        // SAFETY: textures and buffers as the kernel declares them, live until the commands are done.
+        // SAFETY: textures and buffers as the kernels declare them, live until the commands are done.
         unsafe {
-            for (i, t) in [&lights, &pattern, &glow, &flow, &detail, &shadow_map, &around, &floors, &sky].into_iter().enumerate() {
+            for (i, t) in [&dense, &wisps, &glow, &flow, &detail, &shadow_map, &around, &floors, &sky, &dense, &pattern].into_iter().enumerate() {
                 encoder.setTexture_atIndex(Some(t), i);
             }
             encoder.setBytes_length_atIndex(NonNull::from(&frame.params).cast(), std::mem::size_of_val(&frame.params), 0);
@@ -326,9 +333,16 @@ impl Renderer {
             encoder.setBytes_length_atIndex(NonNull::new(shadow_params.as_ptr() as *mut std::ffi::c_void).unwrap(), shadow_params.len(), 4);
             encoder.setBytes_length_atIndex(NonNull::from(&cloud_params).cast(), std::mem::size_of_val(&cloud_params), 5);
         }
-        encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: lights.width(), height: lights.height(), depth: lights.depth() }, MTLSize { width: 8, height: 8, depth: 4 });
+        // A thread a column. The light's go through what the first ones wrote: an encoder's dispatches
+        // run one after the other.
+        for (kernel, out) in [(&filling, &dense), (&lighting, &lights)] {
+            encoder.setComputePipelineState(kernel);
+            // SAFETY: as above; the first texture is the one written.
+            unsafe { encoder.setTexture_atIndex(Some(out), 0) };
+            encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: out.width(), height: out.height(), depth: 1 }, MTLSize { width: 8, height: 8, depth: 1 });
+        }
         encoder.endEncoding();
-        let sources = Sources { params: frame.params, fit, grid, volume, plane, scenery, pattern, glow, flow, detail, lights, around, floors, fine_depths, fine_edges, map_depths };
+        let sources = Sources { params: frame.params, fit, grid, volume, plane, scenery, wisps, glow, flow, detail, lights, around, floors, fine_depths, fine_edges, map_depths };
         if self.mist_layers(&commands, &sources, &full, false).is_none() {
             return;
         }
@@ -388,7 +402,7 @@ impl Renderer {
             }
             encoder.setRenderPipelineState(&low_pipeline);
             encoder.setFragmentTexture_atIndex(Some(&self.depth), 0);
-            encoder.setFragmentTexture_atIndex(Some(&s.pattern), 1);
+            encoder.setFragmentTexture_atIndex(Some(&s.wisps), 1);
             encoder.setFragmentTexture_atIndex(Some(&s.glow), 2);
             encoder.setFragmentTexture_atIndex(Some(&s.flow), 3);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&s.params).cast(), std::mem::size_of_val(&s.params), 0);

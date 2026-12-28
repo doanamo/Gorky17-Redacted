@@ -15,6 +15,7 @@
 
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::ops::Range;
 
 use super::Flow;
 
@@ -77,8 +78,10 @@ const FILLS: f32 = 10.0;
 const THINS: f32 = 7.0;
 /// How much of how far the flow has carried the mist a path's edge goes with it.
 const WOBBLES: f32 = 0.6;
-/// The rounds that keep the flow's volume, each step.
+/// The rounds that keep the flow's volume, each step: an even number, as each writes from one of two
+/// pictures of the pressure into the other.
 const ROUNDS: usize = 10;
+const _: () = assert!(ROUNDS.is_multiple_of(2));
 /// The farthest the mist counts as carried (map pixels): the picture's range.
 pub const REACH: f32 = 48.0;
 /// The most churning the picture holds.
@@ -236,9 +239,9 @@ pub struct Wake<Who> {
     /// Per cell, whether the way to the cell left, right, above and below is open (1) or into the
     /// scenery (0).
     ways: [Vec<f32>; 4],
-    /// Per cell stepped: where its mist was a step ago (the cell at the upper left of that place)
-    /// and the shares of the four cells around it and of the cell itself (for those in the scenery).
-    came: Vec<(u32, [f32; 5])>,
+    /// What the flow carries, a cell's six values side by side, then how fast it flows (squared; 0 in
+    /// the scenery) and nothing: a step looks up four cells for each, all their values at once.
+    carried: Vec<[f32; 8]>,
     whole: Vec<f32>,
     /// Per cell stepped, the fastest (squared) of the flows its own was mixed from at the last
     /// step: how fast it was before the grid smeared it.
@@ -288,7 +291,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             blown: vec![0.0; cells],
             solid: vec![false; cells],
             ways: std::array::from_fn(|_| vec![0.0; cells]),
-            came: Vec::new(),
+            carried: vec![[0.0; 8]; cells],
             whole: vec![0.0; cells],
             unsmeared: vec![0.0; cells],
             spare: vec![0.0; cells],
@@ -627,79 +630,68 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         let Some([x0, y0, x1, y1]) = self.flowing else { return };
         // The fastest flow now (squared), with all that moves the mist in it: nothing below may
         // make any cell faster than that.
-        let mut fastest = 0.0f32;
-        for y in y0..=y1 {
-            for i in y * ACROSS + x0..=y * ACROSS + x1 {
-                fastest = fastest.max(self.fields[U][i] * self.fields[U][i] + self.fields[V][i] * self.fields[V][i]);
-            }
-        }
+        let [u, v, ..] = &self.fields;
+        let fastest = rows([x0, y0, x1, y1]).map(|row| most_of(&u[row.clone()], &v[row], |u, v| u * u + v * v)).fold(0.0, f32::max);
         self.whirl([x0, y0, x1, y1], hx, hy);
         self.level([x0, y0, x1, y1], hx, hy);
         // All goes where the flow takes it: each cell's values come from where its mist was a step
         // ago, between four cells; those in the scenery count as the cell itself.
-        self.came.clear();
-        let (u, v) = (&self.fields[U], &self.fields[V]);
+        let [u, v, carried_x, carried_y, extra, lift] = &mut self.fields;
+        // As far around the cells stepped as the fastest of them reaches, and the next cell.
+        let farthest = rows([x0, y0, x1, y1]).map(|row| most_of(&u[row.clone()], &v[row], |u, v| u.abs().max(v.abs()))).fold(0.0, f32::max);
+        let by = (farthest * STEP / hx.min(hy)) as usize + 2;
+        for row in rows([x0.saturating_sub(by), y0.saturating_sub(by), (x1 + by).min(ACROSS - 1), (y1 + by).min(DOWN - 1)]) {
+            let values = u[row.clone()].iter().zip(&v[row.clone()]).zip(&carried_x[row.clone()]).zip(&carried_y[row.clone()]).zip(&extra[row.clone()]).zip(&lift[row.clone()]);
+            for ((cell, solid), (((((u, v), x), y), extra), lift)) in self.carried[row.clone()].iter_mut().zip(&self.solid[row]).zip(values) {
+                *cell = [*u, *v, *x, *y, *extra, *lift, if *solid { 0.0 } else { u * u + v * v }, 0.0];
+            }
+        }
+        let (calm, settle) = ((-STEP / CALMS).exp(), (-STEP / SETTLES).exp());
+        // The flow carries the mist along, calms and lets what it churned up settle. No cell flows
+        // faster than the fastest did before the step: keeping the flow's volume is done roughly
+        // (a few rounds, from a pressure a step old, between cells the scenery cuts apart), and
+        // among scattered scenery it could otherwise feed a jet that never dies down.
+        let most = fastest * (calm * calm);
+        let (carried, solid, unsmeared) = (&self.carried[..], &self.solid[..], &mut self.unsmeared[..]);
         for y in y0..=y1 {
             for x in x0..=x1 {
                 let i = y * ACROSS + x;
-                let from_x = (x as f32 - u[i] * STEP / hx).clamp(0.0, (ACROSS - 1) as f32 - 1e-3);
-                let from_y = (y as f32 - v[i] * STEP / hy).clamp(0.0, (DOWN - 1) as f32 - 1e-3);
-                let (fx, fy) = (from_x.fract(), from_y.fract());
-                let j = from_y as usize * ACROSS + from_x as usize;
+                let own = &carried[i];
+                let from_x = (x as f32 - own[U] * STEP / hx).clamp(0.0, (ACROSS - 1) as f32 - 1e-3);
+                let from_y = (y as f32 - own[V] * STEP / hy).clamp(0.0, (DOWN - 1) as f32 - 1e-3);
+                let (left, top) = (from_x as usize, from_y as usize);
+                let (fx, fy) = (from_x - left as f32, from_y - top as f32);
+                let j = top * ACROSS + left;
+                let ([a, b], [c, d]) = (two(carried, j), two(carried, j + ACROSS));
                 let mut shares = [(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy, fx * fy, 0.0];
-                if self.solid[i] {
+                let (above, below) = (two(solid, j), two(solid, j + ACROSS));
+                let walls = [above[0], above[1], below[0], below[1]];
+                if solid[i] {
                     shares = [0.0, 0.0, 0.0, 0.0, 1.0];
-                }
-                for (k, n) in [j, j + 1, j + ACROSS, j + ACROSS + 1].into_iter().enumerate() {
-                    if self.solid[n] {
+                } else if walls != [false; 4] {
+                    for (k, _) in walls.iter().enumerate().filter(|(_, wall)| **wall) {
                         shares[4] += shares[k];
                         shares[k] = 0.0;
                     }
                 }
                 // The fastest of the flows the cell's own is mixed from: what the whirls may be
                 // kept turning up to.
-                let fast = |n: usize| if self.solid[n] { 0.0 } else { u[n] * u[n] + v[n] * v[n] };
-                self.unsmeared[i] = fast(j).max(fast(j + 1)).max(fast(j + ACROSS)).max(fast(j + ACROSS + 1)).max(fast(i));
-                self.came.push((j as u32, shares));
-            }
-        }
-        for field in self.fields.iter_mut() {
-            let mut came = self.came.iter();
-            for y in y0..=y1 {
-                for x in x0..=x1 {
-                    let i = y * ACROSS + x;
-                    let &(j, w) = came.next().expect("one for each cell stepped");
-                    let j = j as usize;
-                    self.spare[i] = w[0] * field[j] + w[1] * field[j + 1] + w[2] * field[j + ACROSS] + w[3] * field[j + ACROSS + 1] + w[4] * field[i];
+                unsmeared[i] = a[6].max(b[6]).max(c[6]).max(d[6]).max(own[6]);
+                let mut now = [0.0f32; 8];
+                for k in 0..8 {
+                    now[k] = shares[0] * a[k] + shares[1] * b[k] + shares[2] * c[k] + shares[3] * d[k] + shares[4] * own[k];
                 }
-            }
-            for y in y0..=y1 {
-                let row = y * ACROSS + x0..=y * ACROSS + x1;
-                field[row.clone()].copy_from_slice(&self.spare[row]);
-            }
-        }
-        let (calm, settle) = ((-STEP / CALMS).exp(), (-STEP / SETTLES).exp());
-        let calm_squared = calm * calm;
-        // The flow carries the mist along, calms and lets what it churned up settle. No cell flows
-        // faster than the fastest did before the step: keeping the flow's volume is done roughly
-        // (a few rounds, from a pressure a step old, between cells the scenery cuts apart), and
-        // among scattered scenery it could otherwise feed a jet that never dies down.
-        let most = fastest * calm_squared;
-        let [u, v, carried_x, carried_y, _, lift] = &mut self.fields;
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                let i = y * ACROSS + x;
-                carried_x[i] = (carried_x[i] + u[i] * STEP).clamp(-REACH, REACH);
-                carried_y[i] = (carried_y[i] + v[i] * STEP).clamp(-REACH, REACH);
-                u[i] *= calm;
-                v[i] *= calm;
-                let now = u[i] * u[i] + v[i] * v[i];
-                if now > most {
-                    let less = (most / now).sqrt();
-                    u[i] *= less;
-                    v[i] *= less;
+                carried_x[i] = (now[X] + now[U] * STEP).clamp(-REACH, REACH);
+                carried_y[i] = (now[Y] + now[V] * STEP).clamp(-REACH, REACH);
+                extra[i] = now[EXTRA];
+                let (mut across, mut down) = (now[U] * calm, now[V] * calm);
+                let fast = across * across + down * down;
+                if fast > most {
+                    let less = (most / fast).sqrt();
+                    (across, down) = (across * less, down * less);
                 }
-                lift[i] = (lift[i] * settle).clamp(0.0, CHURNED);
+                (u[i], v[i]) = (across, down);
+                lift[i] = (now[LIFT] * settle).clamp(0.0, CHURNED);
             }
         }
     }
@@ -759,23 +751,23 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         let [u, v, ..] = &mut self.fields;
         let turning = &mut self.piling;
         let (xa, ya, xb, yb) = (x0.saturating_sub(1).max(1), y0.saturating_sub(1).max(1), (x1 + 1).min(ACROSS - 2), (y1 + 1).min(DOWN - 2));
-        for y in ya..=yb {
-            for x in xa..=xb {
-                let i = y * ACROSS + x;
-                turning[i] = (v[i + 1] - v[i - 1]) / (2.0 * hx) - (u[i + ACROSS] - u[i - ACROSS]) / (2.0 * hy);
+        for row in rows([xa, ya, xb, yb]) {
+            let (sides, above, below) = around_row(v, &row).with(u, &row);
+            for (k, turning) in turning[row].iter_mut().enumerate() {
+                *turning = (sides[k + 2] - sides[k]) / (2.0 * hx) - (below[k] - above[k]) / (2.0 * hy);
             }
         }
         for y in (ya + 1)..yb {
             for x in (xa + 1)..xb {
                 let i = y * ACROSS + x;
-                if self.solid[i] {
+                // Only what turns for good: the faintest whirls are left to die down.
+                let turns = ((turning[i].abs() - 0.6) / 2.4).clamp(0.0, 1.0);
+                if turns <= 0.0 || self.solid[i] {
                     continue;
                 }
                 let toward = [(turning[i + 1].abs() - turning[i - 1].abs()) / (2.0 * hx), (turning[i + ACROSS].abs() - turning[i - ACROSS].abs()) / (2.0 * hy)];
-                let length = toward[0].hypot(toward[1]);
-                // Only what turns for good: the faintest whirls are left to die down.
-                let turns = ((turning[i].abs() - 0.6) / 2.4).clamp(0.0, 1.0);
-                if length > 1e-5 && turns > 0.0 {
+                let length = (toward[0] * toward[0] + toward[1] * toward[1]).sqrt();
+                if length > 1e-5 {
                     let push = WHIRLS * turns * hx * turning[i] * STEP / length;
                     let before = u[i] * u[i] + v[i] * v[i];
                     u[i] += toward[1] * push;
@@ -802,42 +794,49 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         let [u, v, ..] = &mut self.fields;
         let [left, right, above, below] = &self.ways;
         let (ax, ay) = (1.0 / (hx * hx), 1.0 / (hy * hy));
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                let i = y * ACROSS + x;
-                if self.solid[i] {
-                    (u[i], v[i]) = (0.0, 0.0);
+        // The open ways of a row's cells: to the left, right, above and below.
+        let ways = |row: &Range<usize>| [&left[row.clone()], &right[row.clone()], &above[row.clone()], &below[row.clone()]];
+        for row in rows([x0, y0, x1, y1]) {
+            let [left, right, above, below] = ways(&row);
+            let (u, v, whole, solid) = (&mut u[row.clone()], &mut v[row.clone()], &mut self.whole[row.clone()], &self.solid[row]);
+            for k in 0..whole.len() {
+                if solid[k] {
+                    (u[k], v[k]) = (0.0, 0.0);
                 }
                 // A way into the scenery counts as a way to the cell itself: nothing is pushed into it.
-                let ways = ax * (left[i] + right[i]) + ay * (above[i] + below[i]);
-                self.whole[i] = if ways > 0.0 { 1.0 / ways } else { 0.0 };
+                let ways = ax * (left[k] + right[k]) + ay * (above[k] + below[k]);
+                whole[k] = if ways > 0.0 { 1.0 / ways } else { 0.0 };
             }
         }
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                let i = y * ACROSS + x;
-                self.piling[i] = (u[i + 1] - u[i - 1]) / (2.0 * hx) + (v[i + ACROSS] - v[i - ACROSS]) / (2.0 * hy);
+        for row in rows([x0, y0, x1, y1]) {
+            let (sides, above, below) = around_row(u, &row).with(v, &row);
+            for (k, piling) in self.piling[row].iter_mut().enumerate() {
+                *piling = (sides[k + 2] - sides[k]) / (2.0 * hx) + (below[k] - above[k]) / (2.0 * hy);
             }
+        }
+        // Each round reads the one picture of the pressure and writes the other, so both have the
+        // cells around those stepped.
+        for row in rows([x0 - 1, y0 - 1, x1 + 1, y1 + 1]) {
+            self.spare[row.clone()].copy_from_slice(&self.pressure[row]);
         }
         for _ in 0..ROUNDS {
-            let p = &self.pressure;
-            for y in y0..=y1 {
-                for x in x0..=x1 {
-                    let i = y * ACROSS + x;
-                    self.spare[i] = (ax * (left[i] * p[i - 1] + right[i] * p[i + 1]) + ay * (above[i] * p[i - ACROSS] + below[i] * p[i + ACROSS]) - self.piling[i]) * self.whole[i];
+            for row in rows([x0, y0, x1, y1]) {
+                let [left, right, above, below] = ways(&row);
+                let (sides, over, under) = around_row(&self.pressure, &row).all();
+                let (piling, whole) = (&self.piling[row.clone()], &self.whole[row.clone()]);
+                for (k, next) in self.spare[row].iter_mut().enumerate() {
+                    *next = (ax * (left[k] * sides[k] + right[k] * sides[k + 2]) + ay * (above[k] * over[k] + below[k] * under[k]) - piling[k]) * whole[k];
                 }
             }
-            for y in y0..=y1 {
-                let row = y * ACROSS + x0..=y * ACROSS + x1;
-                self.pressure[row.clone()].copy_from_slice(&self.spare[row]);
-            }
+            std::mem::swap(&mut self.pressure, &mut self.spare);
         }
-        let p = &self.pressure;
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                let i = y * ACROSS + x;
-                u[i] -= (right[i] * (p[i + 1] - p[i]) + left[i] * (p[i] - p[i - 1])) / (2.0 * hx);
-                v[i] -= (below[i] * (p[i + ACROSS] - p[i]) + above[i] * (p[i] - p[i - ACROSS])) / (2.0 * hy);
+        for row in rows([x0, y0, x1, y1]) {
+            let [left, right, above, below] = ways(&row);
+            let (sides, over, under) = around_row(&self.pressure, &row).all();
+            for (k, (u, v)) in u[row.clone()].iter_mut().zip(&mut v[row]).enumerate() {
+                let p = sides[k + 1];
+                *u -= (right[k] * (sides[k + 2] - p) + left[k] * (p - sides[k])) / (2.0 * hx);
+                *v -= (below[k] * (under[k] - p) + above[k] * (p - over[k])) / (2.0 * hy);
             }
         }
     }
@@ -851,16 +850,16 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         for (field, banks) in [(&mut self.cleared, false), (&mut self.blown, false), (&mut self.fields[EXTRA], true)] {
             // How readily the mist goes between two cells: by how much of it the two have.
             let (rest, by) = if banks { (0.35, 0.5) } else { (1.0, -0.5) };
-            for y in y0..=y1 {
-                for x in x0..=x1 {
-                    let i = y * ACROSS + x;
-                    let f = field[i];
-                    let from = |j: usize, k: f32| k * (rest + by * (f + field[j])) * (field[j] - f);
-                    self.spare[i] = f + left[i] * from(i - 1, kx) + right[i] * from(i + 1, kx) + above[i] * from(i - ACROSS, ky) + below[i] * from(i + ACROSS, ky);
+            for row in rows([x0, y0, x1, y1]) {
+                let [left, right, above, below] = [&left[row.clone()], &right[row.clone()], &above[row.clone()], &below[row.clone()]];
+                let (sides, over, under) = around_row(field, &row).all();
+                for (k, next) in self.spare[row].iter_mut().enumerate() {
+                    let f = sides[k + 1];
+                    let from = |other: f32, much: f32| much * (rest + by * (f + other)) * (other - f);
+                    *next = f + left[k] * from(sides[k], kx) + right[k] * from(sides[k + 2], kx) + above[k] * from(over[k], ky) + below[k] * from(under[k], ky);
                 }
             }
-            for y in y0..=y1 {
-                let row = y * ACROSS + x0..=y * ACROSS + x1;
+            for row in rows([x0, y0, x1, y1]) {
                 field[row.clone()].copy_from_slice(&self.spare[row]);
             }
         }
@@ -871,8 +870,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         let [before, now] = &mut self.shown;
         if let Some([x0, y0, x1, y1]) = self.between {
             for (before, now) in before.iter_mut().zip(now.iter()) {
-                for y in y0..=y1 {
-                    let row = y * ACROSS + x0..=y * ACROSS + x1;
+                for row in rows([x0, y0, x1, y1]) {
                     before[row.clone()].copy_from_slice(&now[row]);
                 }
             }
@@ -887,12 +885,12 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         self.between = cells;
         let Some([x0, y0, x1, y1]) = cells else { return };
         let [_, _, x, y, extra, lift] = &self.fields;
-        for row in y0..=y1 {
-            for i in row * ACROSS + x0..=row * ACROSS + x1 {
-                now[0][i] = x[i];
-                now[1][i] = y[i];
+        for row in rows([x0, y0, x1, y1]) {
+            now[0][row.clone()].copy_from_slice(&x[row.clone()]);
+            now[1][row.clone()].copy_from_slice(&y[row.clone()]);
+            now[3][row.clone()].copy_from_slice(&lift[row.clone()]);
+            for i in row {
                 now[2][i] = amount(&self.cleared, &self.blown, &self.solid, extra, x, y, i, flat) - 1.0;
-                now[3][i] = lift[i];
             }
         }
     }
@@ -915,18 +913,60 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             return;
         };
         let [before, now] = &self.shown;
-        for row in y0..=y1 {
-            for i in row * ACROSS + x0..=row * ACROSS + x1 {
-                let [x, y, more, lift] = std::array::from_fn(|k| before[k][i] + (now[k][i] - before[k][i]) * share);
-                let texel = &mut bytes[i * 8..i * 8 + 8];
-                texel[0..2].copy_from_slice(&short(0.5 + 0.5 * x / REACH));
-                texel[2..4].copy_from_slice(&short(0.5 + 0.5 * y / REACH));
-                texel[4..6].copy_from_slice(&short(0.4 * (1.0 + more)));
-                texel[6..8].copy_from_slice(&short(lift / CHURNED));
+        for row in rows([x0, y0, x1, y1]) {
+            // A field's row, as shown now.
+            let shown = |k: usize| before[k][row.clone()].iter().zip(&now[k][row.clone()]).map(|(before, now)| before + (now - before) * share);
+            let values = shown(0).zip(shown(1)).zip(shown(2)).zip(shown(3));
+            for (texel, (((x, y), more), lift)) in bytes[row.start * 8..row.end * 8].as_chunks_mut::<8>().0.iter_mut().zip(values) {
+                let [x, y, more, lift] = [0.5 + 0.5 * x / REACH, 0.5 + 0.5 * y / REACH, 0.4 * (1.0 + more), lift / CHURNED].map(short);
+                *texel = [x[0], x[1], y[0], y[1], more[0], more[1], lift[0], lift[1]];
             }
         }
         self.picture.version += 1;
     }
+}
+
+/// The cells of a range of them (left, top, right, bottom), a row at a time.
+fn rows([x0, y0, x1, y1]: [usize; 4]) -> impl Iterator<Item = Range<usize>> {
+    (y0..=y1).map(move |y| y * ACROSS + x0..y * ACROSS + x1 + 1)
+}
+
+/// A field beside a row's cells: the row with a cell more at either end, the row above and the one
+/// below. As slices of one length, so that the compiler works several cells at once.
+struct Beside<'a>(&'a [f32], &'a [f32], &'a [f32]);
+
+fn around_row<'a>(field: &'a [f32], row: &Range<usize>) -> Beside<'a> {
+    Beside(&field[row.start - 1..row.end + 1], &field[row.start - ACROSS..row.end - ACROSS], &field[row.start + ACROSS..row.end + ACROSS])
+}
+
+impl<'a> Beside<'a> {
+    fn all(self) -> (&'a [f32], &'a [f32], &'a [f32]) {
+        (self.0, self.1, self.2)
+    }
+
+    /// The cells at the sides from this field, those above and below from another.
+    fn with(self, other: &'a [f32], row: &Range<usize>) -> (&'a [f32], &'a [f32], &'a [f32]) {
+        let other = around_row(other, row);
+        (self.0, other.1, other.2)
+    }
+}
+
+/// Two cells side by side.
+fn two<T>(cells: &[T], i: usize) -> &[T; 2] {
+    cells[i..i + 2].try_into().expect("two of them")
+}
+
+/// The most `of` two fields' values over some cells (none below 0), eight cells at once.
+fn most_of(a: &[f32], b: &[f32], of: impl Fn(f32, f32) -> f32) -> f32 {
+    let mut most = [0.0f32; 8];
+    let (a8, b8) = (a.chunks_exact(8), b.chunks_exact(8));
+    let rest = a8.remainder().iter().zip(b8.remainder()).fold(0.0f32, |m, (&a, &b)| m.max(of(a, b)));
+    for (a, b) in a8.zip(b8) {
+        for k in 0..8 {
+            most[k] = most[k].max(of(a[k], b[k]));
+        }
+    }
+    most.into_iter().fold(rest, f32::max)
 }
 
 /// The cells of either: the least range with both in it.
@@ -942,8 +982,8 @@ fn both(a: Option<[usize; 4]>, b: Option<[usize; 4]>) -> Option<[usize; 4]> {
 /// of how far that has carried the mist), and comes back as the flow calms.
 fn amount(cleared: &[f32], blown: &[f32], solid: &[bool], extra: &[f32], carried_x: &[f32], carried_y: &[f32], i: usize, flat: f32) -> f32 {
     let (x, y) = ((i % ACROSS) as f32, (i / ACROSS) as f32);
-    let from = [x - WOBBLES * carried_x[i] / CELL, y - WOBBLES * carried_y[i] * flat / CELL];
-    (1.0 - sample(cleared, solid, cleared[i], from) - sample(blown, solid, blown[i], from) + extra[i]).clamp(LEAST, MOST)
+    let from = Between::new([x - WOBBLES * carried_x[i] / CELL, y - WOBBLES * carried_y[i] * flat / CELL]);
+    (1.0 - from.sample(cleared, solid, cleared[i]) - from.sample(blown, solid, blown[i]) + extra[i]).clamp(LEAST, MOST)
 }
 
 /// How much of the mist shoved from a middle a cell takes, by its share of the reach: most a
@@ -954,17 +994,38 @@ fn bank(share: f32) -> f32 {
     (-(far - 1.3) * (far - 1.3) / 0.12).exp()
 }
 
-/// A field's value at a place between cells; the scenery's cells count as `own`, the asking
-/// cell's value, so nothing comes out of them.
-fn sample(field: &[f32], solid: &[bool], own: f32, at: [f32; 2]) -> f32 {
-    let x = at[0].clamp(0.0, (ACROSS - 1) as f32 - 1e-3);
-    let y = at[1].clamp(0.0, (DOWN - 1) as f32 - 1e-3);
-    let (x0, y0) = (x as usize, y as usize);
-    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
-    let i = y0 * ACROSS + x0;
-    let of = |j: usize| if solid[j] { own } else { field[j] };
-    let (top, bottom) = (of(i) + (of(i + 1) - of(i)) * fx, of(i + ACROSS) + (of(i + ACROSS + 1) - of(i + ACROSS)) * fx);
-    top + (bottom - top) * fy
+/// A place between four cells: the one at its upper left, and how far it is from that to the next.
+struct Between {
+    cell: usize,
+    share: [f32; 2],
+}
+
+impl Between {
+    fn new(at: [f32; 2]) -> Between {
+        let x = at[0].clamp(0.0, (ACROSS - 1) as f32 - 1e-3);
+        let y = at[1].clamp(0.0, (DOWN - 1) as f32 - 1e-3);
+        let (x0, y0) = (x as usize, y as usize);
+        Between { cell: y0 * ACROSS + x0, share: [x - x0 as f32, y - y0 as f32] }
+    }
+
+    /// A field's value there; the scenery's cells count as `own`, the asking cell's value, so
+    /// nothing comes out of them.
+    #[inline(always)]
+    fn sample(&self, field: &[f32], solid: &[bool], own: f32) -> f32 {
+        let (above, below) = (two(field, self.cell), two(field, self.cell + ACROSS));
+        // Mostly there is nothing around to mix.
+        if own == 0.0 && *above == [0.0; 2] && *below == [0.0; 2] {
+            return 0.0;
+        }
+        let (walls_above, walls_below) = (two(solid, self.cell), two(solid, self.cell + ACROSS));
+        let of = |value: f32, wall: bool| if wall { own } else { value };
+        let across = |cells: &[f32; 2], walls: &[bool; 2]| {
+            let (left, right) = (of(cells[0], walls[0]), of(cells[1], walls[1]));
+            left + (right - left) * self.share[0]
+        };
+        let (top, bottom) = (across(above, walls_above), across(below, walls_below));
+        top + (bottom - top) * self.share[1]
+    }
 }
 
 #[cfg(test)]
@@ -1347,11 +1408,12 @@ mod tests {
                     let at = [x0 as f32 + (k % (w * by)) as f32 / by as f32, y0 as f32 + (k / (w * by)) as f32 / by as f32];
                     let i = at[1] as usize * ACROSS + at[0] as usize;
                     let much = 0.4 * amount(&wake.cleared, &wake.blown, &wake.solid, extra, x, y, i, flat);
-                    let carried = [sample(x, &wake.solid, 0.0, at), sample(y, &wake.solid, 0.0, at)];
+                    let from = Between::new(at);
+                    let carried = [from.sample(x, &wake.solid, 0.0), from.sample(y, &wake.solid, 0.0)];
                     let from = [at[0] * CELL - carried[0], at[1] * CELL / flat - carried[1]];
                     let stripes = 0.5 + 0.25 * ((from[0] * 0.35).sin() + (from[1] * 0.35).sin());
                     let grey = 255.0 * (much * (0.55 + 0.9 * stripes)).min(1.0);
-                    let churned = sample(lift, &wake.solid, 0.0, at) / CHURNED;
+                    let churned = Between::new(at).sample(lift, &wake.solid, 0.0) / CHURNED;
                     let colour = if wake.solid[i] { [200.0, 60.0, 30.0] } else { [grey * (1.0 - churned), grey * (1.0 - 0.6 * churned), grey] };
                     pixel.copy_from_slice(&[colour[0] as u8, colour[1] as u8, colour[2] as u8, 255]);
                 }

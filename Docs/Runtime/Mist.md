@@ -102,7 +102,7 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   picture (`01__port_heavy`) has one depth, 0.5, as no walk grid is its own.
 
 ## Wisps and drift
-- **Two layers of the pattern's plain noise (`clouds.rs`, `pattern`)**, stretched along the drift into streaks, each going at its own pace and sliding
+- **Two layers of the pattern's plain noise (`clouds.rs`, `wisps`: a small picture of its own, see "The passes")**, stretched along the drift into streaks, each going at its own pace and sliding
   slowly across it, both bent by a third that goes slower still: the wisps change shape as they go. Finer than the
   clouds' shadows, which are wide dark patches.
 - **From a battle's low camera they are stretched away from it** (`stretch`): seen under less than 34 degrees (the
@@ -145,7 +145,10 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   shadow all through: it passed for a stain on the ground, and its gaps and the clouds' shadows were the same soft
   dark patches. The columns lie fixed on the map, as the low mist's pixels do ("The passes").
 - **The banks throw shadows on each other:** each cell goes toward the light through the mist, so every lump and every
-  bank the fluid leaves has a lit side and shades what lies behind it. The light stands to the upper right, as the clouds' moon, in every
+  bank the fluid leaves has a lit side and shades what lies behind it. How much mist there is is worked out once for each
+  cell first (`mist_fill`), and the ways to the light look it up there; past the grid's edge, which is the screen's,
+  they take the mist itself. Each cell needs its own bend of the wisps: eased between a column's foot and its top, the
+  banks' shadows fell elsewhere. The light stands to the upper right, as the clouds' moon, in every
   location (the painting tells no direction), but lower (`MIST_LEAN`): on the moon's own steep way the mist is too thin a layer for its shadows to show.
 - **The casters' shadows fall into it:** where the shadow pass ran, each cell is looked up in its shadow map and keeps
   0.2 of its light in shadow, so who stands in the mist throws a soft shadow through it. Without this the mist hid the
@@ -274,7 +277,8 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   stepped in between), so it is kept until the last of them is done. Given back after the first, it was overwritten
   while a slow GPU still read it, for a grid that had moved on.
 - **Check:** `--ground-mist-debug 4` shows the fluid alone (carried to the right redder, down the picture greener, less
-  mist darker, churned up paler). The unit test `preview` writes pictures of a walk past a crate and of a blast, seen
+  mist darker, churned up paler). A change that only makes the step faster keeps every picture's bytes: run the old and
+  the new `flow.rs` side by side through walks, blasts and scattered scenery. The unit test `preview` writes pictures of a walk past a crate and of a blast, seen
   from above, and prints what the fluid costs a frame:
   `MIST_PREVIEW=<folder> cargo test --release --offline --manifest-path Source/Runtime/Cargo.toml mist::flow -- --ignored --nocapture`.
 
@@ -369,6 +373,11 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   a grain of under one of the picture's 256 levels against bands, then blended over the twin as the first draw of its
   next pass, after the light. The game's effects, flames and status texts are drawn after it, over it. A dying body fading
   out comes after it too and gets a mist of its own (`Models.md`, "See-through models drawn whole").
+- **The wisps have a small picture of their own** (`clouds.rs`, `wisps`: 128 × 128, one value a texel). Look-ups of the
+  fine layer lie several texels apart from one low pixel to the next, so the picture has to fit the GPU's texture cache:
+  from the clouds' pattern (256 × 256, two values), a single one of them a step made up a quarter of the march. Its texels are
+  fitted to what the linear filter makes of them; plain means of the pattern's put some eight times as many of the
+  mist's pixels off by more than 4 of 256 levels.
 - **Where the scenery's depths end, the mist meets them in a ramp:** the mist would end with the depths from one twin
   pixel to the next (a pipe before the misty ground behind it). Near an edge a pixel of the scenery takes the mist of
   both sides' surfaces, as it is at that pixel, by the edge's soft form the depths' upscaling keeps beside them
