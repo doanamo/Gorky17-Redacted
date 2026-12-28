@@ -526,7 +526,7 @@ const PLANE_FILL: u16 = 0xf81f ^ MARK;
 pub const PLANE_DEPTH_FILL: u16 = 0xfffe;
 
 
-const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("depth_of_field.metal"), include_str!("bloom.metal"), include_str!("colour_grade.metal"), include_str!("dust.metal"), include_str!("embers.metal"), include_str!("scorch.metal"), include_str!("blood.metal"), include_str!("fire.metal"), include_str!("smaa.metal"), include_str!("models.metal"));
+const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("depth_of_field.metal"), include_str!("dust.metal"), include_str!("embers.metal"), include_str!("scorch.metal"), include_str!("blood.metal"), include_str!("fire.metal"), include_str!("smaa.metal"), include_str!("bloom.metal"), include_str!("colour_grade.metal"), include_str!("models.metal"));
 
 /// How the game's own 640×480 picture is scaled into the twins (`--filter`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -348,27 +348,38 @@ effect: `Features.md`; cost: `Performance.md`, "Cost of the options".
 - **What glows is far brighter than what surrounds it,** not merely bright: the paintings are dark, with next to nothing
   near white, so a plain threshold low enough for the lamps also takes pale ground and mist, and the whole street glows.
   The mean of some 20 game pixels around is what a light has to outshine. What is nearly white glows too.
-- **The eye gets used to a bright place** (`used_to_light`): the mean of some 60 game pixels around decides how much of the
-  glow is left, next to nothing in the lab's lit halls, whose pale walls and turquoise floor would burn out. It is each place's
-  own, not the whole picture's: a small lamp in the dark keeps its glow with a bright hall in view, and nothing
-  brightens or dims all over as the view scrolls. The museum's lights lie at 0.06 to 0.09 (linear), the lab's at 0.2 and over.
-- **The surroundings are looked at before the fires are drawn** (`look_around`): by its own light a wide fire stands in as
-  bright a place as the lab's walkway, and would hardly glow.
-- **At the game's own size:** lights are found in the scene shrunk to one pixel for each of the game's, so the glow is as
-  wide at any resolution and costs the same.
-- **When:** after the scene, its fires and the depth of field, before the texts, the brackets and the interface, which must
-  not glow. **Known gap:** the effects the game draws after the shadows (its muzzle flashes and sprites) come later too
-  and have no glow.
-- **Check:** with and without `--no-bloom`, the monitors in the museum's hall glow and so does burning ground (`Fire.md`);
-  `04_city`'s ground and the walkway in `05_laboratory` do not.
+- **The eye gets used to a bright place** (`used_to_light`): the mean of some 60 game pixels around decides how much of
+  the glow is left, next to nothing in the lab's lit halls, whose pale walls and turquoise floor would burn out. It is
+  each place's own, not the whole picture's: a small lamp in the dark keeps its glow with a bright hall in view, and
+  nothing brightens or dims all over as the view scrolls. The museum's lights lie at 0.06 to 0.09 (linear), the lab's at
+  0.2 and over.
+- **The surroundings are looked at before the fires are drawn** (`look_around`): by its own light a wide fire stands in
+  as bright a place as the lab's walkway, and would hardly glow.
+- **At the game's own size:** lights are found in the scene shrunk to one pixel for each of the game's, so the glow is
+  as wide at any resolution and costs the same.
+- **When:** after the scene, its fires and the depth of field, before the texts, the brackets and the interface, which
+  must not glow. **Known gap:** the effects the game draws after the shadows (its muzzle flashes and sprites) come later
+  too and have no glow.
+- **Check:** with and without `--no-bloom`, the monitors in the museum's hall glow and so does burning ground
+  (`Fire.md`); `04_city`'s ground and the walkway in `05_laboratory` do not.
 
-## Colour grade
+## Colour grade and vignette
 Direct3D (Metal) only, not in F1's original look; the last step over the scene (`render/colour_grade.rs`).
 - **Its aim is the original's saturation,** which the mist, the clouds' shadows and the light take some of. Dull colours
   gain the most and vivid ones hardly, so uniforms and paint do not turn garish.
-- **Contrast:** the darker parts get deeper, and what is lit in a dark place brighter. In a bright place (`used_to_light`,
-  as for the bloom) what is lit gets a little dimmer instead: brightened too, the lab's turquoise floor, the
-  brightest of the game, glared. What is nearly black stays as it is, or characters in shadow vanish.
+- **Contrast:** the darker parts get deeper, and what is lit in a dark place brighter. In a bright place
+  (`used_to_light`, as for the bloom) what is lit gets a little dimmer instead: brightened too, the lab's turquoise
+  floor, the brightest of the game, glared.
+- **The blacks go back to black:** the mist and the haze lay a thin grey over what the paintings leave black, and the
+  dark look goes with it though the mean brightness does not rise (the port at the start: a quarter of the original's
+  picture is under 3 of 256 levels, of the ungraded one's under 14). Pulled down much further, scenery the clouds shade
+  turns to mud (`01_port`'s tower).
+- **The 3D bodies are hardly darkened,** by this or the vignette, or characters in shadow vanish. The step that looks at
+  the surroundings keeps where they are in its small picture's alpha: the grade can't read the depths itself, as they
+  belong to the pass it draws in. At the game's size the edge is soft, so no outline shows.
+- **The vignette** is weak and round the middle of what the panel leaves to be seen: the depth of field blurs the
+  picture's edges already.
 - **Nothing gets bluer:** the light has a trace of warmth. Cool shadows made the mist look blue.
-- **Check:** `--save-screens` with `--start-look hardware`, with and without `--no-colour-grade`: the chroma over the
-  brightness lies between the ungraded picture's and about the original's.
+- **Check:** `--save-screens` with `--start-look hardware`, with and without `--no-colour-grade`: the darkest quarter
+  lies between the ungraded picture's and the original's, and the chroma over the brightness lies between the ungraded
+  picture's and about the original's.

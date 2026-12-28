@@ -21,19 +21,20 @@ impl Renderer {
     }
 
     /// `target`'s twin as it is now, with all that waits for it, graded.
-    pub fn colour_grade_pass(&mut self, target: Mem, depth: Option<Mem>, strength: f32) {
+    pub fn colour_grade_pass(&mut self, target: Mem, depth: Option<Mem>, strength: f32, vignette: f32) {
         if self.plain || !self.depth_ready {
             return;
         }
-        let (Some(pipeline), Some(place)) = (self.colour_grade_pipeline(), self.place_brightness()) else { return };
-        let values = [strength, self.size.0 as f32, self.size.1 as f32, 0.0];
+        let (Some(pipeline), Some([place, bodies])) = (self.colour_grade_pipeline(), self.place_brightness()) else { return };
+        let values = [strength, self.size.0 as f32, self.size.1 as f32, vignette];
         let encoder = self.encoder(target, depth);
         encoder.setRenderPipelineState(pipeline.of(&self.pass));
         encoder.setDepthStencilState(Some(&self.depth_state(8, false)));
         encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
-        // SAFETY: texture 0 and buffer 0 as the shader declares them.
+        // SAFETY: textures 0 and 1 and buffer 0 as the shader declares them.
         unsafe {
             encoder.setFragmentTexture_atIndex(Some(&place), 0);
+            encoder.setFragmentTexture_atIndex(Some(&bodies), 1);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&values).cast(), std::mem::size_of_val(&values), 0);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
         }

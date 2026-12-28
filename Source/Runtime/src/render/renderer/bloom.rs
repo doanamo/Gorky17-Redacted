@@ -68,9 +68,14 @@ fn draw(commands: &CommandBuffer, pipeline: &Pipeline, into: &Texture, from: &[&
     }
 }
 
-/// The twin's `colour` at the game's size (`Pictures::small`).
-fn shrink(commands: &CommandBuffer, small: &Pipeline, colour: &Texture, pictures: &Pictures) {
-    draw(commands, small, &pictures.small, &[colour], &[colour.width() as f32 / cols() as f32, colour.height() as f32 / H as f32, 0.0, 0.0]);
+/// The twin's `colour` at the game's size (`Pictures::small`), and where its 3D bodies are, by their outlines
+/// and the twin's depths.
+fn shrink(commands: &CommandBuffer, small: &Pipeline, colour: &Texture, bodies: Option<(Texture, Texture)>, pictures: &Pictures) {
+    let scale = [colour.width() as f32 / cols() as f32, colour.height() as f32 / H as f32];
+    match &bodies {
+        Some((outlines, depth)) => draw(commands, small, &pictures.small, &[colour, outlines, depth], &[scale[0], scale[1], 0.0, 1.0]),
+        None => draw(commands, small, &pictures.small, &[colour], &[scale[0], scale[1], 0.0, 0.0]),
+    }
 }
 
 /// `from` blurred into `b`, with a look-up every `pace` game pixels.
@@ -118,6 +123,11 @@ impl Renderer {
         self.bloom.pictures.clone()
     }
 
+    /// This frame's outlines of the 3D bodies, with the depths that tell which of them are seen.
+    fn bodies_seen(&self) -> Option<(Texture, Texture)> {
+        self.outlines.clone().filter(|_| !self.outline_objects.is_empty()).map(|o| (o, self.depth.clone()))
+    }
+
     /// How bright `target`'s twin as it is now is around each place (`Pictures::around`, `place`).
     pub fn surroundings_pass(&mut self, target: Mem) {
         let Some(index) = self.target_index(target.surface) else { return };
@@ -130,7 +140,7 @@ impl Renderer {
         self.end_pass();
         let colour = self.targets[index].color.clone();
         let Some(commands) = command_buffer(&self.queue) else { return };
-        shrink(&commands, &small, &colour, &pictures);
+        shrink(&commands, &small, &colour, self.bodies_seen(), &pictures);
         spread_out(&commands, &blur, &pictures.small, &pictures.around, 2.0);
         // From what is blurred already, a pixel of it a step.
         spread_out(&commands, &blur, &pictures.around.both, &pictures.place, PLACE.1 as f32);
@@ -138,9 +148,9 @@ impl Renderer {
         self.committed("surroundings", &commands);
     }
 
-    /// How bright each place is, for the colour grade; None before the first `surroundings_pass`.
-    pub(super) fn place_brightness(&self) -> Option<Texture> {
-        self.bloom.pictures.as_ref().map(|p| p.place.both.clone())
+    /// How bright each place is, and where 3D bodies are (its alpha), for the colour grade; None before the first `surroundings_pass`.
+    pub(super) fn place_brightness(&self) -> Option<[Texture; 2]> {
+        self.bloom.pictures.as_ref().map(|p| [p.place.both.clone(), p.small.clone()])
     }
 
     /// The glow of `target`'s twin as it is now, in a command buffer of its own, laid over the twin when its
@@ -157,7 +167,7 @@ impl Renderer {
         self.end_pass();
         let colour = self.targets[index].color.clone();
         let Some(commands) = command_buffer(&self.queue) else { return };
-        shrink(&commands, &small, &colour, &pictures);
+        shrink(&commands, &small, &colour, self.bodies_seen(), &pictures);
         draw(&commands, &lights, &pictures.lights, &[&pictures.small, &pictures.around.both, &pictures.place.both], &[0.0; 4]);
         for glow in &pictures.glows {
             // A look-up at every second pixel, between two of them; at every one for a narrow blur.

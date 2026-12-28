@@ -642,7 +642,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "colour-grade",
         default: "true",
         kind: Kind::Switch,
-        description: "Makes the darker parts of the scene deeper, lights in the dark brighter and wide bright places a little dimmer, and dull colours richer. Off: as the original, the colours as painted.",
+        description: "Makes the darker parts of the scene deeper, the blacks most, lights in the dark brighter and wide bright places a little dimmer, and dull colours richer. Off: as the original, the colours as painted.",
     },
     Setting {
         section: "Lighting",
@@ -650,6 +650,20 @@ pub const SETTINGS: &[Setting] = &[
         default: "1",
         kind: Kind::Number { min: 0.0, max: 2.0 },
         description: "How strong the colour grade is, 0-2.",
+    },
+    Setting {
+        section: "Lighting",
+        name: "vignette",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Darkens the scene a little toward the edges of the picture, which leads the eye to its middle. Off: as the original, as bright all over.",
+    },
+    Setting {
+        section: "Lighting",
+        name: "vignette-strength",
+        default: "1",
+        kind: Kind::Number { min: 0.0, max: 2.0 },
+        description: "How dark the edges of the picture get, 0-2.",
     },
     Setting {
         section: "Motion",

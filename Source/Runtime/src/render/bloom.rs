@@ -8,7 +8,7 @@ use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION};
 /// are drawn (render/shadows/penumbra.rs, `upload`), as the eye is used to the place and not to the flames.
 pub fn look_around() {
     let s = crate::state();
-    let wanted = (s.bloom && s.bloom_strength > 0.0 || s.colour_grade && s.colour_grade_strength > 0.0) && s.direct3d;
+    let wanted = (s.bloom && s.bloom_strength > 0.0 || s.colour_grade || s.vignette) && s.direct3d;
     if !wanted || CURRENT_SCREEN.get() != SCREEN_LOCATION || crate::render::original_look::drawing() || crate::render::enemy_pictures::recording() {
         return;
     }
