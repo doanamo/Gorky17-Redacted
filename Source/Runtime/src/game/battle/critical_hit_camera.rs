@@ -25,21 +25,24 @@ pub fn follows_zoom() -> bool {
     crate::state().critical_hit_camera && BATTLE_RUNNING.get() != 0
 }
 
-/// Replacement hook for `zoom_step`.
+/// Replacement hook for `zoom_step`, which also moves the camera to a hero's walk's end
+/// (walk_camera.rs).
 pub fn zoom_step() -> Flow {
+    zoom();
+    super::walk_camera::tick();
+    Flow::Done(())
+}
+
+fn zoom() {
     let runs = dolly_moves();
     // The attack gave the camera back first: without this the next one would start with a jump
     // to the old goal.
     if KEPT.take() && !runs && CAMERA_DOLLY.progress().get() >= 1.0 {
         CAMERA_DOLLY_ON.set(0);
     }
-    if !follows_zoom() {
-        return Flow::RunOriginal;
-    }
     camera::zoom_step::original();
-    if runs && !dolly_moves() && ZOOM.get() != ZOOM_TARGET.get() {
+    if follows_zoom() && runs && !dolly_moves() && ZOOM.get() != ZOOM_TARGET.get() {
         CAMERA_DOLLY_ON.set(1);
         KEPT.set(true);
     }
-    Flow::Done(())
 }

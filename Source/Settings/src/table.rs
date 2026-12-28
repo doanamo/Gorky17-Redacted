@@ -919,6 +919,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Battle pace",
+        name: "walk-camera",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Moves the camera smoothly to where a hero you send somewhere in a battle is going; moving the mouse to the edge of the picture takes it back. Off: as the original, the camera stays where it is.",
+    },
+    Setting {
+        section: "Battle pace",
         name: "enemy-pauses",
         default: "33",
         kind: Kind::Integer { min: 1, max: 100 },

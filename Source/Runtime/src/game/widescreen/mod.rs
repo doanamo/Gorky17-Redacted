@@ -733,8 +733,10 @@ fn script_move_x(x: i32, y: i32, what: &str) -> i32 {
 
 /// Replacement hook for `camera_glide_init`: in a wide frame the x argument moves left by half the
 /// extra width; the original then runs, its distance check included. Not with
-/// `--no-centred-camera`. The glide is noted for `glide_tick`.
+/// `--no-centred-camera`. The glide is noted for `glide_tick`, and takes the camera from
+/// walk_camera.rs.
 pub fn camera_glide(this: CameraGlide, x: i32, y: i32) -> Flow<u32> {
+    crate::game::battle::walk_camera::end();
     *GLIDE.lock().unwrap() = Some((this, LOOK_SHIFT.load(Ordering::Relaxed)));
     let moved = script_move_x(x, y, "move");
     if moved == x {

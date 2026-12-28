@@ -122,8 +122,10 @@ run() {
     # The game's own music, even if the user has put GOG's soundtrack in Soundtrack/.
     # TEST_OPTIONS="...": more options for every run (e.g. --no-smooth-models, to see a change's
     # old values come back).
+    # The scripts click at fixed places of the picture, also after a hero's walk: no walk camera
+    # unless a run asks for it (the first of two switches counts).
     # shellcheck disable=SC2086
-    "$P" --background --no-high-quality-soundtrack $renderer "$@" ${TEST_OPTIONS:-} --game-folder "$game" > "$log" 2>&1
+    "$P" --background --no-high-quality-soundtrack $renderer "$@" ${TEST_OPTIONS:-} --no-walk-camera --game-folder "$game" > "$log" 2>&1
     code=$?
     set -e
     # An input script whose wait never ended (input.rs, `wait`): the run went on to --quit-after-frames.

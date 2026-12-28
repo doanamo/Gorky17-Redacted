@@ -360,13 +360,14 @@ fn active_hero_name() -> Option<String> {
     ACTIVE_HERO.get().map(|h| unit_name(h.as_unit()))
 }
 
-/// Hook on `hero_walk_to`: a walk the game started.
+/// Hook on `hero_walk_to`: a walk the game started; the camera goes to its end (walk_camera.rs).
 pub fn walk(hero: Unit, x: i32, y: i32) -> Flow<bool> {
     let seed = RAND_SEED.get();
     before_action();
     let walked = battle::hero_walk_to::original(hero, x, y);
     if walked {
         note(Action::Walk { hero: unit_name(hero), x, y }, seed);
+        crate::game::battle::walk_camera::walk(hero, x, y);
     }
     Flow::Done(walked)
 }

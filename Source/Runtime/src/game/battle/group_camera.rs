@@ -28,11 +28,11 @@ use bridge::program::TICKS;
 use std::sync::Mutex;
 
 /// A place on the map, in pixels.
-type Place = (f64, f64);
+pub(super) type Place = (f64, f64);
 
 /// The row of the picture the middle of the enemies' feet goes to: their bodies are then about
 /// where `camera_follow` puts one's.
-const CENTRE_Y: f64 = 255.0;
+pub(super) const CENTRE_Y: f64 = 255.0;
 /// How far from the picture's middle an enemy may stand to be seen well: the picture's half less
 /// this at the sides, and this up and down (the panel covers the lowest rows).
 const SIDE_MARGIN: f64 = 70.0;
@@ -53,7 +53,7 @@ const ATTACK_PART: f64 = 0.6;
 /// How much more another part of the enemies must weigh for the camera to leave for it.
 const CLEARLY_MORE: f64 = 0.9;
 /// The spring's pull (per tick): nine tenths of a way takes 3.9 / pull ticks.
-const PULL: f64 = 0.14;
+pub(super) const PULL: f64 = 0.14;
 const ATTACK_PULL: f64 = 0.24;
 /// The fastest it goes, in map pixels a tick (below camera.rs's `JUMP`, a cut).
 const FASTEST: f64 = 45.0;
@@ -184,14 +184,14 @@ impl<U: Copy + PartialEq> Group<U> {
 
 /// The camera between whole pixels, on its way.
 #[derive(Clone, Copy, Debug)]
-struct Spring {
-    at: Place,
-    speed: Place,
+pub(super) struct Spring {
+    pub at: Place,
+    pub speed: Place,
 }
 
 impl Spring {
     /// A tick toward `goal`: the critically damped spring's exact step.
-    fn step(&mut self, goal: Place, pull: f64) {
+    pub fn step(&mut self, goal: Place, pull: f64) {
         let axis = |at: f64, speed: f64, goal: f64| {
             let (off, fade) = (at - goal, (-pull).exp());
             let turn = speed + pull * off;

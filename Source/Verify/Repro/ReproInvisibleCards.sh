@@ -23,7 +23,7 @@ run() {
     Build/Game --background --no-metal --deterministic --skip-intro-videos --skip-dialogues --trace --saves "$d/Saves" \
         --level 05__lab_generatorentrance --repair-items "$items" --input Source/Verify/Inputs/BattleInvisible.txt \
         --quit-after-frames 1800 --save-screens "$d/Shots" --screens-every 25 --screens-from 1350 \
-        --game-folder "$game" "$@" > "$d/Run.txt" 2>&1
+        --game-folder "$game" "$@" --no-walk-camera > "$d/Run.txt" 2>&1
     local code=$?
     set -e
     echo "$name: exit $code, fatal: $(grep -c 'fatal' "$d/Run.txt")"

@@ -204,7 +204,8 @@
   speech or an enemies' turn takes longer. `--quit-after-script N` ends the run N frames after its last line (with
   `--quit-after-frames` as the limit: a wait that never ends is then a difference), and `--repair-items "turn;…"` acts as
   the first heroes' turn starts. `ready` never comes once a battle is won, nor under the level-up screen: there a script
-  counts frames. Scripts whose checks look at pictures of fixed frames (the `direct3d` group's) keep to frames.
+  counts frames. A script's clicks are at fixed places of the picture, so `TestRuntime.sh` and the repros that walk a
+  hero in a battle turn the walk camera off (`--walk-camera` given to them turns it on). Scripts whose checks look at pictures of fixed frames (the `direct3d` group's) keep to frames.
 - **Every test is deterministic.** Only runs that stop before the game starts read the real clock (`start` checks it). A
   replay in real time is checked by hand with `ReplayBattle.sh`.
 - **Videos:** test runs skip intros and cut videos short; `video_skip.rs` lists which keys skip which videos.

@@ -86,6 +86,15 @@ own pose blending already is. Player view and switches: `Features.md`.
   while the game's camera, which clicks go by, went to the hero. Faded out (`FADE_LEVEL` or its
   target not 0) the camera jumps, the fade in showing the hero at once. `ReproCameraReturn.sh LOCATION SCRIPTLET` plays
   any cutscene and prints the camera's last moves and how far the picture ends from the game's camera.
+- **To a walk's end in battles** (`walk_camera.rs`; off: `--no-walk-camera`): in the heroes' turn the original moves the
+  camera only by edge scrolling and by a glide to a hero as it is selected, so a hero sent to the picture's edge walks
+  out of view or under the panel; out of battles its follow keeps the hero in the picture. The port moves the camera to
+  the walk's last square, not after the hero, so it doesn't turn with the path, with the spring of the enemies' camera
+  (`EnemyTurns.md`, "The camera on the group"); a glide would start at full speed. The glide to a hero just selected may
+  still run as the walk starts, and sets the camera's place each tick: it runs out without moving it. Whatever else
+  moves the camera ends the way there. Check: `ReplayBattle.sh … --deterministic --log-camera --walk-camera` prints
+  `camera: walk to square …` with its map point; the `camera` after it ends 320 left of and 255 above that point (more
+  to the left in a wide frame), or at the map's edge, and the turns compare as recorded.
 - **Checking:** `--log-camera` prints each drawing's position between pixels, where the tick's came from (`dolly`,
   `glide`, `tracked`) and the refresh's time; the step from frame to frame over the refreshes' times should stay even.
   Real-time runs: the Trabant battle (`--level 01__port_trabant`) with the mouse held at each screen edge (edge

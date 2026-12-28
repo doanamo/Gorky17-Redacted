@@ -1125,7 +1125,7 @@ pub fn unit_grid_move(unit: Unit, x: i32, y: i32, unused: u32);
 #[game_function(0x0048_f110, thiscall, sure, hook = replace)]
 pub fn fighter_face(this: Unit, x: i32, y: i32, at_once: u32);
 
-/// Thiscall on a hero, (x, y): walks it to the square along its path when its action points reach (the walk queued, the points spent); true when it walks; the normal mode's click on the ground; hooked (battle_replay).
+/// Thiscall on a hero, (x, y): walks it to the square along its path when its action points reach (the walk queued, the points spent); true when it walks; the normal mode's click on the ground; hooked (battle_replay, walk_camera.rs).
 #[game_function(0x0048_f610, thiscall, sure, hook = replace)]
 pub fn hero_walk_to(this: Unit, x: i32, y: i32) -> bool;
 

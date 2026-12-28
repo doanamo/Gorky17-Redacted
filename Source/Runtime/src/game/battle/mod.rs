@@ -27,6 +27,7 @@ pub mod incubus_blast;
 pub mod panel_hero;
 pub mod portrait;
 pub mod unit_cards;
+pub mod walk_camera;
 pub mod weapon_levels;
 pub mod hud_restore;
 pub mod immunity_messages;

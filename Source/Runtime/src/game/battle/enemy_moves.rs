@@ -356,7 +356,7 @@ fn line(from: Square, to: Square) -> Vec<Square> {
 }
 
 /// The unit's size per side (its exposure is its square count: 1, 4 or 9).
-fn side(unit: Unit) -> i32 {
+pub(super) fn side(unit: Unit) -> i32 {
     match unit.exposed().get_checked().map_or(1, |size| size.get()) {
         4 => 2,
         9 => 3,
@@ -1100,7 +1100,7 @@ fn attacks_under_way(list: &[Plan]) -> impl Iterator<Item = (&Plan, &Attack)> {
 }
 
 /// The middle of a unit of `side` squares standing on `square`, on the map.
-fn on_map((x, y): Square, side: i32) -> Option<(f64, f64)> {
+pub(super) fn on_map((x, y): Square, side: i32) -> Option<(f64, f64)> {
     let half = side as f64 / 2.0;
     super::unit_cards::grid_on_map(x as f64 + half, y as f64 + half).map(|[x, y]| (x as f64, y as f64))
 }

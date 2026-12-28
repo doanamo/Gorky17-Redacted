@@ -20,7 +20,7 @@ Tools/CopySave.sh Saves "$save" Build/Repro/WidescreenSaves 1
 set +e
 Build/Game --background ${RENDERER:---no-metal} --deterministic --skip-intro-videos --saves Build/Repro/WidescreenSaves \
     --input "${INPUT:-Source/Verify/Inputs/Continue.txt}" --quit-after-frames "$frames" --widescreen-width "$width" --log-camera \
-    --save-screens Build/Repro/WidescreenScreens --screens-every "${SCREENS_EVERY:-100}" "$@" --game-folder "$game" > Build/Repro/Widescreen.txt 2>&1
+    --save-screens Build/Repro/WidescreenScreens --screens-every "${SCREENS_EVERY:-100}" "$@" --no-walk-camera --game-folder "$game" > Build/Repro/Widescreen.txt 2>&1
 echo "exit code $?"
 grep -E "fatal|panic" Build/Repro/Widescreen.txt | cut -c1-220 | head
 grep "camera: draw" Build/Repro/Widescreen.txt | grep -oE "screen [0-9]+|view [0-9x]+|map [0-9x]+" | paste - - - | uniq -c
