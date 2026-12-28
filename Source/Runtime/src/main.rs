@@ -1110,7 +1110,7 @@ fn main() {
     platform::mac::trap::DISABLED.store(!on("--confine-cursor"), Relaxed);
     platform::mac::audio::MUSIC_TOGGLE.store(on("--music-toggle"), Relaxed);
     platform::mac::audio::PAUSE_SOUND.store(on("--pause-sound"), Relaxed);
-    platform::miles::CITY_CROW.store(on("--city-crow"), Relaxed);
+    platform::miles::FIX_MISSING.store(on("--fix-missing-sounds"), Relaxed);
     platform::mac::audio::SOFT_MUSIC_STOP.store(on("--resume-music"), Relaxed);
     game::menus::quick_save::ENABLED.store(on("--quick-save"), Relaxed);
     if setting("--start-look", |v| Some(v == "original")) {

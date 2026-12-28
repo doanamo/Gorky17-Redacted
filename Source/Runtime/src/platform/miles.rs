@@ -8,7 +8,7 @@
 //! the effects) and **MP3** (the music, MPEG-1, and the speech, MPEG-2). Both are decoded at once
 //! into the mixer's format (ffmpeg.rs: MP3 through FFmpeg, WAV here, both resampled to 44.1 kHz
 //! stereo) and played by audio.rs. One effect, the city's crow (`portcrow1`), is a WAV in
-//! Microsoft's ADPCM, which Miles refuses: the original never plays it (`CITY_CROW`).
+//! Microsoft's ADPCM, which Miles refuses: the original never plays it (`FIX_MISSING`).
 //!
 //! **What the game sees follows the clock** (clock.rs), in every mode: a sound started at time t
 //! plays until t + its length × its play count, so `AIL_quick_status` (1 done, 2 loaded, 3
@@ -23,8 +23,9 @@ use bridge::windows::WinCall;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// The setting `city-crow`: WAVs in Microsoft's ADPCM are loaded too. Off: refused, as by Miles.
-pub static CITY_CROW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The setting `fix-missing-sounds`: sounds Miles refuses, so that the original never plays them,
+/// are loaded: WAVs in Microsoft's ADPCM.
+pub static FIX_MISSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Miles' sound handles as the game gets them: SOUND_HANDLES + 4 × number (never 0).
 const SOUND_HANDLES: u32 = 0x0000_9000;
@@ -119,7 +120,7 @@ fn decode(data: &[u8]) -> Result<(Vec<i16>, String), String> {
         let samples: Vec<i16> = match (tag, bits) {
             (1, 16) => pcm.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect(),
             (1, 8) => pcm.iter().map(|&b| (b as i16 - 128) << 8).collect(),
-            (2, 4) if CITY_CROW.load(std::sync::atomic::Ordering::Relaxed) => {
+            (2, 4) if FIX_MISSING.load(std::sync::atomic::Ordering::Relaxed) => {
                 let mut samples = decode_ms_adpcm(pcm, channels as usize, header).ok_or("WAV with a broken ADPCM header")?;
                 // The last block is filled up; `fact` has the sound's own length.
                 samples.truncate(fact.unwrap_or(usize::MAX).saturating_mul(channels as usize));

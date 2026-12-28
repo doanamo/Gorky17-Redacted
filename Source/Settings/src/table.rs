@@ -1353,10 +1353,10 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Audio",
-        name: "city-crow",
+        name: "fix-missing-sounds",
         default: "true",
         kind: Kind::Switch,
-        description: "Plays a crow's call in the city that the game has but could never play. Off: as the original, silent.",
+        description: "Plays sounds the game has but the original could never play: a crow's call in the city. Off: as the original, they stay silent.",
     },
     Setting {
         section: "Audio",

@@ -117,7 +117,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Video skip**: one key or click skips all the start-up videos; cinematics skip with Escape only. `video_skip.rs`. Off: `--no-easy-video-skip` (`--skip-intro-videos` shows no start-up video, `--skip-videos` no video at all).
 - **Video volume** follows the effects volume. `amstream.rs`. Off: `--no-videos-follow-volume`.
 - **Sound paused with the game**: while a hidden window pauses the game, speech, music and sounds stop where they are and fade back in from there, so a dialogue line isn't over before you see it. `audio.rs`. Off: `--no-pause-sound`.
-- **Crow in the city**: a crow's call placed in two spots of the city plays; the original has it, but in a format its sound library refuses. `miles.rs`. Off: `--no-city-crow`.
+- **Missing sounds**: sounds the original has but never plays, as its sound library refuses their format, are heard: a crow's call at two spots of the city. `miles.rs`. Off: `--no-fix-missing-sounds`.
 - **Music goes on where it stopped**, fading in: exploration music after a battle, each side's battle music at its next turn; a loaded save and a new battle start afresh. Places without a track play their area's. `resume_music.rs`. Off: `--no-resume-music`.
 - **GOG soundtrack** plays instead of the game's music when present, at the game's loudness. `soundtrack.rs`. Off: `--no-high-quality-soundtrack` (`--soundtrack-folder`, `--no-match-soundtrack-volume`).
 
