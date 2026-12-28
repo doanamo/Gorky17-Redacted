@@ -52,7 +52,7 @@ use bridge::characters::{BODY_DRAW, body_owner};
 use bridge::items::{ITEM_DRAW, ITEM_PULSE_DRAW};
 use bridge::location::DRAWING_OBJECT;
 use bridge::models::{
-    DRAW_NUMBER, FAR_Z, MESH_EYE, MESH_EYE_IS_POINT, MESH_TRANSFORM, MeshFaces, Model, NEAR_Z, VERTEX_CACHE, VERTEX_CACHE_SIZE, VIEW_TRANSFORM,
+    AnimationPlayer, DRAW_NUMBER, FAR_Z, MESH_EYE, MESH_EYE_IS_POINT, MESH_TRANSFORM, MeshFaces, Model, NEAR_Z, VERTEX_CACHE, VERTEX_CACHE_SIZE, VIEW_TRANSFORM,
     is_mesh_index_list, is_mesh_part_draw,
 };
 use bridge::world::WorldObject;
@@ -211,7 +211,10 @@ pub fn wireframe_draw(kind: u32, indices: Option<&[u16]>, index_at: u32) -> bool
 /// and whether it is a character's own body (drawn by `character_draw_model`, f_0042a080, from
 /// `characters::BODY_DRAW`), and whose, or an item's on the ground. The weapon in a character's
 /// hands is drawn from elsewhere and left alone (weapons, mostly right angles, come out inflated).
-pub fn note_model(model: Model) {
+pub fn note_model(model: Model, player: Option<AnimationPlayer>) {
+    if crate::state().study_skeleton {
+        loop_subdivision::skeleton_study::note_player(player);
+    }
     if on() || crate::render::motion_blur::wanted() {
         let from = caller();
         MODEL.set(Some(model));
@@ -697,7 +700,11 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
                 loop_subdivision::follow_texture(&mut layout, faces, keep);
                 layouts.insert(part.list, layout);
             }
-            loop_subdivision::smooth(faces, &drawn, vertices, &part.transform, part.perspective, &layouts[&part.list], settings.shading, keep, sources)
+            let layout = &layouts[&part.list];
+            if st.study_skeleton {
+                loop_subdivision::skeleton_study::compare(&model_name(MODEL.get()), part.list, faces, &drawn, vertices, &part.transform, part.perspective, layout, keep);
+            }
+            loop_subdivision::smooth(faces, &drawn, vertices, &part.transform, part.perspective, layout, settings.shading, keep, sources)
         })
     } else if settings.round > 0.0 {
         // The part's layout, worked out at its first drawing and kept.

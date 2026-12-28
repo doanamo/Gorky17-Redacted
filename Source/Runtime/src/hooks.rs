@@ -636,14 +636,14 @@ pub fn install() {
             render::shadows::penumbra::caster(this, ground, first, second, min, max, object, model)
         }),
         shadows::shadow_texture_upload::replace(render::shadows::penumbra::upload),
-        models::object_draw::replace(|model, a, b, c, d, e| {
-            render::models::note_model(model);
+        models::object_draw::replace(|model, player, pose_box, flag, first, last| {
+            render::models::note_model(model, player);
             if render::enemy_pictures::recording() {
                 return Flow::RunOriginal;
             }
             render::scenery_light::note_model(model);
-            if matches!(render::whole_fade::draw(model, a, b, c, d, e), Flow::RunOriginal) {
-                models::object_draw::original(model, a, b, c, d, e);
+            if matches!(render::whole_fade::draw(model, player, pose_box, flag, first, last), Flow::RunOriginal) {
+                models::object_draw::original(model, player, pose_box, flag, first, last);
             }
             render::scenery_light::model_drawn();
             Flow::Done(())

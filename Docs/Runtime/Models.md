@@ -8,10 +8,37 @@ Performance.md; open work: Todo.md.
 - **Characters:** one body mesh (≈176–640 faces) plus 1–7 small parts (12–54 faces); other objects are small and boxy.
 - **Clean meshes:** each edge has one or two faces, no degenerate faces, one consistent winding. Several vertices on one
   position are texture seams, so neighbours must be found by position, not vertex.
-- **Vertex animation:** poses are written into the positions every frame, so normals change each frame; topology does
-  not.
+- **Posed by a skeleton, on the CPU:** the game writes each pose into a part's positions before drawing it, so positions
+  and normals change with nearly every frame. The points as modelled, their bones and the faces never do ("The game's
+  skeleton").
 - **No facet/crease gap:** bends spread evenly from 0° to over 100° (median ≈30°); an angle alone can't tell a modelled
   crease from a coarse curve. Check: `Source/Verify/Measure/StudyMeshes.sh`.
+
+### The game's skeleton
+- **A part's points** are kept as modelled (`ModelPart::rest`), each with the bones that move it, how far each does
+  (`BoneWeight::share`) and the share of its place that none moves (`WeightRange::own_share`). A person has about thirty bones;
+  a point has one to six, 1.5 to 3 on average on a body; a cap or a helmet hangs on one.
+- **A pose** is a 3 × 3 matrix and a shift for each bone (`PoseBone`). `mesh_part_pose` (`f_004c6750`) makes each point the
+  sum of its bones' places for it times their shares, plus its own share of its place as modelled, then the part's box,
+  face planes and normals. `object_draw` has every part posed right before it is drawn.
+- **Between ticks** `animation_blend` (`f_0044fdc0`) blends two poses number by number, the matrices too (`pose_blend`,
+  `f_0044fd30`): from keyframe to keyframe, or from the pose at a change of animation into the new one. A bone's matrix is
+  then no pure turn, so a skeleton of turns (quaternions) would not give the game's points.
+- **No pose:** the barrel's model has no animation; its points are drawn as modelled.
+- **Smoothing and posing can change places,** as both are fixed weighted sums of the points (Loop's sums with the size
+  correction are, once the layout is made). A model can so be smoothed once and then only be posed, with today's surface
+  in every pose. Two ways, both within 0.0002 game pixels of the points drawn, which is rounding:
+  - **By the bones:** an entry of four numbers for each final point and each bone that reaches it. The size correction
+    spreads a point's reach over its neighbours' neighbours, so that a final point takes from up to 24 bones, 9 on average.
+    Leaving out the weakest shows soon: without those that reach a point by less than 0.001, one point in a hundred is
+    0.02 pixels off, with the four strongest alone 0.4 and the worst 6.
+  - **By the control points:** the game's posed points, moved out by the size correction, are still worked out each
+    frame; a final point is a sum of up to 16 of them, 8 on average, one weight each. It needs no bones, about a third
+    of the memory, and serves parts without a pose alike.
+  - **The usual skinning** (one smoothed place as modelled, its bones' shares blended) is another surface: one point in a
+    hundred is 0.8 pixels off, the worst 9.
+- **Check:** `--study-skeleton` compares all of these in a run and changes nothing drawn, e.g.
+  `Source/Verify/Repro/ReplayBattle.sh latest --deterministic --study-skeleton`; its last lines count.
 
 ### Which parts are smoothed
 - **Only the game's object-part draw:** the mesh routines also draw enemy attack effects and facing arrows; those must
@@ -136,9 +163,9 @@ Performance.md; open work: Todo.md.
   layout also keeps each step's sums, so a frame turns only the original points to the camera and works the final ones
   out from the step before (four terms on an edge, where sums of the original points take up to a dozen); every face is
   cut alike and shares one set of weights.
-- **Nothing is smoothed twice, but nothing can be kept either:** in a battle each part is drawn once a frame (an effect
-  pass over a model is the exception) and its pose changes with nearly every frame, so the work is the number of points,
-  not repeats. Limbs have so few sides that nine in ten of the culled faces touch a drawn one, so nearly every final point
+- **Nothing is smoothed twice:** in a battle each part is drawn once a frame (an effect pass over a model is the
+  exception) and its pose changes with nearly every frame, so its posed points can't be kept and the work is their
+  number, not repeats. What can be kept is the smoothed model before its pose ("The game's skeleton"). Limbs have so few sides that nine in ten of the culled faces touch a drawn one, so nearly every final point
   is wanted: all are worked out, which is cheaper than finding out which.
 - **Faces share vertices:** a final point is one vertex for all faces that show it with the colours of the same smooth groups
   and the same place of the texture; only sharp edges and texture seams have several. Each face with points of its own had

@@ -29,6 +29,8 @@
 //! are drawn too, their texture coordinates read from the model (vertex +0x10, +0x14), their
 //! colours from `Shade`.
 
+pub mod skeleton_study;
+
 use super::*;
 
 /// A point of the subdivided mesh as a weighted sum of the part's original positions (slots).

@@ -61,6 +61,8 @@
 //!   --log-meshes       a study: every mesh part the game draws, whole, once per shape (testing/studies.rs)
 //!   --study-draw-twice  a study: every frame drawn twice (ui_mouse.rs): drawing must decide nothing
 //!   --log-smooth       a study: what the smoothing of models does (render/models)
+//!   --study-skeleton   a study: the smooth models posed by the game's own bones, compared with
+//!                      what is drawn (render/models/loop_subdivision/skeleton_study.rs)
 //!   --wireframe-characters  Metal (a study): the characters drawn as lines, their triangles' edges
 //!                      (the smoothed triangles; with --no-smooth-models, the game's own)
 //!   --dump-textures <folder>  Metal (a study): every Direct3D texture as drawn, saved with
@@ -350,6 +352,9 @@ pub struct State {
     pub log_meshes: bool,
     /// --log-smooth: counts of the smooth models' parts and triangles (render/models/mod.rs).
     pub log_smooth: bool,
+    /// --study-skeleton: the smooth models prepared once and posed by the game's bones, compared
+    /// with the points drawn (render/models/loop_subdivision/skeleton_study.rs).
+    pub study_skeleton: bool,
     /// The characters' 3D models drawn as curved surfaces, sharp edges rounded off (render/models/mod.rs;
     /// the default; off with --no-smooth-models or --no-smooth-models).
     pub smooth_models: bool,
@@ -1208,6 +1213,7 @@ fn game() {
         log_shadow: flag("--log-shadow"),
         log_meshes: flag("--log-meshes"),
         log_smooth: flag("--log-smooth"),
+        study_skeleton: flag("--study-skeleton"),
         video_master_volume: on("--videos-follow-volume"),
         smooth_models: on("--smooth-models"),
         wireframe_characters: flag("--wireframe-characters"),

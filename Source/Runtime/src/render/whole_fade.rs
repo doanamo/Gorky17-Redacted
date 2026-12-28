@@ -24,7 +24,7 @@ use std::cell::Cell;
 
 use bridge::characters::{BODY_DRAW, WEAPON_DRAW};
 use bridge::items::ITEM_PULSE_DRAW;
-use bridge::models::{Model, SHADOW_PASS, object_draw};
+use bridge::models::{AnimationPlayer, Model, SHADOW_PASS, object_draw};
 use bridge::renderer::{BLEND_ALPHA, BLEND_MODE};
 use bridge::{Flow, caller};
 
@@ -47,7 +47,7 @@ pub fn frame_over() {
 }
 
 /// Hook on `object_draw`: a model drawn see-through, drawn as a whole.
-pub fn draw(model: Model, first: u32, second: u32, third: u32, fourth: u32, fifth: u32) -> Flow {
+pub fn draw(model: Model, player: Option<AnimationPlayer>, pose_box: i32, flag: u32, first: i32, last: i32) -> Flow {
     let from = caller();
     if crate::state().layered_fades
         || SHADOW_PASS.get() != 0
@@ -63,7 +63,7 @@ pub fn draw(model: Model, first: u32, second: u32, third: u32, fourth: u32, fift
     if let Some(who) = late {
         map::fading_starts(who.object(), from == BODY_DRAW);
     }
-    object_draw::original(model, first, second, third, fourth, fifth);
+    object_draw::original(model, player, pose_box, flag, first, last);
     let seen = crate::state().ddraw.metal.as_ref().is_some_and(|m| m.own_seen());
     if late.is_some() && seen {
         crate::render::mist::on_fading(map::fading_light());
@@ -73,7 +73,7 @@ pub fn draw(model: Model, first: u32, second: u32, third: u32, fourth: u32, fift
     }
     map::fading_ends();
     set(ModelPass::Front);
-    object_draw::original(model, first, second, third, fourth, fifth);
+    object_draw::original(model, player, pose_box, flag, first, last);
     set(ModelPass::Normal);
     BODY.set(false);
     Flow::Done(())

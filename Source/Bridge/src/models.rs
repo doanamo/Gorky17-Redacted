@@ -153,13 +153,24 @@ pub struct ModelParts {
 /// A part of a model (a mesh).
 #[game_struct]
 pub struct ModelPart {
+    #[at(0x20)]
+    point_count: u32,
     /// Per point (`MeshVertex::position_index`), which of `weights` are its.
     #[at(0x28)]
     ranges: Option<WeightRanges>,
-    /// The bones that move its points, for all of them (the pose is applied at 0x4c6750, before
-    /// the part is drawn).
+    /// The bones that move its points, for all of them (`mesh_part_pose`, before the part is
+    /// drawn).
     #[at(0x2c)]
     weights: Option<BoneWeights>,
+    /// Its points as modelled, before any bone moves them; they never change.
+    #[at(0x30)]
+    rest: Option<RestPoints>,
+}
+
+#[game_struct]
+pub struct RestPoints {
+    #[at(0x0, stride = 0xc)]
+    point: [Point],
 }
 
 /// The part `mesh_part_draw` draws.
@@ -178,6 +189,9 @@ pub struct WeightRange {
     first: u16,
     #[at(0x2)]
     end: u16,
+    /// The share of its place as modelled that no bone moves.
+    #[at(0x4)]
+    own_share: f32,
 }
 
 #[game_struct]
@@ -233,9 +247,9 @@ pub fn polygon_clip_plane();
 /// Non-zero during the shadow pass, when object_draw registers shadow casters instead of drawing.
 pub const SHADOW_PASS: Var<u8> = Var::at(0x0057_1701);
 
-/// Draws an object's mesh parts (mesh_part_draw); in the shadow pass (SHADOW_PASS set) registers it as a caster instead (shadow_project_caster). Its other arguments are not known.
+/// Draws an object's mesh parts, each posed (mesh_part_pose) and then drawn (mesh_part_draw); in the shadow pass (SHADOW_PASS set) registers it as a caster instead (shadow_project_caster). Its arguments: the animation player (none for a model without animation), the number of the pose's box (-1: none), a flag not known, the first and the last part to draw.
 #[game_function(0x0044_d310, thiscall, guess, hook = replace)]
-pub fn object_draw(this: Model, first: u32, second: u32, third: u32, fourth: u32, fifth: u32);
+pub fn object_draw(this: Model, player: Option<AnimationPlayer>, pose_box: i32, flag: u32, first_part: i32, last_part: i32);
 
 /// Sets the world transform for the next model from a position (float[3]), an angle and a scale, through the camera's rotation (0x6b6b18) and offset.
 #[game_function(0x0044_f260, cdecl, guess, hook = replace)]
@@ -245,6 +259,36 @@ pub fn set_model_transform(point: Option<Point>, angle: f32, scale: f32);
 #[game_function(0x0044_f400, cdecl, guess, hook = replace)]
 pub fn model_transform_matrix(point: Option<Point>, matrix: u32, scale: f32);
 
+/// A pose: where each of a model's bones is, by the numbers `BoneWeight::bone` gives.
+#[game_struct]
+pub struct Pose {
+    #[at(0x0, stride = 0x30)]
+    bone: [PoseBone],
+}
+
+/// A bone in a pose: it moves a point p to p · matrix + shift (the point as a row, so its x goes
+/// with the matrix's first three numbers).
+#[game_struct]
+pub struct PoseBone {
+    #[at(0x0, inline)]
+    matrix: Matrix3,
+    #[at(0x24, inline)]
+    shift: Point,
+}
+
+/// A model's animations with their poses.
+#[game_struct]
+pub struct AnimationSet {
+    /// How many bones each pose has.
+    #[at(0x8)]
+    bone_count: u32,
+}
+
+/// `AnimationPlayer::blending`: between two keyframes, by the time since the tick.
+pub const BLEND_KEYFRAMES: u8 = 1;
+/// `AnimationPlayer::blending`: from the pose at a change of animation into the new one's first.
+pub const BLEND_INTO_NEW: u8 = 2;
+
 /// A model's animation player (15 words: a character's body has one, `Character::animation`,
 /// and each attachment one): the animation of the model's set it plays and its frame.
 /// `animation_player_tick` moves it a frame a tick (one frame per tick, whatever the `.ani`
@@ -253,15 +297,21 @@ pub fn model_transform_matrix(point: Option<Point>, matrix: u32, scale: f32);
 /// (`animation_blend`).
 #[game_struct]
 pub struct AnimationPlayer {
+    #[at(0x0)]
+    set: Option<AnimationSet>,
     /// The pose the model is drawn in (bone data): a keyframe's, or the blend `animation_blend`
     /// writes. Only that blend sets it, and only when the model is drawn and not held, so a model
     /// off screen keeps the pose of its last drawing.
     #[at(0x4)]
-    pose: u32,
+    pose: Option<Pose>,
     /// The keyframe pose it blends towards (the pose of `frame`); while held, `animation_player_tick`
     /// makes it the pose blended from too.
     #[at(0xc)]
-    next_pose: u32,
+    next_pose: Option<Pose>,
+    /// What the pose drawn is blended from: `BLEND_KEYFRAMES`, `BLEND_INTO_NEW`, else nothing (it
+    /// is the keyframe's).
+    #[at(0x19)]
+    blending: u8,
     /// The frame it shows (a frame number of the whole set, from the animation's `first_frame`
     /// to its `last_frame`).
     #[at(0x24)]
@@ -329,6 +379,10 @@ pub fn animation_player_tick();
 /// as often as animations play their sounds (as `ANIMATION_PICK_RAND`).
 pub const ANIMATION_SOUND_RAND: crate::Caller = crate::Caller(0x0044_fbc3);
 
+/// Blends two poses number by number, the matrices too (cdecl: from, to, out, how many numbers, the fraction): between two turns a bone's matrix is no pure turn. For animation_blend.
+#[game_function(0x0044_fd30, untyped, sure)]
+pub fn pose_blend();
+
 /// Sets a model's pose between two keyframes by the fraction since the tick (mode 1), or from the pose at an animation change to the new first keyframe (mode 2, +0x1c start and +0x20 step): 3D animation is smooth at any frame rate.
 #[game_function(0x0044_fdc0, untyped, sure)]
 pub fn animation_blend();
@@ -336,3 +390,11 @@ pub fn animation_blend();
 /// Draws one mesh part: mesh_faces_a or mesh_faces_b (by a flag) with the part's face list (+0x7c), face count (+0x24) and a vertex callback.
 #[game_function(0x004c_65c0, untyped, guess)]
 pub fn mesh_part_draw();
+
+/// Poses a mesh part (thiscall on the part: a pose): each point is its place as modelled times its own share plus, for each of its bones, the bone's place for it times the bone's share. Writes the posed points and the part's box, then has the normals made anew (mesh_part_normals).
+#[game_function(0x004c_6750, untyped, sure)]
+pub fn mesh_part_pose();
+
+/// Works out a posed mesh part's face planes and point normals from its points.
+#[game_function(0x004c_6990, untyped, guess)]
+pub fn mesh_part_normals();
