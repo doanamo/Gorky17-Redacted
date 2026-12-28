@@ -190,9 +190,9 @@ pub struct Attachment {
 /// A model that hangs on an attachment of a character.
 #[game_struct]
 pub struct Hung {
-    /// The model; `character_draw_weapon` passes over the place while it is 0.
+    /// The model; `character_draw_weapon` passes over the place while there is none.
     #[at(0x4)]
-    model: u32,
+    model: Option<crate::models::Model>,
     /// The pictures laid on the model, one a tick, where it glows (a gun's flash).
     #[at(0x10)]
     pictures: u32,
@@ -201,16 +201,15 @@ pub struct Hung {
 /// The most that hang on a character at once.
 pub const HUNG_MOST: u32 = 8;
 /// The pictures "gas" once the first attack has loaded them (0 before): only the Medusa's stun attack
-/// (`wp_medusashort.ss`) has them, on the flash "chaingun" that hangs on her attachment `MEDUSA_MOUTH`
-/// while she sprays.
+/// (`wp_medusashort.ss`) has them, on the flash "chaingun" that hangs on her attachment "paszcza"
+/// (her jaws) meanwhile.
 pub const GAS_PICTURES: Var<u32> = Var::at(0x006b_66b0);
-pub const MEDUSA_MOUTH: &[u8] = b"paszcza";
 
 impl Character {
-    /// The gas that hangs on the Medusa's mouth during her stun attack.
+    /// The flash that hangs on the Medusa's mouth during her stun attack.
     pub fn hung_gas(self) -> Option<Hung> {
         let gas = GAS_PICTURES.get();
-        (gas != 0).then(|| (0..self.hung_count().get().min(HUNG_MOST)).map(|i| self.hung(i)).find(|h| h.pictures().get() == gas && h.model().get() != 0)).flatten()
+        (gas != 0).then(|| (0..self.hung_count().get().min(HUNG_MOST)).map(|i| self.hung(i)).find(|h| h.pictures().get() == gas && h.model().get().is_some())).flatten()
     }
 }
 

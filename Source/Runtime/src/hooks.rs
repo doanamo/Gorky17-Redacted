@@ -220,9 +220,7 @@ pub fn install() {
         // Every attack moves the ground mist when its effect starts (render/mist/attacks.rs).
         bridge::effects::attack_effect_start::replace(|attacker, effect| {
             if let Some(e) = effect {
-                let (from, to) = ((e.from_x().get(), e.from_y().get()), (e.to_x().get(), e.to_y().get()));
-                render::smoke_cloud::attack_starts(from, to);
-                render::gas_spray::attack_starts(attacker, from, to);
+                render::smoke_cloud::attack_starts((e.from_x().get(), e.from_y().get()), (e.to_x().get(), e.to_y().get()));
             }
             if let Some(e) = effect
                 && bridge::effects::FLAME_EFFECTS.contains(&e.kind().get())
@@ -472,8 +470,8 @@ pub fn install() {
         }),
         characters::character_draw::replace(|this| {
             render::enemy_pictures::before_draw(this);
-            // The Medusa's gas instead of the flash on her mouth (render/gas_spray.rs).
-            render::gas_spray::without_flash(this, || match claw_lift::draw(this) {
+            // The Medusa's jet of plasma instead of the flash on her mouth (render/plasma_jet.rs).
+            render::plasma_jet::around(this, || match claw_lift::draw(this) {
                 Flow::RunOriginal => shock_fade::draw(this),
                 done => done,
             })
@@ -673,6 +671,9 @@ pub fn install() {
             render::models::note_model(model, player);
             if render::enemy_pictures::recording() {
                 return Flow::RunOriginal;
+            }
+            if render::plasma_jet::flash(model) {
+                return Flow::Done(());
             }
             render::scenery_light::note_model(model);
             if matches!(render::whole_fade::draw(model, player, pose_box, flag, first, last), Flow::RunOriginal) {

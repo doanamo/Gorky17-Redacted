@@ -23,6 +23,7 @@ pub(super) struct Pipelines {
     body: Kind,
     ground: Kind,
     jet: Kind,
+    plasma: Kind,
     burst: Kind,
     blast: Kind,
     remains: Kind,
@@ -38,6 +39,7 @@ impl Pipelines {
             Shape::Body => &self.body,
             Shape::Ground => &self.ground,
             Shape::Jet => &self.jet,
+            Shape::Plasma => &self.plasma,
             Shape::Burst => &self.burst,
             Shape::Blast => &self.blast,
             Shape::Remains => &self.remains,
@@ -95,7 +97,7 @@ const GROUND_LIGHTS: usize = ground_fire::ACROSS * ground_fire::ACROSS;
 fn light_count(grid: Grid) -> usize {
     match grid.shape {
         Shape::Body | Shape::Burst | Shape::Blast | Shape::Remains | Shape::Trail | Shape::Cloud => LIGHTS,
-        Shape::Ground | Shape::Jet => GROUND_LIGHTS,
+        Shape::Ground | Shape::Jet | Shape::Plasma => GROUND_LIGHTS,
     }
 }
 
@@ -137,12 +139,13 @@ impl Ahead {
                 values.setConstantValue_type_atIndex(NonNull::from(&detail).cast(), MTLDataType::Float, 1);
                 values.setConstantValue_type_atIndex(NonNull::from(&looks).cast(), MTLDataType::Int, 2);
                 values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Ground)).cast(), MTLDataType::Bool, 3);
-                values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Jet)).cast(), MTLDataType::Bool, 4);
+                values.setConstantValue_type_atIndex(NonNull::from(&matches!(grid.shape, Shape::Jet | Shape::Plasma)).cast(), MTLDataType::Bool, 4);
                 values.setConstantValue_type_atIndex(NonNull::from(&matches!(grid.shape, Shape::Burst | Shape::Blast | Shape::Remains | Shape::Trail | Shape::Cloud)).cast(), MTLDataType::Bool, 5);
                 values.setConstantValue_type_atIndex(NonNull::from(&matches!(grid.shape, Shape::Blast | Shape::Trail | Shape::Cloud)).cast(), MTLDataType::Bool, 6);
                 values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Remains)).cast(), MTLDataType::Bool, 7);
                 values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Trail)).cast(), MTLDataType::Bool, 8);
                 values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Cloud)).cast(), MTLDataType::Bool, 9);
+                values.setConstantValue_type_atIndex(NonNull::from(&(grid.shape == Shape::Plasma)).cast(), MTLDataType::Bool, 10);
             }
             self.library.newFunctionWithName_constantValues_error(&NSString::from_str(name), &values).map_err(|e| format!("no {name}: {e}"))
         };
@@ -183,6 +186,7 @@ impl Ahead {
             body: kind(quality.grid())?,
             ground: kind(quality.ground())?,
             jet: kind(quality.jet())?,
+            plasma: kind(quality.plasma())?,
             burst: kind(quality.burst())?,
             blast: kind(quality.blast())?,
             remains: kind(quality.remains())?,
@@ -418,7 +422,7 @@ impl Going<'_> {
     /// A flame thrower's, a burst's or a rocket's puffs (fire.metal, `FireJet`) as buffer `index`.
     fn puffs(&self, steps: &Steps, index: usize) {
         let (puffs, [a, b]) = match &self.burn.fuel {
-            Fuel::Jet { puffs, life, .. } => (puffs, [*life, 0.0]),
+            Fuel::Jet { puffs, life, .. } | Fuel::Plasma { puffs, life, .. } => (puffs, [*life, 0.0]),
             Fuel::Burst { puffs, pool, .. } => (puffs, *pool),
             Fuel::Trail { puffs, .. } | Fuel::Cloud { puffs, .. } => (puffs, [0.0; 2]),
             Fuel::Body { .. } | Fuel::Ground(_) => return,
@@ -696,7 +700,7 @@ impl Renderer {
                 let new = std::mem::take(&mut volume.unused);
                 let points = match &burn.fuel {
                     Fuel::Body { points, .. } if !points.is_empty() => Some((buffer(&device, points), points.len())),
-                    Fuel::Jet { puffs, .. } if puffs.len() > 1 => {
+                    Fuel::Jet { puffs, .. } | Fuel::Plasma { puffs, .. } if puffs.len() > 1 => {
                         // In the fine cells, and between them too: they are further apart than a tile.
                         let along: Vec<[f32; 4]> = puffs.windows(2).flat_map(|p| [0.0, 0.5].map(|t| std::array::from_fn(|k| 2.0 * (p[0].at[k] + t * (p[1].at[k] - p[0].at[k]))))).collect();
                         Some((buffer(&device, &along), along.len()))

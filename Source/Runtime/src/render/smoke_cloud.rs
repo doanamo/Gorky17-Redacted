@@ -372,7 +372,7 @@ pub fn burns(now: f64, gone: f32, ways: &Ways) -> Vec<Burn> {
                 strength: 1.0 - ((age - thins) / (lasts - thins)).clamp(0.0, 1.0),
                 origin: corner.map(|v| v / cell),
                 shift: [0; 3],
-                fuel: Fuel::Cloud { puffs: out, middle, colour: c.colour, glow: 0.0 },
+                fuel: Fuel::Cloud { puffs: out, middle, colour: c.colour },
                 frame,
                 seen: [[0.0; 3], grid.low.map(|n| n as f32)],
             };

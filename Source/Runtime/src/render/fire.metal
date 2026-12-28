@@ -2,13 +2,15 @@
 // --- Volumetric fire (render/fire.rs, render/renderer/fire.rs; Runtime/Fire.md) ---
 // A fire is a fluid in a box that stands in the world: the air's flow and pressure on a grid of
 // FIRE_LOW cells, the hot gas on one twice as fine each way. All lengths below are the flow's cells
-// unless said otherwise, all times seconds. There are eight kinds, each with pipelines of its own:
+// unless said otherwise, all times seconds. There are nine kinds, each with pipelines of its own:
 // - a burning body's, whose box is open on all sides and follows it;
 // - the burning ground's (FIRE_GROUND): a floor that burns all over, in a box of FIRE_ACROSS tiles
 //   each way that goes on at its other side. One stands for all the ground that burns, repeated over
 //   it, and a map of the burning tiles cuts the flames out of it as they are drawn (`fire_map`);
 // - a flame thrower's (FIRE_JET), in a box as a body's: puffs of fuel fly through it, push the air
 //   along and burn on their way (`FireJet`);
+// - the Medusa's plasma (FIRE_JET and FIRE_PLASMA): the same, but tight and without weight, and it only
+//   glows: a white core with knots that stand in it, streaked along its way;
 // - a burst's, where a Molotov breaks (FIRE_BURST), in a box that stands on the ground: gobs of fuel
 //   fly out over the floor, take the air along and burn, and at first all hot gas swells;
 // - an explosion's (FIRE_BURST and FIRE_SMOKE): the same with smoke, which stays as its flames cool;
@@ -17,7 +19,7 @@
 // - a rocket's trail (FIRE_BURST, FIRE_SMOKE and FIRE_TRAIL), in a long box along its way: gas shot from its nozzle burns
 //   for a moment and leaves pale smoke;
 // - a cloud of smoke (FIRE_BURST, FIRE_SMOKE and FIRE_COLD), of a grenade, a shot or the guided missile: its puffs give off
-//   smoke and no heat. The Medusa's gas is one too, which glows.
+//   smoke and no heat.
 
 constant int3 FIRE_LOW [[function_constant(0)]];
 constant float FIRE_DETAIL [[function_constant(1)]];    // how fine the grid is next to the finest: the wisps finer than it go by the cells
@@ -29,6 +31,7 @@ constant bool FIRE_SMOKE [[function_constant(6)]];       // an explosion: a burs
 constant bool FIRE_REMAINS [[function_constant(7)]];     // what an explosion leaves burning: a burst of patches that lie on the ground
 constant bool FIRE_TRAIL [[function_constant(8)]];       // a rocket's trail: a burst with smoke, fed from the nozzle
 constant bool FIRE_COLD [[function_constant(9)]];        // a cloud of smoke that never burned: a burst of it
+constant bool FIRE_PLASMA [[function_constant(10)]];     // the Medusa's plasma: a flame thrower's jet that only glows
 constant bool FIRE_BODY = !FIRE_GROUND && !FIRE_JET && !FIRE_BURST;
 constant bool FIRE_FLOOR = FIRE_GROUND || FIRE_BURST;    // its box stands on the ground, which nothing flows through
 constant bool FIRE_PUFFED = FIRE_JET || FIRE_BURST;      // fed by puffs that fly (`FireJet`)
@@ -41,7 +44,7 @@ struct Fire {
     float4 origin;      // the box's first corner in the world, in cells; w: 1 in a new fire
     float4 head;        // the middle of a person's head from there, in cells, and its radius; w 0: none. A flame thrower's: its muzzle.
                         // A burst's: its middle on the ground, w how much its gas still swells (0 to 1). A rocket's: its flame, w how strong its light is
-    float4 colour;      // cold smoke's; w: how strongly it glows by itself, the most where it comes from (`head`)
+    float4 colour;      // cold smoke's. A jet of plasma's: the way out of its mouth (a length of 1)
 };
 
 // The puffs of a flame thrower's flame (`FIRE_JET`), one after another from the muzzle on, or the
@@ -265,7 +268,7 @@ kernel void fire_move(texture3d<float> flow [[texture(0)]], texture3d<float> hea
     float3 v = fire_flow(flow, q - dt * fire_flow(flow, q));
     float hot = fire_look(heat, q / size).r;
     float smoke = FIRE_SMOKE ? fire_look(heat, q / size).b : 0.0;
-    v.y += dt * (FIRE_REMAINS ? 2.6 : FIRE_GROUND ? 2.0 : FIRE_BURST ? 1.7 : 1.0) * FIRE_RISE * metre * hot;
+    if (!FIRE_PLASMA) v.y += dt * (FIRE_REMAINS ? 2.6 : FIRE_GROUND ? 2.0 : FIRE_BURST ? 1.7 : 1.0) * FIRE_RISE * metre * hot;
     if (FIRE_SMOKE) v.y += dt * (FIRE_TRAIL ? FIRE_TRAIL_RISE : FIRE_COLD ? FIRE_COLD_RISE : FIRE_SMOKE_RISE) * metre * smoke;
     float4 turning = fire_look(curl, q / size);
     if (turning.w > 0.4) {
@@ -282,16 +285,16 @@ kernel void fire_move(texture3d<float> flow [[texture(0)]], texture3d<float> hea
     if (hot > 0.02) stir += 0.6 * fire_noise_flow(noise, world * fire_often(26.0, f) - float3(3.0 * f.step.z, 24.0 * f.step.z, 0.0) + f.shift.w);
     // (Cold smoke has nothing but this to keep it rolling once it is shot out: in whirls as large as its billows.)
     if (FIRE_COLD && smoke > 0.01) stir += 2.2 * fire_noise_flow(noise, world * 4.5 - float3(0.0, 3.0 * f.step.z, 1.5 * f.step.z) + f.shift.w);
-    v += dt * metre * stir * (FIRE_REMAINS ? 0.45 : 1.0) * FIRE_STIR * (0.05 + smoothstep(0.02, 0.5, hot) + (FIRE_SMOKE ? (FIRE_TRAIL || FIRE_COLD ? 0.9 : 0.35) * smoke : 0.0));
+    v += dt * metre * stir * (FIRE_REMAINS || FIRE_PLASMA ? 0.45 : 1.0) * FIRE_STIR * (0.05 + smoothstep(0.02, 0.5, hot) + (FIRE_SMOKE ? (FIRE_TRAIL || FIRE_COLD ? 0.9 : 0.35) * smoke : 0.0));
     v *= exp(-dt * mix(2.2, 0.7, saturate(hot * 2.0 + smoke)));
     if (FIRE_JET) {
         // The puffs take the air along, the young ones hard; further on it goes its own way more and more.
         FireStream s = fire_stream(jet, p);
         float wide = max(s.wide, 1.3) / s.wide;                         // (not lost between the cells)
-        float pull = (1.0 - smoothstep(0.5 * wide, 1.15 * wide, s.off)) * mix(60.0, 9.0, smoothstep(0.0, 0.6, s.age));
+        float pull = (1.0 - smoothstep(0.5 * wide, 1.15 * wide, s.off)) * mix(60.0, FIRE_PLASMA ? 34.0 : 9.0, smoothstep(0.0, 0.6, s.age));
         // Whirls that fly with the fuel tear it apart, the more the older it is.
         float3 torn = s.age > 0.03 && pull > 0.0 ? fire_noise_flow(noise, fire_aboard(s, jet, f, 17.0)) + 0.5 * fire_noise_flow(noise, fire_aboard(s, jet, f, 41.0)) : float3(0.0);
-        float3 sent = s.way * (1.0 - 0.25 * s.age) + torn * length(s.way) * 1.6 * smoothstep(0.0, 0.7, s.age);
+        float3 sent = s.way * (1.0 - 0.25 * s.age) + torn * length(s.way) * (FIRE_PLASMA ? 0.5 : 1.6) * smoothstep(0.0, 0.7, s.age);
         v = mix(v, sent, 1.0 - exp(-dt * pull));
     }
     if (FIRE_BURST) {
@@ -306,7 +309,7 @@ kernel void fire_move(texture3d<float> flow [[texture(0)]], texture3d<float> hea
     // Calm at the box's sides, so nothing is thrown back from them; the ground's has only a top.
     float3 side = min(p, size - p);
     v *= FIRE_GROUND ? smoothstep(0.0, 4.0, size.y - p.y) : smoothstep(0.0, 4.0, min(side.x, side.z)) * smoothstep(0.0, 3.0, FIRE_BURST ? size.y - p.y : side.y);
-    v = clamp(v, -8.0 * metre, 8.0 * metre);
+    v = clamp(v, (FIRE_PLASMA ? -12.0 : -8.0) * metre, (FIRE_PLASMA ? 12.0 : 8.0) * metre);
     out.write(float4(v, 0.0), id);
 }
 
@@ -450,15 +453,16 @@ kernel void fire_burn(texture3d<float> flow [[texture(0)]], texture3d<float> hea
     // It cools the faster the hotter it is (it glows), and where cold air is mixed in.
     // Flames die out before a person's face.
     float face = FIRE_BODY && f.head.w > 0.0 ? 1.0 - smoothstep(0.8, 1.3, distance(0.5 * p, f.head.xyz) / f.head.w) : 0.0;
-    gas.r = max(gas.r - dt * (1.9 + 2.4 * gas.r * gas.r) * (FIRE_GROUND ? 0.45 : FIRE_JET ? 0.6 : FIRE_REMAINS ? 0.42 : FIRE_TRAIL ? FIRE_TRAIL_COOLS : FIRE_BURST ? 0.5 : 1.0 + 2.5 * face), 0.0);
+    // (Plasma is out as soon as it has left its jet, or it would hang in the air as a smoke.)
+    if (FIRE_PLASMA) gas.r = max(gas.r - dt * (3.5 + 5.0 * gas.r), 0.0);
+    else gas.r = max(gas.r - dt * (1.9 + 2.4 * gas.r * gas.r) * (FIRE_GROUND ? 0.45 : FIRE_JET ? 0.6 : FIRE_REMAINS ? 0.42 : FIRE_TRAIL ? FIRE_TRAIL_COOLS : FIRE_BURST ? 0.5 : 1.0 + 2.5 * face), 0.0);
     gas.g = gas.r > 0.0 ? saturate(gas.g + dt * 11.0 * (1.0 - gas.g)) : gas.g * exp(-dt * 2.5);
     if (FIRE_TRAIL) {
         // The flame is short, so all it leaves comes at once.
         smoke += (1.0 - smoke) * (1.0 - exp(-dt * 60.0 * smoothstep(0.0, 0.06, gas.r) * (1.0 - smoothstep(0.1, 0.36, gas.r))));
         smoke = max(smoke * exp(-dt * 0.9) - dt * 0.05, 0.0);
     } else if (FIRE_COLD) {
-        // (A gas that glows is soon thin.)
-        smoke = max(smoke * exp(-dt * (f.colour.w > 0.0 ? 2.2 : 0.5)) - dt * 0.05, 0.0);
+        smoke = max(smoke * exp(-dt * 0.5) - dt * 0.05, 0.0);
     } else if (FIRE_SMOKE) {
         // What cools leaves its soot behind, which thins out in the end.
         // (Not at once, or the ball is wrapped in it before it has burned.)
@@ -474,6 +478,8 @@ kernel void fire_burn(texture3d<float> flow [[texture(0)]], texture3d<float> hea
         s = fire_stream(jet, 0.5 * p);
         burning = (1.0 - smoothstep(0.1, 0.95, s.off * s.wide / max(s.wide, 0.9))) * (1.0 - smoothstep(0.7, 1.0, s.age));
         young = 1.0 - smoothstep(0.0, 0.3, s.age);
+        // Hottest along its middle line, and weaker all the way to its end.
+        if (FIRE_PLASMA) burning = exp(-2.4 * s.off * s.off) * (1.0 - 0.3 * s.age) * (1.0 - smoothstep(0.3, 1.0, s.age));
     }
     FireGob g;
     float pool = 0.0;
@@ -519,7 +525,7 @@ kernel void fire_burn(texture3d<float> flow [[texture(0)]], texture3d<float> hea
         if (FIRE_GROUND) patches = max(0.5 + 0.2 * quick, smoothstep(0.0, 0.3, slow + 0.35 * quick));
         if (FIRE_JET) {
             float torn = noise.sample(fire_tile, fire_aboard(s, jet, f, 30.0) / 32.0).x + 0.6 * noise.sample(fire_tile, fire_aboard(s, jet, f, 34.0) / 32.0).w;
-            patches = mix(1.0, 0.15 + 0.85 * smoothstep(-0.4, 0.3, torn), smoothstep(0.03, 0.5, s.age));
+            patches = mix(1.0, (FIRE_PLASMA ? 0.6 : 0.15) + (FIRE_PLASMA ? 0.4 : 0.85) * smoothstep(-0.4, 0.3, torn), smoothstep(0.03, 0.5, s.age));
         }
         if (FIRE_BURST) {
             float3 within = FIRE_TRAIL ? world : g.within;
@@ -673,6 +679,16 @@ static float3 fire_glow(float heat) {
     return exp(waves / 1960.0 * float3(1.0) - waves / kelvin) * float3(1.0, 0.29, 0.030);
 }
 
+// What a jet of plasma glows a metre, where its gas is `h` hot (0 to 1) and `s` metres from its mouth: lime at its sides, then
+// pale yellow, and a white core with a breath of violet, in which knots stand as in a rocket's jet. `streak`: how much of a bright thread is here.
+static float3 plasma_glow(float h, float s, float streak) {
+    float knots = 0.5 + 0.5 * cos(6.2832 * s / 0.19), core = pow(h, 5.0);
+    float3 glow = float3(0.68, 0.8, 0.07) * smoothstep(0.05, 0.5, h) * 8.0 + float3(1.0, 1.0, 0.3) * smoothstep(0.4, 0.85, h) * 9.0;
+    glow += float3(1.0, 0.9, 1.0) * core * (26.0 + 80.0 * knots * knots * exp(-1.4 * max(s, 0.0)));
+    glow += float3(1.0, 1.0, 0.7) * streak * smoothstep(0.15, 0.5, h) * 20.0;
+    return glow * mix(2.2, 1.0, smoothstep(0.0, 0.45, s));              // (narrow at her mouth, and brightest there)
+}
+
 static float fire_grain(float2 p) { return fract(52.9829189 * fract(dot(p, float2(0.06711056, 0.00583715)))); }
 
 #define FIRE_REACH 2.3       // how far a flame thrower's light reaches, in metres
@@ -743,7 +759,7 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], depth2d<float> depth [
     if (FIRE_GROUND && seen < 0.999) {
         float4 light = spill.sample(over, (place / tile * FIRE_SPILL + float3(0.0, 0.5, 0.0)) / float3(spill.get_width(), spill.get_height(), spill.get_depth()));
         lit = body && !edge ? max(dot(normal, light.xyz) + 0.35 * light.w, 0.0) / 1.35 : 0.45 * light.w;
-    } else if (seen < 0.999) {
+    } else if (seen < 0.999 && !FIRE_PLASMA) {                         // (its light is one of lights.rs)
         for (int i = 0; i < FIRE_LIGHTS; i++) {
             float3 to = (lights[i].xyz - place) / metre;
             float away = dot(to, to);
@@ -837,8 +853,6 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], depth2d<float> depth [
             if (FIRE_TRAIL || FIRE_COLD) thick *= f.step.w;
             if (thick > 0.0) {
                 float3 light = (FIRE_COLD ? FIRE_COLD_COLOUR * f.colour.rgb : FIRE_SMOKE_COLOUR) * (1.0 - (FIRE_COLD ? 0.92 : 0.95) * found.y) * saturate(0.75 + (FIRE_COLD ? 0.5 : 1.1) * curls.w);
-                // (A gas's own glow: where it is thick and fresh, less in its folds and on its far side, or it is one flat colour.)
-                if (FIRE_COLD && f.colour.w > 0.0) light += f.colour.w * f.colour.rgb * thick * thick * (1.0 - 0.75 * found.y) * saturate(0.55 + 1.1 * curls.w) * (0.04 + 0.96 * exp(-1.9 * length(here)));
                 // (The fire's reaches only what no smoke hides from it.)
                 if (within.w > 1e-3) {
                     float3 to = (within.xyz - p) / metre;
@@ -873,9 +887,13 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], depth2d<float> depth [
                 float3 flies = fire_flow(flow, p) / metre;
                 float turn = fract(view.screen.w / FIRE_ABOARD), other = fract(turn + 0.5);
                 // Drawn out along its way, as what flies fast is (seen from the muzzle, where all of it comes from).
-                float3 ahead = flies / (length(flies) + 0.3), here = (FIRE_TRAIL ? p : p - f.head.xyz) / metre;
-                if (!FIRE_TRAIL) here -= (FIRE_BURST ? 0.35 : 0.62) * ahead * dot(ahead, here);
-                float3 one = (here - 0.38 * flies * (turn - 0.5) * FIRE_ABOARD) * 78.0, two = (here - 0.38 * flies * (other - 0.5) * FIRE_ABOARD) * 78.0 + 11.0;
+                // (Plasma's by the jet's own way: by the torn gas's, its streaks were wool.)
+                if (FIRE_PLASMA) flies = dot(flies, f.colour.xyz) * f.colour.xyz;
+                float3 ahead = FIRE_PLASMA ? f.colour.xyz : flies / (length(flies) + 0.3), here = (FIRE_TRAIL ? p : p - f.head.xyz) / metre;
+                // (Plasma's are streaks all along it.)
+                if (!FIRE_TRAIL) here -= (FIRE_BURST ? 0.35 : FIRE_PLASMA ? 0.94 : 0.62) * ahead * dot(ahead, here);
+                float left_of = FIRE_PLASMA ? 0.06 : 0.38;
+                float3 one = (here - left_of * flies * (turn - 0.5) * FIRE_ABOARD) * 78.0, two = (here - left_of * flies * (other - 0.5) * FIRE_ABOARD) * 78.0 + 11.0;
                 folds = mix(noise.sample(fire_tile, (FIRE_DETAIL * one + f.shift.w) / 32.0), noise.sample(fire_tile, (FIRE_DETAIL * two + f.shift.w) / 32.0), abs(2.0 * turn - 1.0));
                 folds *= 1.25;                                      // (two mixed are weaker than one)
             } else folds = noise.sample(fire_tile, (FIRE_DETAIL * (world * (FIRE_REMAINS ? float3(104.0, 34.0, 104.0) : float3(80.0, 48.0, 80.0)) - 72.0 * rise) + f.shift.w) / 32.0);
@@ -883,6 +901,15 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], depth2d<float> depth [
             // Toward the sides of the burning ground the flames get lower, and at them thinner, to nothing.
             if (FIRE_GROUND) gas.r = max(gas.r - (1.0 - burns.x) * 0.5 - (1.0 - burns.y) * 0.25 * max(p.y - 1.5, 0.0), 0.0);
             if (gas.r <= 0.02) continue;
+            if (FIRE_PLASMA) {
+                float h = saturate(gas.r * (1.0 + 0.7 * folds.w)), to_end = (end - where_in) * along;
+                float streak = pow(saturate(1.0 - 3.0 * abs(folds.w)), 3.0);
+                float3 glow = plasma_glow(h, dot(p - f.head.xyz, f.colour.xyz) / metre, streak) * saturate(to_end / 0.6);
+                // Where it strikes a body it flares up.
+                if (body && end == seen) glow *= 1.0 + 1.6 * exp(-to_end / (0.05 * metre));
+                sum += left * glow * metres;
+                continue;
+            }
             float side = FIRE_GROUND ? fire_side(burns.x, folds.w) : 1.0;
             float h = saturate(gas.r + (FIRE_REMAINS ? 0.3 : FIRE_BURST ? 0.46 : FIRE_JET ? 0.36 : 0.24) * folds.w * (1.0 - 0.6 * gas.r) * smoothstep(0.0, 0.12, gas.r));
             // The end of the way into a surface fades in, so nothing is cut off along a line.
