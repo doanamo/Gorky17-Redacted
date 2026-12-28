@@ -43,6 +43,10 @@ const BARREL_SHARE: f32 = 0.45;
 const HANDS: f32 = 1.2;
 /// How far a light reaches: metres, and as many more for each 1 of its strength.
 const REACH: [f32; 2] = [3.0, 2.2];
+/// How large what glows is, its radius in metres: a shot's flash, and anything else: this much, as much more for each 1 of its
+/// strength, and no more than the last. The larger, the softer the shadows behind a body.
+const SHOT_SIZE: f32 = 0.05;
+const GLOW_SIZE: [f32; 3] = [0.06, 0.03, 0.14];
 /// A caster is left out of a light's cube if the light is within this many times its mean width of its middle:
 /// a burning body holds its light within it, and would put all around it in its shadow.
 const WITHIN: f32 = 1.2;
@@ -82,6 +86,11 @@ struct Placed {
 impl Placed {
     fn strength(&self) -> f32 {
         self.colour.iter().copied().fold(0.0, f32::max)
+    }
+
+    /// The radius of what glows, in metres.
+    fn size(&self) -> f32 {
+        if self.shot { SHOT_SIZE } else { (GLOW_SIZE[0] + GLOW_SIZE[1] * self.strength()).min(GLOW_SIZE[2]) }
     }
 }
 
@@ -137,9 +146,9 @@ thread_local! {
 }
 
 /// effect_lights.metal's `EffectLights`: the camera space's metres and how many lights there are; the way up and how
-/// strong the light is; what the cubes see and how much of their shadows shows; the lights' places and 1 over
+/// strong the light is; what the cubes see and how much of their shadows shows; how large their lights are; the lights' places and 1 over
 /// their reach; their colours and their cubes (less than 0 for none).
-pub type Params = [f32; 76];
+pub type Params = [f32; 80];
 
 /// What the pass draws.
 pub struct Frame<'a> {
@@ -315,14 +324,17 @@ pub fn pass() {
         let long = length(v).max(1e-9);
         v.map(|c| c / long)
     };
-    let mut params: Params = [0.0; 76];
+    let mut params: Params = [0.0; 80];
     params[..4].copy_from_slice(&[metres[0], metres[1], metres[2], placed.len() as f32]);
     params[4..8].copy_from_slice(&[up[0], up[1], up[2], strength]);
     params[8..12].copy_from_slice(&[SEES[0], SEES[1], given[0].map_or(0.0, |g| g.1), given[1].map_or(0.0, |g| g.1)]);
+    for (k, given) in given.iter().enumerate() {
+        params[12 + k] = given.map_or(0.0, |g| placed[g.0].size());
+    }
     for (i, l) in placed.iter().enumerate() {
         let cube = given.iter().position(|g| g.is_some_and(|g| g.0 == i)).map_or(-1.0, |c| c as f32);
-        params[12 + 4 * i..16 + 4 * i].copy_from_slice(&[l.at[0], l.at[1], l.at[2], 1.0 / l.reach]);
-        params[44 + 4 * i..48 + 4 * i].copy_from_slice(&[l.colour[0], l.colour[1], l.colour[2], cube]);
+        params[16 + 4 * i..20 + 4 * i].copy_from_slice(&[l.at[0], l.at[1], l.at[2], 1.0 / l.reach]);
+        params[48 + 4 * i..52 + 4 * i].copy_from_slice(&[l.colour[0], l.colour[1], l.colour[2], cube]);
     }
     let cubes = given.map(|g| g.map(|g| placed[g.0].at));
     with_casters(|triangles, owners, receivers| {

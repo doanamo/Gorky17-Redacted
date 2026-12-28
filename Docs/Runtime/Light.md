@@ -283,6 +283,12 @@ Direct3D (Metal) only, in battles, with the shadow maps. Modules: `render/lights
   until another is clearly stronger, and one that gets a cube while it burns has its shadows eased in: two fires that
   flicker past each other would swap shadows with every frame.
 - **Second-depth, as the shadow maps:** only faces turned from the light go into a cube, so nothing lit shades itself.
+- **Shared with the shadow maps** ("Shadow maps"; the shader's `lit_ground`, `on_disc`, `turned`, `apart`): the ground the light falls on,
+  free of the depth pictures' steps and held to the characters' own; the search for how far off what stands before the light is,
+  and the soft edge from it, here around a light with a radius in metres (`Placed::size`: a shot's small, a fire's the larger the
+  stronger it is); and what counts as one surface when the half-resolution light is scaled up. Only the maps differ: a cube
+  around a light amid the casters, one picture for a light outside. A new light that casts shadows takes the same ones.
+- **A fire's wide edge needs many points** (16 to search, 32 to look up): with half of them its shadow is all grain.
 - **Who holds the light throws no shadow from it:** a burning body's light lies within it, and it would put all around it in the dark.
 - **The painted scenery is lit as level ground,** as its depths come in steps; the bodies by their slopes.
 - **The painted scenery blocks the two strongest lights** by its depths: from each pixel steps go toward the light, and where

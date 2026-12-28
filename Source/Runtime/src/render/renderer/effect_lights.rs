@@ -164,7 +164,13 @@ impl Renderer {
             encoder.setRenderPipelineState(&pipelines.upscale);
             encoder.setFragmentTexture_atIndex(Some(&self.depth), 0);
             encoder.setFragmentTexture_atIndex(Some(&low), 1);
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&scale).cast(), 4, 0);
+            encoder.setFragmentTexture_atIndex(Some(&fine_depths), 5);
+            encoder.setFragmentTexture_atIndex(Some(&low_depths), 6);
+            encoder.setFragmentBuffer_offset_atIndex(Some(&r.scenery), 0, 0);
+            encoder.setFragmentBytes_length_atIndex(NonNull::new(r.params.as_ptr() as *mut std::ffi::c_void).unwrap(), r.params.len(), 1);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 3);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&scale).cast(), 4, 5);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&plane).cast(), std::mem::size_of_val(&plane), 6);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             encoder.endEncoding();
         }

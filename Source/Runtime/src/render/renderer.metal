@@ -857,6 +857,10 @@ static float2 on_disc(int i, int of, float2 turn) {
     float2 p = r * float2(cos(a), sin(a));
     return float2(p.x * turn.x - p.y * turn.y, p.x * turn.y + p.y * turn.x);
 }
+// Every pixel turns its points differently (interleaved gradient noise, 0 to 1): their pattern is a fine grain that the
+// upscale blends away, not bands along the edge.
+static float grain(float2 pixel) { return fract(52.9829189 * fract(dot(floor(pixel), float2(0.06711056, 0.00583715)))); }
+static float2 turned(float2 pixel) { float a = 6.2831853 * grain(pixel); return float2(cos(a), sin(a)); }
 constant int SEARCHED = 16;
 constant int LOOKED_UP = 32;
 // How much of the light (0 all, 1 none) the casters hide from the scenery at camera point `p`,
@@ -904,10 +908,7 @@ static float scenery_shadow(float2 pixel, float2 g, float3 p, constant ShadowPar
     for (int y = i0.y; y <= i1.y; y++)
         for (int x = i0.x; x <= i1.x; x++) m = min(m, min_map.read(uint2(x, y), uint(level)).r);
     if (m >= c.z + over * (abs(ca.z) + abs(cb.z))) return 0.0;
-    // Every pixel turns its points differently (interleaved gradient noise): their pattern is a fine grain that the
-    // upscale blends away, not bands along the edge.
-    float a = 6.2831853 * fract(52.9829189 * fract(dot(floor(pixel), float2(0.06711056, 0.00583715))));
-    float2 turn = float2(cos(a), sin(a));
+    float2 turn = turned(pixel);
     float sum = 0.0, found = 0.0, best = 1e30;
     for (int i = 0; i < SEARCHED; i++) {
         float2 o = on_disc(i, SEARCHED, turn);
@@ -961,6 +962,11 @@ static float grounded(float2 g, float depth, constant ShadowParams &s, constant 
     }
     return weights > 0.0 ? depth + sum / weights : depth;
 }
+// Where a light falls on the painted scenery at game position `g` (its camera depth): what every light
+// that casts shadows takes.
+static float lit_ground(float2 g, constant ShadowParams &s, constant float4 *feet, const device float4 *smooth) {
+    return grounded(g, scenery_depth(g, s, feet, smooth), s, feet);
+}
 // The light at a twin pixel (`fragment_shadow_light`), or with `--shadow-debug` a colour
 // (`fragment_shadow`): the twin is multiplied by it. `debug` is `--shadow-debug`: a constant 0 in
 // `fragment_shadow_light`, so the compiler drops the debug branches there (with them the shader
@@ -979,7 +985,7 @@ static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> ma
     float2 g = game_position(pixel, f);
     bool character = before_scenery(g, d, scenery, fine, low, plane, s.fine_scenery != 0);
     // A vertex's screen depth is 0.998 x its camera depth (render/shadows/map.rs, SCREEN_DEPTH).
-    float camera_depth = character ? d / 0.998 : grounded(g, scenery_depth(g, s, feet, smooth), s, feet);
+    float camera_depth = character ? d / 0.998 : lit_ground(g, s, feet, smooth);
     if (debug == 1) return character ? float4(1.0, 0.3, 0.3, 1.0) : float4(0.3, 1.0, 0.3, 1.0);
     // On the characters only a share of the strength (`--shadow-body`): lit from behind, nearly
     // all of a body the camera sees is turned from the light (full strength is too dark).
@@ -1340,13 +1346,16 @@ fragment float4 fragment_shadow_light_low(Plain in [[stage_in]], SHADOW_INPUTS, 
     return float4(under * shadow_light(pixel + 0.5, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, 0).x, d, rays, body);
 }
 
-// The low light scaled up to every twin pixel: the 2 x 2 nearest low texels, bilinear, each only
-// where it is of the same surface: a character's light doesn't bleed onto the ground beside it, nor the
+// Light worked out for some of the pixels, scaled up to every one: the 2 x 2 nearest texels, bilinear, each only
+// where it is of the same surface (`apart` below 1; else the nearest of them): a character's light doesn't bleed onto the ground beside it, nor the
 // ground's onto it. Two parts of a character are told apart by a small gap in depth; the scenery's depth
 // changes by up to 0.008 from pixel to pixel where a low camera looks along the ground, so there only a
 // wide one is an edge (told apart by the small one, the ground took its light from the nearest texel
 // alone, and the shadows on it were made of blocks). None on this surface, the nearest in depth.
 constant float SAME_BODY = 0.0005, SAME_SCENERY = 0.014;
+static float apart(float seen, bool seen_body, float d, bool body) {
+    return seen_body == body ? abs(seen - d) / (body ? SAME_BODY : SAME_SCENERY) : 1e6 + abs(seen - d);
+}
 fragment float2 fragment_light_upscale(Plain in [[stage_in]], depth2d<float> depth [[texture(0)]], texture2d<float> light [[texture(1)]],
                                       const device float *scenery [[buffer(0)]], constant ShadowParams &s [[buffer(1)]], constant Fit &f [[buffer(3)]],
                                       texture2d<float> fine [[texture(5)]], texture2d<float> low [[texture(6)]], constant Plane &plane [[buffer(6)]],
@@ -1361,10 +1370,9 @@ fragment float2 fragment_light_upscale(Plain in [[stage_in]], depth2d<float> dep
     for (int j = 0; j <= 1; j++)
         for (int i = 0; i <= 1; i++) {
             float4 v = light.read(uint2(clamp(int2(i0) + int2(i, j), int2(0), last)));
-            bool same = (v.w > 0.5) == body;
-            float gap = abs(v.y - d) + (same ? 0.0 : 1.0);
+            float gap = apart(v.y, v.w > 0.5, d, body);
             float b = (i == 0 ? 1.0 - w.x : w.x) * (j == 0 ? 1.0 - w.y : w.y);
-            if (gap < (body ? SAME_BODY : SAME_SCENERY)) { sum += b * v.xz; weight += b; }
+            if (gap < 1.0) { sum += b * v.xz; weight += b; }
             if (gap < nearest_gap) { nearest_gap = gap; nearest = v.xz; }
         }
     return weight > 0.0 ? sum / weight : nearest;
