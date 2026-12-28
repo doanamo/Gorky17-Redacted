@@ -1050,18 +1050,21 @@ group_direct3d() {
     # with them; the hardware look's own, `_hardware`), and the port's again by 1280, with its letters
     # drawn again in the smooth fonts (`_shown`, fonts.rs). F2 at 1130 and 1210 saves one picture
     # each, of the look shown: the port's frame at 2160p (2880x2160 for a 640 frame), then the
-    # original's at 640x480 (software) or 2560x1920 (hardware).
+    # original's at 640x480 (software) or 2560x1920 (hardware). At 1240, in the fade back, the port's
+    # frame under it is the same whichever original look is drawn beside it: the hardware one's
+    # drawing took the shadows off the characters (map.rs, `forget_frame`).
     local look
     for look in software hardware; do
         local own="" size="640 x 480"
         if [ "$look" = hardware ]; then own="frame_001200_hardware.png,"; size="2560 x 1920"; fi
         use_new_game_save "$d/BattleLookSwitch_$look"; mkdir -p "$d/LookSwitchScreens_$look"
-        run "$d/look_switch_$look.txt" --deterministic --skip-intro-videos --metal --metal-scale 2 --original-look "$look" --input Source/Verify/Inputs/BattleLookSwitch.txt --quit-after-frames 1290 --save-screens "$d/LookSwitchScreens_$look" --screens-from 1200 --screens-every 80 --saves "$d/BattleLookSwitch_$look"
+        run "$d/look_switch_$look.txt" --deterministic --skip-intro-videos --metal --metal-scale 2 --original-look "$look" --input Source/Verify/Inputs/BattleLookSwitch.txt --quit-after-frames 1290 --save-screens "$d/LookSwitchScreens_$look" --screens-from 1200 --screens-every 40 --saves "$d/BattleLookSwitch_$look"
         expect "look switch: $look and back" "$(grep -oE 'the window switches to the [a-z]+ look' "$d/look_switch_$look.txt" | awk '{ print $6 }' | paste -sd, -)" "$look,improved"
-        expect "look switch: frames saved ($look)" "$(ls "$d/LookSwitchScreens_$look" | paste -sd, -)" "frame_001200.png,${own}frame_001280.png,frame_001280_full.png,frame_001280_shown.png"
+        expect "look switch: frames saved ($look)" "$(ls "$d/LookSwitchScreens_$look" | paste -sd, -)" "frame_001200.png,${own}frame_001240.png,frame_001240_full.png,frame_001240_shown.png,frame_001280.png,frame_001280_full.png,frame_001280_shown.png"
         expect "screenshot of the look shown: one each ($look)" "$(grep -c '^gorky17: screenshot saved' "$d/look_switch_$look.txt" | tr -d ' ') $(ls "$d/BattleLookSwitch_$look/Screenshots" | sed -E 's/^[0-9_-]+_//' | paste -sd, -)" "2 improved.png,$look.png"
         expect "screenshot of the look shown: sizes ($look)" "$(for f in "$d/BattleLookSwitch_$look"/Screenshots/*.png; do file -b "$f" | grep -oE '[0-9]+ x [0-9]+' | head -1; done | paste -sd, -)" "2880 x 2160,$size"
     done
+    expect "look switch: the port's frame in the fade back" "$(cmp -s "$d/LookSwitchScreens_software/frame_001240_full.png" "$d/LookSwitchScreens_hardware/frame_001240_full.png" && echo same || echo differs)" same
     # F1 in the inventory and back (InventoryLookSwitch.txt): the original software look and its message
     # drawn with the Software Renderer on a screen that never sets the rasterizer's target, to the
     # end; back in the port's look the message shows 20 frames on (most of its place differs from

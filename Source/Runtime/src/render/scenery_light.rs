@@ -415,6 +415,13 @@ pub fn new_location() {
     FEET.with_borrow_mut(|f| f.clear());
 }
 
+/// The window goes back from the original's look to the port's (original_look.rs, `switch`): the
+/// mean starts over from what is in view. It stood still meanwhile, and eased from
+/// what was in view before, the bodies' brightness would drift after the switch if the camera had moved.
+pub fn look_returned() {
+    STATE.with_borrow_mut(|s| s.reset = true);
+}
+
 /// A frame was shown (ddraw.rs, `Flip`): the next draws are another's.
 pub fn new_frame() {
     STATE.with_borrow_mut(|s| s.frame += 1);

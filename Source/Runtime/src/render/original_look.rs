@@ -403,6 +403,9 @@ fn draw_twin(look: Look, twin: Twin) -> bool {
     TWIN.store(true, Relaxed);
     crate::platform::ddraw::draw_as(!software, || at_narrow_mouse(|| crate::game::widescreen::as_original(|| draw_screen_as_original(look))));
     TWIN.store(false, Relaxed);
+    // The hardware look marks the frame's light as laid, as every Direct3D drawing does: left so, the
+    // port's next frame took no shadow casters, and its bodies had no shadows on them.
+    crate::render::shadows::map::forget_frame();
     let drawn = crate::platform::ddraw::TWIN_PICTURE.lock().unwrap().take().is_none();
     let s = crate::state();
     for (pixels, kept) in backs {
@@ -519,6 +522,7 @@ pub fn switch() -> Look {
         crate::state().ddraw.forget_painted();
         crate::game::widescreen::look_switched(false);
         crate::game::motion::camera::cut_next_drawing();
+        crate::render::scenery_light::look_returned();
         start += RETURN_HOLD;
     }
     // The original draws the camera on the game's whole pixel, the port's look up to a pixel off

@@ -150,7 +150,7 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.
   disagree; half of it is kept, limited to 0.75–1.3. Against the mean alone, bright cyan water in view turned every
   character on a grey floor pink.
 - **Against the running mean of the cells in view** (inside the camera's clip, so not the panel's rows), eased in log
-  space over 3 s and restarted per location. A plain mean: a log mean sank with a picture's dark and black parts and lit
+  space over 3 s and restarted per location and when F1 goes back to the port's look. A plain mean: a log mean sank with a picture's dark and black parts and lit
   almost every character brighter than the original (park, hotel entrance and four more locations: on average brighter
   by 8–22% with it, 0.83–1.12 with the plain mean). The ratio to the mean is raised to `scenery-light-strength` (0.5),
   its middling darkness held back first (`KNEE`): a few lamps pull the mean far above ordinary ground, and by the plain

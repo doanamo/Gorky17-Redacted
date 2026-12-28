@@ -47,7 +47,10 @@
 - **Leaving no trace:** for that drawing DirectDraw has no Metal (its Flip saves the picture, shows and swaps nothing)
   and the port runs as with the Software Renderer (`direct3d` off: no shadow maps' notes of the casters, which otherwise
   moved the next frame's shadows); afterwards the helpers' remembered render states (0x51c990..0x51c9e0, the current
-  texture among them), the back buffer and, in deterministic runs, the clock are put back. Checked: with F2 every later
+  texture among them), the back buffer and, in deterministic runs, the clock are put back. What the drawing left for the
+  shadow map is forgotten too (`shadows::map::forget_frame`), as it has no end of its own: the hardware look marks the
+  frame's light as laid, and the port's next frame then took no casters, so the characters stood without the shadows on
+  them all through F1's fade from or to that look and got them back at once at its end. Checked: with F2 every later
   frame is as without it (`direct3d` group); a battle replay played with every frame drawn twice (`--study-draw-twice`,
   Metal and software) plays as recorded, its own replay file the same, rand calls included: drawing decides nothing.
 - **Depths:** a location measures its depth → Z table (`measure_zbuffer_depths`) for the renderer the game started with,
@@ -130,7 +133,8 @@
   twin). Back to the port's look, the twins are set up as after an interface pass painted over them without a read-back
   (`forget_painted`: memory `MARK`ed, so every pixel the game writes is painted; left as they were, the first background
   Lock read the twin back and the location's background was painted with the sharp filter instead of MetalFX until a
-  cut), and the original's picture stays whole for 60 ms before it fades. The Software Renderer is made ready without
+  cut), the running mean the characters' light goes by starts over from what is in view (it stood still meanwhile), and
+  the original's picture stays whole for 60 ms before it fades. The Software Renderer is made ready without
   Metal too (`prepare_alongside`'s Lock only asks for the picture's size; with Metal it read the twin back, one frame's
   background sharp). A picture of the original's look drawn alongside the port's is drawn with the 640 frame's
   projection too, in the main menu as in a location (zoomed in, its characters were off the scenery; in the wide menu

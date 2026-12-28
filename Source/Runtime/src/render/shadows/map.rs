@@ -1338,12 +1338,17 @@ fn dump(g: &Gpu, frame: &Frame, light: Light) {
 /// the map here (for `--dump-shadow-map`); with it, at the shadow pass.
 /// The frame's vectors are emptied, keeping their memory for the next frame.
 pub fn end_frame() {
-    FRAME.with_borrow_mut(|frame| {
-        if crate::state().direct3d && !crate::state().shadow_maps {
-            draw_unused_map(frame);
-        }
-        frame.clear();
-    });
+    if crate::state().direct3d && !crate::state().shadow_maps {
+        FRAME.with_borrow(draw_unused_map);
+    }
+    forget_frame();
+}
+
+/// What the frame drawn so far has left for the shadow map is forgotten: at its end, and after the
+/// moment is drawn again in the original's look (original_look.rs, `draw_twin`), which has no end
+/// of its own.
+pub fn forget_frame() {
+    FRAME.with_borrow_mut(Frame::clear);
     LAID.set(false);
     FADING.set(None);
     FADING_FEET.set(None);
