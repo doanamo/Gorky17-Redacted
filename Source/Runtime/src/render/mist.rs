@@ -27,6 +27,7 @@ use crate::render::background_plane::map_part;
 use crate::render::ground::{self, Found};
 use crate::render::lights::{self, Light};
 use crate::render::renderer::Mem;
+use crate::render::scenery_light::DINGHY;
 use crate::render::shadows::map::SCREEN_DEPTH;
 use crate::render::zoom::View;
 
@@ -270,6 +271,9 @@ struct State {
     /// Each character's ground under its feet (the scenery's depth there), eased, and when.
     stands: HashMap<WorldObject, f32>,
     eased: Option<f64>,
+    /// The boat, if one is here: whose it is, where its feet were when its outline was taken, and that
+    /// outline, its middle as from the feet.
+    boat: Option<(WorldObject, [f32; 2], flow::Hull)>,
     /// The parts of attacks still to come (`effect_started`), and the attacks of the last seconds.
     coming: Vec<Coming>,
     attacks: Vec<Attack>,
@@ -465,7 +469,7 @@ pub fn pass() {
         let larger = if ground.walk() { 1.0 } else { BATTLE };
         let small = |p: [f32; 2]| [p[0] / larger, p[1] / larger];
         // A unit on 2 x 2 or 3 x 3 of a battle's squares treads a path so much wider.
-        let feet: Vec<(WorldObject, [f32; 2], f32)> = standing.iter().map(|&(who, at, _)| (who, small(view.map_point(at)), wide(who))).collect();
+        let mut feet: Vec<(WorldObject, [f32; 2], f32)> = standing.iter().map(|&(who, at, _)| (who, small(view.map_point(at)), wide(who))).collect();
         // Each character's depths are a little off the scenery's under it (`Runtime/Light.md`, "Shadow
         // maps"): by how much its feet are, so the shader can stand it on the ground. The ground as
         // fitted where the scenery under the feet is the ground (its depths come in steps, and feet
@@ -507,6 +511,11 @@ pub fn pass() {
         // an attack), the attacks' impacts, and the bodies that fall.
         let mut gusts: Vec<flow::Gust> = lights::bursts().iter().map(|&(place, strength)| flow::Gust::blast(small(ground.below(found.size, [place[0], place[1]])), strength)).collect();
         let flat = if ground.walk() { ground.pitch.sin() } else { ground.pitch.sin().max(0.3) };
+        // The party's boat goes through the mist as wide and long as it is, and who sits in it treads none.
+        let hulls: Vec<(WorldObject, flow::Hull)> = boat(&mut state.boat, &feet, found, view, larger, flat).into_iter().collect();
+        for (boat, hull) in &hulls {
+            feet.retain(|(who, at, _)| who != boat && !hull.holds(*at, flat));
+        }
         if state.wake.as_ref().is_none_or(|w| w.key() != found.key) {
             // The scenery that stands in the mist: in the fluid's way, and in the drift's.
             let started = std::time::Instant::now();
@@ -537,7 +546,7 @@ pub fn pass() {
                 eprintln!("gorky17: mist: fluid at {seconds:.2} s: fastest {fastest:.1}, carried {carried:.1}, away {away:.2}, {moving} cells not at rest, {flowing} flowing");
             }
         }
-        let flow = match wake.frame(small(view.map_point(view.centre)), seconds, &feet, &gusts, flat) {
+        let flow = match wake.frame(small(view.map_point(view.centre)), seconds, &feet, &hulls, &gusts, flat) {
             true => {
                 let [x, y, across, down] = wake.place();
                 params[28..32].copy_from_slice(&[x * larger, y * larger, across / larger, down / larger]);
@@ -551,6 +560,28 @@ pub fn pass() {
         params[106] = flow::CHURNED;
         crate::render::clouds::with_clouds(|clouds| m.mist_pass(target, &Frame { params, shadows, depths, glow, around, flow, floors: floors.as_deref(), clouds }));
     });
+}
+
+/// The boat among those who stand here (`feet`, in the fluid's lengths) and its hull. Its outline is
+/// `known` until it has moved or turned: it lies moored for as long as the player is in the port.
+fn boat(known: &mut Option<(WorldObject, [f32; 2], flow::Hull)>, feet: &[(WorldObject, [f32; 2], f32)], found: Found, view: View, larger: f32, flat: f32) -> Option<(WorldObject, flow::Hull)> {
+    let &(who, at, _) = feet.iter().find(|(who, ..)| who.is_named(DINGHY))?;
+    if known.is_none_or(|(of, then, _)| of != who || (at[0] - then[0]).hypot(at[1] - then[1]) > 0.5) {
+        let bodies = crate::render::shadows::penumbra::bodies();
+        let lying = bodies.iter().find(|b| b.0 == who).and_then(|(_, [feet, _])| falls::Lying::now(who, *feet, found, view, larger, flat));
+        // Off the screen it is not drawn, and keeps the outline it had.
+        if let Some(lying) = lying {
+            let middle = [lying.middle[0] - at[0], lying.middle[1] * flat - at[1]];
+            // The model's points lie along the hull's rim, not evenly over it as a body's (`Lying::of`).
+            let half = lying.half.map(|h| h * (2.0f32 / 3.0).sqrt());
+            *known = Some((who, at, flow::Hull { at: middle, along: lying.along, half }));
+            if crate::state().ground_mist_debug == 9 {
+                eprintln!("gorky17: mist: the boat at map {:.1}, {:.1}, its middle {middle:.1?} from there, along {:.2?}, half {:.1?}", at[0], at[1], lying.along, half);
+            }
+        }
+    }
+    let (_, _, hull) = known.filter(|k| k.0 == who)?;
+    Some((who, flow::Hull { at: [at[0] + hull.at[0], at[1] + hull.at[1]], ..hull }))
 }
 
 /// The frame's mist on the body fading out whose depths were just drawn (whole_fade.rs): `feet` as

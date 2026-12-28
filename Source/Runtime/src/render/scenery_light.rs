@@ -121,7 +121,7 @@ const LEG_LOW: f32 = 0.1;
 const WIDE: f32 = 60.0;
 /// The party arrives in this actor, a dinghy: who stands in it takes its light (`Dinghy::holds`),
 /// not that of the water painted under their feet.
-const DINGHY: &[u8] = b"ponton";
+pub const DINGHY: &[u8] = b"ponton";
 
 /// The scenery around a body, for the rim light: gathered in `RIM_WAYS` directions on screen (the
 /// first right, then clockwise) around the body's outline, taken as an ellipse `RIM_ACROSS` of
