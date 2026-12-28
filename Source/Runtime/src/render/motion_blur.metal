@@ -9,14 +9,17 @@ struct MotionOut { float4 position [[position]]; float2 motion [[center_no_persp
 // How far apart (of the depths' 0 to 1) two surfaces are before one is wholly in front.
 #define MOTION_APART 0.004
 
-vertex MotionOut vertex_motion(uint id [[vertex_id]], const device MotionVertex *vertices [[buffer(0)]]) {
-    MotionVertex v = vertices[id];
-    float4 p = float4(v.place);
+static MotionOut motion_placed(float4 p, float2 motion) {
     MotionOut o;
     // As `vertex_3d` places it; nothing here needs its perspective.
     o.position = float4((p.x + 0.5) / GAME_HALF_W - 1.0, 1.0 - (p.y + 0.5) / 240.0, p.z, 1.0);
-    o.motion = float2(v.motion);
+    o.motion = motion;
     return o;
+}
+
+vertex MotionOut vertex_motion(uint id [[vertex_id]], const device MotionVertex *vertices [[buffer(0)]]) {
+    MotionVertex v = vertices[id];
+    return motion_placed(float4(v.place), float2(v.motion));
 }
 
 // A moving point's motion, in twin pixels, where it is seen: not behind the scenery or another body.

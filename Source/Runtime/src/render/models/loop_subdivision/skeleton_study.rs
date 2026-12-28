@@ -279,11 +279,8 @@ fn print_part(p: &Prepared, faces: usize, points: &[Vec<Entry>]) {
 
 /// A bone of a pose as a turn and a shift: p' = turn · p + shift.
 fn bone_of(pose: Option<Pose>, bone: u32) -> ([f32; 9], [f32; 3]) {
-    match pose.filter(|_| bone != STILL) {
-        Some(pose) => {
-            let (m, shift) = (pose.bone(bone).matrix().values(), crate::render::shadows::map::point_values(pose.bone(bone).shift()));
-            (std::array::from_fn(|i| m[3 * (i % 3) + i / 3]), shift)
-        }
+    match pose.filter(|_| bone != STILL).map(|pose| skin::Bone::of(pose, bone)) {
+        Some(skin::Bone { turn, shift }) => (turn, shift),
         None => ([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], [0.0; 3]),
     }
 }
@@ -352,7 +349,7 @@ impl Study {
         }
         // What `smooth_with` draws.
         let (mut place, mut original, mut shortfall, mut coarse, mut screen) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        control_points(layout, faces, keep, &mut place, &mut original, &mut shortfall);
+        control_points(layout, corner_of(faces), keep, &mut place, &mut original, &mut shortfall);
         let (turn, shift) = transform.combined();
         let turned = |[x, y, z]: [f32; 3]| -> [f32; 3] { std::array::from_fn(|r| turn[3 * r] * x + turn[3 * r + 1] * y + turn[3 * r + 2] * z) };
         for p in &mut place {

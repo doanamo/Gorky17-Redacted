@@ -1395,13 +1395,13 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                     // A character drawn for its picture (enemy_pictures.rs): recorded, not drawn.
                     (Some(v), _) if crate::render::enemy_pictures::recording() => {
                         if let (4, Some(own)) = (kind, indices) {
-                            let (v, i) = crate::render::models::refine(kind, &v, Some(&own), c.arg(5), None).unwrap_or((v, own));
+                            let (v, i) = crate::render::models::refine(kind, &v, Some(&own), c.arg(5), None, false).and_then(crate::render::models::Smoothed::mesh).unwrap_or((v, own));
                             crate::render::enemy_pictures::record(v, i, &dd.render_states, texture);
                         }
                     }
                     (Some(_), Some((t, d))) if !matches!(marks, Draw::Keep) => {
                         if let (Draw::Mesh(line), Some(m)) = (marks, dd.metal.as_mut()) {
-                            m.draw(t, d, D3DPT_TRIANGLELIST, &line.points, Some(&line.triangles), &dd.render_states, None, Some((&line.covered.0, &line.covered.1)), None);
+                            m.draw(t, d, D3DPT_TRIANGLELIST, &line.points, Some(&line.triangles), &dd.render_states, None, Some((&line.covered.0, &line.covered.1)), None, None);
                         }
                     }
                     (Some(mut v), Some((t, d))) => {
@@ -1423,10 +1423,14 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                         let solid = dd.render_states.get(&D3DRENDERSTATE_ALPHABLENDENABLE).copied().unwrap_or(0) == 0;
                         let light = light.map(|l| if solid { l } else { l.see_through() });
                         let mut sources = crate::render::motion_blur::wanted().then(Vec::new);
-                        let smoothed = crate::render::models::refine(kind, &v, indices.as_deref(), c.arg(5), sources.as_mut());
+                        let smoothed = crate::render::models::refine(kind, &v, indices.as_deref(), c.arg(5), sources.as_mut(), dd.metal.as_ref().is_some_and(|m| m.smooths_models()));
                         if sources.is_some() {
-                            let (drawn, order) = smoothed.as_ref().map_or((&v, indices.as_deref()), |(v, i)| (v, Some(i)));
-                            crate::render::motion_blur::note_draw(kind, drawn, order, c.arg(5), sources.as_deref().filter(|_| smoothed.is_some()), &dd.render_states);
+                            let drawn = match &smoothed {
+                                Some(crate::render::models::Smoothed::Model(m)) => crate::render::motion_blur::Drawn::Model(m),
+                                Some(crate::render::models::Smoothed::Mesh(v, i)) => crate::render::motion_blur::Drawn::Mesh(v, Some(i), sources.as_deref()),
+                                None => crate::render::motion_blur::Drawn::Mesh(&v, indices.as_deref(), None),
+                            };
+                            crate::render::motion_blur::note_draw(kind, drawn, c.arg(5), &dd.render_states);
                         }
                         let mut states = dd.render_states.clone();
                         if wireframe {
@@ -1434,8 +1438,9 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                         }
                         if let Some(m) = dd.metal.as_mut() {
                             match (&smoothed, &indices) {
-                                (Some((sv, si)), Some(original)) => m.draw(t, d, kind, sv, Some(si), &states, texture, Some((&v, original)), light),
-                                _ => m.draw(t, d, kind, &v, indices.as_deref(), &states, texture, None, light),
+                                (Some(crate::render::models::Smoothed::Mesh(sv, si)), Some(original)) => m.draw(t, d, kind, sv, Some(si), &states, texture, Some((&v, original)), light, None),
+                                (Some(crate::render::models::Smoothed::Model(model)), _) => m.draw(t, d, kind, &v, indices.as_deref(), &states, texture, None, light, Some(model)),
+                                _ => m.draw(t, d, kind, &v, indices.as_deref(), &states, texture, None, light, None),
                             }
                         }
                     }

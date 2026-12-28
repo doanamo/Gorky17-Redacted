@@ -30,13 +30,10 @@ impl Smaa {
         (self.area, self.done) = (None, false);
     }
 
-    /// A model's draw, by its vertices.
-    pub(super) fn drawn(&mut self, vertices: &[Vertex]) {
+    /// A model's draw, by its vertices, or by a smooth one's `bounds`.
+    pub(super) fn drawn(&mut self, vertices: &[Vertex], bounds: Option<[f32; 4]>) {
         if !self.done {
-            self.area = vertices.iter().fold(self.area, |a, v| {
-                let [l, t, r, b] = a.unwrap_or([f32::MAX, f32::MAX, f32::MIN, f32::MIN]);
-                Some([l.min(v.x), t.min(v.y), r.max(v.x), b.max(v.y)])
-            });
+            self.area = Some(covered(self.area, vertices, bounds));
         }
     }
 }

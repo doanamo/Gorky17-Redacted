@@ -61,6 +61,7 @@
 //!   --log-meshes       a study: every mesh part the game draws, whole, once per shape (testing/studies.rs)
 //!   --study-draw-twice  a study: every frame drawn twice (ui_mouse.rs): drawing must decide nothing
 //!   --log-smooth       a study: what the smoothing of models does (render/models)
+//!   --smooth-on-cpu    the smooth models worked out on the CPU, as before the GPU did it (render/models)
 //!   --study-skeleton   a study: the smooth models posed by the game's own bones, compared with
 //!                      what is drawn (render/models/loop_subdivision/skeleton_study.rs)
 //!   --wireframe-characters  Metal (a study): the characters drawn as lines, their triangles' edges
@@ -352,6 +353,9 @@ pub struct State {
     pub log_meshes: bool,
     /// --log-smooth: counts of the smooth models' parts and triangles (render/models/mod.rs).
     pub log_smooth: bool,
+    /// --smooth-on-cpu: the smooth models' points worked out here, not on the GPU, to compare the two
+    /// (render/models/loop_subdivision/gpu.rs).
+    pub smooth_on_cpu: bool,
     /// --study-skeleton: the smooth models prepared once and posed by the game's bones, compared
     /// with the points drawn (render/models/loop_subdivision/skeleton_study.rs).
     pub study_skeleton: bool,
@@ -1213,6 +1217,7 @@ fn game() {
         log_shadow: flag("--log-shadow"),
         log_meshes: flag("--log-meshes"),
         log_smooth: flag("--log-smooth"),
+        smooth_on_cpu: flag("--smooth-on-cpu"),
         study_skeleton: flag("--study-skeleton"),
         video_master_volume: on("--videos-follow-volume"),
         smooth_models: on("--smooth-models"),

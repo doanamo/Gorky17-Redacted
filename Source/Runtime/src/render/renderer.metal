@@ -11,9 +11,7 @@ struct Out {
     float point_size [[point_size]];
 };
 
-vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[buffer(0)]],
-                     constant float &point_size [[buffer(1)]]) {
-    InVertex v = vertices[id];
+static Out placed(InVertex v, float point_size) {
     // Direct3D's pixel centres are at whole coordinates, Metal's at .5.
     float2 ndc = float2((v.p.x + 0.5) / GAME_HALF_W - 1.0, 1.0 - (v.p.y + 0.5) / 240.0);
     float w = v.p.w > 0.0 ? 1.0 / v.p.w : 1.0;
@@ -24,6 +22,11 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
     o.uv = v.uv;
     o.point_size = point_size;
     return o;
+}
+
+vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[buffer(0)]],
+                     constant float &point_size [[buffer(1)]]) {
+    return placed(vertices[id], point_size);
 }
 
 // texture_alpha: 0 none, 1 the texture's own, 2 from `alpha_tex` (an upscaled texture: MetalFX

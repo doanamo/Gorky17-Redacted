@@ -32,9 +32,9 @@ Performance.md; open work: Todo.md.
     spreads a point's reach over its neighbours' neighbours, so that a final point takes from up to 24 bones, 9 on average.
     Leaving out the weakest shows soon: without those that reach a point by less than 0.001, one point in a hundred is
     0.02 pixels off, with the four strongest alone 0.4 and the worst 6.
-  - **By the control points:** the game's posed points, moved out by the size correction, are still worked out each
-    frame; a final point is a sum of up to 16 of them, 8 on average, one weight each. It needs no bones, about a third
-    of the memory, and serves parts without a pose alike.
+  - **By the control points,** the way taken ("Smoothed on the GPU"): the posed points, moved out by the size correction,
+    are still worked out each frame; a final point is a sum of up to 16 of them, 8 on average, one weight each. It takes
+    a third of the memory, and serves parts without a pose alike.
   - **The usual skinning** (one smoothed place as modelled, its bones' shares blended) is another surface: one point in a
     hundred is 0.8 pixels off, the worst 9.
 - **Check:** `--study-skeleton` compares all of these in a run and changes nothing drawn, e.g.
@@ -165,7 +165,7 @@ Performance.md; open work: Todo.md.
   cut alike and shares one set of weights.
 - **Nothing is smoothed twice:** in a battle each part is drawn once a frame (an effect pass over a model is the
   exception) and its pose changes with nearly every frame, so its posed points can't be kept and the work is their
-  number, not repeats. What can be kept is the smoothed model before its pose ("The game's skeleton"). Limbs have so few sides that nine in ten of the culled faces touch a drawn one, so nearly every final point
+  number, not repeats. What can be kept is the smoothing's sums ("Smoothed on the GPU"). Limbs have so few sides that nine in ten of the culled faces touch a drawn one, so nearly every final point
   is wanted: all are worked out, which is cheaper than finding out which.
 - **Faces share vertices:** a final point is one vertex for all faces that show it with the colours of the same smooth groups
   and the same place of the texture; only sharp edges and texture seams have several. Each face with points of its own had
@@ -185,6 +185,33 @@ Performance.md; open work: Todo.md.
   - **Check:** `EnemyPictures.sh`, against the same with `--no-smooth-models`; eyes, stripes and badges show it best.
 - **Culled neighbours drawn:** the curved surface turns culled faces along the outline toward the camera, leaving holes;
   those faces are drawn too, but only pieces wound toward the camera (else the backs of open plates show).
+
+### Smoothed on the GPU
+`loop_subdivision/gpu.rs`, `renderer/models.rs`, `models.metal`; `--smooth-on-cpu` for the way before, to compare.
+
+- **What a draw sends:** a part's control points turned to the camera, its smooth groups' colours and the numbers of the
+  faces to draw. The sums of each final point, the faces, the texture and the colours' shares are on the GPU once a part
+  (`Fixed`). Each face is an instance of the same few points and triangles, so no list of triangles is made or sent.
+- **Culled neighbours** are a draw of their own, where the GPU's culling leaves out the pieces turned away.
+- **One vertex function for all that must meet:** a body's effect pass and the two passes of a see-through model test
+  their depths against each other's, so the body and what lies over it are always worked out the same way.
+- **The outlines and the motion blur** draw the model again from the same lists. A point's motion is its face's corners' by
+  its shares, as those are known from the game's points; the blur's tiles go by the faces' control points.
+- **The surface lies within its control points** (each final point is a mean of some), which gives a draw's rectangle.
+  The light an effect gives off and where a burning body lies on the ground go by the game's own vertices.
+- **Still on the CPU:** the enemies' pictures, PN triangles, `--no-smooth-shading` and the studies that look at vertices.
+- **The picture:** some pixels differ from the CPU's by rounding. Only fast motion blur differs by more, in its grain,
+  and a body crossing the picture's edge keeps its own shape there (`snap_to_picture_edge` moved its corners).
+
+### Models of our own on the game's skeleton
+The animations, the attachments and the poses stay the game's; a part's points are ours (`models/skin.rs`): as modelled,
+with the bones that move them, posed by the game's bones each draw. Read from the loaded model now, they could come
+from another mesh on the same bones, smoothed or not. What such a mesh still needs:
+- **Its faces and texture coordinates** (`Face`), read from the game's list now.
+- **Which faces are turned to the camera, and light on its corners.** Both are the game's for its own mesh (`drawn` and
+  `vertices` in `smooth_model`): it lights a corner when it draws it.
+- **The shadow map, the bodies' own light, blood and fire** take the faces the game draws (`note_part` and `mesh_faces`
+  in the hooks).
 
 ### PN triangles with rounded bands
 - **Alternative method** (Vlachos et al. 2001). PN pushes out along normals, so plates at 90–150° swell; Phong

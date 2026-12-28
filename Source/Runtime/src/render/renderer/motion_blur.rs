@@ -8,14 +8,17 @@ use super::*;
 use crate::render::motion_blur::{Frame, TILE};
 
 pub(super) struct MotionBlur {
-    /// `fragment_motion`, `fragment_motion_blur` and `fragment_apply_motion_blur`; None once they failed.
-    pipelines: Option<Option<[Pipeline; 3]>>,
+    /// `fragment_motion`, `fragment_motion_blur`, `fragment_apply_motion_blur` and the first for the smooth
+    /// models (`vertex_motion_smooth`); None once they failed.
+    pipelines: Option<Option<[Pipeline; 4]>>,
     /// The motions, their depth buffer and the blurred picture, at the twin's size.
     pictures: Option<(Texture, Texture, Texture)>,
     /// The longest motions by tile, each rewritten once the GPU is done with it.
     tiles: Reuse<Texture>,
     /// The vertices and indices of what moves, likewise.
     meshes: Reuse<(Buffer, Buffer)>,
+    /// The lists of the smooth models that move (`Lists`), likewise.
+    lists: Reuse<Buffer>,
     /// The twin whose next pass is to have the blurred picture laid over it first
     /// (`apply_motion_blur`), and where.
     pub(super) pending: Option<(Mem, MTLScissorRect)>,
@@ -28,7 +31,7 @@ struct Params([f32; 2], [f32; 2], [f32; 2], u32, u32, u32, u32);
 
 impl MotionBlur {
     pub(super) fn new() -> MotionBlur {
-        MotionBlur { pipelines: None, pictures: None, tiles: Reuse::new(), meshes: Reuse::new(), pending: None }
+        MotionBlur { pipelines: None, pictures: None, tiles: Reuse::new(), meshes: Reuse::new(), lists: Reuse::new(), pending: None }
     }
 
     /// The twins have another size.
@@ -39,7 +42,7 @@ impl MotionBlur {
 }
 
 impl Renderer {
-    fn motion_blur_pipelines(&mut self) -> Option<[Pipeline; 3]> {
+    fn motion_blur_pipelines(&mut self) -> Option<[Pipeline; 4]> {
         if self.motion_blur.pipelines.is_none() {
             let make = |vertex: &str, fragment: &str, format: MTLPixelFormat, depth: bool| -> Result<Pipeline, String> {
                 let d = MTLRenderPipelineDescriptor::new();
@@ -57,6 +60,7 @@ impl Renderer {
                     make("vertex_motion", "fragment_motion", MTLPixelFormat::RG16Float, true)?,
                     make("vertex_full", "fragment_motion_blur", MTLPixelFormat::BGRA8Unorm, false)?,
                     make("vertex_full", "fragment_apply_motion_blur", MTLPixelFormat::BGRA8Unorm, true)?,
+                    make("vertex_motion_smooth", "fragment_motion", MTLPixelFormat::RG16Float, true)?,
                 ])
             })();
             self.motion_blur.pipelines = Some(made.map_err(|e| eprintln!("gorky17: warning: the motion blur: {e}")).ok());
@@ -68,10 +72,10 @@ impl Renderer {
     /// and laid over the twin when its next pass opens (`apply_motion_blur`).
     pub fn motion_blur_pass(&mut self, target: Mem, frame: &Frame) {
         let Some(index) = self.target_index(target.surface) else { return };
-        if !self.depth_ready || self.plain || frame.indices.is_empty() {
+        if !self.depth_ready || self.plain || frame.indices.is_empty() && frame.models.is_empty() {
             return;
         }
-        let Some([motion_pipeline, blur_pipeline, _]) = self.motion_blur_pipelines() else { return };
+        let Some([motion_pipeline, blur_pipeline, _, model_pipeline]) = self.motion_blur_pipelines() else { return };
         // The pass ends: the shaders read the twins. What waits for the twin's next pass goes on waiting.
         self.end_pass();
         let light = self.pending_light.filter(|m| m.surface == target.surface).and(self.light.clone());
@@ -122,6 +126,12 @@ impl Renderer {
             contents_mut(&mesh.0, frame.vertices.len()).copy_from_slice(&frame.vertices);
             contents_mut(&mesh.1, frame.indices.len()).copy_from_slice(&frame.indices);
         }
+        let mut lists = models::Lists::new();
+        let places: Vec<[usize; 3]> = frame.models.iter().map(|m| [lists.add(&m.model.control), lists.add(&m.model.faces), lists.add(&m.motions)]).collect();
+        let bytes = lists.bytes();
+        let lists = self.motion_blur.lists.take_fitting(|b| b.length() >= bytes.len()).unwrap_or_else(|| new_buffer(&device, bytes.len().next_power_of_two()));
+        // SAFETY: as above.
+        unsafe { contents_mut(&lists, bytes.len()) }.copy_from_slice(bytes);
         let nearest = self.cached_depth_state(D3DCMP_LESSEQUAL, true);
         let Some(commands) = command_buffer(&self.queue) else { return };
         let pass = MTLRenderPassDescriptor::renderPassDescriptor();
@@ -145,7 +155,15 @@ impl Renderer {
             encoder.setVertexBuffer_offset_atIndex(Some(&mesh.0), 0, 0);
             encoder.setFragmentTexture_atIndex(Some(&self.depth), 0);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of::<Params>(), 0);
-            encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(MTLPrimitiveType::Triangle, frame.indices.len(), MTLIndexType::UInt32, &mesh.1, 0);
+            if !frame.indices.is_empty() {
+                encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(MTLPrimitiveType::Triangle, frame.indices.len(), MTLIndexType::UInt32, &mesh.1, 0);
+            }
+            if !frame.models.is_empty() {
+                encoder.setRenderPipelineState(&model_pipeline);
+            }
+            for (m, at) in frame.models.iter().zip(&places) {
+                self.draw_model_motion(&encoder, &m.model, m.shift, &lists, *at);
+            }
             encoder.endEncoding();
             let pass = MTLRenderPassDescriptor::renderPassDescriptor();
             let c = pass.colorAttachments().objectAtIndexedSubscript(0);
@@ -167,6 +185,7 @@ impl Renderer {
         commands.commit();
         self.motion_blur.tiles.keep(tiles, commands.clone());
         self.motion_blur.meshes.keep(mesh, commands.clone());
+        self.motion_blur.lists.keep(lists, commands.clone());
         self.committed("motion blur", &commands);
         self.motion_blur.pending = Some((target, scissor));
         self.mark_newer(target.surface);
@@ -176,7 +195,7 @@ impl Renderer {
     /// The blurred picture over the open pass's twin where something moves (its pass's first draw
     /// after the light and the mist, `MotionBlur::pending`).
     pub(super) fn apply_motion_blur(&mut self, encoder: &Encoder, scissor: MTLScissorRect) {
-        let (Some([_, _, apply]), Some((_, _, blurred))) = (self.motion_blur_pipelines(), self.motion_blur.pictures.clone()) else { return };
+        let (Some([_, _, apply, _]), Some((_, _, blurred))) = (self.motion_blur_pipelines(), self.motion_blur.pictures.clone()) else { return };
         encoder.setRenderPipelineState(&apply);
         encoder.setDepthStencilState(Some(&self.depth_state(8, false)));
         encoder.setScissorRect(scissor);

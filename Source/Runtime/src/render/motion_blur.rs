@@ -21,7 +21,7 @@
 //! the motions and blurs the twin along them (renderer/motion_blur.rs, motion_blur.metal). What
 //! the game draws later (texts, effects, the interface) is not blurred.
 
-use crate::render::models::{Face, QuickMap, Source, Transform, vertex_cache};
+use crate::render::models::{Face, QuickMap, SmoothModel, Source, Transform, vertex_cache};
 use crate::render::renderer::Vertex;
 use crate::render::shadows::map::{SCREEN_DEPTH, inverse3, transform_values};
 use crate::render::zoom::View;
@@ -32,6 +32,7 @@ use bridge::windows::directx::D3DRENDERSTATE_ALPHABLENDENABLE;
 use bridge::world::WorldObject;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 /// How long the shutter is open, in ticks (30 a second): half of a film's 24th of a second.
 const SHUTTER: f64 = 30.0 / 48.0;
@@ -68,6 +69,25 @@ struct Kept {
 /// The part being drawn, if it moves: per face, its corners' vertex indices and motions.
 struct Moving {
     faces: Vec<([u32; 3], [[f32; 2]; 3])>,
+    /// Per position index its motion.
+    motions: Vec<[f32; 2]>,
+}
+
+/// A part's triangles as they are drawn (`note_draw`).
+pub enum Drawn<'a> {
+    /// Vertices, their indices, and where the smoothing took them from, if it made them; else they
+    /// are the game's own, found through its vertex cache.
+    Mesh(&'a [Vertex], Option<&'a [u16]>, Option<&'a [Source]>),
+    /// The GPU works them out.
+    Model(&'a Rc<SmoothModel>),
+}
+
+/// A model of the frame's blur the GPU works out: per position index its motion, and the world's
+/// shift on the screen.
+pub struct MovingModel {
+    pub model: Rc<SmoothModel>,
+    pub motions: Vec<[f32; 2]>,
+    pub shift: [f32; 2],
 }
 
 /// A vertex as `vertex_motion` reads it: its place as `Vertex` has it, and its motion while the
@@ -102,6 +122,7 @@ struct Mark {
 pub struct Frame {
     pub vertices: Vec<MotionVertex>,
     pub indices: Vec<u32>,
+    pub models: Vec<MovingModel>,
     pub tiles: Tiles,
     /// The part of the picture the blur can reach (left, top, right, bottom; game pixels).
     pub bounds: [f32; 4],
@@ -121,6 +142,7 @@ struct State {
     part: Option<Moving>,
     vertices: Vec<MotionVertex>,
     indices: Vec<u32>,
+    models: Vec<MovingModel>,
     tiles: Tiles,
     /// `note_draw`'s, kept for its room.
     marks: Vec<Mark>,
@@ -155,6 +177,7 @@ pub fn before_draw(tick: u32, fraction: f32, shift: Option<[f32; 2]>) {
         s.part = None;
         s.vertices.clear();
         s.indices.clear();
+        s.models.clear();
         s.tiles.clear(crate::game::widescreen::width() as f32);
         // Parts of what is gone, or was not in view for long.
         let frame = s.frame;
@@ -285,21 +308,28 @@ pub fn note_part(object: Option<WorldObject>, list: Place, faces: &[Face], trans
             eprintln!("gorky17: motion blur: frame {} object {} part {list:#x} at {:.1},{:.1} ticks {ticks:.3} own {:.3},{:.3} camera {:.3},{:.3} share {share:.2} longest {most:.2}", crate::state().ddraw.frames, crate::render::shadows::map::object_hex(object), at[0], at[1], own[0], own[1], camera[0], camera[1]);
         }
         if most > LEAST {
-            s.part = Some(Moving { faces: faces.iter().map(|f| (f.vertex, f.position.map(|i| motions[i as usize]))).collect() });
+            s.part = Some(Moving { faces: faces.iter().map(|f| (f.vertex, f.position.map(|i| motions[i as usize]))).collect(), motions });
         }
     });
 }
 
 /// At a Direct3D draw (ddraw.rs), with the triangles as they are drawn: if it is the noted part's
-/// (the first draw after it, from the game's index list), its vertices' motions are gathered. `sources`
-/// where the smoothing made them; else they are the game's own, found through its vertex cache.
+/// (the first draw after it, from the game's index list), its vertices' motions are gathered.
 /// A see-through one is left out: what shows through it moves otherwise.
-pub fn note_draw(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at: u32, sources: Option<&[Source]>, states: &BTreeMap<u32, u32>) {
+pub fn note_draw(kind: u32, drawn: Drawn, index_at: u32, states: &BTreeMap<u32, u32>) {
     STATE.with_borrow_mut(|s| {
         let Some(part) = s.part.take() else { return };
-        let (Some(indices), Some(now)) = (indices, s.now) else { return };
+        let Some(now) = s.now else { return };
         let see_through = states.get(&D3DRENDERSTATE_ALPHABLENDENABLE).copied().unwrap_or(0) != 0;
-        if see_through || kind != 4 || !is_mesh_index_list(index_at) || crate::game::motion::facing_arrows::drawing() || indices.iter().any(|&i| i as usize >= vertices.len()) {
+        if see_through || kind != 4 || !is_mesh_index_list(index_at) || crate::game::motion::facing_arrows::drawing() {
+            return;
+        }
+        let (vertices, indices, sources) = match drawn {
+            Drawn::Mesh(vertices, Some(indices), sources) => (vertices, indices, sources),
+            Drawn::Mesh(_, None, _) => return,
+            Drawn::Model(model) => return s.note_model(model, part, now.shift),
+        };
+        if indices.iter().any(|&i| i as usize >= vertices.len()) {
             return;
         }
         let first = s.vertices.len();
@@ -338,6 +368,22 @@ fn drawn_motions(part: &Moving, count: usize, drawn_at: impl Fn(u32) -> Option<u
     let known = motions.iter().flatten().count().max(1) as f32;
     let sum = motions.iter().flatten().fold([0.0; 2], |a, m| [a[0] + m[0], a[1] + m[1]]);
     motions.into_iter().map(|m| m.unwrap_or(sum.map(|v| v / known))).collect()
+}
+
+impl State {
+    /// A part the GPU works out: its tiles by its faces, whose surface lies about their control
+    /// points.
+    fn note_model(&mut self, model: &Rc<SmoothModel>, part: Moving, shift: [f32; 2]) {
+        for t in model.triangles() {
+            let motions = t.map(|(_, position)| part.motions[position as usize]);
+            let marks = std::array::from_fn(|k| {
+                let ([x, y], motion) = (t[k].0, motions[k]);
+                self.tiles.at(&MotionVertex { place: [x + shift[0], y + shift[1], 0.0, 1.0], motion })
+            });
+            self.tiles.mark(marks, motions);
+        }
+        self.models.push(MovingModel { model: model.clone(), motions: part.motions, shift });
+    }
 }
 
 impl Tiles {
@@ -420,7 +466,7 @@ pub fn pass() {
         s.drawing = false;
         s.part = None;
         let (tiles, bounds) = s.tiles.spread()?;
-        Some(Frame { vertices: std::mem::take(&mut s.vertices), indices: std::mem::take(&mut s.indices), tiles, bounds })
+        Some(Frame { vertices: std::mem::take(&mut s.vertices), indices: std::mem::take(&mut s.indices), models: std::mem::take(&mut s.models), tiles, bounds })
     });
     let s = crate::state();
     let (Some(frame), Some((target, _))) = (frame, s.ddraw.target_and_depth()) else { return };
@@ -478,7 +524,7 @@ mod tests {
 
     #[test]
     fn a_cut_parts_new_vertices_move_as_the_rest_on_average() {
-        let part = Moving { faces: vec![([10, 11, 12], [[2.0, 0.0], [4.0, 0.0], [9.0, 9.0]])] };
+        let part = Moving { faces: vec![([10, 11, 12], [[2.0, 0.0], [4.0, 0.0], [9.0, 9.0]])], motions: Vec::new() };
         let motions = drawn_motions(&part, 3, |v| match v {
             10 => Some(0),
             11 => Some(2),

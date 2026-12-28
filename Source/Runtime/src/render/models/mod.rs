@@ -46,13 +46,16 @@
 //! (render/shadows/map.rs `mesh_faces`).
 
 mod loop_subdivision;
+mod skin;
+
+pub use loop_subdivision::gpu::{Fixed, SmoothModel};
 
 use crate::render::renderer::Vertex;
 use bridge::characters::{BODY_DRAW, body_owner};
 use bridge::items::{ITEM_DRAW, ITEM_PULSE_DRAW};
 use bridge::location::DRAWING_OBJECT;
 use bridge::models::{
-    AnimationPlayer, DRAW_NUMBER, FAR_Z, MESH_EYE, MESH_EYE_IS_POINT, MESH_TRANSFORM, MeshFaces, Model, NEAR_Z, VERTEX_CACHE, VERTEX_CACHE_SIZE, VIEW_TRANSFORM,
+    AnimationPlayer, DRAW_NUMBER, DRAWN_PART, FAR_Z, MESH_EYE, MESH_EYE_IS_POINT, MESH_TRANSFORM, MeshFaces, Model, NEAR_Z, VERTEX_CACHE, VERTEX_CACHE_SIZE, VIEW_TRANSFORM,
     is_mesh_index_list, is_mesh_part_draw,
 };
 use bridge::world::WorldObject;
@@ -166,6 +169,30 @@ struct Repeat {
     draw: u64,
 }
 
+/// A part as `--smooth-method loop` keeps it.
+struct Subdivided {
+    layout: loop_subdivision::LoopLayout,
+    /// For the GPU: what no pose changes, and the points with their bones. None where the CPU does it.
+    on_gpu: Option<(Rc<Fixed>, skin::Skin)>,
+}
+
+/// A part's draw smoothed.
+pub enum Smoothed {
+    /// Worked out here: its vertices and indices.
+    Mesh(Vec<Vertex>, Vec<u16>),
+    /// For the GPU to work out (loop_subdivision/gpu.rs).
+    Model(Rc<SmoothModel>),
+}
+
+impl Smoothed {
+    pub fn mesh(self) -> Option<(Vec<Vertex>, Vec<u16>)> {
+        match self {
+            Smoothed::Mesh(v, i) => Some((v, i)),
+            Smoothed::Model(_) => None,
+        }
+    }
+}
+
 thread_local! {
     static PART: RefCell<Option<Rc<Part>>> = const { RefCell::new(None) };
     /// The faces of the mesh about to be drawn, if `note_part` read them (`faces_of`).
@@ -182,7 +209,9 @@ thread_local! {
     /// The rounded layouts of the parts seen, by face list.
     static LAYOUTS: RefCell<QuickMap<Place, Layout>> = RefCell::new(QuickMap::default());
     /// `--smooth-method loop`: each part's subdivision, by its face list.
-    static LOOP_LAYOUTS: RefCell<QuickMap<Place, loop_subdivision::LoopLayout>> = RefCell::new(QuickMap::default());
+    static LOOP_LAYOUTS: RefCell<QuickMap<Place, Subdivided>> = RefCell::new(QuickMap::default());
+    /// What animates the model about to be drawn (`note_model`).
+    static PLAYER: std::cell::Cell<Option<AnimationPlayer>> = const { std::cell::Cell::new(None) };
     /// `--log-smooth`: parts refined, draws left (no match, no fit), triangles in and out, time,
     /// parts at the screen's edge drawn uncut.
     static COUNTS: RefCell<[u64; 7]> = const { RefCell::new([0; 7]) };
@@ -217,6 +246,7 @@ pub fn note_model(model: Model, player: Option<AnimationPlayer>) {
     }
     if on() || crate::render::motion_blur::wanted() {
         let from = caller();
+        PLAYER.set(player);
         MODEL.set(Some(model));
         BODY.set(from == BODY_DRAW);
         ITEM.set(from == ITEM_DRAW || from == ITEM_PULSE_DRAW);
@@ -531,6 +561,7 @@ pub fn is_named(model: Model) -> bool {
 /// A location was loaded (depth_calibration.rs): another model may lie where one was.
 pub fn new_location() {
     MODELS.with_borrow_mut(|m| m.clear());
+    LOOP_LAYOUTS.with_borrow_mut(|l| l.clear());
 }
 
 /// A model named in `SMOOTH_MODELS`: its own settings (the name read once per model and location).
@@ -611,8 +642,8 @@ fn log_layout(layout: &Layout) {
 /// At each Direct3D draw (ddraw.rs): the smoothed triangles in place of a mesh part's, or None to
 /// draw as given. Only the first draw after a part, from the game's index list, with one triangle
 /// per visible face, and a draw straight after it of the same triangles (an effect pass, `Repeat`).
-/// `sources`, if wanted, gets each new vertex's `Source`.
-pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at: u32, sources: Option<&mut Vec<Source>>) -> Option<(Vec<Vertex>, Vec<u16>)> {
+/// `sources`, if wanted, gets each new vertex's `Source` (of a `Mesh`). `for_gpu`: the GPU may do it.
+pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at: u32, sources: Option<&mut Vec<Source>>, for_gpu: bool) -> Option<Smoothed> {
     if !on() {
         return None;
     }
@@ -691,20 +722,32 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
     let st = crate::state();
     let settings = Settings { level: st.smooth_level, crease_cos: part.crease.unwrap_or(st.smooth_crease).to_radians().cos(), round: st.smooth_round, corner: st.smooth_corner, band_step: st.smooth_band_step, detail: st.smooth_detail, fill: st.smooth_fill, shading: st.smooth_shading };
     let started = std::time::Instant::now();
+    let mesh = |made: Option<(Vec<Vertex>, Vec<u16>)>| made.map(|(v, i)| Smoothed::Mesh(v, i));
     let out = if st.smooth_loop {
         LOOP_LAYOUTS.with_borrow_mut(|layouts| {
             let steps = st.smooth_steps;
             let keep = part.keep.unwrap_or(st.smooth_keep);
-            if layouts.get(&part.list).is_none_or(|x| x.steps != steps || !same_faces(&x.ids, faces)) {
+            if layouts.get(&part.list).is_none_or(|x| x.layout.steps != steps || !same_faces(&x.layout.ids, faces)) {
                 let mut layout = loop_subdivision::build(faces, settings.crease_cos, part.ring, part.corner, part.spike, part.pieces, steps);
                 loop_subdivision::follow_texture(&mut layout, faces, keep);
-                layouts.insert(part.list, layout);
+                let on_gpu = DRAWN_PART.get_checked().and_then(skin::Skin::read).and_then(|skin| Some((Rc::new(Fixed::new(&layout)?), skin)));
+                layouts.insert(part.list, Subdivided { layout, on_gpu });
             }
-            let layout = &layouts[&part.list];
+            let Subdivided { layout, on_gpu } = &layouts[&part.list];
             if st.study_skeleton {
                 loop_subdivision::skeleton_study::compare(&model_name(MODEL.get()), part.list, faces, &drawn, vertices, &part.transform, part.perspective, layout, keep);
             }
-            loop_subdivision::smooth(faces, &drawn, vertices, &part.transform, part.perspective, layout, settings.shading, keep, sources)
+            if let Some((fixed, skin)) = on_gpu.as_ref().filter(|_| for_gpu && settings.shading) {
+                thread_local! {
+                    static POSED: RefCell<Vec<[f32; 3]>> = const { RefCell::new(Vec::new()) };
+                }
+                return POSED.with_borrow_mut(|posed| {
+                    skin.posed(PLAYER.get().and_then(|p| p.pose().get_checked()), posed);
+                    let model = loop_subdivision::gpu::smooth_model(faces, &drawn, vertices, &part.transform, part.perspective, layout, fixed, posed, keep)?;
+                    Some(Smoothed::Model(Rc::new(model)))
+                });
+            }
+            mesh(loop_subdivision::smooth(faces, &drawn, vertices, &part.transform, part.perspective, layout, settings.shading, keep, sources))
         })
     } else if settings.round > 0.0 {
         // The part's layout, worked out at its first drawing and kept.
@@ -718,17 +761,20 @@ pub fn refine(kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, index_at:
                 }
                 layouts.insert(part.list, layout);
             }
-            smooth(faces, &drawn, vertices, &part.transform, part.perspective, settings, layouts.get(&part.list), sources)
+            mesh(smooth(faces, &drawn, vertices, &part.transform, part.perspective, settings, layouts.get(&part.list), sources))
         })
     } else {
-        smooth(faces, &drawn, vertices, &part.transform, part.perspective, settings, None, sources)
+        mesh(smooth(faces, &drawn, vertices, &part.transform, part.perspective, settings, None, sources))
     };
     let Some(out) = out else {
         count(2, 1);
         return None;
     };
     count(3, drawn.len() as u64);
-    count(4, out.1.len() as u64 / 3);
+    count(4, match &out {
+        Smoothed::Mesh(_, i) => i.len() / 3,
+        Smoothed::Model(m) => m.faces.len() * m.fixed.triangles.len(),
+    } as u64);
     count(5, started.elapsed().as_nanos() as u64);
     count(0, 1);
     let draw = *draw.get_or_insert_with(|| same_draw(kind, vertices, indices));
@@ -1178,6 +1224,13 @@ fn fit(pairs: &[(f64, f64)]) -> (f64, f64) {
 }
 
 impl Projection {
+    /// As models.metal takes it: slope and offset of x, y, z and 1/w; and whether the camera is a
+    /// perspective one.
+    pub fn numbers(&self) -> ([f32; 8], bool) {
+        let [x, y, z, w] = [self.x, self.y, self.z, self.rhw].map(|(slope, offset)| [slope as f32, offset as f32]);
+        ([x[0], x[1], y[0], y[1], z[0], z[1], w[0], w[1]], self.perspective)
+    }
+
     /// Fitted to (camera, vertex) pairs; None if any vertex is missed by more than about a
     /// hundredth of a pixel (or the depths by more than 1e-5).
     pub fn fit(pairs: &[([f32; 3], Vertex)], perspective: bool) -> Option<Projection> {

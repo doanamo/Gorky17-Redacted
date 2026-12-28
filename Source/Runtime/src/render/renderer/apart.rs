@@ -101,7 +101,7 @@ impl Renderer {
         // Its number there: even, a body's (`outline_number`).
         let (point_size, object) = (1.0f32, 2u32);
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass)?;
-        encoder.setRenderPipelineState(&self.outline);
+        encoder.setRenderPipelineState(&self.outline[0]);
         encoder.setDepthStencilState(Some(&self.cached_depth_state(D3DCMP_LESSEQUAL, true)));
         // SAFETY: the vertices and indices as `fragment_outline`'s pipeline reads them.
         unsafe {
@@ -135,7 +135,7 @@ impl Renderer {
             let state = |s: u32, default: u32| states.get(&s).copied().unwrap_or(default);
             let blend = match state(D3DRENDERSTATE_ALPHABLENDENABLE, 0) {
                 0 => BlendKey::opaque(true),
-                _ => BlendKey { enabled: true, source: state(D3DRENDERSTATE_SRCBLEND, 2), destination: state(D3DRENDERSTATE_DESTBLEND, 1), colour: true },
+                _ => BlendKey { enabled: true, source: state(D3DRENDERSTATE_SRCBLEND, 2), destination: state(D3DRENDERSTATE_DESTBLEND, 1), model: false, colour: true },
             };
             let Some(pipeline) = self.apart_pipeline(blend) else { continue };
             encoder.setRenderPipelineState(&pipeline);

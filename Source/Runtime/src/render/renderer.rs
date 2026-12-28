@@ -56,6 +56,7 @@ mod scorch;
 mod blood;
 mod fire;
 mod mist;
+mod models;
 mod motion_blur;
 pub mod smaa;
 pub use apart::{Apart, ApartDraw, ApartLight};
@@ -463,10 +464,13 @@ const NOBODY: u32 = 254;
 /// its vertices and indices in the pass's buffers.
 struct OutlineDraw {
     number: u32,
-    primitive: MTLPrimitiveType,
-    vertices: (Buffer, usize),
-    indices: Option<(Buffer, usize)>,
-    count: usize,
+    mesh: Drawn,
+}
+
+/// What a draw drew.
+enum Drawn {
+    Vertices { primitive: MTLPrimitiveType, vertices: (Buffer, usize), indices: Option<(Buffer, usize)>, count: usize },
+    Model(models::ModelDraw),
 }
 
 /// The game's current screen (`program::CURRENT_SCREEN`): 1 a location (battles too), 3 the
@@ -519,7 +523,7 @@ const PLANE_FILL: u16 = 0xf81f ^ MARK;
 pub const PLANE_DEPTH_FILL: u16 = 0xfffe;
 
 
-const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("dust.metal"), include_str!("embers.metal"), include_str!("scorch.metal"), include_str!("blood.metal"), include_str!("fire.metal"), include_str!("smaa.metal"));
+const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("dust.metal"), include_str!("embers.metal"), include_str!("scorch.metal"), include_str!("blood.metal"), include_str!("fire.metal"), include_str!("smaa.metal"), include_str!("models.metal"));
 
 /// How the game's own 640×480 picture is scaled into the twins (`--filter`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -595,12 +599,14 @@ struct BlendKey {
     destination: u32,
     /// False for the depth-only pass of a model faded as a whole (`ModelPass::Depths`).
     colour: bool,
+    /// A smooth model the GPU works out (`vertex_3d_smooth`).
+    model: bool,
 }
 
 impl BlendKey {
     /// Without blending; the factors, which then say nothing, always the same.
     fn opaque(colour: bool) -> BlendKey {
-        BlendKey { enabled: false, source: 2, destination: 1, colour }
+        BlendKey { enabled: false, source: 2, destination: 1, colour, model: false }
     }
 }
 
@@ -939,11 +945,12 @@ pub struct Renderer {
     /// draws, whether they are added to the last pass's, and the texture they go into with its depths.
     outline_objects: Vec<crate::render::flame::Body>,
     outline_draws: Vec<OutlineDraw>,
+    models: models::Models,
     outlines_added: bool,
     outlines: Option<Texture>,
     outlines_depth: Option<Texture>,
-    outline: Pipeline,
-    outline_added: Pipeline,
+    outline: [Pipeline; 2],
+    outline_added: [Pipeline; 2],
     /// The pipelines of the models drawn apart (`apart.rs`), by blend.
     apart_pipelines: HashMap<BlendKey, Pipeline>,
     vertex_arena: std::cell::RefCell<Arena>,
@@ -956,7 +963,7 @@ fn function(library: &ProtocolObject<dyn MTLLibrary>, name: &str) -> Result<Reta
 /// The pipeline of a 3D draw (`Renderer::pipeline`).
 fn blend_pipeline(device: &ProtocolObject<dyn MTLDevice>, library: &ProtocolObject<dyn MTLLibrary>, samples: usize, plain: bool, key: BlendKey) -> Result<Pipeline, String> {
     let d = MTLRenderPipelineDescriptor::new();
-    d.setVertexFunction(Some(&*function(library, "vertex_3d")?));
+    d.setVertexFunction(Some(&*function(library, if key.model { "vertex_3d_smooth" } else { "vertex_3d" })?));
     d.setFragmentFunction(Some(&*function(library, "fragment_3d")?));
     d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
     d.setRasterSampleCount(samples);
@@ -998,7 +1005,7 @@ const GAME_BLENDS: [(u32, u32); 7] = [(2, 2), (1, 4), (2, 5), (1, 5), (2, 4), (9
 
 /// The draws without blending and `GAME_BLENDS`.
 fn game_blends() -> impl Iterator<Item = BlendKey> {
-    let blends = GAME_BLENDS.map(|(source, destination)| BlendKey { enabled: true, source, destination, colour: true });
+    let blends = GAME_BLENDS.map(|(source, destination)| BlendKey { enabled: true, source, destination, colour: true, model: false });
     [BlendKey::opaque(true)].into_iter().chain(blends)
 }
 
@@ -1021,9 +1028,12 @@ enum CompiledBlend {
 unsafe impl Send for CompiledBlend {}
 
 impl BlendsAhead {
-    /// `game_blends` and the depth-only pass of `ModelPass::Depths`.
+    /// `game_blends` and the depth-only pass of `ModelPass::Depths`, and a smooth model's: as the
+    /// others, faded and with an effect over it.
     fn keys() -> impl Iterator<Item = BlendKey> {
-        game_blends().chain([BlendKey::opaque(false)])
+        let blended = |source, destination| BlendKey { enabled: true, source, destination, colour: true, model: false };
+        let models = [BlendKey::opaque(true), BlendKey::opaque(false), blended(5, 6), blended(2, 2)];
+        game_blends().chain([BlendKey::opaque(false)]).chain(models.map(|k| BlendKey { model: true, ..k }))
     }
 
     /// Each is sent as it is ready, so a draw waits only for its own.
@@ -1082,8 +1092,8 @@ pub struct Shaders {
     shadow: Pipeline,
     shadow_light: Pipeline,
     shadow_light_low: Pipeline,
-    outline: Pipeline,
-    outline_added: Pipeline,
+    outline: [Pipeline; 2],
+    outline_added: [Pipeline; 2],
     light_upscale: Pipeline,
     apply_light: Pipeline,
 }
@@ -1204,23 +1214,26 @@ impl Shaders {
         };
         let shadow_light = pipeline("vertex_full", "fragment_shadow_light", &[MTLPixelFormat::RG32Float], None, MTLColorWriteMask::All)?;
         let shadow_light_low = pipeline("vertex_full", "fragment_shadow_light_low", &[MTLPixelFormat::RGBA32Float], None, MTLColorWriteMask::All)?;
-        let outline = {
+        // Of the models drawn from vertices, and of those the GPU works out.
+        let outline = |vertex: &str| -> Result<Pipeline, String> {
             let d = MTLRenderPipelineDescriptor::new();
-            d.setVertexFunction(Some(&*function(&library, "vertex_3d")?));
+            d.setVertexFunction(Some(&*function(&library, vertex)?));
             d.setFragmentFunction(Some(&*function(&library, "fragment_outline")?));
             // SAFETY: attachment 0 exists.
             unsafe { d.colorAttachments().objectAtIndexedSubscript(0) }.setPixelFormat(MTLPixelFormat::R32Uint);
             d.setDepthAttachmentPixelFormat(MTLPixelFormat::Depth32Float);
-            device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_outline: {e}"))?
+            device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_outline: {e}"))
         };
-        let outline_added = {
+        let outline = [outline("vertex_3d")?, outline("vertex_3d_smooth")?];
+        let outline_added = |vertex: &str| -> Result<Pipeline, String> {
             let d = MTLRenderPipelineDescriptor::new();
-            d.setVertexFunction(Some(&*function(&library, "vertex_3d")?));
+            d.setVertexFunction(Some(&*function(&library, vertex)?));
             d.setFragmentFunction(Some(&*function(&library, "fragment_outline_added")?));
             // SAFETY: attachment 0 exists.
             unsafe { d.colorAttachments().objectAtIndexedSubscript(0) }.setPixelFormat(MTLPixelFormat::R32Uint);
-            device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_outline_added: {e}"))?
+            device.newRenderPipelineStateWithDescriptor_error(&d).map_err(|e| format!("no pipeline fragment_outline_added: {e}"))
         };
+        let outline_added = [outline_added("vertex_3d")?, outline_added("vertex_3d_smooth")?];
         let light_upscale = pipeline("vertex_full", "fragment_light_upscale", &[MTLPixelFormat::RG32Float], None, MTLColorWriteMask::All)?;
         let apply_light = {
             let d = MTLRenderPipelineDescriptor::new();
@@ -1413,6 +1426,7 @@ impl Renderer {
             scenery_scratch: Vec::new(),
             outline_objects: Vec::new(),
             outline_draws: Vec::new(),
+            models: Default::default(),
             outlines_added: false,
             outlines: None,
             outlines_depth: None,
@@ -1775,22 +1789,29 @@ impl Renderer {
         let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
         let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
         encoder.setDepthClipMode(MTLDepthClipMode::Clamp);
-        if self.outlines_added {
-            encoder.setRenderPipelineState(&self.outline_added);
-        } else {
-            encoder.setRenderPipelineState(&self.outline);
+        if !self.outlines_added {
             encoder.setDepthStencilState(Some(&self.cached_depth_state(4, true)));
         }
+        let pipelines = if self.outlines_added { &self.outline_added } else { &self.outline };
         let point_size = 1.0f32;
         // SAFETY: the pass's own vertices and indices, as its draws gave them.
         unsafe {
             encoder.setVertexBytes_length_atIndex(NonNull::from(&point_size).cast(), 4, 1);
             for d in &draws {
-                encoder.setVertexBuffer_offset_atIndex(Some(&d.vertices.0), d.vertices.1, 0);
                 encoder.setFragmentBytes_length_atIndex(NonNull::from(&d.number).cast(), 4, 0);
-                match &d.indices {
-                    Some((buffer, offset)) => encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(d.primitive, d.count, MTLIndexType::UInt16, buffer, *offset),
-                    None => encoder.drawPrimitives_vertexStart_vertexCount(d.primitive, 0, d.count),
+                match &d.mesh {
+                    Drawn::Vertices { primitive, vertices, indices, count } => {
+                        encoder.setRenderPipelineState(&pipelines[0]);
+                        encoder.setVertexBuffer_offset_atIndex(Some(&vertices.0), vertices.1, 0);
+                        match indices {
+                            Some((buffer, offset)) => encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(*primitive, *count, MTLIndexType::UInt16, buffer, *offset),
+                            None => encoder.drawPrimitives_vertexStart_vertexCount(*primitive, 0, *count),
+                        }
+                    }
+                    Drawn::Model(model) => {
+                        encoder.setRenderPipelineState(&pipelines[1]);
+                        self.draw_model(&encoder, model);
+                    }
                 }
             }
         }
@@ -2832,12 +2853,12 @@ impl Renderer {
     /// ones (a smoothed mesh part: the game's own triangles, which hold its many small ones within
     /// the margin; render/models/mod.rs). `light`: the scenery's light on it (scenery_light.rs).
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, target: Mem, depth: Option<Mem>, kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, states: &BTreeMap<u32, u32>, texture: Option<TextureSource>, coverage: Option<(&[Vertex], &[u16])>, light: Option<crate::render::scenery_light::Light>) {
+    pub fn draw(&mut self, target: Mem, depth: Option<Mem>, kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, states: &BTreeMap<u32, u32>, texture: Option<TextureSource>, coverage: Option<(&[Vertex], &[u16])>, light: Option<crate::render::scenery_light::Light>, model: Option<&std::rc::Rc<crate::render::models::SmoothModel>>) {
         if self.log {
             eprintln!("bridge: draw {:#x}", target.surface);
         }
         self.drop_interface_layer();
-        self.note_for_mist(target, depth, kind, vertices, indices, states, texture);
+        self.note_for_mist(target, depth, kind, vertices, indices, states, texture, model);
         // The world's shift (camera.rs): every vertex moved by it, the coverage too, in copies
         // (moving the viewport instead would clip the right and bottom edges).
         let (moved, moved_coverage): (Vec<Vertex>, Vec<Vertex>);
@@ -2894,8 +2915,9 @@ impl Renderer {
         let colour = self.model_pass != ModelPass::Depths;
         let blend = match state(D3DRENDERSTATE_ALPHABLENDENABLE, 0) {
             0 => BlendKey::opaque(colour),
-            _ => BlendKey { enabled: true, source: state(D3DRENDERSTATE_SRCBLEND, 2), destination: state(D3DRENDERSTATE_DESTBLEND, 1), colour },
+            _ => BlendKey { enabled: true, source: state(D3DRENDERSTATE_SRCBLEND, 2), destination: state(D3DRENDERSTATE_DESTBLEND, 1), colour, model: false },
         };
+        let blend = BlendKey { model: model.is_some(), ..blend };
         if blend.enabled && primitive == MTLPrimitiveType::Triangle && crate::render::lights::gathering() && !self.mist.again {
             crate::render::lights::note(blend.source, blend.destination, vertices, indices.as_deref(), glow_texels);
         }
@@ -2983,10 +3005,15 @@ impl Renderer {
         let own = [own_light.is_some() as u32, own_mist.is_some() as u32, self.mist_rays() as u32];
         let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, [r, g, b, 0.0], [right, down, rim.width, rim.tall], sides, [fades, own_fire.is_some() as u32, 0, 0], ground, [mist_layer, own[0], own[1], own[2]]);
         let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
+        // Where a smooth model's surface lies, which goes past the game's vertices.
+        let bounds = model.map(|m| {
+            let ([l, t, r, b], [dx, dy]) = (m.bounds(), self.world().unwrap_or_default());
+            [l + dx, t + dy, r + dx, b + dy]
+        });
         // Geometry ending inside the picture's first or last pixel: see `snap_to_picture_edge`.
         let mut indices = indices;
         let expanded: Vec<Vertex>;
-        let vertices: &[Vertex] = match primitive == MTLPrimitiveType::Triangle {
+        let vertices: &[Vertex] = match primitive == MTLPrimitiveType::Triangle && model.is_none() {
             true => match snap_triangles(vertices, indices.as_deref(), crate::game::widescreen::active() as f32, H as f32, self.asked.0) {
                 Some(e) => {
                     expanded = e;
@@ -2998,12 +3025,10 @@ impl Renderer {
             false => vertices,
         };
         if self.model_pass == ModelPass::Depths {
-            self.own.area = vertices.iter().fold(self.own.area, |a, v| {
-                let [l, t, r, b] = a.unwrap_or([f32::MAX, f32::MAX, f32::MIN, f32::MIN]);
-                Some([l.min(v.x), t.min(v.y), r.max(v.x), b.max(v.y)])
-            });
+            self.own.area = Some(covered(self.own.area, vertices, bounds));
         }
-        let (vertex_buffer, vertex_offset) = self.arena_slice(vertices);
+        let model = model.map(|m| self.model_draw(m));
+        let (vertex_buffer, vertex_offset) = if model.is_none() { self.arena_slice(vertices) } else { self.arena_slice::<Vertex>(&[]) };
         // SAFETY: buffers and textures as the shader declares them; indices below the vertex count
         // (checked in `primitive`).
         let mut index_slice = None;
@@ -3025,6 +3050,7 @@ impl Renderer {
                 encoder.setFragmentTexture_atIndex(Some(t), 5 + i);
             }
             match &indices {
+                _ if model.is_some() => model.iter().for_each(|m| self.draw_model(&encoder, m)),
                 Some(i) => {
                     let (index_buffer, index_offset) = self.arena_slice(i);
                     encoder.drawIndexedPrimitives_indexCount_indexType_indexBuffer_indexBufferOffset(primitive, i.len(), MTLIndexType::UInt16, &index_buffer, index_offset);
@@ -3037,13 +3063,19 @@ impl Renderer {
         let solid = !blend.enabled && write && matches!(primitive, MTLPrimitiveType::Triangle);
         let number = if number == 0 && self.smaa_ahead() && (solid || light.is_some()) && crate::render::scenery_light::in_location() && self.outlines_ready(false) { NOBODY } else { number };
         if number > 0 && self.model_pass != ModelPass::Front {
-            self.smaa.drawn(vertices);
+            self.smaa.drawn(vertices, bounds);
             if let Some(body) = self.outline_objects.get_mut(number as usize / 2 - 1).filter(|b| number != NOBODY && crate::render::flame::burns(b.object)) {
                 if let Some(ground) = crate::render::flame::Ground::now() {
                     body.spread.add(&ground, vertices);
                 }
             }
-            self.outline_draws.push(OutlineDraw { number, primitive, vertices: (vertex_buffer, vertex_offset), indices: index_slice, count: indices.as_ref().map_or(vertices.len(), |i| i.len()) });
+            self.outline_draws.push(OutlineDraw {
+                number,
+                mesh: match model {
+                    Some(model) => Drawn::Model(model),
+                    None => Drawn::Vertices { primitive, vertices: (vertex_buffer, vertex_offset), indices: index_slice, count: indices.as_ref().map_or(vertices.len(), |i| i.len()) },
+                },
+            });
         }
         self.mark_newer(target.surface);
         // Where it drew: each triangle's (line's, point's) rectangle, not the whole draw's (the
@@ -3198,7 +3230,7 @@ impl Renderer {
     /// The pipeline for a blend (D3DBLEND factors) and our one vertex format.
     fn pipeline(&mut self, key: BlendKey) -> Sampled {
         // A pass that writes no colour is the same whatever its blend.
-        let key = if key.colour { key } else { BlendKey::opaque(false) };
+        let key = if key.colour { key } else { BlendKey { model: key.model, ..BlendKey::opaque(false) } };
         while !self.pipelines.contains_key(&key) && BlendsAhead::keys().any(|k| k == key) {
             if !self.next_compiled() {
                 break;
@@ -5632,6 +5664,16 @@ fn snap_to_picture_edge(mut v: Vertex, w: f32, h: f32) -> Vertex {
     v.x = snap(v.x, w - 1.0);
     v.y = snap(v.y, h - 1.0);
     v
+}
+
+/// The rectangle around `area`, if any, and a draw: its vertices, or a smooth model's `bounds`.
+fn covered(area: Option<[f32; 4]>, vertices: &[Vertex], bounds: Option<[f32; 4]>) -> [f32; 4] {
+    let around = |[l, t, r, b]: [f32; 4], [x0, y0, x1, y1]: [f32; 4]| [l.min(x0), t.min(y0), r.max(x1), b.max(y1)];
+    let area = area.unwrap_or([f32::MAX, f32::MAX, f32::MIN, f32::MIN]);
+    match bounds {
+        Some(bounds) => around(area, bounds),
+        None => vertices.iter().fold(area, |a, v| around(a, [v.x, v.y, v.x, v.y])),
+    }
 }
 
 /// A triangle list with every vertex near the picture's edge snapped (`snap_to_picture_edge`), as

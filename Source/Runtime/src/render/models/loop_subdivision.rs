@@ -19,6 +19,8 @@
 //! original positions: worked out once per part (`LoopLayout`, at its first drawing, its sharp edges
 //! from that pose), each frame only sums them, already turned to the camera. Each new triangle stays inside its original face: its corners keep their
 //! weights there, for the game's colours (and `Shade`); its texture follows where it moved to (`follow_texture`).
+//! The GPU does these sums (`gpu`); `smooth` does them here, where the vertices themselves are
+//! wanted (the enemies' pictures) and with `--smooth-on-cpu`.
 //!
 //! **Size kept** (`--smooth-keep`, default 3 rounds): the original points are moved out by how far
 //! their images fell short, again and again, so the surface comes to pass through them: without
@@ -29,6 +31,7 @@
 //! are drawn too, their texture coordinates read from the model (vertex +0x10, +0x14), their
 //! colours from `Shade`.
 
+pub mod gpu;
 pub mod skeleton_study;
 
 use super::*;
@@ -623,11 +626,12 @@ impl Vertices {
     }
 }
 
-/// The points the subdivision starts from (`place`): the model's own, moved out by the size kept.
-fn control_points(layout: &LoopLayout, faces: &[Face], keep: f32, place: &mut Vec<[f32; 4]>, original: &mut Vec<[f32; 4]>, short: &mut Vec<[f32; 4]>) {
+/// The points the subdivision starts from (`place`): the model's own (`at`: a face's corner), moved
+/// out by the size kept.
+fn control_points(layout: &LoopLayout, at: impl Fn(u32, u8) -> [f32; 3], keep: f32, place: &mut Vec<[f32; 4]>, original: &mut Vec<[f32; 4]>, short: &mut Vec<[f32; 4]>) {
     place.clear();
     place.extend(layout.slots.iter().map(|&(f, k)| {
-        let [x, y, z] = faces[f as usize].at[k as usize];
+        let [x, y, z] = at(f, k);
         [x, y, z, 0.0]
     }));
     if keep > 0.0 {
@@ -675,7 +679,7 @@ fn shortened(w: [f32; 3], slide: [f32; 3]) -> [f32; 3] {
 /// The original corners keep theirs. Then the layout's vertices.
 pub fn follow_texture(layout: &mut LoopLayout, faces: &[Face], keep: f32) {
     let (mut place, mut original, mut short) = (Vec::new(), Vec::new(), Vec::new());
-    control_points(layout, faces, keep, &mut place, &mut original, &mut short);
+    control_points(layout, corner_of(faces), keep, &mut place, &mut original, &mut short);
     let coarse: Vec<[f32; 4]> = (0..layout.coarse.len()).map(|i| layout.coarse.of(i, &place)).collect();
     let moved = layout.moved.len();
     let last = |p: usize| if p < moved { layout.moved.of(p, &coarse) } else { edge_point(&coarse, layout.edges[p - moved]) };
@@ -774,6 +778,63 @@ pub fn smooth(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], transform
     out
 }
 
+/// The place of a face's corner, for `control_points`.
+fn corner_of(faces: &[Face]) -> impl Fn(u32, u8) -> [f32; 3] + '_ {
+    |f, k| faces[f as usize].at[k as usize]
+}
+
+/// Control points turned to the camera, before the sums (their weights add up to 1), so only these
+/// are; its shift, which would cost them precision, is given back for after.
+fn turn_to_camera(place: &mut [[f32; 4]], transform: &Transform) -> [f32; 3] {
+    let (turn, shift) = transform.combined();
+    for p in place {
+        let [x, y, z, _] = *p;
+        *p = std::array::from_fn(|r| if r < 3 { turn[3 * r] * x + turn[3 * r + 1] * y + turn[3 * r + 2] * z } else { 0.0 });
+    }
+    shift
+}
+
+/// The faces the game culled beside a drawn one (sharing a position), into `beside`: `smooth_with`
+/// says why they are drawn.
+fn faces_beside(faces: &[Face], visible: &[usize], layout: &LoopLayout, near_drawn: &mut Vec<bool>, beside: &mut Vec<usize>) {
+    near_drawn.clear();
+    near_drawn.resize(layout.shade.positions, false);
+    for &f in visible {
+        for k in 0..3 {
+            near_drawn[layout.shade.pos[f][k] as usize] = true;
+        }
+    }
+    beside.clear();
+    beside.extend((0..faces.len()).filter(|&f| !faces[f].visible && (0..3).any(|k| near_drawn[layout.shade.pos[f][k] as usize])));
+}
+
+/// Which way round the drawn triangles run on the screen: 1 clockwise, -1 the other way.
+fn drawn_side(drawn: &[[u16; 3]], vertices: &[Vertex]) -> f32 {
+    drawn.first().map_or(1.0, |t| {
+        let [a, b, c] = t.map(|i| [vertices[i as usize].x, vertices[i as usize].y]);
+        ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).signum()
+    })
+}
+
+/// Whether the draw's texture coordinates are those the layout was made with.
+fn same_texture(drawn: &[[u16; 3]], visible: &[usize], vertices: &[Vertex], layout: &LoopLayout) -> bool {
+    drawn.iter().zip(visible).all(|(t, &f)| {
+        (0..3).all(|k| {
+            let v = &vertices[t[k] as usize];
+            [v.u, v.v] == layout.uv[f][k]
+        })
+    })
+}
+
+/// Per face its corners' texture coordinates: the draw's, of a culled face the model's.
+fn drawn_texture(faces: &[Face], drawn: &[[u16; 3]], visible: &[usize], vertices: &[Vertex]) -> Vec<[[f32; 2]; 3]> {
+    let mut corners: Vec<[[f32; 2]; 3]> = faces.iter().map(|f| f.uv).collect();
+    for (t, &f) in drawn.iter().zip(visible) {
+        corners[f] = t.map(|i| [vertices[i as usize].u, vertices[i as usize].v]);
+    }
+    corners
+}
+
 /// Something of each of a face's points or vertices, by its number in the face (`corners`). `P`: a power
 /// of two they fit in, so that looking one up (`% P`) needs no check.
 #[inline(always)]
@@ -796,26 +857,11 @@ fn smooth_with<const N: usize, const T: usize, const P: usize>(s: &mut Scratch, 
         return None;
     }
     let projection = fit_draw(faces, visible, drawn, vertices, transform, perspective)?;
-    control_points(layout, faces, keep, place, original, short);
-    // Turned to the camera before the sums (their weights add up to 1), so only the original
-    // points are; its shift, which would cost them precision, after.
-    let (turn, shift) = transform.combined();
-    for p in place.iter_mut() {
-        let [x, y, z, _] = *p;
-        *p = std::array::from_fn(|r| if r < 3 { turn[3 * r] * x + turn[3 * r + 1] * y + turn[3 * r + 2] * z } else { 0.0 });
-    }
+    control_points(layout, corner_of(faces), keep, place, original, short);
+    let shift = turn_to_camera(place, transform);
     coarse.clear();
     layout.coarse.all(place, coarse);
-    // The faces the game culled beside a drawn one (sharing a position): see below.
-    near_drawn.clear();
-    near_drawn.resize(layout.shade.positions, false);
-    for &f in visible {
-        for k in 0..3 {
-            near_drawn[layout.shade.pos[f][k] as usize] = true;
-        }
-    }
-    beside.clear();
-    beside.extend((0..faces.len()).filter(|&f| !faces[f].visible && (0..3).any(|k| near_drawn[layout.shade.pos[f][k] as usize])));
+    faces_beside(faces, visible, layout, near_drawn, beside);
     let of_face = layout.points.as_chunks::<N>().0;
     let corners: &[[u16; 3]; T] = layout.corners.as_slice().try_into().ok()?;
     // Every final point on the screen (x, y, z, rhw): the faces drawn and those beside them have
@@ -831,11 +877,7 @@ fn smooth_with<const N: usize, const T: usize, const P: usize>(s: &mut Scratch, 
     // only the faces it draws). Faces turned fully away are left out.
     // Only the pieces the curving turned toward the camera (wound as the drawn triangles are on
     // screen): the rest would show the back of thin open plates (the sphinx's head looked larger).
-    let area = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-    let facing = drawn.first().map_or(1.0, |t| {
-        let [a, b, c] = t.map(|i| [vertices[i as usize].x, vertices[i as usize].y]);
-        area(a, b, c).signum()
-    });
+    let facing = drawn_side(drawn, vertices);
     pieces.clear();
     let mut triangles = visible.len() * T;
     for &f in beside.iter() {
@@ -858,7 +900,7 @@ fn smooth_with<const N: usize, const T: usize, const P: usize>(s: &mut Scratch, 
     // The vertices of all of these, each once. A draw with other texture coordinates than the layout's
     // vertices (an effect pass, a barrel's label turned another way) may break the texture where they
     // don't, so there each face has its own.
-    let as_layout = drawn.iter().zip(visible).all(|(t, &f)| (0..3).all(|k| { let v = &vertices[t[k] as usize]; [v.u, v.v] == layout.uv[f][k] }));
+    let as_layout = same_texture(drawn, visible, vertices, layout);
     let table = if as_layout && shading { &layout.shared } else { &layout.alone };
     numbers.clear(table.blend.len());
     let of_face = table.of_face.as_chunks::<N>().0;
@@ -877,10 +919,7 @@ fn smooth_with<const N: usize, const T: usize, const P: usize>(s: &mut Scratch, 
     let uv = if as_layout {
         &table.uv
     } else {
-        let mut corners: Vec<[[f32; 2]; 3]> = faces.iter().map(|f| f.uv).collect();
-        for (t, &f) in drawn.iter().zip(visible) {
-            corners[f] = t.map(|i| [vertices[i as usize].u, vertices[i as usize].v]);
-        }
+        let corners = drawn_texture(faces, drawn, visible, vertices);
         uv.clear();
         uv.extend(table.source.iter().enumerate().map(|(v, source)| {
             let (c, t) = (&corners[source.face as usize], layout.texture.get(v).unwrap_or(&source.weights));
@@ -1046,7 +1085,7 @@ mod tests {
         // The largest miss of the points inside the square, and the largest gap between two faces.
         let misses = |faces: &[Face], layout: &LoopLayout, seam: f32| {
             let (mut place, mut original, mut short) = (Vec::new(), Vec::new(), Vec::new());
-            control_points(layout, faces, 3.0, &mut place, &mut original, &mut short);
+            control_points(layout, corner_of(faces), 3.0, &mut place, &mut original, &mut short);
             let coarse: Vec<[f32; 4]> = (0..layout.coarse.len()).map(|i| layout.coarse.of(i, &place)).collect();
             let (moved, n) = (layout.moved.len(), layout.weights.len());
             let mut seen: QuickMap<u32, [f32; 2]> = QuickMap::default();

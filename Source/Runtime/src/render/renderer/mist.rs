@@ -89,6 +89,7 @@ struct Through {
     indices: Option<Vec<u16>>,
     states: BTreeMap<u32, u32>,
     texture: Option<TextureSource>,
+    model: Option<std::rc::Rc<crate::render::models::SmoothModel>>,
 }
 
 /// How much of what must show through the mist is drawn over it again, where the mist hides all.
@@ -134,9 +135,9 @@ impl Renderer {
     /// A draw the game makes under the mist that must show through it (render/mist.rs, `Layer::Through`:
     /// the battle's squares) is kept, to be drawn once more over the mist.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn note_for_mist(&mut self, target: Mem, depth: Option<Mem>, kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, states: &BTreeMap<u32, u32>, texture: Option<TextureSource>) {
+    pub(super) fn note_for_mist(&mut self, target: Mem, depth: Option<Mem>, kind: u32, vertices: &[Vertex], indices: Option<&[u16]>, states: &BTreeMap<u32, u32>, texture: Option<TextureSource>, model: Option<&std::rc::Rc<crate::render::models::SmoothModel>>) {
         if crate::render::mist::layer() == crate::render::mist::Layer::Through && !self.mist.again && !self.mist.fresh && self.mist.through.len() < 4096 {
-            self.mist.through.push(Through { target, depth, kind, vertices: vertices.to_vec(), indices: indices.map(<[u16]>::to_vec), states: states.clone(), texture });
+            self.mist.through.push(Through { target, depth, kind, vertices: vertices.to_vec(), indices: indices.map(<[u16]>::to_vec), states: states.clone(), texture, model: model.cloned() });
         }
     }
 
@@ -369,7 +370,7 @@ impl Renderer {
         let through = std::mem::take(&mut self.mist.through);
         self.mist.again = true;
         for t in &through {
-            self.draw(t.target, t.depth, t.kind, &t.vertices, t.indices.as_deref(), &t.states, t.texture, None, None);
+            self.draw(t.target, t.depth, t.kind, &t.vertices, t.indices.as_deref(), &t.states, t.texture, None, None, t.model.as_ref());
         }
         self.mist.again = false;
     }
