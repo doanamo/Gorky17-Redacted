@@ -257,12 +257,14 @@ Direct3D (Metal) only, in battles, with the shadow maps. Modules: `render/lights
   worked out once a frame before both.
 - **Guns need one of their own:** the game draws a shot's flash as a small picture that is not added to the frame, and
   smoke, so nothing there glows. The light starts with `attack_effect_start`, for the classes that fire with powder (`attacks::flash`), again for each
-  shot of a burst, as strong as the gun's blast in the mist is wide. It stands before the shooter's "two_hands", clear of
+  shot of a burst, the stronger the wider the gun's blast in the mist is, though the pistol's
+  is no more than a fifth weaker than the rifle's, or its shadows are hardly seen. It stands before the shooter's "two_hands", clear of
   the shooter and the target, so both throw their shadows away from it. It eases out over half a second, far longer than a real
   flash, or its shadows are hardly seen; it stays where the shot was, as the gun moves on. Between a burst's shots it goes quickly, so the burst flickers.
 - **Counted in metres:** a battle's camera space is stretched unlike along its three axes (some six times in depth), so
   places are divided by what a metre is along each (`Ways::sides`); undivided, a light's reach is a flat disc.
-- **Two cubes of depths,** for the two strongest lights; a shot or a blast takes one from a fire at once. A light keeps its cube
+- **Two cubes of depths,** for the two strongest lights; a shot has one as long as it lasts, however strong
+  the fires around it are (two burning enemies left the pistol without shadows), and a blast takes one from a fire at once. Any other light keeps its cube
   until another is clearly stronger, and one that gets a cube while it burns has its shadows eased in: two fires that
   flicker past each other would swap shadows with every frame.
 - **Second-depth, as the shadow maps:** only faces turned from the light go into a cube, so nothing lit shades itself.

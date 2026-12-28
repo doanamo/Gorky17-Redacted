@@ -59,6 +59,8 @@ pub struct Light {
     pub place: [f32; 3],
     pub colour: [f32; 3],
     pub reach: f32,
+    /// A gun's shot (`flash`), whose shadows go before a fire's (effect_lights.rs).
+    pub shot: bool,
 }
 
 /// A texture's texels in guest memory, for its mean colour under a draw.
@@ -288,7 +290,7 @@ fn frame(found: Found, floors: Option<&crate::render::ground::Floors>, view: Vie
             if log {
                 eprintln!("gorky17: lights: glow at {:.0},{:.0} z {z:.3} area {area:.0} light {:.2} {:.2} {:.2} place {:.3} {:.3} up {:.3}", at[0], at[1], colour[0], colour[1], colour[2], place[0] / unit, place[1] / unit, place[2] / unit);
             }
-            let mut light = Light { place: [place[0], place[1], place[2].max(0.0)], colour, reach };
+            let mut light = Light { place: [place[0], place[1], place[2].max(0.0)], colour, reach, shot: area == 0.0 };
             // The stronger of the new one and one fading out near it, where the new one is.
             let mut was = 0.0;
             let near = |l: &Light| (l.place[0] - light.place[0]).hypot(l.place[1] - light.place[1]) < SAME * unit;

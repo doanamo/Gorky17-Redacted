@@ -76,6 +76,7 @@ struct Placed {
     at: Vector,
     colour: [f32; 3],
     reach: f32,
+    shot: bool,
 }
 
 impl Placed {
@@ -98,11 +99,18 @@ impl Slots {
         let least = lights.get(CUBES - 1).map_or(0.0, Placed::strength) / KEEPS;
         for (slot, given) in self.0.iter().zip(&mut given) {
             if let Some((at, share)) = *slot {
-                *given = lights.iter().position(|l| near(l.at, at) && l.strength() >= least).map(|i| (i, (share + gone / EASES).min(1.0)));
+                *given = lights.iter().position(|l| near(l.at, at) && (l.shot || l.strength() >= least)).map(|i| (i, (share + gone / EASES).min(1.0)));
             }
         }
         if given[0].is_some() && given[0].map(|g| g.0) == given[1].map(|g| g.0) {
             given[1] = None;
+        }
+        // A shot's shadows are there for a moment only: it has a cube while it lasts, whatever burns around it.
+        let shot = lights.iter().position(|l| l.shot);
+        if let Some(i) = shot.filter(|i| given.iter().flatten().all(|g| g.0 != *i)) {
+            // (None first, then the weakest: the lights come strongest first.)
+            let weakest = (0..CUBES).max_by_key(|&k| given[k].map_or(usize::MAX, |g| g.0)).unwrap_or(0);
+            given[weakest] = Some((i, 1.0));
         }
         for k in 0..CUBES {
             if given[k].is_none() {
@@ -162,7 +170,8 @@ pub fn shot(kind: i32, attacker: Option<WorldObject>, from: (i32, i32), to: (i32
         s.muzzles.push(Muzzle {
             who,
             way: [(to.0 - from.0) as f32, (to.1 - from.1) as f32],
-            strength: FLASH * (size / RIFLE).powf(1.3),
+            // (A smaller gun's falls off less than its blast, or its shadows are hardly seen.)
+            strength: FLASH * (size / RIFLE).powf(if size < RIFLE { 0.6 } else { 1.3 }),
             reach: 2.0 * size,
             shots: (0..count.max(1)).rev().map(|i| now + (i as f32 * every) as f64).collect(),
             at: None,
@@ -266,7 +275,7 @@ fn place(l: &Light, view: View, metres: Vector, size: [f32; 2]) -> Option<Placed
     let [x, y] = view.screen_point(map);
     let p = screen_to_camera(x, y, z, size[0], size[1], PERSPECTIVE.get().then(|| PERSPECTIVE_SCALE.get()));
     let strength = l.colour.iter().copied().fold(0.0, f32::max);
-    let placed = Placed { at: std::array::from_fn(|k| p[k] / metres[k]), colour: l.colour, reach: REACH[0] + REACH[1] * strength };
+    let placed = Placed { at: std::array::from_fn(|k| p[k] / metres[k]), colour: l.colour, reach: REACH[0] + REACH[1] * strength, shot: l.shot };
     placed.at.iter().all(|v| v.is_finite()).then_some(placed)
 }
 
@@ -335,7 +344,7 @@ mod tests {
     use super::*;
 
     fn light(x: f32, strength: f32) -> Placed {
-        Placed { at: [x, 0.0, -5.0], colour: [strength, 0.0, 0.0], reach: 5.0 }
+        Placed { at: [x, 0.0, -5.0], colour: [strength, 0.0, 0.0], reach: 5.0, shot: false }
     }
 
     #[test]
@@ -357,6 +366,20 @@ mod tests {
         assert_eq!(given, [Some((0, 1.0)), Some((1, 0.0))]);
         assert!(slots.next(&after, &after.map(|l| l.at), 0.05)[1].is_some_and(|g| g.1 > 0.3 && g.1 < 0.4));
         assert_eq!(slots.next(&[], &[], 0.01), [None, None]);
+    }
+
+    #[test]
+    fn a_shot_has_its_shadows_among_fires() {
+        let mut slots = Slots::default();
+        let fires = [light(0.0, 1.6), light(5.0, 1.2)];
+        slots.next(&fires, &[], 0.01);
+        let before = fires.map(|l| l.at);
+        // Hardly brighter than the second fire, then ever weaker: it takes that one's cube and keeps it.
+        let shot = |strength| Placed { shot: true, ..light(10.0, strength) };
+        assert_eq!(slots.next(&[fires[0], shot(1.3), fires[1]], &before, 0.01), [Some((0, 1.0)), Some((1, 1.0))]);
+        assert_eq!(slots.next(&[fires[0], fires[1], shot(0.1)], &before, 0.01), [Some((0, 1.0)), Some((2, 1.0))]);
+        // Then the fire has it back, its shadows eased in.
+        assert_eq!(slots.next(&fires, &before, 0.01), [Some((0, 1.0)), Some((1, 0.0))]);
     }
 
     #[test]

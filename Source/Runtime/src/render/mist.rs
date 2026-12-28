@@ -480,7 +480,7 @@ pub fn pass() {
             let [x, y] = found.ground.on_ground(found.size, at);
             // `params` takes a share of an attack's light.
             lit.truncate(lights::MOST - 1);
-            lit.push(Light { place: [x, y, 0.0], colour: colour.map(|c| c / LIT), reach });
+            lit.push(Light { place: [x, y, 0.0], colour: colour.map(|c| c / LIT), reach, shot: false });
         }
         let mut params = params(found, view, seconds * pace, (strength * much * STRENGTH).min(MOST), way, debug, &lit);
         params[183] = state.water.map_or(UNDER, |w| w.under);
