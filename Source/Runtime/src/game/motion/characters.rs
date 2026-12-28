@@ -30,9 +30,12 @@
 //! offset at once) the last offset is drawn shrinking to nothing, as the next step would have.
 //! By default claw_lift.rs draws the held one by the claw's height instead of the weight.
 //!
+//! **A walk** starts and stops gently: walk_ease.rs gives the place on each tick instead.
+//!
 //! `--no-smooth-characters` turns this off (the original). With `--log-camera` (a study) a line per
 //! character and drawing: the tick's values and the ones shown, and one per hold.
 
+use super::walk_ease::{self, Places};
 use bridge::Var;
 use bridge::battle::BATTLE_RUNNING;
 use bridge::characters::{Character, DRAW_HOLDING, DRAW_RELEASING};
@@ -78,6 +81,7 @@ struct Hold {
 
 thread_local! {
     static TRACKS: RefCell<HashMap<WorldObject, Track>> = RefCell::new(HashMap::new());
+    static PLACES: RefCell<HashMap<WorldObject, Places>> = RefCell::new(HashMap::new());
     static HOLDS: RefCell<HashMap<WorldObject, Hold>> = RefCell::new(HashMap::new());
     /// Values written for the drawing in progress: (where, shown, the tick's).
     static WRITTEN: RefCell<Vec<(Var<f32>, f32, f32)>> = const { RefCell::new(Vec::new()) };
@@ -152,6 +156,15 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
                 // A unit the end of its turn has put straight still turns there (turn_speed.rs).
                 let mut now = game;
                 now[3] += crate::game::battle::turn_speed::still_to_turn(character, tick);
+                if blend_now && crate::state().smooth_walking && here.is_fighter() {
+                    let place = [game[0], game[1], game[2]];
+                    let eased = PLACES.with(|places| {
+                        let mut places = places.borrow_mut();
+                        let places = places.entry(here).or_insert_with(|| Places::new(tick, place));
+                        places.eased(tick, place, walk_ease::walks(character), (JUMP, MAX_GAP))
+                    });
+                    now[..3].copy_from_slice(&eased);
+                }
                 let t = tracks.entry(here).or_insert(Track { tick, previous: now, current: now });
                 let gap = tick.wrapping_sub(t.tick);
                 if gap == 1 {
@@ -173,7 +186,7 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
                     eprintln!(
                         "gorky17: characters: tick {tick} obj {:#x} now {},{},{},{} shown {},{},{},{}",
                         at[0].place(),
-                        now[0], now[1], now[2], now[3], shown[0], shown[1], shown[2], shown[3]
+                        game[0], game[1], game[2], game[3], shown[0], shown[1], shown[2], shown[3]
                     );
                 }
                 for i in 0..4 {
@@ -186,6 +199,7 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
         });
         tracks.retain(|k, _| seen.contains(k));
     });
+    PLACES.with(|places| places.borrow_mut().retain(|k, _| seen.contains(k)));
     HOLDS.with(|holds| holds.borrow_mut().retain(|k, _| seen.contains(k)));
 }
 

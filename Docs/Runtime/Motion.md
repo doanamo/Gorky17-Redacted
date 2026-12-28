@@ -142,6 +142,22 @@ own pose blending already is. Player view and switches: `Features.md`.
     the last offset (kept per unit of weight) is drawn shrinking to nothing. Check: `--log-camera` prints `hold weight`
     lines.
 
+## Walking
+- **Original:** a walk is a queue of steps to points, each moving the character by the same length every tick. In a
+  battle (action 0x11) each square is such a point: within √1.5 (1.22) steps of it the character is put onto it, and as
+  the step is then done, `character_update` starts the next and runs its first move in the same tick. So a tick at each
+  square moves up to 2.2 steps (measured: 3.2 units a tick, 5.9 at each square), and the walk ends from full speed to
+  nothing. Out of battle (action 0) a point counts as reached at the same distance without being put onto it, so only
+  the start and the end are abrupt. The legs blend into the standing pose over 9 ticks after the character has stopped.
+- **Port** (`walk_ease.rs`): the drawing takes the mean of the places at the last 6 ticks, so the speed grows and falls
+  evenly over 6 ticks, the longer step is spread over them, and the character ends exactly on its place, while the legs
+  blend. On the way it is drawn 2.5 ticks behind the game's place, which decides everything as before. Only a fighter's
+  walk steps are eased: one carried (the boat), pushed or placed is drawn where it is.
+- **Limit:** the standing pose is blended from the walk's last one, whose legs no longer step, so the feet slide a
+  little over the last ticks.
+- **Checking:** `Tools/Analysis/Scripts/WalkSteps.py` on a log with `--log-camera` prints how far each walk moves per
+  tick, by the game and as drawn.
+
 ## The motion blur
 `render/motion_blur.rs`, `render/renderer/motion_blur.rs`, `motion_blur.metal`; off with `--no-object-motion-blur`.
 

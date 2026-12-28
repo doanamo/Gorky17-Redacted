@@ -639,8 +639,12 @@ pub const ACTION_WAIT_SHOWING_TARGET: u32 = 0x33;
 /// An action kind: an enemy attack's last step: done once the attack's effects are over and any
 /// counter-attack it brought has been played (COUNTERS_DUE, COUNTER_HERO).
 pub const ACTION_AWAIT_COUNTERS: u32 = 0x34;
-/// An action kind: a walk to the next path square (a world point).
+/// An action kind: a walk to the next path square (a world point): each tick a step of the
+/// walk's speed; within 1.22 steps of the point it is put onto it and the step is done.
 pub const ACTION_WALK: u32 = 0x11;
+/// An action kind: a walk to a point over the walking grid (`character_walk_step` each tick),
+/// out of battle; done within 1.22 steps of the point, which it is not put onto.
+pub const ACTION_WALK_FREELY: u32 = 0x0;
 /// An action kind: a turn on the spot to an angle (`character_turn_step` each tick).
 pub const ACTION_TURN: u32 = 0x12;
 

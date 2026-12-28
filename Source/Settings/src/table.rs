@@ -709,6 +709,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Motion",
+        name: "smooth-walking",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Characters gather speed as they set off and slow down gently as they arrive, at an even pace across a battle's squares. Off: as the original, they start and stop at once and jerk forward at each square. Needs smooth-characters.",
+    },
+    Setting {
+        section: "Motion",
         name: "object-motion-blur",
         default: "true",
         kind: Kind::Switch,
