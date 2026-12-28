@@ -13,7 +13,7 @@
 //! mouse passes.
 //!
 //! **The frame's edges** blur too: the sides of a fight are as far off as its middle, so distance alone would leave
-//! them sharp. The part around an attack, or the frame's middle, stays clear of it (`Focus::middle`).
+//! them sharp. It is a band along them (`Focus::middle`), which spares those in an attack.
 //!
 //! **The lens** (`gain`): a location's depths are distances from its camera, but how far they reach
 //! differs several times over between the battles' cameras, high above a street or low in a hall. The
@@ -69,9 +69,9 @@ const LEANS: f32 = 1.3;
 /// share of the frame each way, it leans this much of the way to the mouse, and past the clear part
 /// the blur is whole after this share of half the frame.
 const EDGES: f32 = 0.5;
-const CLEAR: f32 = 0.45;
-const FRAME_LEAN: f32 = 0.25;
-const FADES: f32 = 0.6;
+const CLEAR: f32 = 0.7;
+const FRAME_LEAN: f32 = 0.12;
+const FADES: f32 = 0.36;
 /// How fast the focus follows the mouse, and how fast it starts and stops doing so (as the above).
 const LOOKS: f32 = 3.0;
 const HEEDS: f32 = 2.0;
@@ -287,8 +287,8 @@ impl<W: Copy + Eq + std::hash::Hash> Focus<W> {
         Zone { span: [zone.span[0] + near, zone.span[1] + far], ..zone }
     }
 
-    /// The part of the frame (`width` wide) that stays clear of the blur toward its edges while no attack
-    /// plays: its middle, moved a little toward the mouse.
+    /// The part of the frame (`width` wide) that stays clear of the blur toward its edges: all but a band
+    /// along them, moved a little toward the mouse.
     fn middle(&self, width: f32) -> Frame {
         let half = [0.5 * width, 0.5 * PANEL];
         let at: [f32; 2] = std::array::from_fn(|k| half[k] + self.look.map_or(0.0, |(l, heed)| FRAME_LEAN * heed * (l.at[k] - half[k])));
@@ -302,7 +302,9 @@ impl<W: Copy + Eq + std::hash::Hash> Focus<W> {
         self.seen.extend(bodies.iter().map(|&(who, place, _)| (who, (place, now))));
         let fighting = fights.iter().flat_map(|(fight, square)| fight.who.iter().filter_map(|w| self.seen.get(w).map(|s| s.0)).chain(*square)).reduce(Place::and);
         if let Some(place) = fighting {
-            return Some(Zone { span: place.span.map(f32::ln), frame: place.frame, open: FIGHT });
+            // Those in it are clear of the band along the edges too, wherever they stand.
+            let frame = place.and(Place { frame: self.middle(width), ..place }).frame;
+            return Some(Zone { span: place.span.map(f32::ln), frame, open: FIGHT });
         }
         let all = bodies.iter().filter(|b| b.2).map(|b| b.1).reduce(Place::and)?;
         Some(Zone { span: all.span.map(f32::ln), frame: self.middle(width), open: CALM })
@@ -488,7 +490,7 @@ mod tests {
         }
         let attack = focus.goal(0.1, 640.0, &bodies, &[(fight(&[1, 2]), Some(Place { span: [0.5; 2], frame: [220.0, 200.0, 220.0, 200.0] }))]).unwrap();
         // Clear of the blur toward the edges too, though one stands at the edge.
-        assert_eq!(attack.frame, [20.0, 100.0, 240.0, 200.0]);
+        assert_eq!((attack.frame[0], attack.frame[2]), (20.0, calm.frame[2]));
         assert!(attack.open > calm.open && attack.span[0] <= 0.28f32.ln() && (0.5f32.ln()..0.76f32.ln()).contains(&attack.span[1]), "{attack:?}");
         // The one hit falls and is no longer drawn as the others: its place stays sharp.
         let after = focus.goal(0.5, 640.0, &bodies[..1], &[(fight(&[1, 2]), None)]).unwrap();

@@ -16,9 +16,10 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
 - **The mouse** takes the place of that middle, only while the player is in control: in the enemies' turn it lies where
   it was left. What is pointed at gets sharp however far it is.
 - **The frame's edges** blur too, as with a lens whose sharp surface is curved: a battle's camera looks down so steeply
-  that the fight's left and right are as far off as the fight itself, so distance alone would leave the sides sharp.
-  While no attack plays, the clear part is the middle of the frame, a little toward the mouse; in an attack it is the
-  rectangle around those in it, who are sharp wherever in the frame they stand.
+  that the fight's left and right are as far off as the fight itself, so distance alone would leave the sides sharp. It
+  is a band along the edges, strong at the edge itself and gone some way in, moved a little toward the mouse. Wider, it
+  reached the characters beside the fight. An attack's rectangle is always clear of it, so those in it are sharp
+  wherever in the frame they stand.
 - **Sharp comes sooner than blurred:** an end of the zone that moves outward goes some three times as fast as one that
   moves inward, so whoever acts next is sharp in time.
 
