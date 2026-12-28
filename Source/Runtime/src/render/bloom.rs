@@ -1,0 +1,18 @@
+//! The bloom: a soft glow around what shines in the scene (lamps, screens, fires), so lights stand out of
+//! the dark. Only what is far brighter than its surroundings glows; the rest of the picture stays as it is.
+//! The passes: renderer/bloom.rs, bloom.metal. `--no-bloom`, `--bloom-strength` (Runtime/Light.md, "Bloom").
+
+use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION};
+
+/// The frame's bloom, after the scene and its depth of field (render/shadows/penumbra.rs, `upload`).
+pub fn pass() {
+    let s = crate::state();
+    let wanted = s.bloom && s.bloom_strength > 0.0 && s.direct3d;
+    if !wanted || CURRENT_SCREEN.get() != SCREEN_LOCATION || crate::render::original_look::drawing() || crate::render::enemy_pictures::recording() {
+        return;
+    }
+    let strength = s.bloom_strength;
+    if let (Some((target, _)), Some(m)) = (s.ddraw.target_and_depth(), s.ddraw.metal.as_mut()) {
+        m.bloom_pass(target, strength);
+    }
+}

@@ -161,8 +161,10 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   dimmer, so a cloud's shadow lies on the mist as shade, and the ground's darkness shows only in the mist's gaps. The
   mist must not stay as pale there as elsewhere: it hides most of the ground, so it hid the cloud too, and only the characters went dark,
   nearly black in pale mist (`01_port`, by the helicopter, as the old man leaves).
-- **Colour:** the sky's and the moon's light are cool and only as strong as the painted light there; lamps keep most of
-  their colour. Indoors all of it is the lamps', a little paler than on the floor, or the banks can't be told from it.
+- **Colour:** the sky's and the moon's light are only as strong as the painted light there, and take most of their hue
+  from it (`MIST_TINT`), never bluer than the moon's own. In fixed cool colours the mist lay over warm ground as a grey
+  film and took a third of the picture's saturation in `04_city`. Where nearly nothing is painted (the sea) they stay
+  cool. Lamps keep most of their colour. Indoors all of it is the lamps', a little paler than on the floor, or the banks can't be told from it.
 - **How bright it is on the whole** (`MIST_LEVEL`): the night pictures are to stay gloomy, and light added to make the
   banks stand out lifts all of them. After a change to the light compare the scene's mean brightness in several places,
   over some moments, with the build before and with `--no-ground-mist`: outdoors, indoors and under heavy clouds (the city crossing), as each has

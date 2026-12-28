@@ -148,6 +148,9 @@ struct MistVolume { float4 first; float4 size; };
 // ground's own colour and brightness its banks could not be told from the floor of a room.
 #define MIST_LAMP_GAIN 1.6
 #define MIST_LAMP_PALE 0.25
+// How much of the ground's own hue the moon's and the sky's light on the mist takes: in their cool colours
+// alone it lay over warm ground as a grey film.
+#define MIST_TINT 0.7
 
 // Where the point at height `z` on the way from the camera to game position `g` stands over the
 // ground (as `ray_place`).
@@ -268,9 +271,13 @@ kernel void mist_light(texture3d<float, access::write> out [[texture(0)]], textu
             if (clouds.debug == 1.0) dimmed = pow(share, 2.2);
             else if (clouds.debug == 2.0 || clouds.debug == 4.0) dimmed = pow(1.0 - 0.8 * cloud, 2.2);
         }
-        float3 moon = share * bright * MIST_MOON_GAIN * MIST_MOON_COLOUR * (1.0 - clouds.strength * cloud);
+        // The ground's hue, of a brightness of 1, where enough is painted to tell it; never bluer than the moon's.
+        float3 hue = painted / max(bright, 1e-4);
+        hue.b = min(hue.b, MIST_MOON_COLOUR.b);
+        float tint = MIST_TINT * smoothstep(0.002, 0.02, bright);
+        float3 moon = share * bright * MIST_MOON_GAIN * mix(MIST_MOON_COLOUR, hue, tint) * (1.0 - clouds.strength * cloud);
         float3 lamps = (1.0 - share) * MIST_LAMP_GAIN * mix(painted, float3(bright), MIST_LAMP_PALE);
-        float3 around = (m.tone.rgb + MIST_SKY * mix(painted, bright * MIST_SKY_COLOUR, 0.5 + 0.45 * share)) * mix(MIST_SKY_LOW, 1.0, saturate(z / (0.6 * top)));
+        float3 around = (m.tone.rgb + MIST_SKY * mix(painted, bright * mix(MIST_SKY_COLOUR, hue, tint), 0.5 + 0.45 * share)) * mix(MIST_SKY_LOW, 1.0, saturate(z / (0.6 * top)));
         float3 c = (moon + lamps) * through * mix(MIST_SHADE, 1.0, open) + around * mix(0.6, 1.0, open);
         c *= MIST_LEVEL * dimmed;
         float3 here = float3(place, z);

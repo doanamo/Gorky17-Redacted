@@ -56,6 +56,8 @@ mod scorch;
 mod blood;
 mod fire;
 mod mist;
+mod bloom;
+mod colour_grade;
 mod depth_of_field;
 mod models;
 mod motion_blur;
@@ -524,7 +526,7 @@ const PLANE_FILL: u16 = 0xf81f ^ MARK;
 pub const PLANE_DEPTH_FILL: u16 = 0xfffe;
 
 
-const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("depth_of_field.metal"), include_str!("dust.metal"), include_str!("embers.metal"), include_str!("scorch.metal"), include_str!("blood.metal"), include_str!("fire.metal"), include_str!("smaa.metal"), include_str!("models.metal"));
+const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("depth_of_field.metal"), include_str!("bloom.metal"), include_str!("colour_grade.metal"), include_str!("dust.metal"), include_str!("embers.metal"), include_str!("scorch.metal"), include_str!("blood.metal"), include_str!("fire.metal"), include_str!("smaa.metal"), include_str!("models.metal"));
 
 /// How the game's own 640×480 picture is scaled into the twins (`--filter`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -821,6 +823,10 @@ pub struct Renderer {
     motion_blur: motion_blur::MotionBlur,
     /// The depth of field's pictures (renderer/depth_of_field.rs).
     depth_of_field: depth_of_field::DepthOfField,
+    /// The bloom's pictures (renderer/bloom.rs).
+    bloom: bloom::Bloom,
+    /// `fragment_colour_grade` (renderer/colour_grade.rs); None once it failed.
+    colour_grade: Option<Option<Sampled>>,
     /// The floating dust's pipeline and light (renderer/dust.rs).
     dust: dust::Dust,
     /// The embers' pipeline (renderer/embers.rs); None within once it failed.
@@ -1373,6 +1379,8 @@ impl Renderer {
             mist: mist::Mist::new(),
             motion_blur: motion_blur::MotionBlur::new(),
             depth_of_field: depth_of_field::DepthOfField::new(),
+            bloom: bloom::Bloom::new(),
+            colour_grade: None,
             dust: dust::Dust::new(),
             embers: None,
             blood: blood::Blood::default(),
@@ -1587,6 +1595,9 @@ impl Renderer {
         }
         if self.depth_of_field.pending.take_if(|m| m.surface == target.surface).is_some() {
             self.apply_depth_of_field(&encoder);
+        }
+        if let Some((_, strength)) = self.bloom.pending.take_if(|p| p.0.surface == target.surface) {
+            self.apply_bloom(&encoder, strength);
         }
         if new {
             let all = read_surface(target.pixels, target.pitch);
@@ -2788,9 +2799,9 @@ impl Renderer {
 
     /// A light still waiting for its twin's next pass is applied now (that pass opened), before
     /// the twin is read (a Flip, a shrink, a saved picture) or another shadow pass; the ground
-    /// mist, the motion blur and the depth of field too.
+    /// mist, the motion blur, the depth of field and the bloom too.
     fn settle_light(&mut self) {
-        if let Some(m) = self.pending_light.or(self.mist.pending).or(self.motion_blur.pending.map(|p| p.0)).or(self.depth_of_field.pending) {
+        if let Some(m) = self.pending_light.or(self.mist.pending).or(self.motion_blur.pending.map(|p| p.0)).or(self.depth_of_field.pending).or(self.bloom.pending.map(|p| p.0)) {
             let _ = self.encoder(m, None);
         }
     }
@@ -4809,6 +4820,7 @@ impl Renderer {
         self.mist.resized();
         self.motion_blur.resized();
         self.depth_of_field.resized();
+        self.bloom.resized();
         self.targets.clear();
         self.size = wanted;
         crate::render::fonts::drop_drawn();
