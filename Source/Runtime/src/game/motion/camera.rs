@@ -599,19 +599,21 @@ fn axis_within(at: f64, view: i32, map: f64, zoom: f64, whole: bool) -> f64 {
 
 /// Replacement hook for `camera_glide_update`: moves a glide made in the other look
 /// (`widescreen::glide_tick`), notes where this tick puts the camera (the game's formula, before
-/// its truncation), then runs the original. While the camera goes to a walk's end
-/// (walk_camera.rs) an older glide runs out without moving it.
+/// its truncation), then runs the original. walk_camera.rs is told where it goes; while it moves
+/// the camera for a walk, an older glide runs out without moving it.
 pub fn glide_update(this: CameraGlide) -> Flow {
     crate::game::widescreen::glide_tick(this);
+    let p = this.progress().get();
+    let ends = p + this.step().get() > 1.0;
+    let (gx, gy) = (this.goal_x().get() as f64, this.goal_y().get() as f64);
+    crate::game::battle::walk_camera::glides((!ends).then_some((gx, gy)));
     if crate::game::battle::walk_camera::goes() {
         let at = (CAMERA.x().get(), CAMERA.y().get());
         bridge::camera::camera_glide_update::original(this);
         bridge::camera::camera_move_to::original(CAMERA, at.0, at.1);
         return Flow::Done(());
     }
-    let p = this.progress().get();
-    let (gx, gy) = (this.goal_x().get() as f64, this.goal_y().get() as f64);
-    let at = if p + this.step().get() > 1.0 {
+    let at = if ends {
         (gx, gy)
     } else {
         let s = (p as f64 * std::f64::consts::FRAC_PI_2).sin();

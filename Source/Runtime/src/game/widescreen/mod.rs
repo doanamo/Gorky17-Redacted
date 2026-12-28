@@ -737,9 +737,9 @@ fn script_move_x(x: i32, y: i32, what: &str) -> i32 {
 /// `--no-centred-camera`. The glide is noted for `glide_tick`, and takes the camera from
 /// walk_camera.rs.
 pub fn camera_glide(this: CameraGlide, x: i32, y: i32) -> Flow<u32> {
-    crate::game::battle::walk_camera::end();
     *GLIDE.lock().unwrap() = Some((this, LOOK_SHIFT.load(Ordering::Relaxed)));
     let moved = script_move_x(x, y, "move");
+    crate::game::battle::walk_camera::glide_starts((moved as f64 - 320.0, y as f64 - 240.0));
     if moved == x {
         return Flow::RunOriginal;
     }
