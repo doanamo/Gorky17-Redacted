@@ -1,8 +1,8 @@
 //! The depth of field's passes (render/depth_of_field.rs, depth_of_field.metal): the twin at half its
 //! size with how far out of focus each pixel is, that blurred in two layers, and those at the twin's size,
-//! laid over the twin as the last of its next pass's first draws. What still waits to be laid over the
-//! twin (the light, the mist, the motion blur) is not in it yet: the shader adds it to what it
-//! reads, which spares the multisampled twin a pass.
+//! laid over the twin as the last of its next pass's first draws. Without SMAA, which
+//! has them laid over the twin first, the light, the mist and the motion blur may still wait for that
+//! pass: the shader adds them to what it reads, which spares the twin one.
 
 use super::*;
 use crate::render::depth_of_field::Params;

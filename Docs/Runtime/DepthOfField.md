@@ -45,15 +45,15 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
   depth on that row is taken instead, or a crack in a sharp floor would blur.
 
 ## The blur
-- **When:** after the scene, its fires, blood and embers, before the late pass's effects, the texts and the interface,
-  which stay sharp. The floating dust comes after it: its specks have a blur of their own by where they float.
+- **When:** after the scene, its fires, blood and embers, and after SMAA, which finds its edges in the sharp picture;
+  before the late pass's effects, the texts and the interface, which stay sharp. The floating dust comes after it: its
+  specks have a blur of their own by where they float.
 - **Two layers** at half the twin's size: what lies behind the zone never spreads over what is sharp before it, and what
   lies before the zone spreads over all behind it. The foreground gets less, as its characters must still be known.
 - **Edges:** a pixel at a sharp body's edge holds some of the body's colour but may have the depth behind it. Blurred by
   that depth it would cost the outline its smoothness, so it is as sharp as the sharpest pixel beside it.
 - **What is cheap matters:** tiles tell where nothing is out of focus, the samples' places are a table (their sines
-  worked out for each pixel took several milliseconds), and the twin's multisampled depths are read again only beside an
-  edge.
+  worked out for each pixel took several milliseconds), and the twin's depths are read again only beside an edge.
 - **Checking:** `--depth-of-field-debug 1` tints what is out of focus, blue behind the zone and red before it; `2` logs
   the zone, the attacks and the place pointed at each frame. An attack at the back with men in front: a replay of
   `03__museum_lumber`. The mouse: `03__museum_child`, pointing at the back wall, then near the camera.
