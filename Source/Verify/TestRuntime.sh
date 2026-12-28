@@ -1042,9 +1042,9 @@ group_direct3d() {
     expect "start in the original's look: frames saved" "$(ls "$d/StartOriginalScreens" | paste -sd, -) $(grep -c 'the window switches' "$d/start_original.txt")" "frame_001200.png 0"
     # The same in the original hardware look (`_hardware`), its 3D at the resolution asked for.
     use_new_game_save "$d/BattleStartHardware"; mkdir -p "$d/StartHardwareScreens"
-    run "$d/start_hardware.txt" --trace-game --deterministic --skip-intro-videos --metal --metal-scale 2 --start-look original --old-look hardware --hardware-look-resolution 1600x1200 --load 1 --input Source/Verify/Inputs/BattleStartOriginal.txt --quit-after-frames 1200 --save-screens "$d/StartHardwareScreens" --screens-every 1200 --saves "$d/BattleStartHardware"
+    run "$d/start_hardware.txt" --trace-game --deterministic --skip-intro-videos --metal --metal-scale 2 --start-look original --original-look hardware --hardware-look-resolution 1600x1200 --load 1 --input Source/Verify/Inputs/BattleStartOriginal.txt --quit-after-frames 1200 --save-screens "$d/StartHardwareScreens" --screens-every 1200 --saves "$d/BattleStartHardware"
     expect "start in the hardware look: frames saved" "$(ls "$d/StartHardwareScreens" | paste -sd, -) $(file -b "$d/StartHardwareScreens/frame_001200_hardware.png" | grep -oE '[0-9]+ x [0-9]+' | head -1) $(grep -oE '^gorky17: Direct3D on Metal: [0-9x]+, affine' "$d/start_hardware.txt" | awk '{ print $5 }' | head -1)" "frame_001200.png,frame_001200_hardware.png 2560 x 1920 1600x1200,"
-    # F1 at 1140 and 1220 (BattleLookSwitch.txt), with each original look (--old-look): the
+    # F1 at 1140 and 1220 (BattleLookSwitch.txt), with each original look (--original-look): the
     # window fades to it (0.4 s; the fade itself is the window's, display.rs' unit test), shows it
     # alone by 1200 (frames flipped as with the Software Renderer: no full-size GPU picture saved
     # with them; the hardware look's own, `_hardware`), and the port's again by 1280, with its letters
@@ -1056,7 +1056,7 @@ group_direct3d() {
         local own="" size="640 x 480"
         if [ "$look" = hardware ]; then own="frame_001200_hardware.png,"; size="2560 x 1920"; fi
         use_new_game_save "$d/BattleLookSwitch_$look"; mkdir -p "$d/LookSwitchScreens_$look"
-        run "$d/look_switch_$look.txt" --deterministic --skip-intro-videos --metal --metal-scale 2 --old-look "$look" --input Source/Verify/Inputs/BattleLookSwitch.txt --quit-after-frames 1290 --save-screens "$d/LookSwitchScreens_$look" --screens-from 1200 --screens-every 80 --saves "$d/BattleLookSwitch_$look"
+        run "$d/look_switch_$look.txt" --deterministic --skip-intro-videos --metal --metal-scale 2 --original-look "$look" --input Source/Verify/Inputs/BattleLookSwitch.txt --quit-after-frames 1290 --save-screens "$d/LookSwitchScreens_$look" --screens-from 1200 --screens-every 80 --saves "$d/BattleLookSwitch_$look"
         expect "look switch: $look and back" "$(grep -oE 'the window switches to the [a-z]+ look' "$d/look_switch_$look.txt" | awk '{ print $6 }' | paste -sd, -)" "$look,improved"
         expect "look switch: frames saved ($look)" "$(ls "$d/LookSwitchScreens_$look" | paste -sd, -)" "frame_001200.png,${own}frame_001280.png,frame_001280_full.png,frame_001280_shown.png"
         expect "screenshot of the look shown: one each ($look)" "$(grep -c '^gorky17: screenshot saved' "$d/look_switch_$look.txt" | tr -d ' ') $(ls "$d/BattleLookSwitch_$look/Screenshots" | sed -E 's/^[0-9_-]+_//' | paste -sd, -)" "2 improved.png,$look.png"

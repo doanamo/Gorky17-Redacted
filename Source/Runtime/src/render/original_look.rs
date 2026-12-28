@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 
 /// How the window or a picture shows the game; F1 switches between the port's and the original one
-/// the setting `old-look` names.
+/// the setting `original-look` names.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Look {
     /// The original with its Software Renderer.
@@ -30,7 +30,7 @@ pub enum Look {
 }
 
 impl Look {
-    /// The setting `old-look`'s names.
+    /// The setting `original-look`'s names.
     pub fn parse_original(text: &str) -> Option<Look> {
         [Look::Software, Look::Hardware].into_iter().find(|l| l.name() == text)
     }

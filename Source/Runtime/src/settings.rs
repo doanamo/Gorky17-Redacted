@@ -43,7 +43,8 @@ mod tests {
         for name in ons.iter().chain(&read) {
             assert!(default(name).is_some(), "main.rs reads --{name}, which is no setting (Source/Settings)");
         }
-        assert!(!MAIN.contains("\"--original-"), "an improvement's switch is named after it: true is ours, --no-… the original");
+        // `original-look` is no way back: it picks which of the original's looks F1 shows.
+        assert!(!MAIN.replace("\"--original-look\"", "").contains("\"--original-"), "an improvement's switch is named after it: true is ours, --no-… the original");
     }
 
     #[test]

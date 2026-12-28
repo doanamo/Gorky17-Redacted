@@ -4,7 +4,7 @@
 - **Two original looks:** the software one (the game's Software Renderer) and the hardware one (the game's Direct3D as a
   graphics card of the time drew it); "the original's look" below is either. They share the 640 view, the original
   interface and the ticks, and differ only in the drawing. F1 switches between the port's look and the one the
-  setting `old-look` names; a game without Direct3D (`--no-metal`) has no hardware look and shows the software one.
+  setting `original-look` names; a game without Direct3D (`--no-metal`) has no hardware look and shows the software one.
 - **The hardware look** has a renderer of its own (`Renderer::original`), in the port's place while it draws: affine
   textures (the game turns perspective correction off), the game's textures and filters, no multisampling, no mipmaps,
   the game's shadow squares, every Lock as the game makes it, the finished picture rounded to 16 bits. The setting

@@ -10,7 +10,7 @@
 //! both pictures unless Space has hidden it (bare_screen.rs).
 //!
 //! F1 switches the window between the port's look and the original's, software or hardware as the
-//! setting `old-look` says, fading in 0.4 s (`original_look::switch`), with a short message
+//! setting `original-look` says, fading in 0.4 s (`original_look::switch`), with a short message
 //! saying which.
 //!
 //! The keys come from `window.rs` (real keys) and `user32.rs` (scripted keys) through `key`, which
