@@ -173,8 +173,12 @@ scenery past what 4:3 shows; the interface keeps its 4:3 layout, scaled or centr
   spread every frame. Software shadows need nothing.
 
 ## Positional sounds
-- **The game measures from camera + 320/240** with full volume and no pan within 320 pixels, so every on-screen 4:3
-  sound is full and centred; the centre and both distances grow by half the extra width.
+- **The game measures from camera + 320/240:** full volume within 320 pixels all round, silent at 570, no pan within
+  320 across. The volume at a sound's start decides whether it plays at all.
+- **Port:** a wide frame shows more only at the sides, so the centre moves toward the sound, sideways only, by up to half
+  the extra width. Growing the full-volume distance instead also let sounds far above and below the picture be heard.
+- **Check:** `--log-camera` prints each sound's volume and pan beside those of a 640 screen with the same middle: the same
+  for a sound straight above or below. In the original's looks (F1) the frame is 640, so sounds past its sides are quieter.
 
 ## Main menu
 - **Background is a 3D mesh** seen as x ±320, y ±240; wide frames keep x and narrow y, shown by a slow vertical pan.

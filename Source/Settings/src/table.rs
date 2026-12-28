@@ -1349,7 +1349,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "fix-positional-audio",
         default: "true",
         kind: Kind::Switch,
-        description: "Places sounds by where they are across the whole wide screen. Off: sounds on the right are quieter, as on a 640 screen.",
+        description: "Places sounds by where they are across the whole wide screen; those above and below it are heard as far as in the original. Off: sounds on the right are quieter, as on a 640 screen.",
     },
     Setting {
         section: "Audio",

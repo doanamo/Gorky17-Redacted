@@ -58,7 +58,7 @@ use bridge::renderer::{
     VIEW_CENTRE_FACTOR, VIEW_CENTRE_X, VIEW_SCALE_FACTOR, VIEW_SCALE_FACTOR_FLAGGED, VIEW_SCALE_FLAG, VIEW_SCALE_X,
 };
 use bridge::shadows::SHADOW_CELLS;
-use bridge::sound::{SOUND_CENTRE_X, SOUND_DEAD_ZONE, SOUND_NEAR};
+use bridge::sound::SOUND_CENTRE_X;
 use bridge::sprites::draw_sprite_frame;
 use bridge::world::Point;
 use bridge::{Flow, Var, caller, place};
@@ -1677,45 +1677,48 @@ fn game_over_frame(this: TextCanvas, x: i32, y: i32, picture: ScreenPicture) -> 
 /// `--no-fix-positional-audio`: sounds keep the 640 screen's centre and half width.
 pub static ORIGINAL_SOUND_CENTRE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The sound centre's x and the near distance and dead zone for a frame `extra` pixels wider than
-/// 640, from the settings' values: all move out by half the extra width.
-fn sound_widths(extra: u32, near: f32, dead: f32) -> (f64, f32, f32) {
-    let half = (extra / 2) as f32;
-    (320.0 + half as f64, near + half, dead + half)
+/// The sound centre's x, from the camera's, for a sound `from_middle` pixels right of the middle of
+/// a frame `extra` pixels wider than 640: moved toward it by up to half the extra width.
+fn sound_centre_x(from_middle: f64, extra: u32) -> f64 {
+    let half = (extra / 2) as f64;
+    320.0 + half + from_middle.clamp(-half, half)
 }
 
 /// Replacement hook for `sound_place_volume_pan` (the place, volume out, pan out): a positional
-/// sound's volume and pan come from its distance to the screen's centre, the camera's x + 320.0,
-/// with full volume and no pan within half the screen's width (the settings `SOUND_NEAR` and
-/// `SOUND_DEAD_ZONE`, 320 each: half the 640 screen; its others: the volume's fall per pixel past
-/// the first, 0.004, and the pan's rise per pixel past the second, 0.0008). In a wide frame (the
-/// last one's width, `frame_extra`: sounds are updated between frames) the centre, the near
-/// distance and the dead zone move out by half the extra width while the original runs, so what is
-/// on screen still sounds as in 4:3. As is at 640.
+/// sound's volume and pan come from its distance to the screen's centre, the camera's x + 320.0
+/// and y + 240.0, with full volume within 320 pixels of it all round and no pan within 320 across
+/// (half the 640 screen; past them the volume falls by 0.004 a pixel and the pan rises by 0.0008).
+/// A wide frame (the last one's width, `frame_extra`: sounds are updated between frames) shows
+/// half its extra width more on each side and nothing more above or below, so the centre moves
+/// that far toward the sound, sideways only, while the original runs: a sound at the frame's side
+/// is heard as one at the 640 screen's side, and one above or below as in 4:3. As is at 640.
 pub fn sound_centre(place: Point, volume: Var<f32>, pan: Var<f32>) -> Flow {
     let extra = frame_extra();
     if extra == 0 || ORIGINAL_SOUND_CENTRE.load(Ordering::Relaxed) {
         return Flow::RunOriginal;
     }
-    let (near, dead) = (SOUND_NEAR.get(), SOUND_DEAD_ZONE.get());
-    let log = crate::state().log_camera;
-    // With the camera log: what the original gives (the function only writes the two outputs).
-    let original = log.then(|| {
+    // The outputs take the sound's point in the map for a moment. They get back what was in them:
+    // for a sound without a place (0, 0, 0) the original leaves the volume it was given.
+    let given = (volume.get(), pan.get());
+    bridge::characters::world_to_map(volume, pan, place);
+    let middle = 320.0 + (extra / 2) as f64;
+    let from_middle = volume.get() as f64 - CAMERA.x().get() as f64 - middle;
+    let heard = |centre: f64| {
+        volume.set(given.0);
+        pan.set(given.1);
+        SOUND_CENTRE_X.set(centre);
         bridge::sound::sound_place_volume_pan::original(place, volume, pan);
+        SOUND_CENTRE_X.set(320.0);
         (volume.get(), pan.get())
-    });
-    let (centre, wide_near, wide_dead) = sound_widths(extra, near, dead);
-    SOUND_CENTRE_X.set(centre);
-    SOUND_NEAR.set(wide_near);
-    SOUND_DEAD_ZONE.set(wide_dead);
-    bridge::sound::sound_place_volume_pan::original(place, volume, pan);
-    SOUND_CENTRE_X.set(320.0);
-    SOUND_NEAR.set(near);
-    SOUND_DEAD_ZONE.set(dead);
-    if let Some((was_volume, was_pan)) = original {
+    };
+    // With the camera log: as heard on a 640 screen with the same middle.
+    let narrow = crate::state().log_camera.then(|| heard(middle));
+    let centre = sound_centre_x(from_middle, extra);
+    let wide = heard(centre);
+    if let Some(narrow) = narrow {
         eprintln!(
-            "gorky17: widescreen: sound at {:.0},{:.0}: volume {:.3} pan {:.3} (original: {was_volume:.3} {was_pan:.3}; centre x {centre}, near {wide_near}, dead zone {wide_dead})",
-            place.x().get(), place.y().get(), volume.get(), pan.get()
+            "gorky17: widescreen: sound at {:.0},{:.0}, {from_middle:.0} from the middle: volume {:.3} pan {:.3} (640: {:.3} {:.3}; centre x {centre:.0})",
+            place.x().get(), place.y().get(), wide.0, wide.1, narrow.0, narrow.1
         );
     }
     Flow::Done(())
@@ -2059,7 +2062,7 @@ fn floor_kept(scale: f64, map_h: i32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{below_map_rows, follow_down, bar_rows, battle_summary_x, camera_centre, centred_box, game_over_place, layer_cover, low_bar_height, script_camera_x, screen_message_x, sound_widths, cover, fit_scale, level_up_shift, near, to_panel, unzoom};
+    use super::{below_map_rows, follow_down, bar_rows, battle_summary_x, camera_centre, centred_box, game_over_place, layer_cover, low_bar_height, script_camera_x, screen_message_x, sound_centre_x, cover, fit_scale, level_up_shift, near, to_panel, unzoom};
 
     #[test]
     fn below_map_matches_the_scaled_low_bar() {
@@ -2249,11 +2252,14 @@ mod tests {
 
     #[test]
     fn sounds_on_a_wide_screen_are_heard_as_on_screen() {
-        // 640: the original's centre and half width.
-        assert_eq!(sound_widths(0, 320.0, 320.0), (320.0, 320.0, 320.0));
-        // 854: the centre and both half widths 107 further out.
-        assert_eq!(sound_widths(214, 320.0, 320.0), (427.0, 427.0, 427.0));
-        assert_eq!(sound_widths(128, 320.0, 300.0), (384.0, 384.0, 364.0));
+        // 640: the original's centre, wherever the sound is.
+        assert_eq!(sound_centre_x(500.0, 0), 320.0);
+        // 854, its middle at 427: at the frame's sides 320 from the centre, as at the 640 screen's.
+        assert_eq!(427.0 + 427.0 - sound_centre_x(427.0, 214), 320.0);
+        assert_eq!(sound_centre_x(-427.0, 214), 320.0);
+        // Above, below or near the middle: no distance across, so only the height counts.
+        assert_eq!(sound_centre_x(0.0, 214), 427.0);
+        assert_eq!(sound_centre_x(-60.0, 214), 367.0);
     }
 
     #[test]

@@ -105,7 +105,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Camera centred** on the character in a wide frame, also in scripted moves. `widescreen.rs`. Off: `--no-centred-camera`.
 - **Floor in zoomed rooms**: a room no taller than the 640 screen, zoomed to fit, keeps the camera at its bottom, so the floor shows above the panel; the top edge still scrolls up. `widescreen.rs`. Off: `--no-floor-in-zoomed-rooms`.
 - **Tile picking under the cursor** in a battle zoomed to fit. `widescreen.rs`. Off: `--no-exact-tile-picking`.
-- **Sounds centred** on the wide frame. `widescreen.rs`. Off: `--no-fix-positional-audio`.
+- **Sounds centred** on the wide frame, and heard as far past its sides as past the 640 screen's; above and below as in the original. `widescreen.rs`. Off: `--no-fix-positional-audio`.
 - **Centred dialogue box**, following a change of width mid-dialogue. `widescreen.rs`. Off: `--no-centred-dialogue-box`.
 - **Centred turn texts**. `widescreen.rs`. Off: `--no-centred-turn-text`.
 - **Centred battle summary**. `widescreen.rs`. Off: `--no-centred-battle-summary`.
