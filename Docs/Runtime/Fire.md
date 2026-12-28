@@ -194,8 +194,10 @@ Module: `render/scorch.rs`, `scorch.metal`; the original leaves none. They need 
 - **All fires in one pass,** into one texture: a way is hundreds of looks one after the other, so a pass for each fire
   takes about as long at any size.
 - **Only the outline of the box** (with room for its light) is drawn on screen, about two thirds of the rectangle around it. The light goes to nothing
-  with the length of the way through that room: it reaches further than the box, and its end showed as a hard line. By the place that is lit it
-  can't be done, as the painted ground lies too far off the floor.
+  with the length of the way through that room: it reaches further than the box, and its end shows as a hard line otherwise. By the place that is lit it
+  can't be done, as the painted ground lies too far off the floor. A body's lights have no reach of their own, as the others' have, so
+  theirs fades all the way from the room's middle: over a strip along the side, a fire that flares up shows the box. The fade comes after the light is
+  held back from white, which would undo it just where the light is strong.
 - **A picture stands** until its fluid takes a step or it is seen from elsewhere (a scrolling camera): at 120 frames a
   second that is half of the drawing, and bodies move too little in between to show at the edges.
 - **Colour:** a black body's (Wien's law for three wavelengths) at 1150 to 1960 K by the heat, times the soot: gas that

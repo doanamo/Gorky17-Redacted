@@ -726,11 +726,17 @@ fragment FirePicture fragment_fire(Plain in [[stage_in]], DEPTH_TEXTURE depth [[
     float3 room = FIRE_GROUND ? float3(view.low.w * tile, 0.0, view.low.w * tile) : FIRE_PUFFED ? float3(view.low.w * metre, 0.25 * size.y, view.low.w * metre) : size * float3(0.2, 0.25, 0.2);
     float3 u = (view.low.xyz - room - view.from.xyz) / way, v = (view.high.xyz + float3(room.x, 0.0, room.z) - view.from.xyz) / way;
     float3 into = min(u, v), out_of = max(u, v);
-    lit *= smoothstep(0.0, 0.3 * size.y, (min3(out_of.x, out_of.y, out_of.z) - max3(into.x, into.y, into.z)) * length(way));
+    float through = (min3(out_of.x, out_of.y, out_of.z) - max3(into.x, into.y, into.z)) * length(way), whole = 0.3 * size.y;
+    if (FIRE_BODY) {
+        // (Its lights have no end of their own, as the others' have: it fades all the way from the room's middle.)
+        float3 across = (size + room * float3(2.0, 1.0, 2.0)) / abs(normalize(view.ahead.xyz));
+        whole = min3(across.x, across.y, across.z);
+    }
     lit *= view.ahead.w * (FIRE_JET ? 7.0 : FIRE_BURST ? 0.9 : 1.0);
     // Close to the fire no whiter than cloth in it; the ground's falls on the mist over the ground
-    // too, which is bright by itself.
+    // too, which is bright by itself. The fade comes after it, or it is undone where a fire flares up.
     lit /= 1.0 + (FIRE_GROUND ? 0.75 : FIRE_PUFFED ? 0.45 : 0.22) * lit;
+    lit *= smoothstep(0.0, whole, through);
     o.rest = float2(1.0, lit);
 
     // Through the box, as far as what is seen here.
