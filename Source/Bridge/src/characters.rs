@@ -39,6 +39,10 @@ pub struct Character {
     /// animation started clears it).
     #[at(0x30dc)]
     walk_playing: u8,
+    /// Its walk's speed (world units a tick, but for a scale that is 1), set as its walking
+    /// animation starts.
+    #[at(0x30e0)]
+    walk_speed: f32,
     /// Non-zero while a cutscene hides it ("away"), and for good once it has died
     /// (`character_die`).
     #[at(0x3114)]
@@ -225,6 +229,21 @@ impl Attachment {
 }
 
 impl Character {
+    /// One tick more of its body's and animated attachments' animations, with their sounds
+    /// where it stands.
+    pub fn tick_animations(self) {
+        let Some([x, y, z, _]) = self.placement() else { return };
+        crate::value::with_stack_bytes(&[0; 12], |at| {
+            let point = crate::world::Point(at);
+            for (to, from) in point.coordinates().into_iter().zip([x, y, z]) {
+                to.set(from.get());
+            }
+            crate::models::animation_player_tick(self.animation(), point);
+            for attachment in (0..4).map(|i| self.attachment(i)).filter(|a| a.animated()) {
+                crate::models::animation_player_tick(attachment.animation(), point);
+            }
+        });
+    }
     /// Swaps the steps at `a` and `b` in its action queue (all of each step's 0x108 bytes).
     pub fn swap_queued(self, a: u32, b: u32) {
         use crate::machine::{rd32, wr32};

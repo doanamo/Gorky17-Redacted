@@ -47,7 +47,9 @@
 - **Port** (`turn_speed.rs`): in a battle the step is set for each call, so the snap works as before: the full speed is
   125% of the original's by default, reached over 3 ticks and left as evenly (a walk's next turn the same way keeps its
   speed). The ramps cost about 3 ticks a turn, so an eased turn of 90° takes about as long as the original's, a smaller
-  one a tick or two longer, a half turn less; the one-square walk above ends about 0.17 radians short. Out of battle the
+  one a tick or two longer, a half turn less; the one-square walk above ends about 0.17 radians short at the original's
+  walking speed. A walk's turn is as much faster as the walk (`walk_speed.rs`), but the ramps keep their ticks, so at
+  130% it ends a little shorter (0.07 radians in the one case a replay showed). Out of battle the
   original stays. At the end of the turn the angle is set at once as in the original, since the enemies' side and back
   bonus and the replays' snapshots read it, and only the drawing turns there, 45° in 9 ticks, with the same ramps; a
   queued turn would also come after an attack's own steps and turn the attacker back. A unit with a turn in its queue is

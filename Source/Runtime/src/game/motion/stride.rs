@@ -11,7 +11,7 @@
 //! falls with that speed, over `SETTLE` ticks at least when it falls. The rest is the pose the
 //! character stood in before the walk or, after it, the one the game now plays. The body and its
 //! animated attachments go together. The game's own players go on as they were: they decide the
-//! sounds, whose steps `START` keeps the legs in time with.
+//! sounds, whose steps `start` keeps the legs in time with.
 //!
 //! Part of `--smooth-walking`. With `--log-camera` a line per character and drawing.
 
@@ -21,8 +21,11 @@ use std::cell::RefCell;
 
 /// The fewest ticks from the full stride to standing.
 const SETTLE: f32 = 9.0;
-/// The walk's frame as it starts: the game's own starts 10 ticks late, ours is drawn 2.5 behind.
-const START: f32 = -7.5;
+/// The walk's frame as it starts, at `rate` frames a tick: the game's own starts 10 frames late,
+/// ours is drawn 2.5 ticks behind.
+fn start(rate: f32) -> f32 {
+    2.5 * rate - 10.0
+}
 
 /// A model's (the body's or an attachment's) part in the stride.
 #[derive(Clone, Default)]
@@ -122,12 +125,13 @@ impl Stride {
         self.blending = blending;
         self.walking = walking;
         if gap > 0 {
+            let rate = crate::game::battle::walk_speed::share();
             let (ticks, speed) = (gap as f32, speed.clamp(0.0, 1.0));
             if walking && self.share[1] == 0.0 {
-                self.frame[1] = START;
+                self.frame[1] = start(rate);
             }
             self.share = [self.share[1], next_share(self.share[1], speed, ticks)];
-            self.frame = [self.frame[1], self.frame[1] + speed * ticks];
+            self.frame = [self.frame[1], self.frame[1] + speed * ticks * rate];
             self.tick = tick;
         }
         if self.leaving && self.share == [0.0; 2] && !blending {

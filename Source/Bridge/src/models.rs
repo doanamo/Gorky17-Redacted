@@ -432,8 +432,8 @@ pub fn animation_player_set();
 /// (`AnimationPlayer`): nothing while held, the blend into a new animation, else the sounds of
 /// the frame (one of each sound's variants, chosen with rand: `ANIMATION_SOUND_RAND`) and
 /// the next frame; true on the tick its animation ends. Characters' ticks and two others call it.
-#[game_function(0x0044_fae0, untyped, sure)]
-pub fn animation_player_tick();
+#[game_function(0x0044_fae0, thiscall, sure)]
+pub fn animation_player_tick(this: AnimationPlayer, sounds_at: Point) -> u32;
 
 /// rand's call in animation_player_tick: which variant of a frame's sound plays; cosmetic, made
 /// as often as animations play their sounds (as `ANIMATION_PICK_RAND`).

@@ -142,7 +142,7 @@ pub fn install() {
         bridge::characters::character_update::replace(|this| {
             party_level::character_tick(this);
             crate::render::mist::falls::character_tick(this);
-            aim_ahead::character_update(this)
+            crate::game::battle::walk_speed::character_update(this, aim_ahead::character_update)
         }),
         bridge::characters::walk_to_point::replace(|x, y, angle| Flow::Done(party_level::party_walk(x, y, angle))),
         bridge::script::test_actor_map_change::replace(|args| {

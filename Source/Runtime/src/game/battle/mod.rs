@@ -36,4 +36,5 @@ pub mod stun_gun_recharge;
 pub mod stun_resistance;
 pub mod stun_turns;
 pub mod turn_speed;
+pub mod walk_speed;
 pub mod uzi_burst;

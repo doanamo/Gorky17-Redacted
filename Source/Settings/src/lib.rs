@@ -54,6 +54,7 @@ pub const ORIGINAL_VALUES: &[(&str, &str)] = &[
     ("enemy-pauses", "100"),
     ("enemy-gap", "100"),
     ("turn-speed", "100"),
+    ("walk-speed", "100"),
     // The turns the original's Stun Gun takes to recharge.
     ("stun-gun-recharge", "4"),
     // The original offers no other screen size.

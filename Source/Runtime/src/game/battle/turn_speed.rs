@@ -25,7 +25,8 @@
 //! The model's turning animation is the game's. Each turn on the spot logs `turn speed: …`,
 //! each unit put straight `turn end: …`.
 
-use bridge::battle::{self, ACTION_TURN, Unit};
+use super::walk_speed;
+use bridge::battle::{self, ACTION_TURN, ACTION_WALK, Unit};
 use bridge::characters::{self, ACTION_QUEUE_LENGTH, Character};
 use bridge::{Flow, program};
 use std::f32::consts::{PI, TAU};
@@ -53,11 +54,13 @@ static TURNS: Mutex<Vec<Turn>> = Mutex::new(Vec::new());
 /// speed and eased.
 pub fn step(this: Character) -> Flow<u32> {
     let (share, smooth) = (crate::state().turn_speed, crate::state().smooth_turning);
-    if (share == 100 && !smooth) || battle::BATTLE_RUNNING.get() == 0 {
+    // A faster walk turns as much faster (walk_speed.rs).
+    let walk = if this.action().get().is_some_and(|action| action.kind().get() == ACTION_WALK) { walk_speed::share() } else { 1.0 };
+    if (share == 100 && !smooth && walk == 1.0) || battle::BATTLE_RUNNING.get() == 0 {
         return Flow::RunOriginal;
     }
     let speed = this.turn_speed().get();
-    let full = speed * share as f32 / 100.0;
+    let full = speed * share as f32 / 100.0 * walk;
     if this.action().get().is_some_and(|action| action.kind().get() == ACTION_TURN) {
         let turn = Some((this, this.turn_target().get().to_bits()));
         let mut logged = LOGGED.lock().unwrap();

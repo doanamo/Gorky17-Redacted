@@ -161,8 +161,13 @@ own pose blending already is. Player view and switches: `Features.md`.
   its own. The walk's animation goes on by the share of a full step the body is drawn moving, so the feet step from the
   first tick to the last. The walk's share of the pose rises with that speed and falls over at least 9 ticks, the rest
   being the pose stood in before or the animation the game now plays, so what follows the walk (an attack too) takes
-  over from the stride. The game's players run on untouched and make the footstep sounds; the stride starts 7.5 frames
-  before the walk's first, which keeps it in step with them. Animated attachments move with the body.
+  over from the stride. The game's players run on untouched and make the footstep sounds; the stride starts some
+  frames before the walk's first (7.5 at the original's speed), which keeps it in step with them. Animated attachments move with the body.
+- **Port, the speed** (`walk_speed.rs`): in a battle the walk's speed (character +0x30e0, set as the walking animation
+  starts) is raised for each call of `character_update`, 130% by default, and the walk's animation gets as many frames
+  more through `animation_player_tick`, so feet and footstep sounds keep to the ground. The easing's ticks stay. Out of
+  battle the speed is the original's, as cutscenes are timed by it. A walk doesn't wait for its turn, so its turn goes
+  as much faster (`EnemyTurns.md`, "Turning").
 - **Limit:** there are no animations for setting off or stopping: the poses are mixed number by number, so while the
   body's speed changes a foot can still slide a little.
 - **Checking:** `Tools/Analysis/Scripts/WalkSteps.py` on a log with `--log-camera` prints how far each walk moves per
