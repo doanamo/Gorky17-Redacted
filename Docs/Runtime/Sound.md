@@ -6,6 +6,10 @@ Entry points: `miles.rs`, `audio.rs`, `ffmpeg.rs`.
   Shutdown stops sounds but keeps them loaded.
 - **Formats:** effects are WAV (mono, 22,050 Hz, 16-bit); music is MPEG-1 Layer III 44.1 kHz; dialogue speech is MPEG-2
   Layer III mono. All loaded whole from memory.
+- **One effect the original never plays:** `portcrow1` (0.6 s, a random ambient sound at two places of `04_city`) is in
+  Microsoft's ADPCM (WAV format 2, 4 bits), the only one of the 802 WAVs. The game's MSS32.DLL takes PCM, IMA ADPCM
+  (0x11) and MP3 (0x55) and refuses it ("Unsupported wave file format."). The port decodes it (`city-crow`); macOS's
+  `afconvert -d LEI16` gives the same samples, but for the last block's padding, which the file's `fact` length cuts.
 - **Status follows the clock**, not the device: the dialogue waits on "is playing", so status must be identical in every
   deterministic run.
 

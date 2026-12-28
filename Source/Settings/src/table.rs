@@ -1353,6 +1353,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Audio",
+        name: "city-crow",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Plays a crow's call in the city that the game has but could never play. Off: as the original, silent.",
+    },
+    Setting {
+        section: "Audio",
         name: "resume-music",
         default: "true",
         kind: Kind::Switch,

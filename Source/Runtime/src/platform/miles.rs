@@ -7,7 +7,8 @@
 //! after. Sounds come as whole files in memory (`AIL_quick_load_mem`): **WAV** (uncompressed;
 //! the effects) and **MP3** (the music, MPEG-1, and the speech, MPEG-2). Both are decoded at once
 //! into the mixer's format (ffmpeg.rs: MP3 through FFmpeg, WAV here, both resampled to 44.1 kHz
-//! stereo) and played by audio.rs.
+//! stereo) and played by audio.rs. One effect, the city's crow (`portcrow1`), is a WAV in
+//! Microsoft's ADPCM, which Miles refuses: the original never plays it (`CITY_CROW`).
 //!
 //! **What the game sees follows the clock** (clock.rs), in every mode: a sound started at time t
 //! plays until t + its length × its play count, so `AIL_quick_status` (1 done, 2 loaded, 3
@@ -21,6 +22,9 @@ use bridge::windows::miles::{QSTAT_DONE, QSTAT_LOADED, QSTAT_PLAYING};
 use bridge::windows::WinCall;
 use std::sync::Arc;
 use std::time::Duration;
+
+/// The setting `city-crow`: WAVs in Microsoft's ADPCM are loaded too. Off: refused, as by Miles.
+pub static CITY_CROW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Miles' sound handles as the game gets them: SOUND_HANDLES + 4 × number (never 0).
 const SOUND_HANDLES: u32 = 0x0000_9000;
@@ -95,7 +99,7 @@ fn position(played: Duration, length: Duration) -> Duration {
 /// A sound file in memory in the mixer's format, with a line describing it.
 fn decode(data: &[u8]) -> Result<(Vec<i16>, String), String> {
     if data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WAVE" {
-        let (mut format, mut pcm) = (None, None);
+        let (mut format, mut pcm, mut fact) = (None, None, None);
         let mut at = 12;
         while at + 8 <= data.len() {
             let size = u32::from_le_bytes(data[at + 4..at + 8].try_into().unwrap()) as usize;
@@ -103,17 +107,24 @@ fn decode(data: &[u8]) -> Result<(Vec<i16>, String), String> {
             match &data[at..at + 4] {
                 b"fmt " if body.len() >= 16 => {
                     let u16_at = |i: usize| u16::from_le_bytes([body[i], body[i + 1]]) as u32;
-                    format = Some((u16_at(0), u16_at(2), u32::from_le_bytes(body[4..8].try_into().unwrap()), u16_at(14)));
+                    format = Some((u16_at(0), u16_at(2), u32::from_le_bytes(body[4..8].try_into().unwrap()), u16_at(14), body));
                 }
                 b"data" => pcm = Some(body),
+                b"fact" if body.len() >= 4 => fact = Some(u32::from_le_bytes(body[..4].try_into().unwrap()) as usize),
                 _ => {}
             }
             at += 8 + size + (size & 1);
         }
-        let ((tag, channels, rate, bits), pcm) = (format.ok_or("WAV without a format")?, pcm.ok_or("WAV without data")?);
+        let ((tag, channels, rate, bits, header), pcm) = (format.ok_or("WAV without a format")?, pcm.ok_or("WAV without data")?);
         let samples: Vec<i16> = match (tag, bits) {
             (1, 16) => pcm.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect(),
             (1, 8) => pcm.iter().map(|&b| (b as i16 - 128) << 8).collect(),
+            (2, 4) if CITY_CROW.load(std::sync::atomic::Ordering::Relaxed) => {
+                let mut samples = decode_ms_adpcm(pcm, channels as usize, header).ok_or("WAV with a broken ADPCM header")?;
+                // The last block is filled up; `fact` has the sound's own length.
+                samples.truncate(fact.unwrap_or(usize::MAX).saturating_mul(channels as usize));
+                samples
+            }
             _ => return Err(format!("WAV format {tag}, {bits} bits: not supported yet")),
         };
         if channels == 0 || rate == 0 {
@@ -124,6 +135,41 @@ fn decode(data: &[u8]) -> Result<(Vec<i16>, String), String> {
     }
     let out = crate::platform::mac::ffmpeg::decode_mp3(data)?;
     Ok((out, "MP3".to_string()))
+}
+
+/// Microsoft's ADPCM (WAV format 2), `header` being the file's `fmt ` chunk: blocks that start with
+/// each channel's predictor, step and two samples, then 4 bits a sample: how many steps it is from
+/// what the predictor makes of the two before it.
+fn decode_ms_adpcm(data: &[u8], channels: usize, header: &[u8]) -> Option<Vec<i16>> {
+    /// The step's change by the 4 bits, in 256ths.
+    const ADAPT: [i32; 16] = [230, 230, 230, 230, 307, 409, 512, 614, 768, 614, 512, 409, 307, 230, 230, 230];
+    let i16_at = |b: &[u8], i: usize| b.get(i..i + 2).map(|b| i16::from_le_bytes([b[0], b[1]]) as i32);
+    let block = i16_at(header, 12)? as u16 as usize;
+    if !(1..=2).contains(&channels) || block < 7 * channels {
+        return None;
+    }
+    let mut out = Vec::with_capacity(data.len() * 2);
+    for b in data.chunks(block).filter(|b| b.len() >= 7 * channels) {
+        // Per channel: the predictor's two weights, the step, the last sample and the one before.
+        let mut state = [([0i32; 2], 0i32, 0i32, 0i32); 2];
+        for (c, s) in state[..channels].iter_mut().enumerate() {
+            let weights = 22 + 4 * b[c] as usize;
+            let word = |n: usize| i16_at(b, channels + 2 * (n * channels + c));
+            *s = ([i16_at(header, weights)?, i16_at(header, weights + 2)?], word(0)?, word(1)?, word(2)?);
+        }
+        out.extend(state[..channels].iter().map(|s| s.3 as i16));
+        out.extend(state[..channels].iter().map(|s| s.2 as i16));
+        for (i, code) in b[7 * channels..].iter().flat_map(|&v| [v >> 4, v & 15]).enumerate() {
+            let (weights, step, last, before) = &mut state[i % channels];
+            let steps = if code < 8 { code as i32 } else { code as i32 - 16 };
+            let guess = (*last * weights[0] + *before * weights[1]) >> 8;
+            let sample = (guess + steps * *step).clamp(i16::MIN as i32, i16::MAX as i32);
+            (*before, *last) = (*last, sample);
+            *step = (ADAPT[code as usize] * *step >> 8).max(16);
+            out.push(sample as i16);
+        }
+    }
+    Some(out)
 }
 
 /// The mixer, made on first use (the videos' sound, amstream.rs, also plays through it; Miles
@@ -322,6 +368,28 @@ pub fn call(c: &mut WinCall, name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_microsoft_adpcm_block_is_decoded() {
+        // The first two predictors: the last sample again, and the last two carried on in a line.
+        let mut header = vec![0u8; 22];
+        header[12] = 9; // a block of 9 bytes: 2 samples in its start, 4 after
+        for v in [256i16, 0, 512, -256] {
+            header.extend_from_slice(&v.to_le_bytes());
+        }
+        let block = |predictor: u8, codes: [u8; 2]| {
+            let mut b = vec![predictor];
+            for v in [100i16, 1000, 900] {
+                b.extend_from_slice(&v.to_le_bytes()); // the step, the second sample, the first
+            }
+            b.extend(codes);
+            b
+        };
+        // +1 step of 100, then -1 of 89 (100 x 230 / 256), then none.
+        assert_eq!(decode_ms_adpcm(&block(0, [0x1f, 0x00]), 1, &header).unwrap(), [900, 1000, 1100, 1011, 1011, 1011]);
+        assert_eq!(decode_ms_adpcm(&block(1, [0x00, 0x00]), 1, &header).unwrap(), [900, 1000, 1100, 1200, 1300, 1400]);
+        assert!(decode_ms_adpcm(&block(9, [0, 0]), 1, &header).is_none(), "a predictor the header lacks");
+    }
 
     #[test]
     fn sounds() {
