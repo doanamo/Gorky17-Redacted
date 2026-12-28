@@ -46,7 +46,7 @@ const REACH: f32 = 34.0;
 /// How far the Medusa's current reaches, however wide its bolts are spread, in game pixels at the
 /// ground. Its large, mostly dark pictures lie over each other in several squares, and blaze for more
 /// than a second: reaching as far as they are wide, they lit the mist of the whole battle.
-const CURRENT_REACH: f32 = 45.0;
+const CURRENT_REACH: f32 = 80.0;
 /// The one square all of the current is gathered in, off the screen.
 const CURRENT: (i32, i32) = (i32::MIN, i32::MIN);
 /// Lights nearer than this to each other (in the pattern's unit, a 640-pixel picture's width) are one.
