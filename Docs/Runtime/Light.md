@@ -363,7 +363,7 @@ effect: `Features.md`; cost: `Performance.md`, "Cost of the options".
 - **Check:** with and without `--no-bloom`, the monitors in the museum's hall glow and so does burning ground
   (`Fire.md`); `04_city`'s ground and the walkway in `05_laboratory` do not.
 
-## Colour grade and vignette
+## Colour grade, vignette and film grain
 Direct3D (Metal) only, not in F1's original look; the last step over the scene (`render/colour_grade.rs`).
 - **Its aim is the original's saturation,** which the mist, the clouds' shadows and the light take some of. Dull colours
   gain the most and vivid ones hardly, so uniforms and paint do not turn garish.
@@ -380,7 +380,12 @@ Direct3D (Metal) only, not in F1's original look; the last step over the scene (
   belong to the pass it draws in. At the game's size the edge is soft, so no outline shows.
 - **The vignette** is weak and round the middle of what the panel leaves to be seen: the depth of field blurs the
   picture's edges already.
+- **The film grain** is for the dark parts only, as eyes see in little light. It fades out toward what is lit and in
+  bright places (`used_to_light`), and never exceeds a part of the pixel's own light: on black it could only add, and
+  would lift it to grey. It changes 24 times a second, whatever the frame rate, or at 120 it blurs to nothing; the
+  bodies have less of it, and a grain keeps its size on the screen at any resolution.
 - **Nothing gets bluer:** the light has a trace of warmth. Cool shadows made the mist look blue.
 - **Check:** `--save-screens` with `--start-look hardware`, with and without `--no-colour-grade`: the darkest quarter
   lies between the ungraded picture's and the original's, and the chroma over the brightness lies between the ungraded
-  picture's and about the original's.
+  picture's and about the original's. With `--deterministic`, two runs with and without `--no-film-grain` differ in the
+  grain alone: the mean stays, and pixels above about 90 of 256 levels are the same.

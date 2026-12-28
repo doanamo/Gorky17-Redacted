@@ -5,9 +5,29 @@
 // it, or it glares. The mist's and the haze's thin grey over what is painted black gets darker, but far
 // less on the 3D bodies (`small.a`), or those who stand in shadow vanish. Nothing turns bluer.
 // `values.yz`: the twin's size; `w`: how strong the vignette is, the picture's edges darker than its middle.
+// `film`: x how strong the film grain is, y its picture's number (it changes with it), z a grain's size in twin pixels.
+
+// A number about -1 to 1 for a grain of the film's picture `number`.
+static float film_speck(int2 cell, uint number) {
+    uint h = uint(cell.x) * 0x8da6b343u ^ uint(cell.y) * 0xd8163841u ^ number * 0xcb1ab31fu;
+    h = (h ^ (h >> 15)) * 0x2c1b3c6du;
+    h = (h ^ (h >> 12)) * 0x297a2d39u;
+    h ^= h >> 15;
+    // Two together: middling grains are the most, strong ones few.
+    return (float(h & 0xffff) + float(h >> 16)) / 65535.0 - 1.0;
+}
+
+static float film_grain(float2 at, uint number) {
+    float2 cell = floor(at), f = at - cell;
+    f = f * f * (3.0 - 2.0 * f);
+    int2 c = int2(cell);
+    return mix(mix(film_speck(c, number), film_speck(c + int2(1, 0), number), f.x),
+               mix(film_speck(c + int2(0, 1), number), film_speck(c + int2(1, 1), number), f.x), f.y);
+}
+
 fragment float4 fragment_colour_grade(Plain in [[stage_in]], float4 under [[color(0)]], texture2d<float> place [[texture(0)]],
                                       texture2d<float> small [[texture(1)]],
-                                      constant float4 &values [[buffer(0)]]) {
+                                      constant float4 &values [[buffer(0)]], constant float4 &film [[buffer(1)]]) {
     constexpr sampler blend(coord::normalized, filter::linear, address::clamp_to_edge);
     float strength = values.x;
     float3 c = under.rgb;
@@ -26,6 +46,13 @@ fragment float4 fragment_colour_grade(Plain in [[stage_in]], float4 under [[colo
     // Round the middle of what the panel leaves to be seen.
     float2 off = (in.position.xy / values.yz - float2(0.5, 0.43)) * 2.0;
     c *= 1.0 - saturate(values.w * mix(0.32, 0.12, body) * smoothstep(0.45, 1.45, length(off)));
+    // Film grain where it is dark, as an eye sees in little light: none in what is lit, nor in the dark spots of a
+    // bright place. Never more than a part of the pixel's own light, or it would lift the blacks to grey.
+    if (film.x > 0.0) {
+        y = dot(c, float3(0.2126, 0.7152, 0.0722));
+        float most_grain = min(0.040 * (1.0 - smoothstep(0.08, 0.34, y)), 0.60 * y);
+        c *= 1.0 + film.x * (1.0 - used) * mix(1.0, 0.6, body) * most_grain * film_grain(in.position.xy / film.z, uint(film.y)) / max(y, 0.001);
+    }
     // A grain of under one of the picture's 256 levels, against bands in the dark.
     float grain = fract(52.9829189 * fract(dot(floor(in.position.xy), float2(0.06711056, 0.00583715)))) - 0.5;
     c += grain / 255.0 * saturate(y * 128.0);

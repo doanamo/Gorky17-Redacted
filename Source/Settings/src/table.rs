@@ -666,6 +666,20 @@ pub const SETTINGS: &[Setting] = &[
         description: "How dark the edges of the picture get, 0-2.",
     },
     Setting {
+        section: "Lighting",
+        name: "film-grain",
+        default: "true",
+        kind: Kind::Switch,
+        description: "A fine moving grain in the dark parts of the scene, as eyes see in little light; bright parts stay clean. Off: as the original, clean all over.",
+    },
+    Setting {
+        section: "Lighting",
+        name: "film-grain-strength",
+        default: "1",
+        kind: Kind::Number { min: 0.0, max: 2.0 },
+        description: "How strong the film grain is, 0-2.",
+    },
+    Setting {
         section: "Motion",
         name: "smooth-camera",
         default: "true",
