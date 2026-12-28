@@ -14,9 +14,9 @@ Costs: `Performance.md`.
   a separate mode that never runs (no refreshes).
 
 ## Low Power Mode
-- **Caps at 30 fps** and drops to no multisampling; the filter stays the one asked (MetalFX by default). Standard mode
+- **Caps at 30 fps** and drops the edge smoothing, SMAA or multisampling; the filter stays the one asked (MetalFX by default). Standard mode
   caps at 60 fps on battery and 120 fps on AC power (IOKit power source, looked at about once a second), and on battery
-  multisamples at most `battery-msaa` times (2 by default). Each change of power makes the renderer again (multisampling
+  multisampling (`--no-smaa`) is at most `battery-msaa` times (2 by default). Each change of power makes the renderer again (multisampling
   is part of its pipelines), so a game started on battery makes it twice at its first frame. `--on-battery` draws as on
   battery whatever the power source (the frame rate still follows the real one).
 - **The window's Metal layer is opaque:** every pixel the presenter draws has alpha 1, so the window server need not
@@ -55,7 +55,7 @@ Costs: `Performance.md`.
   for the Mac cursor ("The cursor" in `Runtime/Interface.md`). `CompareFilters.sh` (sharp, MetalFX with a sharp interface, both
   upscaled).
 - **Known gap:** the in-game Escape menu is the same screen as the main menu, so it keeps MetalFX.
-- **MSAA:** 8x hardly differs from 4x. `CompareMsaa.sh`.
+- **MSAA** (`--no-smaa`): 8x hardly differs from 4x. `CompareMsaa.sh`.
 
 ## Background: 10 frames a second and the sound fade
 - **Visibility is winit's `Occluded`** (minimised, hidden, covered), not focus. A hidden window is told inactive, so the

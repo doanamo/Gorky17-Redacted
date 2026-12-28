@@ -13,7 +13,7 @@
 #          stages (it waits for the GPU at each, so the sample then shows waits that a normal
 #          run doesn't have).
 # Settings sweep for Docs/Performance.md, "Cost of the options": run `bridge` with no options, --no-smooth-models,
-# --no-real-shadows, both, --msaa 1 and --filter sharp. All at 3.5x (--metal-scale 3.5), or at the
+# --no-real-shadows, both, --no-smaa, --no-smaa --msaa 1 and --filter sharp. All at 3.5x (--metal-scale 3.5), or at the
 # scale in the environment variable TRAB_SCALE (e.g. TRAB_SCALE=4.5 for a 4K-high picture).
 # TRAB_LEVEL=NAME measures another location or battle instead, standing still (no input script):
 # for an option that only some locations have (TRAB_LEVEL=01_port_castle for the floating dust).

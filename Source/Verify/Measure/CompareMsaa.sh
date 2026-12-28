@@ -14,7 +14,7 @@ rm -rf "$D"; mkdir -p "$D"
 S=Tools/Analysis/Scripts
 for n in 1 2 4 8; do
     mkdir -p "$D/$n"
-    Source/Verify/Repro/ReproBattle.sh --background --deterministic --metal-scale "$scale" --msaa "$n" \
+    Source/Verify/Repro/ReproBattle.sh --background --deterministic --metal-scale "$scale" --no-smaa --msaa "$n" \
         --quit-after-frames 1200 --save-screens "$D/$n" --screens-every 1200 > "$D/$n.txt" 2>&1 || true
     test -f "$D/$n/frame_001200_full.png" || { echo "CompareMsaa: no frame for --msaa $n (log $D/$n.txt)" >&2; exit 1; }
     cp "$D/$n/frame_001200_full.png" "$D/msaa${n}_frame.png"

@@ -212,17 +212,24 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Picture",
+        name: "smaa",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Smooths the 3D edges on the finished picture (SMAA): less work for the graphics chip than multisampling, and smooth against mist and light too. Off: multisampling instead, as msaa says.",
+    },
+    Setting {
+        section: "Picture",
         name: "msaa",
         default: "4",
         kind: Kind::Choice(&["1", "2", "4", "8"]),
-        description: "How much 3D edges are smoothed (multisampling): 1 (off), 2, 4 or 8.",
+        description: "With smaa off, how much 3D edges are smoothed (multisampling): 1 (off), 2, 4 or 8.",
     },
     Setting {
         section: "Picture",
         name: "battery-msaa",
         default: "2",
         kind: Kind::Choice(&["1", "2", "4", "8"]),
-        description: "On battery (outside Low Power Mode), the most 3D edge smoothing used: 2 is a little less work for the graphics chip than 4. Set it to msaa's value to keep full smoothing on battery.",
+        description: "With smaa off, the most multisampling used on battery (outside Low Power Mode): 2 is a little less work for the graphics chip than 4. Set it to msaa's value to keep full smoothing on battery.",
     },
     Setting {
         section: "Picture",

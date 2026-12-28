@@ -446,6 +446,7 @@ pub fn upload() -> Flow {
         crate::render::blood::pass();
         crate::render::fire::pass();
         crate::render::embers::pass();
+        crate::render::renderer::smaa::pass();
         return done;
     }
     // The clouds alone, under the game's own shadows, and the ground mist.
@@ -457,6 +458,7 @@ pub fn upload() -> Flow {
     crate::render::blood::pass();
     crate::render::fire::pass();
     crate::render::embers::pass();
+    crate::render::renderer::smaa::pass();
     let factor = crate::state().shadow_penumbra;
     let mut s = STATE.lock().unwrap();
     if let Some(l) = s.levels.take() {

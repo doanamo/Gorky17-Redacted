@@ -695,7 +695,10 @@ pub struct State {
     /// `--hardware-look-resolution`: the lines the original hardware look is drawn with
     /// (render/original_look.rs).
     pub hardware_look_height: u32,
-    /// --msaa <1|2|4|8>: multisampling of Direct3D's drawing (default 4; 1 = off).
+    /// `--smaa` (`--no-smaa`: multisampling instead): the 3D models' edges smoothed on the finished
+    /// picture (render/renderer/smaa.rs).
+    pub smaa: bool,
+    /// --msaa <1|2|4|8>: without SMAA, multisampling of Direct3D's drawing (default 4; 1 = off).
     pub msaa: u32,
     /// --battery-msaa <1|2|4|8>: at most this multisampling on battery outside Low Power Mode
     /// (default 2; render/renderer.rs, `follow_power`).
@@ -1317,6 +1320,7 @@ fn game() {
         texture_scale: if on("--upscale-textures") { setting("--texture-scale", |v| v.parse().ok().filter(|v: &u32| [1, 2, 4].contains(v))) } else { 1 },
         hardware_look_height: setting("--hardware-look-resolution", |v| v.split_once('x')?.1.parse().ok()),
         direct3d_scale: value("--metal-scale").and_then(|v| v.parse().ok()).filter(|v: &f32| (1.0..=8.0).contains(v)),
+        smaa: on("--smaa"),
         msaa: setting("--msaa", |v| v.parse().ok().filter(|v: &u32| [1, 2, 4, 8].contains(v))),
         battery_msaa: setting("--battery-msaa", |v| v.parse().ok().filter(|v: &u32| [1, 2, 4, 8].contains(v))),
         filter: setting("--filter", |v| match v {

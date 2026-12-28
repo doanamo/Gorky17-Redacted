@@ -28,10 +28,22 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
 - **Tracing** needs the real picture in memory, so it reads back at every flip. Costs: `Performance.md`, "How a frame's
   Locks work".
 
-## Resolution and multisampling
+## Resolution and smooth edges
 - **Twins follow the window** (640×480 up to 8×, lowered by the render scale), are remade on resize, and are shown 1:1;
-  MSAA defaults to 4×.
-- **The twin has one sample a pixel; only the drawing of the scene is multisampled** (`open_pass`): the background and
+- **The edges are smoothed on the finished scene by default** (SMAA, `renderer/smaa.rs`), before the interface, the
+  labels and a body fading out are drawn. Three passes: the picture's edges (a contrast of at least 0.06, and half of the
+  strongest beside it), how much of each pixel lies on the other side of the straight line the edge's steps stand for,
+  and the mix. Our own shaders after the method's idea: the ends of an edge are searched for pixel by pixel (up to 24) and
+  the areas worked out, without its lookup textures, and diagonals get no treatment of their own.
+- **Only where a model is seen:** an edge counts where a pixel on either side of it shows a model, by the objects'
+  outlines (`draw_outlines`) and the depth twin, so the painted backgrounds stay sharp. What has no number of its own
+  there (a thrown thing) is drawn into them as `NOBODY`.
+- **After the light and mist, not before:** those are laid on pixel by pixel by depth, so they leave steps of their own
+  along a dark model before bright mist, which multisampling, done before them, can't smooth.
+- **With `--no-smaa` the scene is multisampled** (4× by default, `msaa`). In Low Power Mode there is neither.
+- **The battle's coloured squares are smoothed by neither:** the game draws them over the finished scene. Their edges'
+  contrast is low.
+- **The twin has one sample a pixel; multisampling is only for the drawing of the scene** (`open_pass`): the background and
   the 3D models go into a pass with four samples a pixel that exist in tile memory only (memoryless textures), and it
   ends resolved into the twin's picture and depths. The light, mist, motion blur, blood and fire are worked out once a
   pixel, so they and the interface over them are drawn with one sample, which spares storing and loading four
@@ -46,7 +58,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   the picture and depths so far, drawn into all its samples (`fragment_carry`). A pass can't read what it resolves into,
   so it ends into a second pair of textures, which become the twin's.
 - **A body fading out over the finished scene** is drawn with one sample, as its colours look for its own depths of an
-  earlier pass: its outline is not smoothed while it fades.
+  earlier pass: its outline is not smoothed while it fades, by SMAA neither.
 - **The depths are kept past the frame only where something needs them** (`close_pass`): a background that covers the
   whole twin (`plane_covers`) starts its pass without loading, so the frame before drops them. Whatever else draws next
   gets its depths from guest memory.

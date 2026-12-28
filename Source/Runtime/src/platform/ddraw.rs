@@ -1047,7 +1047,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             let obj = dd.create(heap, Interface::Device3);
             dd.render_target = target;
             if s.direct3d && dd.metal.is_none() {
-                match crate::render::renderer::Renderer::new(s.affine_textures, s.direct3d_scale, s.msaa, s.filter) {
+                match crate::render::renderer::Renderer::new(s.affine_textures, s.direct3d_scale, if s.smaa { 1 } else { s.msaa }, s.filter) {
                     Ok(r) => {
                         dd.metal = Some(r);
                         let width = crate::game::widescreen::width() as usize;

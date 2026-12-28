@@ -57,6 +57,7 @@ mod blood;
 mod fire;
 mod mist;
 mod motion_blur;
+pub mod smaa;
 pub use apart::{Apart, ApartDraw, ApartLight};
 
 const H: usize = HEIGHT;
@@ -455,6 +456,9 @@ const LEGS: usize = crate::render::scenery_light::LEG_COLUMNS * crate::render::s
 #[repr(C)]
 struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [[f32; 4]; LEGS], [f32; 4], [f32; 4], [[u32; 2]; 2], [u32; 4], [[f32; 4]; 3], [u32; 4]);
 
+/// The outlines' number of what no light tells apart (a thrown thing), kept for `smaa` alone.
+const NOBODY: u32 = 254;
+
 /// A body's draw of the open pass: its object's number (`Renderer::outline_number`) and
 /// its vertices and indices in the pass's buffers.
 struct OutlineDraw {
@@ -515,7 +519,7 @@ const PLANE_FILL: u16 = 0xf81f ^ MARK;
 pub const PLANE_DEPTH_FILL: u16 = 0xfffe;
 
 
-const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("dust.metal"), include_str!("embers.metal"), include_str!("scorch.metal"), include_str!("blood.metal"), include_str!("fire.metal"));
+const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("dust.metal"), include_str!("embers.metal"), include_str!("scorch.metal"), include_str!("blood.metal"), include_str!("fire.metal"), include_str!("smaa.metal"));
 
 /// How the game's own 640×480 picture is scaled into the twins (`--filter`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -692,7 +696,8 @@ pub struct Renderer {
     plain: bool,
     /// With `plain`: its sharp 2D.
     crisp: Option<Crisp>,
-    /// Samples per pixel of the passes that draw the 3D scene (multisampling, `--msaa`); 1 = off.
+    /// Samples per pixel of the passes that draw the 3D scene (multisampling, `--no-smaa` and
+    /// `--msaa`); 1 = off.
     samples: usize,
     /// What a multisampled pass draws into, colours and depths, in tile memory only.
     drawn: Option<(Texture, Texture)>,
@@ -700,6 +705,7 @@ pub struct Renderer {
     spare: Option<(Texture, Texture)>,
     /// The twin's picture and depths into such a pass. With multisampling only.
     carry: Option<Pipeline>,
+    smaa: smaa::Smaa,
     /// The frame's light, mist or blur is laid over its 3D scene: what is drawn from then on has
     /// one sample a pixel.
     laid: bool,
@@ -1281,7 +1287,7 @@ impl Renderer {
         let shrunk_depth = texture(&device, MTLPixelFormat::RG32Float, cols(), H, MTLTextureUsage::RenderTarget, MTLStorageMode::Shared)?;
         let white = texture(&device, MTLPixelFormat::BGRA8Unorm, 1, 1, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared)?;
         replace(&white, 1, 1, &[0xffff_ffffu32]);
-        eprintln!("gorky17: Direct3D on Metal: {}x{}, {} textures, {}{}", size.0, size.1, if affine { "affine" } else { "perspective-correct" }, if samples > 1 { format!("{samples}x multisampling") } else { "no multisampling".into() }, match filter { Filter::Sharp => "", Filter::Smooth => ", smooth filter", Filter::MetalFx => ", MetalFX upscaling" });
+        eprintln!("gorky17: Direct3D on Metal: {}x{}, {} textures, {}{}", size.0, size.1, if affine { "affine" } else { "perspective-correct" }, if samples > 1 { format!("{samples}x multisampling") } else if crate::state().smaa && !plain { "SMAA".into() } else { "no multisampling".into() }, match filter { Filter::Sharp => "", Filter::Smooth => ", smooth filter", Filter::MetalFx => ", MetalFX upscaling" });
         Ok(Renderer {
             device,
             queue,
@@ -1336,6 +1342,7 @@ impl Renderer {
             drawn: None,
             spare: None,
             laid: false,
+            smaa: smaa::Smaa::new(),
             stretch,
             stretch_upscaled,
             shadow,
@@ -1654,6 +1661,7 @@ impl Renderer {
     fn end_frame(&mut self) {
         self.close_pass(true);
         self.laid = false;
+        self.smaa.new_frame();
         for t in &mut self.targets {
             t.covered = false;
         }
@@ -1706,6 +1714,18 @@ impl Renderer {
     /// one more (0: no room for more), and their texture made if needed. The pass's first forgets
     /// the pass before's, but for a body fading out, which is drawn after the others: it joins them.
     fn outline_number(&mut self, object: WorldObject, weapon: bool, fading: bool) -> u32 {
+        if !self.outlines_ready(fading) {
+            return 0;
+        }
+        let at = self.outline_objects.iter().position(|b| b.object == object).unwrap_or_else(|| {
+            self.outline_objects.push(crate::render::flame::Body { object, fading, spread: Default::default() });
+            self.outline_objects.len() - 1
+        });
+        if at < 126 { 2 * (at as u32 + 1) + weapon as u32 } else { 0 }
+    }
+
+    /// For a draw about to join the outlines: whether there is a texture for them.
+    fn outlines_ready(&mut self, fading: bool) -> bool {
         let (w, h) = (self.size.0 as usize, self.size.1 as usize);
         if self.outlines.as_ref().is_none_or(|t| (t.width(), t.height()) != (w, h)) {
             self.outlines_depth = texture(&self.device, MTLPixelFormat::Depth32Float, w, h, MTLTextureUsage::RenderTarget, MTLStorageMode::Memoryless).ok();
@@ -1716,7 +1736,7 @@ impl Renderer {
             }
         }
         if self.outlines.is_none() || self.outlines_depth.is_none() {
-            return 0;
+            return false;
         }
         if self.outline_draws.is_empty() {
             self.outlines_added = fading && !self.outline_objects.is_empty();
@@ -1724,11 +1744,7 @@ impl Renderer {
                 self.outline_objects.clear();
             }
         }
-        let at = self.outline_objects.iter().position(|b| b.object == object).unwrap_or_else(|| {
-            self.outline_objects.push(crate::render::flame::Body { object, fading, spread: Default::default() });
-            self.outline_objects.len() - 1
-        });
-        if at < 127 { 2 * (at as u32 + 1) + weapon as u32 } else { 0 }
+        true
     }
 
     /// The bodies the ended pass drew, into `outlines` (`fragment_outline`), in
@@ -3018,8 +3034,11 @@ impl Renderer {
             }
         }
         // A model faded as a whole is drawn twice, the same: once is enough.
+        let solid = !blend.enabled && write && matches!(primitive, MTLPrimitiveType::Triangle);
+        let number = if number == 0 && self.smaa_ahead() && (solid || light.is_some()) && crate::render::scenery_light::in_location() && self.outlines_ready(false) { NOBODY } else { number };
         if number > 0 && self.model_pass != ModelPass::Front {
-            if let Some(body) = self.outline_objects.get_mut(number as usize / 2 - 1).filter(|b| crate::render::flame::burns(b.object)) {
+            self.smaa.drawn(vertices);
+            if let Some(body) = self.outline_objects.get_mut(number as usize / 2 - 1).filter(|b| number != NOBODY && crate::render::flame::burns(b.object)) {
                 if let Some(ground) = crate::render::flame::Ground::now() {
                     body.spread.add(&ground, vertices);
                 }
@@ -4756,6 +4775,7 @@ impl Renderer {
         crate::render::portraits::drop_drawn();
         crate::render::pictures::drop_drawn();
         (self.drawn, self.spare) = (None, None);
+        self.smaa.resized();
         self.depth = depth_texture(&self.device, wanted).expect("Direct3D on Metal: no depth texture");
         self.depth_ready = false;
         self.depth_mixed.fill(false);

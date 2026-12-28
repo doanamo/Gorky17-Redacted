@@ -47,7 +47,7 @@ for s in "${settings[@]}"; do
         opts=(--no-metal)
     else
         IFS=: read -r scale msaa filter shadow <<< "$s"
-        opts=(--metal-scale "$scale" --msaa "$msaa" --filter "${filter:-metalfx}")
+        opts=(--metal-scale "$scale" --no-smaa --msaa "$msaa" --filter "${filter:-metalfx}")
         [ -z "${shadow:-}" ] || opts+=(--shadow-texture "$shadow")
     fi
     # shellcheck disable=SC2206

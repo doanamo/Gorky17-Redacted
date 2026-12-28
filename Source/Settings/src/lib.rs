@@ -100,7 +100,7 @@ impl Setting {
             .name
             .split('-')
             .map(|w| match w {
-                "msaa" | "fps" | "ai" => w.to_ascii_uppercase(),
+                "msaa" | "smaa" | "fps" | "ai" => w.to_ascii_uppercase(),
                 "vsync" => "VSync".into(),
                 _ => w.into(),
             })

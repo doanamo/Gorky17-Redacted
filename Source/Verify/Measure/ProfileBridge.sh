@@ -2,7 +2,7 @@
 # Per-frame timing of the Direct3D-on-Metal bridge in the battle repro (--log-frame-timing): the
 # wall time between Flips, the CPU's wait for the GPU, the GPU's busy time. Medians and means
 # over the last 300 frames.
-# Usage: Source/Verify/Measure/ProfileBridge.sh [game options], e.g. --metal-scale 1 --msaa 1
+# Usage: Source/Verify/Measure/ProfileBridge.sh [game options], e.g. --metal-scale 1 --no-smaa
 # Log in Build/Logs/Profile/Bridge.txt.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"

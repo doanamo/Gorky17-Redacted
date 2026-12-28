@@ -398,10 +398,11 @@ thread_local! {
 }
 
 /// Whether anything needs the lit bodies: the light on the characters, the rim light or a flame
-/// kept off the characters in front of it (flame.rs) or a fire on them (fire.rs), which need only their outlines.
+/// kept off the characters in front of it (flame.rs), a fire on them (fire.rs) or their edges
+/// smoothed (renderer/smaa.rs), which need only their outlines.
 fn on() -> bool {
     let s = crate::state();
-    s.scenery_light || s.rim_light || s.flame_behind_characters || s.volumetric_fire
+    s.scenery_light || s.rim_light || s.flame_behind_characters || s.volumetric_fire || s.smaa
 }
 
 /// A location was loaded (depth_calibration.rs).
@@ -424,7 +425,7 @@ pub fn new_frame() {
 pub fn note_model(model: Model) {
     if on() {
         let from = caller();
-        LIT_MODEL.set(CURRENT_SCREEN.get() == SCREEN_LOCATION && [BODY_DRAW, WEAPON_DRAW, ITEM_DRAW, ITEM_PULSE_DRAW].contains(&from));
+        LIT_MODEL.set(in_location() && [BODY_DRAW, WEAPON_DRAW, ITEM_DRAW, ITEM_PULSE_DRAW].contains(&from));
         KIND.set(match from {
             BODY_DRAW => Kind::Body,
             WEAPON_DRAW => Kind::Weapon,
@@ -436,6 +437,11 @@ pub fn note_model(model: Model) {
         let holder = if from == BODY_DRAW { CHARACTER.get() } else { crate::render::flame::owner().filter(|_| from == WEAPON_DRAW) };
         OBJECT.set(holder.map(|c| c.object()).or(if from == BODY_DRAW { None } else { DRAWING_OBJECT.get() }));
     }
+}
+
+/// Whether a location is on screen, not the menu or the inventory.
+pub fn in_location() -> bool {
+    CURRENT_SCREEN.get() == SCREEN_LOCATION
 }
 
 /// After `object_draw`: what draws its meshes outside it (the inventory's hero, its parts drawn

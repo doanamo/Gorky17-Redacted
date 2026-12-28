@@ -988,7 +988,7 @@ group_direct3d() {
     run "$d/direct3d.txt" --trace-game --deterministic --skip-intro-videos --metal --metal-scale 2 --input Source/Verify/Inputs/Battle.txt --quit-after-frames 1200 --save-screens "$d/Screens" --screens-every 1200 --saves "$d/BattleLoad"
     local R="$d/direct3d.txt"
     expect "direct3d: ends at frame 1200, nothing missing" "$code $(grep -c 'not implemented yet: ' "$R" | tr -d ' ')" "4 0"
-    expect "direct3d: Metal at 2x"            "$(grep -oE '^gorky17: Direct3D on Metal: .*' "$R" | head -1)" "gorky17: Direct3D on Metal: 1280x960, perspective-correct textures, 4x multisampling, MetalFX upscaling"
+    expect "direct3d: Metal at 2x"            "$(grep -oE '^gorky17: Direct3D on Metal: .*' "$R" | head -1)" "gorky17: Direct3D on Metal: 1280x960, perspective-correct textures, SMAA, MetalFX upscaling"
     expect "direct3d: Z-buffer calibrated"    "$(grep -c 'DirectX initialization failure' "$R" | tr -d ' ')" 0
     expect "direct3d: full-size frame (png)"  "$(file -b "$d/Screens/frame_001200_full.png" 2>/dev/null | grep -oE '^PNG image data, [0-9]+ x [0-9]+' || echo missing)" "PNG image data, 1280 x 960"
     same "direct3d: picture at 1200" "$(frames "$R" | grep -E '^  frame 1200:' | awk '{print $NF}')"

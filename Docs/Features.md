@@ -21,7 +21,7 @@ Every feature has a setting: an improvement is on by default and its `--no-…` 
 - **No sprite cache on disk**: each location's sprites are read straight from the game folder instead of being copied first into the game's cache files (`dat\r1.dat` to `r7.dat`), so `Saves/` gets no 5–19 MB copies and the game folder needs no cache files. `files.rs`. Off: none.
 
 ## Display
-- **Display-paced frames**: frames follow the display's refreshes, at most 120 a second on AC power, 60 on battery (with 2x multisampling at most), 30 in Low Power Mode (which also drops multisampling), 60 at most in the menus. `vsync.rs`. Off: `--no-vsync` (`--low-power`, `--battery-msaa`).
+- **Display-paced frames**: frames follow the display's refreshes, at most 120 a second on AC power, 60 on battery, 30 in Low Power Mode (which also drops the edge smoothing), 60 at most in the menus. `vsync.rs`. Off: `--no-vsync` (`--low-power`).
 - **Background window**: a visible window that is not active runs at 10 frames a second with the sound faded out; a hidden window pauses the game. `vsync.rs`. Off: `--no-background-limit` (rate only).
 - **Mac cursor**: the Mac's own cursor shows the game's cursor frames, without lag. `cursor.rs`. Off: `--no-mac-cursor`.
 - **Cursor held on the picture** while playing (not on black bars beside it), free in the menus. `trap.rs`. Off: `--no-confine-cursor`.
@@ -45,9 +45,10 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Side popups and level-up screen** slide on a timed curve (0.73 s) shaped like the original's, starting gently and stopping without its snap. `popup_slide.rs`. Off: `--no-smooth-popups`.
 
 ## Picture
-- **Direct3D on Metal** (default): 3D at the window's size with 4x MSAA, perspective-correct; the backgrounds and main menu upscaled by MetalFX (the interface: "Upscaled interface"). `render/renderer.rs`, `display.rs`. Off: `--no-metal` (`--msaa`, `--filter`, `--no-perspective-textures`).
+- **Direct3D on Metal** (default): 3D at the window's size, perspective-correct; the backgrounds and main menu upscaled by MetalFX (the interface: "Upscaled interface"). `render/renderer.rs`, `display.rs`. Off: `--no-metal` (`--filter`, `--no-perspective-textures`).
+- **Smooth edges**: the edges of characters and objects smoothed on the finished picture (SMAA), also against mist, light and scenery, the painted backgrounds left sharp. `render/renderer/smaa.rs`. Off: `--no-smaa`, 4x MSAA instead (`--msaa 1|2|4|8`, on battery at most `--battery-msaa`).
 - **Render scale**: 3D drawn at about 1440 lines (960 in Low Power Mode), upscaled bicubic; the interface stays native. `render/scale.rs`. Off: `--render-scale off` (`auto|RATIO|HEIGHTp`, `--metal-scale`, `--upscale-filter`, `--upscale-sharpness`).
-- **Whole-map scenery**: each location's background and depths upscaled once at load (MetalFX, colour-guided depths), animations (water) once per frame, drawn between pixels: steady scrolling and zooming, smooth cuts behind scenery (antialiased with multisampling); F1 keeps the game's. `background_plane.rs`. Off: `--no-upscale-whole-map`.
+- **Whole-map scenery**: each location's background and depths upscaled once at load (MetalFX, colour-guided depths), animations (water) once per frame, drawn between pixels: steady scrolling and zooming, smooth cuts behind scenery; F1 keeps the game's. `background_plane.rs`. Off: `--no-upscale-whole-map`.
 - **Full colour**: scenery and 3D textures in their files' 8-bit colours (JPEG scenery, texture palettes) instead of 16-bit; scenery and animations stored in 16 bits smoothed within their steps, zoomed too: no bands in dark gradients. `full_colour.rs`, `deband.rs`. Off: `--no-full-colour`.
 - **Deblocked scenery**: with full colour, the JPEG scenery's 8×8 block edges and ringing smoothed once at load, each block kept within its file's quantization steps, so no grid shows in flat and dark areas. `full_colour.rs`, `background_plane.rs`. Off: `--no-deblock-scenery`.
 - **Scenery detail**: fine grain, smaller than the game's pixels, added once at load to the scenery's rough surfaces (gravel, brick), fixed to the map; smooth and dark areas and the brightness stay; F1 keeps the game's. `scenery_detail.rs`. Off: `--no-scenery-detail` (`--scenery-detail-strength`).
