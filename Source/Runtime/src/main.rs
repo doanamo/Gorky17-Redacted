@@ -610,7 +610,8 @@ pub struct State {
     /// The shadow texture's side: 256 (the game's, with --no-soft-shadows), else the setting
     /// shadow-texture, 512 or 1024 (render/shadows/resolution.rs).
     pub shadow_texture: u32,
-    /// The shadows' soft edge: the blur radius at a shadow's tip as a share of its length (render/shadows/penumbra.rs; 0 = off).
+    /// The shadows' soft edge: of the game's own, the blur radius at a shadow's tip as a share of its length
+    /// (render/shadows/penumbra.rs; 0 = off); of the shadow maps, the size of the light (render/shadows/map.rs, `LIGHT_SIZE`).
     pub shadow_penumbra: f32,
     /// Shadows from shadow maps instead of the game's (render/shadows/map.rs; the default, Direct3D path
     /// only): `--no-real-shadows` keeps the game's, with their soft edge unless
@@ -647,13 +648,13 @@ pub struct State {
     /// ground).
     pub shadow_body: f32,
     /// `--shadow-debug N`: the shadow pass shows what it decided (1: character red, scenery green;
-    /// 2: shadowed red, in front of the map's caster green, no caster blue; 3: no shadows at all;
+    /// 2: shadowed red, in front of the map's caster green, no caster (on the scenery: lit) blue; 3: no shadows at all;
     /// 4: characters' own depth against the map's: within a texel green, behind red, in front blue;
     /// 5: shaded by something near yellow, far red, lit green; 6: 2 with the old skip of a
     /// character's side turned from the light, skipped pixels yellow; 7: the characters' own
     /// lighting as grey, red where the facing buffer has no surface for the pixel; 8: the soft
-    /// edge's radius on the scenery, black 0 to white the widest, characters grey; 10: green where
-    /// the map named the caster whose feet the soft edge grows from, red where the nearest feet;
+    /// edge's radius on the scenery, black 0 to white the widest, characters grey; 10: green on
+    /// the scenery where a caster stands before the light, red where none does;
     /// 11: the scenery's height against the nearest caster's ground: within 1.5 green, below red, above
     /// blue, characters grey).
     pub shadow_debug: u32,

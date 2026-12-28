@@ -76,7 +76,17 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
   the line is refitted while others walk, the shadow can come and go. Check: `--level 03__museum_guard` or
   `01__port_trabant` with `--shadow-strength 2`, the feet at frame 600; `--log-shadow` `ground` lines (each caster's
   `off the line`).
-- **Depth pictures have ~8 bits** of precision (3–4 px steps), hence the edge-preserving smoothing before use.
+- **Depth pictures have ~8 bits**, so the ground rebuilt from them is a staircase, and a shadow on it gets its steps, however
+  fine the shadow map is: broad ones where the depth changes slowly (20 pixels tall in the port chief's room), and in the
+  small rooms, where a low camera looks along the floor, one or two whole steps with every row. A limit on how far
+  neighbours may differ therefore can't tell a slope from an edge: it switched the smoothing off just there. So each
+  depth is the line through those around it, at any slope, up to a jump unlike the steps on both its sides, and is carried
+  on between the pixels along that line. The same goes for the half-resolution light's upscale: it goes by whether a
+  pixel is a character's or the scenery's, and only then by depth. Check: `--level 01_port_castle` (and `04_city_shop`,
+  `01_port_chief`) with `--shadow-strength 2`, the shadow's edges at the feet.
+- **On the ground, the characters' own:** the painted depths agree with the ground the characters stand on only to within
+  a step or so. Where they lie within 1 unit of it (fading out to 2.5), the shadow falls on the characters' ground itself;
+  walls, crates and lower floors keep their painted depth.
 - **Second-depth mapping:** only faces turned away from the light go into the map, so bodies don't shade themselves from
   their own far side while heads, shoulders and other characters still cast.
 - **Casters out of the view:** the game draws a model only while its pose's box is in the view (`box_in_view`), but
@@ -85,20 +95,23 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
   worst for a flying enemy, whose shadow falls far from its body. So where the shadow falls decides alone (the game's test
   in `shadow_project_caster`), and such a caster is drawn as if across the edge: the map gets its faces, the picture
   none. Check: with `--log-shadow`, each object of a `camera obj` line has a `mesh obj … caster true` line in that frame.
-- **Map cracks:** a model's animated pieces leave gaps up to 4 texels; the map is morphologically closed. Pixels outside
-  the map count as lit, so the light view is widened by the widest soft edge.
-- **Soft edge:** on the scenery only, growing from the shadow owner's feet with the distance to the power 1.5, to 0.07
-  of the shadow's length at its tip (wider blurs the tips too much), at most 16 game pixels.
-- **The light is worked out at half resolution** and scaled up by depth: only the low-resolution samples within 0.0005
-  of the pixel's depth are blended, else the nearest in depth. A plain bilinear upscale leaves halos along the
+- **Map cracks:** a model's animated pieces leave gaps up to 4 texels; the map is morphologically closed. The
+  map holds every caster, so points outside it are lit.
+- **Soft edge:** on the scenery only, that of a light with a size (percentage-closer soft shadows): a first search finds how
+  far above the point the casters before the light are, and the light is averaged over an area 0.06 of that distance in
+  radius. The areas lie on the ground, in lengths that don't depend on the model: a circle in the map or on the screen
+  would be wrong wherever the ground is seen, or lit, nearly edge-on (low cameras; the walk's flattened world). They are never
+  smaller than a pixel's footprint there. Each pixel turns its sample points differently: a fixed pattern shows as bands.
+- **The light is worked out at half resolution** and scaled up: only the low-resolution samples of the same surface are
+  blended (on characters within 0.0005 of the pixel's depth, on scenery within 0.014, over one pixel's change along a
+  low camera's floor), else the nearest in depth. A plain bilinear upscale leaves halos along the
   characters' outlines and streaks along shadow edges by the feet.
 - **Scenery bias stays tiny** (the map holds only casters); a larger bias opens a gap between feet and shadow.
 - **Not through floors:** the map holds only casters, so a caster's shadow also reached through the floor it stands on
   onto any lower level seen beside it (the game's own shadows lie only around the feet): in a walk, a hero on a walkway
   over water shadowed the water beside the walkway (the user's quick save, `ReproSave.sh 31` [unverified: a local
   save]). Each caster's ground is kept as a plane in camera space giving height in model units (planes survive the
-  walk's squashed space); a scenery point more than 1.5 units below the ground of the caster whose shadow it is (as for
-  the soft edge) is lit in a walk; in a battle, when its way to the light runs under the scenery (some step of it lies
+  walk's squashed space); a scenery point more than 1.5 units below the ground of the caster whose shadow it is is lit in a walk; in a battle, when its way to the light runs under the scenery (some step of it lies
   below the scenery seen there by over 3 units, or where it crosses the ground the scenery seen lies on it or higher:
   the floor, a railing or pipe on it). Beyond a ledge, the way in the open, the shadow stays. The walk's world is
   flattened and its light a made-up direction, so its way to the light says nothing: there it crossed the floor's height
@@ -117,6 +130,8 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
 - **Checks:** the `direct3d` group of `TestRuntime.sh`; `StudyShadowMap.sh` (battle with shadow logging),
   `CompareShadowFrames.sh`, `ProfileShadows.sh`; street battle/walk via `ReproSave.sh 31` [unverified: slot 31 is a
   local save].
+- **Boots over their shadow:** a hero running through `01_port_castle` is drawn a little above the ground height the game
+  projects shadows onto; the original's own shadow has the same gap.
 - **Known gap:** silhouette pixels with no match in the facing buffer (1–2 px) miss the characters' own lighting.
 
 ## Light from the scenery

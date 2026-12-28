@@ -72,7 +72,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Whole fades**: items pulsing near a hero and dying enemies' bodies, with the weapons in their hands, fade as one solid shape, without their hidden faces showing through and in the same light, mist and fire glow as before (Metal). `whole_fade.rs`. Off: `--no-whole-fades`.
 
 ## Shadows
-- **Shadow maps** (default): characters shade themselves, each other and the scenery, with a soft edge. `render/shadows/map.rs`. Off: `--no-real-shadows` (`--shadow-strength`, `--shadow-body`).
+- **Shadow maps** (default): characters shade themselves, each other and the scenery, sharp where they touch the ground and softer the higher above it what casts the shadow is. `render/shadows/map.rs`. Off: `--no-real-shadows` (`--shadow-strength`, `--shadow-body`, `--shadow-penumbra`).
 - **Better game shadows** (with `--no-real-shadows`): a 512² texture and a soft edge growing from the feet. `render/shadows/resolution.rs`, `render/shadows/penumbra.rs`. Off: `--no-soft-shadows` (`--shadow-texture`, `--shadow-penumbra`).
 
 ## Lighting

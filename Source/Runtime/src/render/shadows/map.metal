@@ -30,28 +30,67 @@ kernel void min_next(texture2d<float, access::read> from [[texture(0)]], texture
 }
 
 // The scenery's depths without their terraces (`Gpu::smooth`): the locations' depth pictures
-// have only about 8 bits of precision (in the user's quick-save battle a column reads 40465 x3,
-// 40245 x3, 40025 x4, ...: steps of 220 of 65535, each 3-4 game pixels tall), so the ground
-// rebuilt from them is a staircase and a shadow's edge jumps from step to step. Each depth becomes
-// the mean of those within REACH pixels across (`s.z` 1), then down (0), that lie within two steps
-// of it (so walls and kerbs keep their edges). 1.0 (nothing) stays. (On the CPU it costs 2.9 ms a
-// frame on one core, 0.9 on all: `--profile-shadows`.)
-kernel void smooth_depths(const device float *from [[buffer(0)]], device float *to [[buffer(1)]],
-                          constant uint3 &s [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
-    const int REACH = 4;  // SMOOTH_REACH in map.rs
-    const float NEAR = 2.0 * 220.0 / 65535.0;
+// have about 8 bits, so the ground rebuilt from them is a staircase and a shadow's edge jumps from
+// step to step: in broad steps where the ground is far off (20 game pixels tall in the port chief's
+// room), and by up to two steps a row where a low camera looks along it (the small rooms). So
+// not the mean of the depths around but the line through them (weighted least squares), across, then
+// down: it takes the steps out at any slope, and its slope carries the depth between the pixels
+// (`smooth_scenery`). A line runs up to REACH pixels each way, as far as the depths go on without a
+// jump (a step from pixel to pixel unlike both the one before and the one after); where it
+// misses the pixel's own depth by more than the steps can explain (a crease, as a wall's foot), a
+// shorter one. Each pixel becomes (depth, slope across, slope down, 0). 1.0 (nothing) stays.
+// The CPU's twin for one point: `smoothed_depth` in map.rs.
+constant int REACH = 12;             // SMOOTH_REACH in map.rs
+constant float STEP = 256.0 / 65535.0;  // DEPTH_STEP in map.rs
+kernel void smooth_depths(const device float *raw [[buffer(0)]], device float4 *to [[buffer(1)]],
+                          constant uint3 &s [[buffer(2)]], const device float4 *across [[buffer(3)]],
+                          uint2 at [[thread_position_in_grid]]) {
     if (at.x >= s.x || at.y >= s.y) return;
     uint i = at.y * s.x + at.x;
-    float v = from[i];
-    if (v >= 1.0) { to[i] = v; return; }
-    float sum = 0.0, n = 0.0;
-    for (int k = -REACH; k <= REACH; k++) {
-        int x = int(at.x) + (s.z != 0 ? k : 0), y = int(at.y) + (s.z != 0 ? 0 : k);
-        if (x < 0 || y < 0 || x >= int(s.x) || y >= int(s.y)) continue;
-        float u = from[uint(y) * s.x + uint(x)];
-        if (abs(u - v) <= NEAR) { sum += u; n += 1.0; }
+    bool first = s.z != 0;
+    // The depths in a row, NAN past the picture's edge and where there is nothing.
+    float z[2 * REACH + 3], other[2 * REACH + 3];
+    const int M = REACH + 1;
+    for (int k = -M; k <= M; k++) {
+        int x = int(at.x) + (first ? k : 0), y = int(at.y) + (first ? 0 : k);
+        bool in = x >= 0 && y >= 0 && x < int(s.x) && y < int(s.y);
+        uint j = in ? uint(y) * s.x + uint(x) : i;
+        float4 v = first ? float4(raw[j], 0.0, 0.0, 0.0) : across[j];
+        z[k + M] = in && v.x < 1.0 ? v.x : -1.0;
+        other[k + M] = v.y;
     }
-    to[i] = precise::divide(sum, n);
+    float own = z[M];
+    if (own < 0.0) { to[i] = float4(1.0, 0.0, 0.0, 0.0); return; }
+    // How far the surface goes on each way.
+    int2 far = 0;
+    for (int side = 0; side < 2; side++) {
+        int d = side == 0 ? -1 : 1;
+        for (int k = 1; k <= REACH; k++) {
+            float u = z[M + d * k], p = z[M + d * (k - 1)];
+            if (u < 0.0) break;
+            float step = u - p;
+            float before = z[M + d * (k - 2)], after = z[M + d * (k + 1)];
+            bool goes_on = abs(step) < 1.5 * STEP || (before >= 0.0 && abs(p - before - step) < 1.5 * STEP)
+                || (after >= 0.0 && abs(after - u - step) < 1.5 * STEP);
+            if (!goes_on) break;
+            far[side] = k;
+        }
+    }
+    float4 best = float4(own, first ? 0.0 : other[M], 0.0, 0.0);
+    for (int reach = REACH; reach >= 3; reach /= 2) {
+        float n = 0.0, sk = 0.0, skk = 0.0, su = 0.0, sku = 0.0, so = 0.0;
+        for (int k = -min(far.x, reach); k <= min(far.y, reach); k++) {
+            float t = float(k) / float(reach + 1), w = 1.0 - t * t, u = z[M + k] - own;
+            n += w; sk += w * k; skk += w * k * k; su += w * u; sku += w * k * u; so += w * other[M + k];
+        }
+        float det = n * skk - sk * sk;
+        if (det < 1e-3) break;
+        float slope = (n * sku - sk * su) / det, off = (su - slope * sk) / n;
+        if (abs(off) > 0.75 * STEP) continue;
+        best = first ? float4(own + off, slope, 0.0, 0.0) : float4(own + off, so / n, slope, 0.0);
+        break;
+    }
+    to[i] = best;
 }
 
 // The map closed (`Gpu::close`): the nearest depth around each texel, then the farthest around

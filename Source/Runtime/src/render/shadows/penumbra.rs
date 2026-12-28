@@ -48,7 +48,7 @@ use std::sync::Mutex;
 /// Shadows shorter than this (screen pixels) count as this long, so a tiny one doesn't blur at once.
 const MIN_LENGTH: f32 = 20.0;
 /// The widest blur radius, in screen pixels (game pixels, 640 × 480 or wider).
-pub const MAX_RADIUS: f32 = 16.0;
+const MAX_RADIUS: f32 = 16.0;
 
 
 /// The blur radius at a shadow's tip, as a share of the shadow's length on screen, that the
@@ -71,6 +71,55 @@ struct Foot {
     ground: [f32; 4],
     /// The feet and the top of the head over them, in camera space.
     body: [[f32; 3]; 2],
+    /// The ground's directions, and the light's height over it, for the shadow maps' soft edge.
+    floor: Floor,
+}
+
+/// The ground as the shadow maps' soft edge needs it (`scenery_shadow` in renderer.metal), in lengths that
+/// don't depend on the model: camera space's own with the perspective camera, across the
+/// screen's in the walk (whose camera space is squashed).
+#[derive(Clone, Copy)]
+pub struct Floor {
+    /// Two directions along it at right angles, each one length long, in camera space.
+    pub along: [f32; 3],
+    pub beside: [f32; 3],
+    /// The height over it = up · p + w.
+    pub up: [f32; 4],
+    /// The sine of the angle the light comes in at.
+    pub light_height: f32,
+    /// How high the caster is (from `floor`: the tallest).
+    pub tallest: f32,
+}
+
+impl Default for Floor {
+    fn default() -> Floor {
+        Floor { along: [1.0, 0.0, 0.0], beside: [0.0, 0.0, 1.0], up: [0.0, 1.0, 0.0, 0.0], light_height: 1.0, tallest: 0.0 }
+    }
+}
+
+/// The light no lower than this (a sine), or one nearly along the ground softens everything.
+const LOWEST_LIGHT: f32 = 0.3;
+
+/// The floor under the caster registered last: `at` its feet, `top` the top of its box and `light` the light
+/// in model space.
+fn floor_under(at: [f32; 3], top: f32, light: [f32; 3]) -> Floor {
+    let (m, _) = caster_transform();
+    let column = |i: usize| [m[i], m[3 + i], m[6 + i]];
+    let (x, z) = (column(0), column(2));
+    // One model unit's length: every way the same in the perspective camera's space, in the walk's
+    // only across (its down is foreshortened).
+    let unit = if PERSPECTIVE.get() { (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt() } else { x[0].hypot(z[0]) }.max(1e-9);
+    let way: [f32; 3] = std::array::from_fn(|i| light[i] - at[i]);
+    let far = (way[0] * way[0] + way[1] * way[1] + way[2] * way[2]).sqrt().max(1e-9);
+    Floor { along: x.map(|v| v / unit), beside: z.map(|v| v / unit), up: ground_plane(at).map(|v| v * unit), light_height: (way[1] / far).clamp(LOWEST_LIGHT, 1.0), tallest: ((top - at[1]) * unit).max(0.0) }
+}
+
+/// This frame's floor: the first caster's, with the height of the tallest. None without casters.
+pub fn floor() -> Option<Floor> {
+    let s = STATE.lock().unwrap();
+    let mut seen = s.feet.iter().filter(|f| f.length.is_finite()).map(|f| f.floor);
+    let first = seen.next()?;
+    Some(Floor { tallest: seen.fold(first.tallest, |t, f| t.max(f.tallest)), ..first })
 }
 
 /// The blur radius (screen pixels) at `d` screen pixels from the nearest feet, whose shadow is
@@ -261,7 +310,7 @@ pub fn caster(
         f32::INFINITY // the light below the top: no tip on the ground
     };
     if s.feet.len() < 256 {
-        s.feet.push(Foot { x: foot.0, y: foot.1, length, object, depth: -feet_camera[2], ground: ground_plane([cx, ground, cz]), body: [feet_camera, to_camera(top)] });
+        s.feet.push(Foot { x: foot.0, y: foot.1, length, object, depth: -feet_camera[2], ground: ground_plane([cx, ground, cz]), body: [feet_camera, to_camera(top)], floor: floor_under([cx, ground, cz], hi[1], l) });
     }
     if crate::state().log_shadow {
         eprintln!("gorky17: shadow: feet {:.1},{:.1} length {length:.1} caster {after}", foot.0, foot.1);

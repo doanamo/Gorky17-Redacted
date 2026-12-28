@@ -523,7 +523,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "shadow-penumbra",
         default: "0.075",
         kind: Kind::Number { min: 0.0, max: 1.0 },
-        description: "How soft the soft shadows' edges get away from the feet, 0-1 (0: hard).",
+        description: "How soft shadows' edges get away from what casts them, 0-1 (0: hard).",
     },
     Setting {
         section: "Lighting",

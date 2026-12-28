@@ -2702,6 +2702,10 @@ impl Renderer {
         // The twin's pixels back to the game's screen: without the world's shift (this pass
         // follows the 3D scene, before the interface pass ends the shift).
         let fit = self.shifted_fit(self.world_shift.unwrap_or([0.0; 2]));
+        // The background's upscaled and game depths and where the plane drew them, for
+        // `fine_scenery`; else stand-ins the shader doesn't read.
+        let fine = self.plane_depth_state.as_ref().zip(self.background_map.as_ref()).and_then(|(p, m)| Some((m.fine_depths.clone()?, m.depths.as_ref()?.0.clone(), p.params)));
+        let (fine_depths, low_depths, plane) = fine.unwrap_or_else(|| (self.shrunk_color.clone(), self.shrunk_color.clone(), [0.0; 18]));
         // SAFETY: textures and buffers as the shader declares them.
         unsafe {
             encoder.setFragmentTexture_atIndex(Some(&self.depth), 0);
@@ -2709,10 +2713,6 @@ impl Renderer {
             encoder.setFragmentTexture_atIndex(Some(facing), 2);
             encoder.setFragmentTexture_atIndex(Some(owner), 3);
             encoder.setFragmentTexture_atIndex(Some(min_map), 4);
-            // The background's upscaled and game depths and where the plane drew them, for
-            // `fine_scenery`; else stand-ins the shader doesn't read.
-            let fine = self.plane_depth_state.as_ref().zip(self.background_map.as_ref()).and_then(|(p, m)| Some((m.fine_depths.clone()?, m.depths.as_ref()?.0.clone(), p.params)));
-            let (fine_depths, low_depths, plane) = fine.unwrap_or_else(|| (self.shrunk_color.clone(), self.shrunk_color.clone(), [0.0; 18]));
             encoder.setFragmentTexture_atIndex(Some(&fine_depths), 5);
             encoder.setFragmentTexture_atIndex(Some(&low_depths), 6);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&plane).cast(), std::mem::size_of_val(&plane), 6);
@@ -2751,7 +2751,13 @@ impl Renderer {
                 encoder.setFragmentTexture_atIndex(Some(&self.depth), 0);
                 encoder.setFragmentTexture_atIndex(Some(light_low), 1);
                 let scale = scale as f32;
-                encoder.setFragmentBytes_length_atIndex(NonNull::from(&scale).cast(), 4, 0);
+                encoder.setFragmentBytes_length_atIndex(NonNull::from(&scale).cast(), 4, 5);
+                encoder.setFragmentBuffer_offset_atIndex(Some(scenery), 0, 0);
+                encoder.setFragmentBytes_length_atIndex(NonNull::new(params.as_ptr() as *mut std::ffi::c_void).unwrap(), params.len(), 1);
+                encoder.setFragmentBytes_length_atIndex(NonNull::from(&fit).cast(), std::mem::size_of_val(&fit), 3);
+                encoder.setFragmentTexture_atIndex(Some(&fine_depths), 5);
+                encoder.setFragmentTexture_atIndex(Some(&low_depths), 6);
+                encoder.setFragmentBytes_length_atIndex(NonNull::from(&plane).cast(), std::mem::size_of_val(&plane), 6);
                 encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
                 encoder.endEncoding();
             }

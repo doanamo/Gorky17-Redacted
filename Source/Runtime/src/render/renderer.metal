@@ -757,18 +757,19 @@ kernel void plane_scenery(texture2d<float> depths [[texture(0)]], const device f
 }
 
 // The shadow maps' pass (render/shadows/map.rs, step 3): every pixel the 3D scene shows (scenery and
-// characters) is taken back into camera space from its depth and darkened by how much of a small
-// area around it in the shadow map lies nearer the light. A character's depth is its camera depth;
-// the scenery's goes through the location's line (calibrated from the feet). The area grows from
-// the feet to the tip of the nearest caster's shadow, as the soft edge does.
+// characters) is taken back into camera space from its depth and darkened by how much of the light
+// the shadow map's casters hide from it. A character's depth is its camera depth; the scenery's goes
+// through the location's line (calibrated from the feet).
 struct ShadowParams {
     float4 light[4];                       // camera space to the map: rows; z linear 0..1
     float frame_w; float frame_h; float k; uint perspective;
     float slope; float offset; float strength; float bias;
-    uint feet; float factor; float max_radius; float map_size;
+    uint feet; float light_size; float widest; float map_size;   // the light's radius by its distance; the soft edge's widest radius (`along`'s lengths)
     uint debug; float inv_range; float lit_scale; float body;   // --shadow-debug; 1 / the map's depth range (camera units); facing buffer pixels per game pixel
     float4 light_at;                       // the light: a point (w 1) or toward it (w 0), camera space
     uint fine_scenery; uint only_clouds; uint unused[2];   // the scenery's depths upscaled (background_plane.rs); no shadows (`cloud_light` alone)
+    float4 along; float4 beside;           // two directions on the ground at right angles, as long as each other in the world; w: 1 / the sine of the light's height, unused
+    float4 up;                             // height over the ground in those lengths: up . p + w
 };
 float4 light_clip(constant ShadowParams &s, float3 p) {
     return float4(dot(s.light[0].xyz, p) + s.light[0].w, dot(s.light[1].xyz, p) + s.light[1].w,
@@ -776,28 +777,30 @@ float4 light_clip(constant ShadowParams &s, float3 p) {
 }
 float2 map_uv(float4 c) { return float2(c.x / c.w * 0.5 + 0.5, 0.5 - c.y / c.w * 0.5); }
 // The scenery's Z at game position `g` (pixel centres at + 0.5) from the smoothed picture (no
-// terraces), bilinear between game pixels; where a neighbour lies across an edge (more than two
-// steps away) the pixel's own.
-static float smooth_scenery(float2 g, const device float *smooth) {
+// terraces): each of the four nearest pixels' depths carried on to `g` along its slopes, blended
+// where they meet the nearest one's (the same surface).
+static float smooth_scenery(float2 g, const device float4 *smooth) {
     uint2 gp = game_pixel(g);
     float2 q = clamp(g - 0.5, float2(0.0), float2(GAME_LAST, 479));
-    uint2 a = uint2(q);
-    uint2 b = min(a + 1, uint2(GAME_LAST, 479));
-    float2 t = q - float2(a);
-    float z00 = smooth[a.y * GAME_COLS + a.x], z10 = smooth[a.y * GAME_COLS + b.x];
-    float z01 = smooth[b.y * GAME_COLS + a.x], z11 = smooth[b.y * GAME_COLS + b.x];
-    float own = smooth[gp.y * GAME_COLS + gp.x];
-    float edge = 2.0 * 220.0 / 65535.0;
-    float z = own;
-    if (abs(z00 - own) < edge && abs(z10 - own) < edge && abs(z01 - own) < edge && abs(z11 - own) < edge)
-        z = mix(mix(z00, z10, t.x), mix(z01, z11, t.x), t.y);
-    return z;
+    float2 a = floor(q), t = q - a;
+    float4 v = smooth[gp.y * GAME_COLS + gp.x];
+    float own = v.x + dot(v.yz, q - float2(gp));
+    float sum = 0.0, weights = 0.0;
+    for (int j = 0; j <= 1; j++)
+        for (int i = 0; i <= 1; i++) {
+            float2 at = min(a + float2(i, j), float2(GAME_LAST, 479));
+            float4 u = smooth[uint(at.y) * GAME_COLS + uint(at.x)];
+            float z = u.x + dot(u.yz, q - at);
+            float w = (i == 0 ? 1.0 - t.x : t.x) * (j == 0 ? 1.0 - t.y : t.y);
+            if (abs(z - own) < 256.0 / 65535.0) { sum += w * z; weights += w; }
+        }
+    return weights > 0.0 ? sum / weights : own;
 }
 // The scenery's camera depth at game position `g`: `smooth_scenery` through the location's line,
 // bent toward each caster's own offset near its feet (render/shadows/map.rs, feet_offset): weighted
 // by 1 / distance², so at a caster's feet exactly its offset, and smoothly between casters.
 // Casters whose offset is unknown (w 1e9) don't count.
-static float scenery_depth(float2 g, constant ShadowParams &s, constant float4 *feet, const device float *smooth) {
+static float scenery_depth(float2 g, constant ShadowParams &s, constant float4 *feet, const device float4 *smooth) {
     float z = smooth_scenery(g, smooth);
     float wsum = 0.0, wbend = 0.0;
     for (uint i = 0; i < s.feet; i++) {
@@ -848,6 +851,116 @@ static bool before_scenery(float2 g, float d, const device float *scenery, textu
     }
     return d < zs - 0.0002;
 }
+// Points spread evenly over a disc of radius 1 (a sunflower's seeds), turned by `turn` (cosine, sine).
+static float2 on_disc(int i, int of, float2 turn) {
+    float r = sqrt((float(i) + 0.5) / float(of)), a = 2.3999632 * float(i);
+    float2 p = r * float2(cos(a), sin(a));
+    return float2(p.x * turn.x - p.y * turn.y, p.x * turn.y + p.y * turn.x);
+}
+constant int SEARCHED = 16;
+constant int LOOKED_UP = 32;
+// How much of the light (0 all, 1 none) the casters hide from the scenery at camera point `p`,
+// game position `g`, and whose shadow it is (`whose`: the caster's feet's index + 1, 0 none). The light
+// is a disc, so a shadow is sharp where the caster touches the ground and softer the farther above it
+// what casts it is (percentage-closer soft shadows): first the casters over the widest area that can matter
+// say how high above the point they are (`SEARCHED`), then the share of the light is taken over the
+// area the disc covers through a hole that high (`LOOKED_UP`). The areas lie on the ground (`along`,
+// `beside`), not in the map or on the screen: seen along the ground they are as flat as the ground is, and in
+// the walk's flattened world, where the light sees the ground nearly edge-on, still round on it.
+// Every point of them is held to its own depth in the map, so no bias is needed. `radius`: the soft edge's (debug).
+static float scenery_shadow(float2 pixel, float2 g, float3 p, constant ShadowParams &s, constant float4 *feet, depth2d<float> map,
+                            texture2d<ushort> owners, texture2d<float> min_map, thread uint &whose, thread float &radius) {
+    constexpr sampler nearest(coord::normalized, filter::nearest, address::clamp_to_edge);
+    constexpr sampler lit(coord::normalized, filter::linear, address::clamp_to_edge, compare_func::less_equal);
+    whose = 0;
+    radius = 0.0;
+    float4 c = light_clip(s, p);
+    if (c.w <= 0.0) return 0.0;
+    float4 ca = light_clip(s, p + s.along.xyz) - c, cb = light_clip(s, p + s.beside.xyz) - c;
+    // What a screen pixel covers of the ground: never sampled finer than that, or the edges are steps
+    // again. `side`, `down`: most of a game pixel each way on the ground (in `along`, `beside`).
+    const float tiny = 0.001;
+    float2 ja = (game_of(p + tiny * s.along.xyz, s) - game_of(p, s)) / tiny, jb = (game_of(p + tiny * s.beside.xyz, s) - game_of(p, s)) / tiny;
+    float det = ja.x * jb.y - ja.y * jb.x;
+    float2 side = 0.0, down = 0.0;
+    if (abs(det) > 1e-3) {
+        side = 0.7 * float2(jb.y, -ja.y) / det;
+        down = 0.7 * float2(-jb.x, ja.x) / det;
+        down *= min(1.0, 0.5 * s.widest / max(length(down), 1e-9));
+    }
+    // Early out: no caster nearer to the light over the whole area that can matter (`min_map`,
+    // `Gpu::close`: level l holds the minimum of 2^(l+1) texels square).
+    float2 uv = map_uv(c);
+    float over = s.widest + length(side) + length(down);
+    float2 reach = over * 0.5 * (abs(ca.xy - ca.w * c.xy / c.w) + abs(cb.xy - cb.w * c.xy / c.w)) / max(c.w - over * (abs(ca.w) + abs(cb.w)), 0.1 * c.w);
+    if (any(uv + reach < 0.0) || any(uv - reach > 1.0)) return 0.0;
+    int last = int(s.map_size) - 1;
+    int2 lo = clamp(int2(floor((uv - reach) * s.map_size)) - 1, int2(0), int2(last));
+    int2 hi = clamp(int2(floor((uv + reach) * s.map_size)) + 1, int2(0), int2(last));
+    int span = max(hi.x - lo.x + 1, hi.y - lo.y + 1);
+    int level = clamp(int(ceil(log2(float(span)))) - 1, 0, int(min_map.get_num_mip_levels()) - 1);
+    int2 i0 = lo >> (level + 1), i1 = hi >> (level + 1);
+    float m = 1.0;
+    for (int y = i0.y; y <= i1.y; y++)
+        for (int x = i0.x; x <= i1.x; x++) m = min(m, min_map.read(uint2(x, y), uint(level)).r);
+    if (m >= c.z + over * (abs(ca.z) + abs(cb.z))) return 0.0;
+    // Every pixel turns its points differently (interleaved gradient noise): their pattern is a fine grain that the
+    // upscale blends away, not bands along the edge.
+    float a = 6.2831853 * fract(52.9829189 * fract(dot(floor(pixel), float2(0.06711056, 0.00583715))));
+    float2 turn = float2(cos(a), sin(a));
+    float sum = 0.0, found = 0.0, best = 1e30;
+    for (int i = 0; i < SEARCHED; i++) {
+        float2 o = on_disc(i, SEARCHED, turn);
+        float2 q = s.widest * o + side * o.x + down * o.y;
+        float4 t = c + q.x * ca + q.y * cb;
+        float2 at = map_uv(t);
+        if (any(at < 0.0) || any(at >= 1.0)) continue;
+        float z = map.sample(nearest, at);
+        if (z >= t.z) continue;
+        // How far below what hides the light from it this point is, as a share of the way to the light.
+        float gap = (t.z - z) / s.inv_range;
+        sum += s.light_at.w != 0.0 ? gap / t.w : gap;
+        found += 1.0;
+        uint who = owners.read(uint2(at * s.map_size)).r;
+        if (who == 0 || who > s.feet) continue;
+        float2 to = feet[who - 1].xy - (g - 0.5);
+        if (dot(to, to) < best) { best = dot(to, to); whose = who; }
+    }
+    if (found == 0.0) return 0.0;
+    float3 way = s.light_at.w != 0.0 ? s.light_at.xyz - p : normalize(s.light_at.xyz);
+    float height = max(dot(s.up.xyz, way), 0.0) * sum / found;
+    radius = min(s.light_size * height * s.along.w, s.widest);
+    float hidden = 0.0;
+    for (int i = 0; i < LOOKED_UP; i++) {
+        float2 o = on_disc(i, LOOKED_UP, turn);
+        float2 q = radius * o + side * o.x + down * o.y;
+        float4 t = c + q.x * ca + q.y * cb;
+        float2 at = map_uv(t);
+        if (all(at > 0.0) && all(at < 1.0)) hidden += 1.0 - map.sample_compare(lit, at, min(t.z - 1e-5, 1.0));
+    }
+    return hidden / float(LOOKED_UP);
+}
+// The painted ground at game position `g`, camera depth `depth`, taken as the ground the characters around
+// it stand on (their planes, by 1 / distance² from their feet) where it lies about as high: it is painted
+// only to within a step or so, and a shadow on it began a few pixels off the boot that casts
+// it. What is higher or lower (a wall, a crate, a lower floor) keeps its own depth.
+constant float2 AT_GROUND = float2(1.0, 2.5);  // model units, all to nothing
+static float grounded(float2 g, float depth, constant ShadowParams &s, constant float4 *feet) {
+    float3 p = camera_point(g, depth, s);
+    // The way along the line of sight as the depth grows by 1.
+    float3 on = camera_point(g, depth + 1.0, s) - p;
+    float sum = 0.0, weights = 0.0;
+    for (uint i = 0; i < s.feet; i++) {
+        float4 ground = feet[s.feet + i];
+        float h = dot(ground.xyz, p) + ground.w, per = dot(ground.xyz, on);
+        if (abs(per) < 1e-6) continue;
+        float2 to = feet[i].xy - (g - 0.5);
+        float w = 1.0 / (dot(to, to) + 1.0);
+        sum += w * (1.0 - smoothstep(AT_GROUND.x, AT_GROUND.y, abs(h))) * -h / per;
+        weights += w;
+    }
+    return weights > 0.0 ? depth + sum / weights : depth;
+}
 // The light at a twin pixel (`fragment_shadow_light`), or with `--shadow-debug` a colour
 // (`fragment_shadow`): the twin is multiplied by it. `debug` is `--shadow-debug`: a constant 0 in
 // `fragment_shadow_light`, so the compiler drops the debug branches there (with them the shader
@@ -855,7 +968,7 @@ static bool before_scenery(float2 g, float d, const device float *scenery, textu
 static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> map, const device float *scenery,
                            texture2d<float> fine, texture2d<float> low, constant Plane &plane,
                            constant ShadowParams &s, constant float4 *feet, constant Fit &f,
-                           const device float *smooth, texture2d<float> facing, texture2d<ushort> owners,
+                           const device float4 *smooth, texture2d<float> facing, texture2d<ushort> owners,
                            texture2d<float> min_map, uint debug) {
     constexpr sampler nearest(coord::normalized, filter::nearest, address::clamp_to_edge);
     // Compares with the map and blends the 2 x 2 nearest texels' answers (hardware filtering):
@@ -866,7 +979,7 @@ static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> ma
     float2 g = game_position(pixel, f);
     bool character = before_scenery(g, d, scenery, fine, low, plane, s.fine_scenery != 0);
     // A vertex's screen depth is 0.998 x its camera depth (render/shadows/map.rs, SCREEN_DEPTH).
-    float camera_depth = character ? d / 0.998 : scenery_depth(g, s, feet, smooth);
+    float camera_depth = character ? d / 0.998 : grounded(g, scenery_depth(g, s, feet, smooth), s, feet);
     if (debug == 1) return character ? float4(1.0, 0.3, 0.3, 1.0) : float4(0.3, 1.0, 0.3, 1.0);
     // On the characters only a share of the strength (`--shadow-body`): lit from behind, nearly
     // all of a body the camera sees is turned from the light (full strength is too dark).
@@ -899,6 +1012,48 @@ static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> ma
         float t11 = clamp(abs(h11) / 10.0, 0.3, 1.0);
         return h11 < 0.0 ? float4(t11, 0.2, 0.2, 1.0) : float4(0.2, 0.2, t11, 1.0);
     }
+    if (!character) {
+        uint whose; float radius;
+        float shadowed = scenery_shadow(pixel, g, p, s, feet, map, owners, min_map, whose, radius);
+        // Whose shadow: green where the map named a caster, red where none; the soft edge's radius: black 0, white the widest.
+        if (debug == 10) return whose > 0 ? float4(0.3, 1.0, 0.3, 1.0) : float4(1.0, 0.3, 0.3, 1.0);
+        if (debug == 8) return float4(float3(radius / s.widest), 1.0);
+        if (debug == 2) return shadowed > 0.5 ? float4(1.0, 0.3, 0.3, 1.0) : float4(0.3, 0.3, 1.0, 1.0);
+        // Not through a floor: the map holds only the casters, so their shadows reach down through
+        // the floor they stand on onto any lower level the camera sees beside it (the original's
+        // shadows lie only on the ground around the feet). For a point below the ground of the
+        // caster whose shadow it is:
+        // - In the walk, lit: its world is flattened (characters stand facing the camera, the light
+        //   is a made-up direction), so the way to the light says nothing about what lies on it; a
+        //   hero on a walkway shadowed the water beside it, the way crossing the floor's height out
+        //   over the water.
+        // - In a battle, lit if its way up to that ground runs under the scenery: at some step the
+        //   scenery seen there lies above the step (inside a floor's side or under it), or where the
+        //   way crosses the ground the scenery seen lies on it or higher (the floor, or a railing or
+        //   pipe on it). Where the way runs in the open (the scenery seen below it all the way: a
+        //   drop beyond a ledge) the shadow stays.
+        if (shadowed > 0.0 && whose > 0) {
+            float4 ground = feet[s.feet + whose - 1];
+            float h = dot(ground.xyz, p) + ground.w;
+            float3 way = s.light_at.w != 0.0 ? s.light_at.xyz - p : s.light_at.xyz;
+            float rise = dot(ground.xyz, way);
+            if (h < -BELOW && s.perspective == 0) {
+                shadowed = 0.0;
+            } else if (h < -BELOW && rise > 0.0) {
+                float3 crossing = p + way * (-h / rise);
+                for (int i = 1; i <= 8 && shadowed > 0.0; i++) {
+                    float k = float(i) / 8.0;
+                    float3 step_at = mix(p, crossing, k);
+                    float2 gs = game_of(step_at, s);
+                    if (any(gs < 0.0) || gs.x >= s.frame_w || gs.y >= s.frame_h) break;
+                    float seen = dot(ground.xyz, camera_point(gs, scenery_depth(gs, s, feet, smooth), s)) + ground.w;
+                    if (i == 8 ? seen > -FLOOR_GAP : seen > h * (1.0 - k) + FLOOR_GAP) shadowed = 0.0;
+                }
+            }
+        }
+        return float4(float3(1.0 - strength * shadowed), 1.0);
+    }
+    if (debug == 8 || debug == 10) return float4(0.5, 0.5, 0.5, 1.0);
     // The surface's normal from how the rebuilt position changes between neighbouring pixels,
     // turned toward the camera; and the way to the light.
     float3 n = cross(dfdx(p), dfdy(p));
@@ -910,7 +1065,6 @@ static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> ma
         // How well a character's own surface finds itself in the map (no offset, no bias): within
         // a texel's depth green, behind red, in front (the map deeper: geometry missing or moved)
         // blue; scenery grey.
-        if (!character) return float4(0.6, 0.6, 0.6, 1.0);
         float4 c4 = light_clip(s, p);
         float2 uv4 = map_uv(c4);
         float m4 = map.sample(nearest, uv4);
@@ -922,7 +1076,7 @@ static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> ma
     // The map holds the casters' faces turned from the light (render/shadows/map.rs, away_from_light), so
     // a character's side turned from the light finds itself there, not its other side: it stays
     // the game's lighting's to darken, and what lies between it and the light still shades it.
-    if (debug == 6 && character && dot(n, to_light) < 0.1) return float4(1.0, 1.0, 0.3, 1.0);
+    if (debug == 6 && dot(n, to_light) < 0.1) return float4(1.0, 1.0, 0.3, 1.0);
     // Normal offset: the point moved by 1.5 map texels along its normal toward the light's side
     // before the lookup (on a side turned from the light into the body, in front of its own
     // face in the map), so a surface doesn't shade itself.
@@ -936,10 +1090,7 @@ static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> ma
     float3 toward = dot(n, to_light) < 0.0 ? -n : n;
     float2 per = map_uv(light_clip(s, p + toward * texel_world)) - map_uv(c0);
     float moved = length(per) * s.map_size;
-    // Only on characters: the map holds only the casters, never the scenery, so the ground can't
-    // shade itself, and lifting it toward the light opens a gap between the feet and their
-    // shadow (with the bias below).
-    if (character) p += toward * 1.5 * texel_world / max(moved, 1.0);
+    p += toward * 1.5 * texel_world / max(moved, 1.0);
     float4 c = light_clip(s, p);
     if (c.w <= 0.0) return float4(float3(1.0 - strength * (1.0 - lit_by)), 1.0);
     float2 uv = map_uv(c);
@@ -957,125 +1108,27 @@ static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> ma
         return m >= 1.0 ? float4(0.3, 0.3, 1.0, 1.0) : (c.z - s.bias > m ? float4(1.0, 0.3, 0.3, 1.0) : float4(0.3, 1.0, 0.3, 1.0));
     }
     // Early out: where no map texel within the taps' reach is nearer to the light than this point
-    // (less the smallest bias it can have), every tap answers lit and `shadowed` is 0. The
-    // closed map's minimum depths in a pyramid (`Gpu::close`: level l holds the minimum of
-    // 2^(l+1) texels square) are read over the texels the taps can touch, at most 2 x 2 blocks
-    // of one level. The same colour as the loop below returns with `shadowed` 0.
+    // (less its bias), every tap answers lit (`min_map`, as in `scenery_shadow`).
+    // The sharp test, 1.5 texels wide so the map's texels never show as steps: what shades a body
+    // (an arm, its own side) is right beside it. The bias grows with the texel (2 of them), against
+    // speckles where texels are large.
+    float radius = 1.5 / s.map_size;
+    float bias = s.bias + 2.0 * texel_world * s.inv_range;
     if (debug == 0) {
-        float r_cam_max = character ? 0.0 : s.max_radius * 2.0 / s.frame_w * (s.perspective != 0 ? camera_depth / abs(s.k) : 1.0);
-        float4 c1 = light_clip(s, p + float3(r_cam_max, 0.0, 0.0));
-        float4 c2 = light_clip(s, p + float3(0.0, r_cam_max, 0.0));
-        if (c1.w > 0.0 && c2.w > 0.0) {
-            float reach = max(max(length(map_uv(c1) - uv), length(map_uv(c2) - uv)), 1.5 / s.map_size);
-            float bias_min = character ? s.bias : 1e-5;
-            float ref = min(c.z - bias_min, 1.0);
-            int last = int(s.map_size) - 1;
-            int2 lo = clamp(int2(floor((uv - reach) * s.map_size - 0.5)) - 1, int2(0), int2(last));
-            int2 hi = clamp(int2(floor((uv + reach) * s.map_size - 0.5)) + 2, int2(0), int2(last));
-            int span = max(hi.x - lo.x + 1, hi.y - lo.y + 1);
-            int level = clamp(int(ceil(log2(float(span)))) - 1, 0, 10);
-            int2 i0 = lo >> (level + 1), i1 = hi >> (level + 1);
-            float m = 1.0;
-            for (int y = i0.y; y <= i1.y; y++)
-                for (int x = i0.x; x <= i1.x; x++)
-                    m = min(m, min_map.read(uint2(x, y), uint(level)).r);
-            if (m >= ref) return float4(float3(1.0 - strength * (1.0 - min(1.0, lit_by))), 1.0);
-        }
+        int last = int(s.map_size) - 1;
+        int2 lo = clamp(int2(floor((uv - radius) * s.map_size - 0.5)) - 1, int2(0), int2(last));
+        int2 hi = clamp(int2(floor((uv + radius) * s.map_size - 0.5)) + 2, int2(0), int2(last));
+        int2 i0 = lo >> 3, i1 = hi >> 3;
+        float m = 1.0;
+        for (int y = i0.y; y <= i1.y; y++)
+            for (int x = i0.x; x <= i1.x; x++)
+                m = min(m, min_map.read(uint2(x, y), 2).r);
+        if (m >= min(c.z - bias, 1.0)) return float4(float3(1.0 - strength * (1.0 - min(1.0, lit_by))), 1.0);
     }
-    // The soft edge: from the distance d to the feet of the caster whose shadow this is (screen
-    // pixels, at most the shadow's length L), at most max_radius, turned into the map's units
-    // at this point. Whose shadow: the casters the map holds at points around this one on
-    // screen (5 x 5 over the widest blur; each through the light on its own, as in the walk the
-    // light sees the ground nearly edge-on), the one with the nearest feet; none found, the
-    // nearest feet of all. (Always the nearest feet: where one caster's shadow reaches nearer
-    // another's feet its blur drops at once, a line across it.)
-    float best = 1e30, length_ = 1.0;
-    bool owned = false;
-    uint whose = 0;                        // the caster whose shadow this is: its feet's index + 1
-    if (!character && s.feet > 0) {
-        float step = 0.5 * s.max_radius * 2.0 / s.frame_w * (s.perspective != 0 ? camera_depth / abs(s.k) : 1.0);
-        for (int j = -2; j <= 2; j++)
-            for (int i = -2; i <= 2; i++) {
-                float2 tu = map_uv(light_clip(s, p + float3(float(i) * step, float(j) * step, 0.0)));
-                if (any(tu < 0.0) || any(tu >= 1.0)) continue;
-                uint o = owners.read(uint2(tu * s.map_size)).r;
-                if (o == 0 || o > s.feet) continue;
-                float2 to = feet[o - 1].xy - sc;
-                float dd = dot(to, to);
-                if (dd < best) { best = dd; length_ = feet[o - 1].z; owned = true; whose = o; }
-            }
-    }
-    if (!owned)
-        for (uint i = 0; i < s.feet; i++) {
-            float2 to = feet[i].xy - sc;
-            float dd = dot(to, to);
-            if (dd < best) { best = dd; length_ = feet[i].z; whose = i + 1; }
-        }
-    float dist = min(sqrt(best), length_);
-    // Whose shadow: green where the map named a caster, red where the nearest feet were taken.
-    if (debug == 10) return character ? float4(0.5, 0.5, 0.5, 1.0) : (owned ? float4(0.3, 1.0, 0.3, 1.0) : float4(1.0, 0.3, 0.3, 1.0));
-    // Only on the scenery: a character's pixel is far from its feet on screen because it stands
-    // higher, not because a long shadow reaches it, and what shades it (an arm, its own side)
-    // is right beside it. Characters get the sharp test (one texel).
-    // Growing with the distance to the power 1.5 (the cube leaves the lower half sharp, then
-    // the blur starts; linear blurs too much too soon; the square is close but should be more
-    // linear; a pixel of blur at the feet is worse than sharp feet; a blur from the blockers'
-    // distance (physical) is too weak at the tip): `factor` x L at the tip,
-    // 0.35 of it halfway, 0 at the feet.
-    float t = dist / max(length_, 1.0);
-    float r = s.feet > 0 && !character ? min(s.factor * length_ * t * sqrt(t), s.max_radius) : 0.0;
-    // The soft edge's radius: black 0, white max_radius (characters grey).
-    if (debug == 8) return character ? float4(0.5, 0.5, 0.5, 1.0) : float4(float3(r / s.max_radius), 1.0);
-    float r_camera = r * 2.0 / s.frame_w * (s.perspective != 0 ? camera_depth / abs(s.k) : 1.0);
-    float2 u1 = map_uv(light_clip(s, p + float3(r_camera, 0.0, 0.0))) - uv;
-    float2 u2 = map_uv(light_clip(s, p + float3(0.0, r_camera, 0.0))) - uv;
-    // At least 1.5 texels, so the map's texels never show as steps (near the feet the soft
-    // edge is nearly 0).
-    float radius = max(max(length(u1), length(u2)), 1.5 / s.map_size);
-    // The wider the area, the more of a curved surface's own nearer parts it holds: the bias
-    // grows with it (1.5 x its radius in depth), or bodies shade themselves all over; and with
-    // the map's texel (2 texels' worth), against speckles where texels are large.
-    float bias = s.bias + (1.5 * r_camera + 2.0 * texel_world) * s.inv_range;
-    // The scenery: nearly none (as with the normal offset above). The bias hid what lies within
-    // it of the ground, the lower legs and boots: in the walk, whose light is nearly level in
-    // camera space, the shadow began a few pixels from the feet.
-    if (!character) bias = 1e-5;
     float shadowed = 0.0;
     for (int j = -2; j <= 2; j++)
         for (int i = -2; i <= 2; i++)
             shadowed += 1.0 - map.sample_compare(lit, uv + float2(i, j) * 0.5 * radius, min(c.z - bias, 1.0));
-    // Not through a floor: the map holds only the casters, so their shadows reach down through
-    // the floor they stand on onto any lower level the camera sees beside it (the original's
-    // shadows lie only on the ground around the feet). For a point below the ground of the
-    // caster whose shadow it is (as for the soft edge):
-    // - In the walk, lit: its world is flattened (characters stand facing the camera, the light
-    //   is a made-up direction), so the way to the light says nothing about what lies on it; a
-    //   hero on a walkway shadowed the water beside it, the way crossing the floor's height out
-    //   over the water.
-    // - In a battle, lit if its way up to that ground runs under the scenery: at some step the
-    //   scenery seen there lies above the step (inside a floor's side or under it), or where the
-    //   way crosses the ground the scenery seen lies on it or higher (the floor, or a railing or
-    //   pipe on it). Where the way runs in the open (the scenery seen below it all the way: a
-    //   drop beyond a ledge) the shadow stays.
-    if (!character && shadowed > 0.0 && whose > 0) {
-        float4 ground = feet[s.feet + whose - 1];
-        float h = dot(ground.xyz, p) + ground.w;
-        float3 way = s.light_at.w != 0.0 ? s.light_at.xyz - p : s.light_at.xyz;
-        float rise = dot(ground.xyz, way);
-        if (h < -BELOW && s.perspective == 0) {
-            shadowed = 0.0;
-        } else if (h < -BELOW && rise > 0.0) {
-            float3 crossing = p + way * (-h / rise);
-            for (int i = 1; i <= 8 && shadowed > 0.0; i++) {
-                float k = float(i) / 8.0;
-                float3 step_at = mix(p, crossing, k);
-                float2 gs = game_of(step_at, s);
-                if (any(gs < 0.0) || gs.x >= s.frame_w || gs.y >= s.frame_h) break;
-                float seen = dot(ground.xyz, camera_point(gs, scenery_depth(gs, s, feet, smooth), s)) + ground.w;
-                if (i == 8 ? seen > -FLOOR_GAP : seen > h * (1.0 - k) + FLOOR_GAP) shadowed = 0.0;
-            }
-        }
-    }
     return float4(float3(1.0 - strength * (1.0 - min(1.0 - shadowed / 25.0, lit_by))), 1.0);
 }
 
@@ -1163,7 +1216,7 @@ static float2 cloud_share(float2 map_point, constant Clouds &c, texture2d<float>
 }
 // The depth to take the clouds at for a twin pixel of depth `d`: a character's own, the scenery's
 // without its steps (`smooth_scenery`, unless that is of another surface across an edge; `level_depth`).
-static float cloud_depth(float2 g, float d, bool character, constant Clouds &c, const device float *smooth) {
+static float cloud_depth(float2 g, float d, bool character, constant Clouds &c, const device float4 *smooth) {
     if (character || d >= 1.0) return d;
     float z = smooth_scenery(g, smooth);
     return level_depth(g, abs(z - d) < 2.0 * c.step ? z : d, c);
@@ -1174,7 +1227,7 @@ static float cloud_depth(float2 g, float d, bool character, constant Clouds &c, 
 // stands before.
 static float cloud_light(float2 pixel, float d, const device float *scenery, texture2d<float> fine, texture2d<float> low,
                          constant Plane &plane, constant ShadowParams &s, constant Clouds &c, constant Fit &f,
-                         texture2d<float> sky, texture2d<float> pattern, const device float *smooth) {
+                         texture2d<float> sky, texture2d<float> pattern, const device float4 *smooth) {
     if (c.kind == 0.0 || d >= 1.0) return 1.0;
     float2 g = game_position(pixel, f);
     // By the upscaled depths: by the game's own, every step of a car's bonnet passed for a character's
@@ -1255,7 +1308,7 @@ static float cloud_rays(float2 pixel, float d, constant Clouds &c, constant Fit 
 }
 #define SHADOW_INPUTS depth2d<float> depth [[texture(0)]], depth2d<float> map [[texture(1)]], \
     const device float *scenery [[buffer(0)]], constant ShadowParams &s [[buffer(1)]], \
-    constant float4 *feet [[buffer(2)]], constant Fit &f [[buffer(3)]], const device float *smooth [[buffer(4)]], \
+    constant float4 *feet [[buffer(2)]], constant Fit &f [[buffer(3)]], const device float4 *smooth [[buffer(4)]], \
     texture2d<float> facing [[texture(2)]], texture2d<ushort> owners [[texture(3)]], texture2d<float> min_map [[texture(4)]], \
     texture2d<float> fine [[texture(5)]], texture2d<float> low [[texture(6)]], constant Plane &plane [[buffer(6)]], \
     texture2d<float> sky [[texture(7)]], texture2d<float> pattern [[texture(8)]], constant Clouds &clouds [[buffer(7)]]
@@ -1276,33 +1329,42 @@ fragment float2 fragment_shadow_light(Plain in [[stage_in]], SHADOW_INPUTS) {
 }
 
 // `--shadow-light-scale N`: the light at every Nth twin pixel (texel i: twin pixel N i + N / 2),
-// with that pixel's depth and rays, for `fragment_light_upscale`.
+// with that pixel's depth and rays and whether it is a character's (1), for `fragment_light_upscale`.
 fragment float4 fragment_shadow_light_low(Plain in [[stage_in]], SHADOW_INPUTS, constant float &scale [[buffer(5)]]) {
     float2 pixel = floor(in.position.xy) * scale + floor(scale * 0.5);
     float d = depth.read(uint2(pixel));
     float under = cloud_light(pixel + 0.5, d, scenery, fine, low, plane, s, clouds, f, sky, pattern, smooth);
     float rays = cloud_rays(pixel + 0.5, d, clouds, f, pattern);
-    if (s.only_clouds != 0) return float4(under, d, rays, 0.0);
-    return float4(under * shadow_light(pixel + 0.5, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, 0).x, d, rays, 0.0);
+    float body = before_scenery(game_position(pixel + 0.5, f), d, scenery, fine, low, plane, s.fine_scenery != 0) ? 1.0 : 0.0;
+    if (s.only_clouds != 0) return float4(under, d, rays, body);
+    return float4(under * shadow_light(pixel + 0.5, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, 0).x, d, rays, body);
 }
 
 // The low light scaled up to every twin pixel: the 2 x 2 nearest low texels, bilinear, each only
-// where its depth is this pixel's (the same surface: a character's light doesn't bleed onto the
-// ground beside it, nor the ground's onto it); none on this pixel's surface, the nearest in depth.
-fragment float2 fragment_light_upscale(Plain in [[stage_in]], depth2d<float> depth [[texture(0)]],
-                                      texture2d<float> low [[texture(1)]], constant float &scale [[buffer(0)]]) {
+// where it is of the same surface: a character's light doesn't bleed onto the ground beside it, nor the
+// ground's onto it. Two parts of a character are told apart by a small gap in depth; the scenery's depth
+// changes by up to 0.008 from pixel to pixel where a low camera looks along the ground, so there only a
+// wide one is an edge (told apart by the small one, the ground took its light from the nearest texel
+// alone, and the shadows on it were made of blocks). None on this surface, the nearest in depth.
+constant float SAME_BODY = 0.0005, SAME_SCENERY = 0.014;
+fragment float2 fragment_light_upscale(Plain in [[stage_in]], depth2d<float> depth [[texture(0)]], texture2d<float> light [[texture(1)]],
+                                      const device float *scenery [[buffer(0)]], constant ShadowParams &s [[buffer(1)]], constant Fit &f [[buffer(3)]],
+                                      texture2d<float> fine [[texture(5)]], texture2d<float> low [[texture(6)]], constant Plane &plane [[buffer(6)]],
+                                      constant float &scale [[buffer(5)]]) {
     float d = depth.read(uint2(in.position.xy));
+    bool body = before_scenery(game_position(in.position.xy, f), d, scenery, fine, low, plane, s.fine_scenery != 0);
     float2 t = (in.position.xy - floor(scale * 0.5) - 0.5) / scale;
     float2 i0 = floor(t), w = t - i0;
-    int2 last = int2(low.get_width() - 1, low.get_height() - 1);
+    int2 last = int2(light.get_width() - 1, light.get_height() - 1);
     float2 sum = 0.0, nearest = float2(1.0, 0.0);
     float weight = 0.0, nearest_gap = 1e9;
     for (int j = 0; j <= 1; j++)
         for (int i = 0; i <= 1; i++) {
-            float3 v = low.read(uint2(clamp(int2(i0) + int2(i, j), int2(0), last))).xyz;
-            float gap = abs(v.y - d);
+            float4 v = light.read(uint2(clamp(int2(i0) + int2(i, j), int2(0), last)));
+            bool same = (v.w > 0.5) == body;
+            float gap = abs(v.y - d) + (same ? 0.0 : 1.0);
             float b = (i == 0 ? 1.0 - w.x : w.x) * (j == 0 ? 1.0 - w.y : w.y);
-            if (gap < 0.0005) { sum += b * v.xz; weight += b; }
+            if (gap < (body ? SAME_BODY : SAME_SCENERY)) { sum += b * v.xz; weight += b; }
             if (gap < nearest_gap) { nearest_gap = gap; nearest = v.xz; }
         }
     return weight > 0.0 ? sum / weight : nearest;

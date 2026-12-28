@@ -287,60 +287,75 @@ pub fn before_draw(zbuffer: &crate::render::renderer::Mem) {
 }
 
 /// The scenery's depth at screen point (`x`, `y`) of `zbuffer` (`w` × `h` game pixels) as the
-/// shadow pass sees it: smoothed as the `smooth_depths` kernel smooths the whole picture (the mean
-/// of the depths within `SMOOTH_REACH` pixels across, then down, that lie within two steps), then
-/// bilinear between the four nearest pixels unless one lies across an edge (`fragment_shadow`).
+/// shadow pass sees it: the nearest pixel's as the `smooth_depths` kernel makes it (the line through the
+/// depths around, across, then down), carried on to the point along its slopes (`smooth_scenery`).
 fn smoothed_depth(zbuffer: &crate::render::renderer::Mem, x: f32, y: f32, w: i32, h: i32) -> f32 {
-    const R: i32 = SMOOTH_REACH;
-    const NEAR: f32 = 2.0 * 220.0 / 65535.0;
-    const SIDE: usize = (2 * R + 2) as usize;
     let (qx, qy) = (x.clamp(0.0, (w - 1) as f32), y.clamp(0.0, (h - 1) as f32));
-    let (ax, ay) = (qx as i32, qy as i32);
-    // The raw depths around the four pixels (None outside the picture).
-    let mut raw = [[None; SIDE]; SIDE];
-    for (j, row) in raw.iter_mut().enumerate() {
-        for (i, v) in row.iter_mut().enumerate() {
-            let (px, py) = (ax - R + i as i32, ay - R + j as i32);
-            if (0..w).contains(&px) && (0..h).contains(&py) {
-                *v = Some(crate::render::background_plane::scenery_depth(zbuffer, px as u32, py as u32) as f32 / 65535.0);
-            }
-        }
-    }
-    let at = |px: i32, py: i32| raw[(py - ay + R) as usize][(px - ax + R) as usize];
-    let mean = |v: f32, around: &mut dyn Iterator<Item = f32>| {
-        let (sum, n) = around.filter(|u| (u - v).abs() <= NEAR).fold((0.0, 0.0), |(s, n), u| (s + u, n + 1.0));
-        sum / n
+    let (ax, ay) = (qx.round() as i32, qy.round() as i32);
+    let raw = |px: i32, py: i32| {
+        let there = (0..w).contains(&px) && (0..h).contains(&py);
+        there.then(|| crate::render::background_plane::scenery_depth(zbuffer, px as u32, py as u32) as f32 / 65535.0).filter(|&z| z < 1.0)
     };
-    // Only for the pixels (ax..=ax + 1, ay..=ay + 1) and the rows the second pass reads: all
-    // inside `raw`.
-    let across = |px: i32, py: i32| -> Option<f32> {
-        let v = at(px, py)?;
-        if v >= 1.0 {
-            return Some(v);
-        }
-        Some(mean(v, &mut (-R..=R).filter_map(|k| at(px + k, py))))
-    };
-    let smooth = |px: i32, py: i32| -> Option<f32> {
-        let v = across(px, py)?;
-        if v >= 1.0 {
-            return Some(v);
-        }
-        Some(mean(v, &mut (-R..=R).filter_map(|k| across(px, py + k))))
-    };
-    let (bx, by) = ((ax + 1).min(w - 1), (ay + 1).min(h - 1));
-    let own = smooth(qx.round() as i32, qy.round() as i32).unwrap_or(0.0);
-    let (tx, ty) = (qx - ax as f32, qy - ay as f32);
-    match (smooth(ax, ay), smooth(bx, ay), smooth(ax, by), smooth(bx, by)) {
-        (Some(z00), Some(z10), Some(z01), Some(z11)) if [z00, z10, z01, z11].iter().all(|z| (z - own).abs() < NEAR) => {
-            let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-            lerp(lerp(z00, z10, tx), lerp(z01, z11, tx), ty)
-        }
-        _ => own,
-    }
+    let across = std::array::from_fn(|j| {
+        let py = ay + j as i32 - ROW_MIDDLE as i32;
+        line_through(&std::array::from_fn(|i| raw(ax + i as i32 - ROW_MIDDLE as i32, py)), &[0.0; ROW])
+    });
+    let down = line_through(&across.map(|a| a.map(|a| a.0)), &across.map(|a| a.map_or(0.0, |a| a.1)));
+    down.map_or(1.0, |(z, slope, other)| z + other * (qx - ax as f32) + slope * (qy - ay as f32))
 }
 
 /// How far `smooth_depths` (shadows/map.metal) reaches each way, in game pixels.
-const SMOOTH_REACH: i32 = 4;
+const SMOOTH_REACH: usize = 12;
+/// The depth pictures' step (Z units) in most locations; none seen is coarser.
+const DEPTH_STEP: f32 = 256.0 / 65535.0;
+/// The depths `line_through` reads: one more each way, to tell a slope from a jump.
+const ROW: usize = 2 * SMOOTH_REACH + 3;
+const ROW_MIDDLE: usize = SMOOTH_REACH + 1;
+
+/// One pass of the `smooth_depths` kernel at one pixel: the line through the depths `z` around the middle one,
+/// as far as they go on without a jump: its depth there, its slope, and the mean of `other` over it.
+fn line_through(z: &[Option<f32>; ROW], other: &[f32; ROW]) -> Option<(f32, f32, f32)> {
+    let own = z[ROW_MIDDLE]?;
+    let far = [-1i32, 1].map(|d| {
+        let at = |k: i32| z[(ROW_MIDDLE as i32 + d * k) as usize];
+        (1..=SMOOTH_REACH as i32)
+            .take_while(|&k| {
+                let (Some(u), Some(p)) = (at(k), at(k - 1)) else { return false };
+                let step = u - p;
+                step.abs() < 1.5 * DEPTH_STEP
+                    || at(k - 2).is_some_and(|before| (p - before - step).abs() < 1.5 * DEPTH_STEP)
+                    || at(k + 1).is_some_and(|after| (after - u - step).abs() < 1.5 * DEPTH_STEP)
+            })
+            .count()
+    });
+    let mut reach = SMOOTH_REACH;
+    while reach >= 3 {
+        let (mut n, mut sk, mut skk, mut su, mut sku, mut so) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
+        for i in ROW_MIDDLE - far[0].min(reach)..=ROW_MIDDLE + far[1].min(reach) {
+            let Some(z) = z[i] else { continue };
+            let k = i as f32 - ROW_MIDDLE as f32;
+            let t = k / (reach + 1) as f32;
+            let (w, u) = (1.0 - t * t, z - own);
+            n += w;
+            sk += w * k;
+            skk += w * k * k;
+            su += w * u;
+            sku += w * k * u;
+            so += w * other[i];
+        }
+        let det = n * skk - sk * sk;
+        if det < 1e-3 {
+            break;
+        }
+        let slope = (n * sku - sk * su) / det;
+        let off = (su - slope * sk) / n;
+        if off.abs() <= 0.75 * DEPTH_STEP {
+            return Some((own + off, slope, so / n));
+        }
+        reach /= 2;
+    }
+    Some((own, 0.0, other[ROW_MIDDLE]))
+}
 
 /// The scenery's line for this location, for the shadow pass at `now` (seconds). A location's first
 /// line counts at once; a later one is eased in, as a jump would move every shadow at once.
@@ -452,9 +467,8 @@ fn axes(forward: [f32; 3]) -> ([f32; 3], [f32; 3]) {
 /// The light's view of `points` (camera space): from a light point, a perspective view toward
 /// their middle, wide enough for all of them (5% to spare), depth from 0.9 × the nearest to
 /// 1.1 × the farthest; along a light direction, an orthographic view of their extent (5% to
-/// spare across, 10% in depth). Across, also `spare` camera units each side (`soft_edge_spare`).
-/// None if there is nothing to see or the light is among them.
-pub fn light_view(light: Light, points: &[[f32; 3]], spare: f32) -> Option<LightView> {
+/// spare across, 10% in depth). None if there is nothing to see or the light is among them.
+pub fn light_view(light: Light, points: &[[f32; 3]]) -> Option<LightView> {
     if points.is_empty() {
         return None;
     }
@@ -479,13 +493,11 @@ pub fn light_view(light: Light, points: &[[f32; 3]], spare: f32) -> Option<Light
                 near = near.min(z);
                 far = far.max(z);
             }
-            let fit_near = near;
             let (near, far) = (0.9 * near, 1.1 * far);
             // x_clip = sx · (tan_x − cx) · w with w = depth along `forward`: the row sx · (right −
             // cx · forward), 2.5% to spare each side.
             let fit = |(lo, hi): (f32, f32)| {
-                // `spare` at the nearest point's distance: the most it is across in this view.
-                let half = ((hi - lo) / 2.0).max(1e-4) * 1.05 + spare / fit_near;
+                let half = ((hi - lo) / 2.0).max(1e-4) * 1.05;
                 (1.0 / half, (lo + hi) / 2.0)
             };
             let ((sx, cx), (sy, cy)) = (fit(tx), fit(ty));
@@ -500,7 +512,7 @@ pub fn light_view(light: Light, points: &[[f32; 3]], spare: f32) -> Option<Light
             let range = |axis: [f32; 3]| points.iter().map(|&p| dot(p, axis)).fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
             let ((x0, x1), (y0, y1), (z0, z1)) = (range(right), range(up), range(forward));
             let (cx, cy) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
-            let (hx, hy) = (((x1 - x0) / 2.0).max(1e-4) * 1.05 + spare, ((y1 - y0) / 2.0).max(1e-4) * 1.05 + spare);
+            let (hx, hy) = (((x1 - x0) / 2.0).max(1e-4) * 1.05, ((y1 - y0) / 2.0).max(1e-4) * 1.05);
             let pad = ((z1 - z0) * 0.1).max(1e-3);
             let (z0, z1) = (z0 - pad, z1 + pad);
             let row = |axis: [f32; 3], k: f32, add: f32| [axis[0] * k, axis[1] * k, axis[2] * k, add];
@@ -552,22 +564,6 @@ impl Drop for Timer {
             }
         });
     }
-}
-
-/// How far the soft edge can reach beyond the casters, in camera units: its widest radius
-/// (`MAX_RADIUS` game pixels, counted on a 640-pixel-wide frame, the narrowest) at the farthest
-/// caster's depth with the perspective camera. The map is fitted that much wider, or the shadow
-/// pass (which takes every pixel outside the map as lit) cut the soft edge with a straight line
-/// where the map's edge crossed it: at a shadow's tip, beside the outermost caster, moving with
-/// the casters as the map was fitted around them anew each frame.
-fn soft_edge_spare(points: &[[f32; 3]]) -> f32 {
-    let across = 2.0 * crate::render::shadows::penumbra::MAX_RADIUS / 640.0;
-    if !PERSPECTIVE.get() {
-        return across;
-    }
-    let k = PERSPECTIVE_SCALE.get().abs().max(1e-3);
-    let farthest = points.iter().map(|p| -p[2]).fold(0.0f32, f32::max);
-    across * farthest / k
 }
 
 /// A vertex's screen depth is this times its camera depth: the same point from the model (the
@@ -1107,12 +1103,11 @@ fn vertex_facing_into(model: &[[f32; 3]], faces: impl Iterator<Item = [u32; 3]> 
 /// both.
 const STRENGTH: f32 = 0.45;
 const BIAS: f32 = 0.003;
-/// The shadow maps' soft edge at a shadow's tip, times `--shadow-penumbra` (0.075): 0.07 of the
-/// shadow's length (0.15 blurred the tips too much; the game's shadows' soft edge keeps 0.075
-/// and its square growth).
-const TIP_SPREAD: f32 = 0.07 / 0.075;
+/// The light's radius by its distance, times `--shadow-penumbra` (0.075): what casts a shadow
+/// from a distance d along the light softens its edge by this times d each way.
+const LIGHT_SIZE: f32 = 0.06 / 0.075;
 
-/// The shader's `ShadowParams` (render/renderer.rs), 144 bytes.
+/// The shader's `ShadowParams` (render/renderer.metal).
 #[derive(Default)]
 #[repr(C)]
 struct ShadowParams {
@@ -1126,8 +1121,9 @@ struct ShadowParams {
     strength: f32,
     bias: f32,
     feet: u32,
-    factor: f32,
-    max_radius: f32,
+    light_size: f32,
+    /// The soft edge's widest radius, in the lengths of `along`.
+    widest: f32,
     map_size: f32,
     debug: u32,
     inv_range: f32,
@@ -1140,6 +1136,10 @@ struct ShadowParams {
     /// Not 0 where no shadows are drawn, only the clouds' (`cloud_pass`).
     only_clouds: u32,
     unused: [u32; 2],
+    /// `penumbra::Floor`: two directions on the ground (the first's `w`: 1 / the sine of the light's height) and up.
+    along: [f32; 4],
+    beside: [f32; 4],
+    up: [f32; 4],
 }
 
 /// Replace hook on `shadow_fill_casters` (`f_0041a8c0`, thiscall, `ret 8`): after each object's
@@ -1181,7 +1181,7 @@ fn shadow_pass(own: bool) -> bool {
         // A body fading out alone in view has the light of the last frame with a caster.
         let light = frame_light(frame).or(LAST_LIGHT.get().filter(|_| own))?;
         LAST_LIGHT.set(Some(light));
-        let view = timed("map triangles (CPU)", || light_view(light, &frame.triangles, soft_edge_spare(&frame.triangles)))?;
+        let view = timed("map triangles (CPU)", || light_view(light, &frame.triangles))?;
         GPU.with_borrow_mut(|gpu| {
             let g = gpu_or_new(gpu)?;
             let commands = timed("map and closing (GPU, waited)", || g.draw(&frame.triangles, &frame.owners, light, &view));
@@ -1225,6 +1225,8 @@ fn shadow_pass(own: bool) -> bool {
                 eprintln!("gorky17: shadow: scenery column x 200 y 250..300: {}", column.join(" "));
             }
         }
+        let floor = crate::render::shadows::penumbra::floor().unwrap_or_default();
+        let light_size = s.shadow_penumbra * LIGHT_SIZE;
         let params = ShadowParams {
             light: view.rows,
             frame_w: PROJECTION_WIDTH.get() as f32,
@@ -1236,8 +1238,8 @@ fn shadow_pass(own: bool) -> bool {
             strength: s.shadow_strength * STRENGTH,
             bias: BIAS / view.depth_range,
             feet: feet.len() as u32,
-            factor: s.shadow_penumbra * TIP_SPREAD,
-            max_radius: crate::render::shadows::penumbra::MAX_RADIUS,
+            light_size,
+            widest: light_size * floor.tallest / floor.light_height,
             map_size: MAP_SIZE as f32,
             debug: s.shadow_debug,
             inv_range: 1.0 / view.depth_range,
@@ -1250,6 +1252,9 @@ fn shadow_pass(own: bool) -> bool {
             fine_scenery: m.fine_scenery() as u32,
             only_clouds: 0,
             unused: [0; 2],
+            along: [floor.along[0], floor.along[1], floor.along[2], 1.0 / floor.light_height],
+            beside: [floor.beside[0], floor.beside[1], floor.beside[2], 0.0],
+            up: floor.up,
         };
         // SAFETY: a plain #[repr(C)] struct of 4-byte fields, read as its bytes.
         let bytes = unsafe { std::slice::from_raw_parts((&params as *const ShadowParams).cast::<u8>(), std::mem::size_of::<ShadowParams>()) };
@@ -1420,7 +1425,7 @@ pub fn forget_frame() {
 fn draw_unused_map(frame: &Frame) {
     let Some(light) = frame_light(frame) else { return };
     LAST_LIGHT.set(Some(light));
-    let Some(view) = light_view(light, &frame.triangles, soft_edge_spare(&frame.triangles)) else { return };
+    let Some(view) = light_view(light, &frame.triangles) else { return };
     GPU.with_borrow_mut(|gpu| {
         if let Some(g) = gpu_or_new(gpu) {
             g.draw(&frame.triangles, &frame.owners, light, &view);
@@ -1636,10 +1641,11 @@ impl Gpu {
     fn smooth(&mut self, from: &Buffer, version: u64, w: usize, h: usize) -> Option<(Buffer, Option<crate::render::renderer::CommandBuffer>)> {
         use objc2_metal::*;
         use std::ptr::NonNull;
-        let bytes = w * h * 4;
-        if bytes == 0 || from.length() != bytes {
+        if w * h == 0 || from.length() != w * h * 4 {
             return None;
         }
+        // (depth, slope across, slope down, unused) a pixel.
+        let bytes = w * h * 16;
         if let (Some(previous), Some([_, result])) = (&self.smoothed_from, &self.smoothed) {
             if *previous == version && result.length() == bytes {
                 return Some((result.clone(), None));
@@ -1650,14 +1656,16 @@ impl Gpu {
             self.smoothed = Some([make()?, make()?]);
         }
         let [between, result] = self.smoothed.as_ref()?;
-        // SAFETY: the kernel reads and writes w × h floats and a uint3.
+        // SAFETY: the kernel reads w × h floats (across) or float4s (down) and a uint3, and writes w × h float4s.
         unsafe {
             let commands = crate::render::renderer::command_buffer(&self.queue)?;
-            for (input, output, across) in [(&**from, &**between, 1u32), (&**between, &**result, 0u32)] {
+            for (output, across) in [(&**between, 1u32), (&**result, 0u32)] {
                 let encoder = commands.computeCommandEncoder()?;
                 encoder.setComputePipelineState(&self.smooth_pipeline);
                 let size = [w as u32, h as u32, across, 0];
-                encoder.setBuffer_offset_atIndex(Some(input), 0, 0);
+                encoder.setBuffer_offset_atIndex(Some(&**from), 0, 0);
+                // Written by the first pass, read by the second (a stand-in in the first).
+                encoder.setBuffer_offset_atIndex(Some(if across == 1 { &**result } else { &**between }), 0, 3);
                 encoder.setBuffer_offset_atIndex(Some(output), 0, 1);
                 encoder.setBytes_length_atIndex(NonNull::from(&size).cast(), 16, 2);
                 encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: w, height: h, depth: 1 }, MTLSize { width: 16, height: 16, depth: 1 });
@@ -1885,6 +1893,24 @@ mod tests {
     }
 
     #[test]
+    fn depths_lose_their_steps_at_any_slope_and_keep_their_edges() {
+        let row = |z: &dyn Fn(f32) -> f32| std::array::from_fn(|i| Some((z(i as f32 - ROW_MIDDLE as f32) / DEPTH_STEP).floor() * DEPTH_STEP));
+        // Broad steps, and nearly two a pixel (a low camera's floor): the line through them, half a step
+        // below the depths they were cut from.
+        for slope in [0.05, 0.3, 1.4, 1.9f32].map(|s| s * DEPTH_STEP) {
+            for start in [0.5, 0.501, 0.5023f32] {
+                let (z, found, _) = line_through(&row(&|k| start + slope * k), &[0.0; ROW]).unwrap();
+                assert!((z + 0.5 * DEPTH_STEP - start).abs() < 0.3 * DEPTH_STEP, "slope {slope}: {z} for {start}");
+                assert!((found - slope).abs() < 0.1 * DEPTH_STEP, "slope {slope}: {found}");
+            }
+        }
+        // A crate's edge 3 pixels on: the floor before it as without the crate.
+        let (z, found, _) = line_through(&row(&|k| if k < 3.0 { 0.5 + 1.4 * DEPTH_STEP * k } else { 0.4 }), &[0.0; ROW]).unwrap();
+        assert!((z + 0.5 * DEPTH_STEP - 0.5).abs() < 0.4 * DEPTH_STEP && (found - 1.4 * DEPTH_STEP).abs() < 0.15 * DEPTH_STEP, "{z} {found}");
+        assert!(line_through(&[None; ROW], &[0.0; ROW]).is_none());
+    }
+
+    #[test]
     fn a_refitted_line_is_eased_in() {
         let (a, b) = (Line::GAME, Line { slope: 1.2, offset: 0.1 });
         assert_eq!(follow_line(None, b, 5.0), b);
@@ -1931,7 +1957,7 @@ mod tests {
     fn light_views_hold_every_caster_point() {
         let points = [[0.1, -0.2, -0.65], [-0.2, 0.1, -0.7], [0.0, 0.0, -0.75], [0.15, 0.2, -0.62]];
         for light in [Light::Point([0.9993, 2.1721, 0.956]), Light::Direction([4.4, 21.1, 3.66])] {
-            let view = light_view(light, &points, 0.0).unwrap();
+            let view = light_view(light, &points).unwrap();
             for p in points {
                 let c = view.clip(p);
                 let (x, y, z) = (c[0] / c[3], c[1] / c[3], c[2]);
@@ -1939,10 +1965,10 @@ mod tests {
             }
         }
         // Nearer the light is smaller in depth.
-        let view = light_view(Light::Point([0.0, 2.0, 0.0]), &[[0.0, 0.5, -0.7], [0.0, 0.0, -0.7]], 0.0).unwrap();
+        let view = light_view(Light::Point([0.0, 2.0, 0.0]), &[[0.0, 0.5, -0.7], [0.0, 0.0, -0.7]]).unwrap();
         let depth = |p| view.clip(p)[2];
         assert!(depth([0.0, 0.5, -0.7]) < depth([0.0, 0.0, -0.7]));
-        assert!(light_view(Light::Point([0.0, 0.0, 0.0]), &[], 0.0).is_none());
+        assert!(light_view(Light::Point([0.0, 0.0, 0.0]), &[]).is_none());
     }
 
     /// `vertex_facing_into` for faces wound outward, their corners grouped by position.
