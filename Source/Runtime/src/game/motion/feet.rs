@@ -8,8 +8,9 @@
 //! points, by all of the way at the ankle down to nothing at the hip. A foot whose leg can't reach
 //! farther lifts early. In the air it goes on to where it lands ahead of its place in the
 //! animation, so that the way it is held back over is shared before and behind. The rest is made
-//! up by quicker steps (`Gait::cadence`). Setting off, the feet leave from where they stood; as
-//! the walk ends, one after the other steps to its place in the standing pose.
+//! up by quicker steps (`Gait::cadence`). A foot the turning body has left on the wrong side lifts
+//! early too, and in the air stays on its own side. Setting off, the feet leave from where they stood; as
+//! the body stops, one after the other steps to its place in the standing pose.
 //!
 //! Only for models with two legs that can be told apart: the others (the hound on its four, Garcia,
 //! whose cement blocks aren't joined to his legs) keep stride.rs's pose.
@@ -28,6 +29,13 @@ const STRETCH: f32 = 1.08;
 const LIFT: f32 = 0.025;
 /// A foot is near the ground below this height, in heights of the model.
 const NEAR_GROUND: f32 = 0.05;
+/// A foot is held until it is this far to the side out of its place, in shares of the way between
+/// the feet, as the body turns over it.
+const ASIDE: f32 = 0.4;
+/// How near a foot in the air comes to the middle between the feet, in the same shares.
+const OWN_SIDE: f32 = 0.1;
+/// How many frames of the walk a foot takes to step back to its side.
+const BACK_TO_SIDE: f32 = 6.0;
 /// How many ticks the feet take to step into the standing pose.
 const SETTLE: f32 = 10.0;
 /// How many of them each foot's step takes.
@@ -104,6 +112,8 @@ struct Leg {
     contact: Joint,
     ankle: Joint,
     hip: Joint,
+    /// How far to the side (x) it touches the ground, on average.
+    side: f32,
     /// The frames (from the walk's first) it lands on and lifts from the ground at.
     lands: f32,
     lifts: f32,
@@ -265,11 +275,12 @@ impl Gait {
             let most = own_points().map(|(i, _)| low(i)).max()?;
             let contact = Joint(own_points().filter(|&(i, _)| low(i) * 5 >= most * 4).map(|(i, b)| (points[i].rest, b)).collect());
             let ahead: Vec<f32> = poses.iter().map(|pose| contact.at(pose)[2]).collect();
+            let side = poses.iter().map(|pose| contact.at(pose)[0]).sum::<f32>() / poses.len() as f32;
             let ways: Vec<(Vector, Vector)> = poses.iter().map(|pose| (ankle.at(pose), hip.at(pose))).collect();
             let farthest = |sign: f32| (0..ahead.len()).max_by(|&a, &b| (sign * ahead[a]).total_cmp(&(sign * ahead[b])));
             let (lands, lifts) = (farthest(1.0)? as f32, farthest(-1.0)? as f32);
             let longest = ways.iter().map(|(a, h)| length([a[0] - h[0], a[1] - h[1], a[2] - h[2]])).fold(0.0, f32::max);
-            Some(Leg { foot, upper, sole, contact, ankle, hip, lands, lifts, longest })
+            Some(Leg { foot, upper, sole, contact, ankle, hip, side, lands, lifts, longest })
         };
         let legs = [leg(0)?, leg(1)?];
         let frames = poses.len() as f32;
@@ -290,6 +301,21 @@ impl Gait {
             pace += back / stands / 2.0;
         }
         Some(Gait { legs, frames, ground, height, pace })
+    }
+
+    /// How far the feet are apart to the side.
+    fn apart(&self) -> f32 {
+        (self.legs[1].side - self.legs[0].side).abs()
+    }
+
+    /// Foot `k`'s place `at`, moved to its own side of the body when it is on the other's.
+    fn on_its_side(&self, k: usize, at: Flat, stand: &Stand) -> Flat {
+        let [own, other] = [self.legs[k].side, self.legs[1 - k].side];
+        let out = (own - other).signum();
+        let least = (own + other) / 2.0 * out + OWN_SIDE * self.apart();
+        let short = (least - stand.side(at) * out).max(0.0) * out;
+        let way = stand.turned(short, 0.0);
+        [at[0] + way[0], at[1] + way[1]]
     }
 
     /// How much quicker the walk's animation goes for a character that moves `step` world units
@@ -340,6 +366,10 @@ impl Stand {
         let v = self.turned(p[0] + self.offset[0], p[2] + self.offset[1]);
         [self.at[0] + v[0], self.at[1] + v[1]]
     }
+    /// How far to the model's side (its x) a place in the world is.
+    fn side(&self, at: Flat) -> f32 {
+        self.back([at[0] - self.at[0], at[1] - self.at[1]])[0] - self.offset[0]
+    }
     /// A way on the ground as the model's (x, z).
     fn back(&self, v: Flat) -> [f32; 2] {
         let (sin, cos) = self.angle.sin_cos();
@@ -352,8 +382,9 @@ impl Stand {
 enum Step {
     /// Held at its place.
     Stands,
-    /// In the air since a frame of the walk, `off` its place in the pose then.
-    Swings { since: f32, off: Flat },
+    /// In the air from a frame of the walk to another, `off` its way (the model's x and z) from its
+    /// place in the pose at the first: it turns with the body.
+    Swings { since: f32, lands: f32, off: [f32; 2] },
     /// Stepping into the standing pose, since a tick after the walk's end (none: not yet).
     Settles { from: Flat, high: f32, since: Option<f32> },
 }
@@ -378,7 +409,7 @@ pub struct Moment<'a> {
     /// The walk's frame, from its first and not wrapped, and the world units moved in a frame.
     pub frame: f32,
     pub step: f32,
-    /// Ticks since the walk ended.
+    /// Ticks since the body stopped.
     pub ended: Option<f32>,
     /// The pose without the walk.
     pub standing: &'a [f32],
@@ -391,8 +422,9 @@ impl Feet {
         Feet { at: legs.map(|l| stand.place(l.contact.at(pose))), high: legs.map(|l| l.ankle.at(pose)[1]), step: [Step::Stands; 2], first: None }
     }
 
-    /// For the log: how far each foot has moved over the ground since `before`, and what it does.
-    pub fn moved(&self, before: &Feet) -> String {
+    /// For the log: how far each foot has moved over the ground since `before`, what it does, and
+    /// how far apart they are to the side (1: as in the walk on average, below 0: crossed).
+    pub fn moved(&self, before: &Feet, gait: &Gait, stand: Stand) -> String {
         let foot = |k: usize| {
             let moved = (self.at[k][0] - before.at[k][0]).hypot(self.at[k][1] - before.at[k][1]);
             let step = match self.step[k] {
@@ -402,7 +434,8 @@ impl Feet {
             };
             format!("{step} {moved:.3}")
         };
-        format!("{}, {}", foot(0), foot(1))
+        let apart = (stand.side(self.at[1]) - stand.side(self.at[0])) / (gait.legs[1].side - gait.legs[0].side);
+        format!("{}, {}, apart {apart:.2}", foot(0), foot(1))
     }
 
     /// True once both feet stand as in the standing pose.
@@ -440,11 +473,12 @@ impl Feet {
                     let Step::Settles { from, high, since } = self.step[k] else { unreachable!() };
                     let stands = leg.ankle.at(now.standing);
                     let to = now.game.place(leg.contact.at(now.standing));
-                    // In its turn, or once its leg can't reach farther.
+                    // In its turn, or once its leg can't reach farther or the body has turned over it.
                     let off = now.drawn.back([from[0] - own[0], from[1] - own[1]]);
                     let away = (ankle[0] + off[0] - hip[0]).hypot(ankle[2] + off[1] - hip[2]);
                     let turn = if self.first == Some(k) { 0.0 } else { SETTLE - STEP };
-                    let since = since.or((ended >= turn || away > leg.reach(ankle, hip)).then_some(ended.min(turn)));
+                    let aside = off[0].abs() > ASIDE * gait.apart();
+                    let since = since.or((ended >= turn || aside || away > leg.reach(ankle, hip)).then_some(ended.min(turn)));
                     self.step[k] = Step::Settles { from, high, since };
                     let share = since.map_or(0.0, |since| ((ended - since) / STEP).clamp(0.0, 1.0));
                     // As high as the step is long, up to the walk's own.
@@ -468,6 +502,7 @@ impl Feet {
                     self.walk(gait, k, now, pose, own, ankle, hip, &mut lift)
                 }
             };
+            let at = if let Step::Stands = self.step[k] { at } else { gait.on_its_side(k, at, &now.drawn) };
             // A foot tilted in the air doesn't sink into the ground as it comes down.
             let ground = gait.ground.min(leg.sole.lowest(now.standing));
             lift = lift.max((ground - leg.sole.lowest(pose)) / gait.height);
@@ -489,23 +524,29 @@ impl Feet {
         if let Step::Stands = self.step[k] {
             let off = now.drawn.back([self.at[k][0] - own[0], self.at[k][1] - own[1]]);
             let behind = hip[2] - (ankle[2] + off[1]);
-            if on_ground && behind <= reach {
+            let aside = off[0].abs() > ASIDE * gait.apart();
+            if on_ground && behind <= reach && !aside {
                 // On the ground all the while, where the animation has it a little over it.
                 let down = (since_landing.min(stands - since_landing) / 3.0).min(1.0);
                 *lift = (gait.ground - leg.sole.lowest(pose)).min(0.0) * down / gait.height;
                 return self.at[k];
             }
-            self.step[k] = Step::Swings { since: now.frame, off: [self.at[k][0] - own[0], self.at[k][1] - own[1]] };
+            let since = now.frame;
+            // The frame it lands on next, or, turned away from its place with time to stand on, a
+            // quick step.
+            let next = (leg.lands - since).rem_euclid(gait.frames);
+            let quick = aside && on_ground && stands - since_landing > 2.0 * BACK_TO_SIDE;
+            let lands = since + if quick { BACK_TO_SIDE } else { next };
+            self.step[k] = Step::Swings { since, lands, off };
         }
-        let Step::Swings { since, off } = self.step[k] else { return own };
-        // The frame it lands on next after it lifted.
-        let lands = since + (leg.lands - since).rem_euclid(gait.frames);
+        let Step::Swings { since, lands, off } = self.step[k] else { return own };
         let share = if lands > since { (now.frame - since) / (lands - since) } else { 1.0 };
         // Held back over the ground by `slip` a frame: half of it before its place, half behind.
         let slip = (now.step / now.drawn.scale - gait.pace).max(0.0);
-        let ahead = (slip * stands / 2.0).min((reach + hip[2] - ankle[2]).max(0.0));
-        let to = now.drawn.turned(0.0, ahead);
-        let at = mix(off, to, smooth(share));
+        let stands_on = stands - (lands - leg.lands).rem_euclid(gait.frames).min(stands);
+        let ahead = (slip * stands_on / 2.0).min((reach + hip[2] - ankle[2]).max(0.0));
+        let [x, z] = mix(off, [0.0, ahead], smooth(share));
+        let at = now.drawn.turned(x, z);
         *lift = LIFT * (share.clamp(0.0, 1.0) * std::f32::consts::PI).sin();
         if share >= 1.0 {
             self.step[k] = Step::Stands;
@@ -633,6 +674,26 @@ mod tests {
             feet.pose(&gait, &mut now, &moment);
         }
         assert!(feet.at.iter().all(|at| (at[0] - x).abs() < 1e-3), "{:?} at {x}", feet.at);
+    }
+
+    #[test]
+    fn feet_dont_cross_as_the_body_turns() {
+        let (gait, poses) = (Gait::new(&figure(), &walk(), &mut String::new()).unwrap(), walk());
+        let standing = pose([(0.0, 0.0); 2]);
+        for start in 0..FRAMES {
+            for turn in [0.12, -0.12, 0.25, -0.25] {
+                let stand = |i: usize| Stand { at: [i as f32, 0.0], angle: (turn * i as f32).clamp(-3.1, 3.1), scale: 1.0, offset: [0.0; 2] };
+                let mut feet = Feet::new(&gait, &standing, stand(0));
+                for i in 0..40 {
+                    let mut now = poses[(start + i) % FRAMES].clone();
+                    let ended = (i >= 28).then(|| i as f32 - 28.0);
+                    let stand = stand(i.min(28));
+                    feet.pose(&gait, &mut now, &Moment { drawn: stand, game: stand, frame: (start + i) as f32, step: 1.0, ended, standing: &standing });
+                    let apart = (stand.side(feet.at[1]) - stand.side(feet.at[0])) / (gait.legs[1].side - gait.legs[0].side);
+                    assert!(apart > 0.1, "from frame {start}, turning {turn}: {apart} apart at {i}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -58,7 +58,9 @@ pub struct Stride {
     /// How the model walks on its feet (feet.rs), for the walk's animation it was worked out for.
     gait: Option<(Animation, Option<Rc<Gait>>)>,
     feet: Option<Feet>,
-    /// Ticks since the walk ended.
+    /// The body doesn't move on: the walk is over, or plays on where the character has arrived.
+    stopped: bool,
+    /// Ticks since it stopped.
     ended: [f32; 2],
 }
 
@@ -122,7 +124,7 @@ fn smooth(share: f32) -> f32 {
 
 impl Stride {
     pub fn new(tick: u32) -> Self {
-        Stride { tick, frame: [0.0; 2], share: [0.0; 2], walking: false, leaving: false, blending: false, parts: Default::default(), gait: None, feet: None, ended: [0.0; 2] }
+        Stride { tick, frame: [0.0; 2], share: [0.0; 2], walking: false, leaving: false, blending: false, parts: Default::default(), gait: None, feet: None, stopped: false, ended: [0.0; 2] }
     }
 
     /// Before the location's drawing: goes on to `tick`, the body drawn moving by `speed` (the
@@ -175,7 +177,9 @@ impl Stride {
             }
             self.share = [self.share[1], next_share(self.share[1], speed, ticks)];
             self.frame = [self.frame[1], self.frame[1] + speed * ticks * rate];
-            self.ended = if walking { [0.0; 2] } else { [self.ended[1], self.ended[1] + ticks] };
+            // The game can play the walk on for a while where the character has arrived.
+            self.stopped = !walking || speed < 0.01;
+            self.ended = if !self.stopped { [0.0; 2] } else { [self.ended[1], self.ended[1] + ticks] };
             self.tick = tick;
         }
         if self.leaving && self.share == [0.0; 2] && !blending {
@@ -197,7 +201,7 @@ impl Stride {
             part.stand(player, set.bone_count().get(), walking, self.leaving, f);
             let mut pose = part.pose(player, walking, frame, share).filter(|_| walking || self.leaving || share > 0.0);
             if i == 0 && let Some(gait) = &gait {
-                let ended = (!walking).then(|| between(self.ended));
+                let ended = self.stopped.then(|| between(self.ended));
                 let drawn = Stand::new(character, places.drawn);
                 if ended.is_some_and(Feet::settled) || part.standing.is_empty() {
                     self.feet = None;
@@ -207,7 +211,7 @@ impl Stride {
                     let before = feet.clone();
                     feet.pose(gait, pose, &Moment { drawn, game: Stand::new(character, places.game), frame, step: moved / quicker, ended, standing: &part.standing });
                     if crate::state().log_camera && let Some(x) = character.x().get_checked() {
-                        eprintln!("gorky17: feet: tick {tick} obj {:#x} {}", x.place(), feet.moved(&before));
+                        eprintln!("gorky17: feet: tick {tick} obj {:#x} {}", x.place(), feet.moved(&before, gait, drawn));
                     }
                 }
             }

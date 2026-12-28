@@ -173,8 +173,13 @@ own pose blending already is. Player view and switches: `Features.md`.
   a shear of its bones' matrices: all of the shift at the ankle, none at the hip, so nothing tears and a bent knee
   stays bent. A foot lands ahead of its place in the animation by half of what it will be held back, and lifts early
   when its leg can't reach farther (8% over its longest in the animation). A quarter power of the missing length is
-  made up by quicker steps (about 1.3 times), which the game's player gets too, for the sounds. As the walk ends, one
+  made up by quicker steps (about 1.3 times), which the game's player gets too, for the sounds. As the body stops, one
   foot after the other steps into the standing pose.
+- **Turning on the way:** a walk starts before its turn is done, so the body turns over a held foot, by up to half a
+  turn. A foot that gets too far to the side of its place lifts early and steps back in a few frames; in the air it
+  turns with the body and stays on its own side of it, so the legs don't cross.
+- **A walk can outlast its way:** a soldier that walks on after its shot keeps the walk's animation playing for some 12
+  ticks after it has arrived, so the feet settle by the body's speed, not by the game's walking flag.
 - **Whose feet:** the heroes', the soldiers' and those monsters' whose model gives exactly two legs with a thigh and a
   shin; the log's `feet:` lines name each model met. All others keep the walk above, their feet sliding as in the
   original: those with more parts on the ground (the hound, the Sphinx, the Cutter Pill, the Squeaker) and some on two
@@ -192,7 +197,7 @@ own pose blending already is. Player view and switches: `Features.md`.
 - **Checking:** `Tools/Analysis/Scripts/WalkSteps.py` on a log with `--log-camera` prints how far each walk moves per
   tick, by the game and as drawn; the log's `stride:` lines have the walk's frame, the game's own and the share, and its
   `feet:` lines what was found of each model's legs and how far each foot moved over the ground (0 while it `stands`, but for
-  the drawing it lands in).
+  the drawing it lands in); `apart` is the way between them to the side, 1 as in the walk, below 0 crossed.
 
 ## The motion blur
 `render/motion_blur.rs`, `render/renderer/motion_blur.rs`, `motion_blur.metal`; off with `--no-object-motion-blur`.
