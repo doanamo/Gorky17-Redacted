@@ -258,7 +258,8 @@ Direct3D (Metal) only, in battles, with the shadow maps. Modules: `render/lights
 - **Guns need one of their own:** the game draws a shot's flash as a small picture that is not added to the frame, and
   smoke, so nothing there glows. The light starts with `attack_effect_start`, for the classes that fire with powder (`attacks::flash`), again for each
   shot of a burst, as strong as the gun's blast in the mist is wide. It stands before the shooter's "two_hands", clear of
-  the shooter and the target, so both throw their shadows away from it.
+  the shooter and the target, so both throw their shadows away from it. It eases out over half a second, far longer than a real
+  flash, or its shadows are hardly seen; it stays where the shot was, as the gun moves on. Between a burst's shots it goes quickly, so the burst flickers.
 - **Counted in metres:** a battle's camera space is stretched unlike along its three axes (some six times in depth), so
   places are divided by what a metre is along each (`Ways::sides`); undivided, a light's reach is a flat disc.
 - **Two cubes of depths,** for the two strongest lights; a shot or a blast takes one from a fire at once. A light keeps its cube
@@ -267,8 +268,12 @@ Direct3D (Metal) only, in battles, with the shadow maps. Modules: `render/lights
 - **Second-depth, as the shadow maps:** only faces turned from the light go into a cube, so nothing lit shades itself.
 - **Who holds the light throws no shadow from it:** a burning body's light lies within it, and it would put all around it in the dark.
 - **The painted scenery is lit as level ground,** as its depths come in steps; the bodies by their slopes.
+- **The painted scenery blocks the two strongest lights** by its depths: from each pixel steps go toward the light, and where
+  the way runs behind what is seen there, it is in shadow. Only the fronts of things are known, so all count as about a
+  metre thick (`EFFECT_THICK`): unlimited, a pillar would shade all that lies behind it on screen, however far. The first and last quarter metre
+  don't count, or a surface shades itself by its depths' steps and what burns hides its own light. What stands out of the picture blocks nothing.
 - **It adds to what is painted** in linear light with a soft shoulder, before the mist, which is lit for itself.
-- **Limits:** only characters and other casters throw shadows, not the painted scenery, and light goes through its walls. None in walks, whose world is
+- **Limits:** the lights past the two strongest go through everything. None in walks, whose world is
   flattened. A light is a frame late, as in the mist, but for the muzzles'.
 - **Check:** a replay with shots and fire, with `--effect-lights` (a replay's own settings may leave it off) and
   `--ground-mist-debug 9`, which prints each light (a muzzle's with area 0).

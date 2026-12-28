@@ -58,6 +58,30 @@ static float effect_shadow(depthcube_array<float> cubes, uint cube, float3 way, 
     return sum / 12.0;
 }
 
+// How much of a light reaches `p` past the painted scenery: steps along the way to it (`to`, `away` long), each
+// looked up in the scenery's depths. What is seen there hides the light where the way runs behind it, but no deeper
+// than such things are thick: only their fronts are known, and further behind the way is free again.
+constant int EFFECT_STEPS = 28;
+constant float EFFECT_THICK = 1.1;      // metres
+static float effect_scenery(float3 p, float3 to, float away, float jitter, const device float *smooth, constant ShadowParams &s, constant EffectLights &e) {
+    // Clear of the surface itself and of the light, whose own place may lie in what burns.
+    float start = 0.25, end = away - 0.35;
+    if (end <= start) return 1.0;
+    float hidden = 0.0;
+    for (int i = 0; i < EFFECT_STEPS && hidden < 1.0; i++) {
+        float t = mix(start, end, (float(i) + jitter) / float(EFFECT_STEPS));
+        float3 q = (p + to * t) * float3(e.metres);
+        float2 g = game_of(q, s);
+        if (any(g < 0.0) || g.x >= GAME_W || g.y >= 480.0) break;      // out of the picture nothing is known
+        uint2 at = game_pixel(g);
+        float z = smooth[at.y * GAME_COLS + at.x];
+        if (z >= 1.0) continue;
+        float behind = (-q.z - (z - s.offset) / s.slope) / e.metres[2];
+        hidden = max(hidden, smoothstep(0.22, 0.42, behind) * (1.0 - smoothstep(EFFECT_THICK, 1.5 * EFFECT_THICK, behind)));
+    }
+    return 1.0 - hidden;
+}
+
 // The light on what is seen at every `scale`th pixel each way, and that pixel's depth, for `fragment_effect_upscale`.
 fragment float4 fragment_effect_lights(Plain in [[stage_in]], depth2d<float> depth [[texture(0)]], depthcube_array<float> cubes [[texture(1)]],
                                        texture2d<float> fine [[texture(5)]], texture2d<float> low [[texture(6)]],
@@ -75,6 +99,8 @@ fragment float4 fragment_effect_lights(Plain in [[stage_in]], depth2d<float> dep
     // Over an outline the slope is of no surface.
     bool edge = max(length(dx), length(dy)) > 0.15;
     n = edge ? float3(0.0) : normalize(n + 1e-9);
+    // The steps start unlike from pixel to pixel, or they would show as bands.
+    float jitter = fract(52.9829189 * fract(dot(floor(in.position.xy), float2(0.06711056, 0.00583715))));
     float3 sum = float3(0.0);
     for (int i = 0; i < int(e.count); i++) {
         float3 way = p - e.place[i].xyz;
@@ -87,6 +113,7 @@ fragment float4 fragment_effect_lights(Plain in [[stage_in]], depth2d<float> dep
         float light = faces * ends * ends / (0.6 + 0.4 * away * away);
         int cube = int(e.colour[i].w);
         if (light > 0.002 && cube >= 0) light *= mix(1.0, effect_shadow(cubes, uint(cube), way + n * (body ? 0.04 : 0.0), e), e.shows[cube]);
+        if (light > 0.002 && cube >= 0) light *= mix(1.0, effect_scenery(p, to, away, jitter, smooth, s, e), e.shows[cube]);
         sum += light * e.colour[i].rgb;
     }
     return float4(sum * e.strength, d);

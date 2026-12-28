@@ -9,7 +9,7 @@
 //! **The pass** (renderer/effect_lights.rs, effect_lights.metal) follows the shadow maps', whose way back from a
 //! pixel to the camera's space it takes: every light within reach adds to what is seen there, by how far it is
 //! and how the surface faces it. The two strongest lights throw shadows (`Slots`): each has a cube of depths
-//! around it with this frame's casters in it. All is counted in metres (`Ways::sides`), as a battle's camera stretches its axes.
+//! around it with this frame's casters in it, and the painted scenery blocks it by its depths. All is counted in metres (`Ways::sides`), as a battle's camera stretches its axes.
 //!
 //! In battles only: a walk's world is flattened. `--no-effect-lights`, `--effect-light-strength`
 //! (Runtime/Light.md, "Light from attacks and fire").
@@ -28,11 +28,13 @@ use crate::render::zoom::View;
 /// The lights that throw shadows, each with a cube of its own (effect_lights.metal, `EFFECT_CUBES`).
 pub const CUBES: usize = 2;
 /// A muzzle's flash: its colour (linear), how strong a light one is whose blast in the mist reaches `RIFLE`, and
-/// how long it stays whole, in seconds (then it fades as every light does).
+/// how long it stays whole, in seconds; then it eases out over `EASES_OUT` where it was, far longer than a real
+/// flash, so that it and its shadows are seen. Between a burst's shots it fades as every light does, and flickers.
 const POWDER: [f32; 3] = [1.0, 0.60, 0.26];
 const RIFLE: f32 = 22.0;
 const FLASH: f32 = 2.2;
 const LASTS: f64 = 0.045;
+const EASES_OUT: f64 = 0.55;
 /// How far before the shooter's hands the flash is, in metres, but never past this share of the way to the
 /// target: the light must stand free of both, or whom it is in throws no shadow.
 const BARREL: f32 = 0.8;
@@ -64,6 +66,8 @@ struct Muzzle {
     reach: f32,
     /// When each of its shots goes off, the next one last.
     shots: Vec<f64>,
+    /// Where the shot going off is, in the world.
+    at: Option<Vector>,
 }
 
 /// A light in the camera's space, in metres.
@@ -161,8 +165,35 @@ pub fn shot(kind: i32, attacker: Option<WorldObject>, from: (i32, i32), to: (i32
             strength: FLASH * (size / RIFLE).powf(1.3),
             reach: 2.0 * size,
             shots: (0..count.max(1)).rev().map(|i| now + (i as f32 * every) as f64).collect(),
+            at: None,
         });
     });
+}
+
+/// How much of a shot's light is left `gone` seconds after it went off, and whether that was all of it: the
+/// `last` of a burst, or a single one, eases out.
+fn fades(gone: f64, last: bool) -> (f32, bool) {
+    let left = (1.0 - (gone - LASTS) / EASES_OUT).clamp(0.0, 1.0) as f32;
+    match last {
+        true => (left * left, left == 0.0),
+        false => (1.0, gone >= LASTS),
+    }
+}
+
+/// Where the flash of a gun is that goes off now, in the world (`metre` long there).
+fn muzzle(m: &Muzzle, metre: f32) -> Option<Vector> {
+    let who = m.who.as_character()?;
+    let feet = || Some([who.x().get_checked()?.get(), who.y().get_checked()?.get(), who.z().get_checked()?.get()]);
+    let over = |feet| {
+        let [x, y, z] = world_of(feet);
+        [x, y + HANDS * metre, z]
+    };
+    let hands = who.attachment_point(b"two_hands").map(world_of).or_else(|| feet().map(over))?;
+    // A tile is half as long as a man is tall.
+    let far = 0.5 * METRES_TALL * metre * m.way[0].hypot(m.way[1]);
+    let before = (BARREL * metre).min(BARREL_SHARE * far);
+    let toward = crate::render::smoke_cloud::over_grid(m.way);
+    Some(std::array::from_fn(|k| hands[k] + before * toward[k]))
 }
 
 /// The muzzles that flash now, as lights of this frame (lights.rs, `pass`).
@@ -180,24 +211,24 @@ pub fn muzzles() {
             if now < next {
                 continue;
             }
-            // (Each shot has at least one frame, however long that is.)
-            if now >= next + LASTS {
-                m.shots.pop();
-            }
-            let Some(who) = m.who.as_character() else { continue };
-            let feet = || Some([who.x().get_checked()?.get(), who.y().get_checked()?.get(), who.z().get_checked()?.get()]);
-            let over = |feet| {
-                let [x, y, z] = world_of(feet);
-                [x, y + HANDS * metre, z]
+            let at = match m.at {
+                Some(at) => at,
+                None => {
+                    let Some(at) = muzzle(m, metre) else {
+                        m.shots.pop();
+                        continue;
+                    };
+                    *m.at.insert(at)
+                }
             };
-            let Some(hands) = who.attachment_point(b"two_hands").map(world_of).or_else(|| feet().map(over)) else { continue };
-            // A tile is half as long as a man is tall.
-            let far = 0.5 * tall() * m.way[0].hypot(m.way[1]);
-            let before = (BARREL * metre).min(BARREL_SHARE * far);
-            let toward = crate::render::smoke_cloud::over_grid(m.way);
-            let at: Vector = std::array::from_fn(|k| hands[k] + before * toward[k]);
+            let (share, over) = fades(now - next, m.shots.len() == 1);
+            // (Each shot has at least one frame, however long that is.)
+            if over {
+                m.shots.pop();
+                m.at = None;
+            }
             if let Some([x, y, z]) = ways.screen(at) {
-                lights::flash(Flash { at: [x, y], z, colour: POWDER.map(|c| c * m.strength), reach: m.reach });
+                lights::flash(Flash { at: [x, y], z, colour: POWDER.map(|c| c * m.strength * share), reach: m.reach });
             }
         }
     });
@@ -326,6 +357,18 @@ mod tests {
         assert_eq!(given, [Some((0, 1.0)), Some((1, 0.0))]);
         assert!(slots.next(&after, &after.map(|l| l.at), 0.05)[1].is_some_and(|g| g.1 > 0.3 && g.1 < 0.4));
         assert_eq!(slots.next(&[], &[], 0.01), [None, None]);
+    }
+
+    #[test]
+    fn a_shot_flashes_and_eases_out() {
+        assert_eq!(fades(0.0, true), (1.0, false));
+        assert_eq!(fades(LASTS, true), (1.0, false));
+        // Quick at first, then ever slower, to nothing.
+        let half = fades(LASTS + 0.5 * EASES_OUT, true);
+        assert!(half.0 < 0.3 && half.0 > 0.2 && !half.1);
+        assert_eq!(fades(LASTS + EASES_OUT, true), (0.0, true));
+        // Between a burst's shots it goes at once, for the next one to flash again.
+        assert_eq!(fades(LASTS, false), (1.0, true));
     }
 
     #[test]

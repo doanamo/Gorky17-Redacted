@@ -302,7 +302,8 @@ fn frame(found: Found, floors: Option<&crate::render::ground::Floors>, view: Vie
                 }
                 light.colour = std::array::from_fn(|k| old.colour[k].max(light.colour[k]));
             }
-            if strength > BURST && was < FAINT * strength {
+            // (An attack's own gusts throw the mist about at a muzzle: mist/attacks.rs.)
+            if area > 0.0 && strength > BURST && was < FAINT * strength {
                 s.bursts.push((light.place, ((strength - BURST) / (FULL - BURST)).min(1.0)));
             }
             s.lights.push(light);

@@ -628,7 +628,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "effect-lights",
         default: "true",
         kind: Kind::Switch,
-        description: "Lets gunshots, explosions, beams, electricity and fire light the ground and the characters in battles, and the characters cast shadows in that light. Off: as the original, effects light nothing.",
+        description: "Lets gunshots, explosions, beams, electricity and fire light the ground and the characters in battles, and the characters and the scenery cast shadows in that light. Off: as the original, effects light nothing.",
     },
     Setting {
         section: "Lighting",
