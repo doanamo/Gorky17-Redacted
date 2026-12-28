@@ -207,7 +207,7 @@ pub struct Unit {
     /// Turns left flammable (fighter_start_state: 3, one more in the enemies' turn; not started
     /// while burning, which it refreshes instead): a hit of an attack in
     /// `items::IGNITING_ATTACK_KINDS` or of most of the heroes' guns and explosives sets it
-    /// burning (unless its armour is immune to fire) and clears it.
+    /// burning (unless its kind or armour is immune to fire; flammable_fire.rs) and clears it.
     #[at(0x2_48ec)]
     flammable: i32,
     /// Non-zero while it defends: hits on it do half the damage.
@@ -617,6 +617,8 @@ pub struct BestiaryKind {
 /// `bestiary_known`'s slot for the armour class (slots 1-8 are the immunities, in the order of
 /// `Item::immune`).
 pub const BESTIARY_ARMOUR: u32 = 9;
+/// The bestiary's immunity slot for fire: the damage type and burning.
+pub const IMMUNITY_FIRE: u32 = 1;
 /// The bestiary's immunity slots for the two states that take turns away: freezing (frozen, the
 /// liquid nitrogen thrower) and the tranquilizer (darts, the stun grenade, the stun gun).
 pub const IMMUNITY_FREEZE: u32 = 5;
@@ -1265,11 +1267,11 @@ pub fn message_update();
 #[game_function(0x004c_8d50, thiscall, sure, hook = replace)]
 pub fn message_draw(this: ScreenMessage);
 
-/// Thiscall on the bestiary, (unit, slot): looks up the unit's kind; slot 1-8 is an immunity, true when immune, the first time also floating `string.tab` 800 + slot ("Osłona przed …") over the unit and marking it shown (2); 9 the armour class, made known. Called by fighter_take_hit (the damage type), fighter_start_state (the states), enemy_plan (3, a Decoy) and two energy weapons' hits (4); hooked (immunity_messages.rs: the message every time).
+/// Thiscall on the bestiary, (unit, slot): looks up the unit's kind; slot 1-8 is an immunity, true when immune, the first time also floating `string.tab` 800 + slot ("Osłona przed …") over the unit and marking it shown (2); 9 the armour class, made known. Called by fighter_take_hit (the damage type), fighter_start_state (the states), enemy_plan (3, a Decoy) and two energy weapons' hits (4); hooked (immunity_messages.rs: the message every time; flammable_fire.rs: no fire immunity while flammable).
 #[game_function(0x004c_aa80, thiscall, sure, hook = replace)]
 pub fn bestiary_reveal(this: Bestiary, unit: Unit, slot: u32) -> u32;
 
-/// What the player knows of the unit's kind (BESTIARY): slots 1-8 1 when known to be immune to that damage type, else 0; slot 9 (BESTIARY_ARMOUR) its armour class once known, else -1. Reads only; called by cursor_text_draw alone (its icons); hooked (stun_resistance.rs: a stun an enemy has had shows as that immunity).
+/// What the player knows of the unit's kind (BESTIARY): slots 1-8 1 when known to be immune to that damage type, else 0; slot 9 (BESTIARY_ARMOUR) its armour class once known, else -1. Reads only; called by cursor_text_draw alone (its icons); hooked (stun_resistance.rs: a stun an enemy has had shows as that immunity; flammable_fire.rs: no fire immunity while flammable).
 #[game_function(0x004c_acf0, thiscall, sure, hook = replace)]
 pub fn bestiary_known(this: Bestiary, unit: Unit, slot: u32) -> i32;
 

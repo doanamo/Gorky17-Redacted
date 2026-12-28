@@ -313,6 +313,9 @@ pub struct State {
     /// other (fire_combo.rs; by default an attack that sets a flammable target on fire goes for
     /// the flammable heroes first).
     pub fire_combo: bool,
+    /// --no-flammable-beats-immunity: a flammable fighter immune to fire stays immune, as the
+    /// original (flammable_fire.rs; by default being flammable takes the immunity away).
+    pub flammable_fire: bool,
     /// --no-uzi-hits-each-tile: the Uzi's burst hits a unit once however many of its three tiles
     /// the unit stands on, as the original (uzi_burst.rs; by default once a tile, a little weaker).
     pub uzi_hits_each_tile: bool,
@@ -1227,6 +1230,7 @@ fn game() {
         boss_attack_camera: on("--fix-boss-attack-camera"),
         grandma_turn: on("--fix-grandma-turn"),
         fire_combo: on("--flammable-combo"),
+        flammable_fire: on("--flammable-beats-immunity"),
         soldier_gun_falloff: on("--soldier-gun-falloff"),
         uzi_hits_each_tile: on("--uzi-hits-each-tile"),
         soldier_best_shots: on("--soldier-best-shots"),

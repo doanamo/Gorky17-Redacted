@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, fonts, text_edges};
-use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, grandma_turn, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_gun_recharge, stun_resistance, stun_turns, turn_speed, unit_cards, uzi_burst, weapon_levels};
+use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, flammable_fire, grandma_turn, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_gun_recharge, stun_resistance, stun_turns, turn_speed, unit_cards, uzi_burst, weapon_levels};
 use crate::game::items::{bag_rows, chest_take, dynamic_loot, empty_chests, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, loading_fade, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
 use crate::game::motion::{area_markers, blood, camera, camera_return, claw_lift, effects, facing_arrows, popup_slide, screen_rects, shock_fade, square_marks, ui_mouse};
@@ -168,10 +168,11 @@ pub fn install() {
             // The Uzi's burst hits once for each tile of a large enemy it covers (uzi_burst.rs).
             let damage = uzi_burst::damage(this, damage, weapon, attacker);
             let before = battle_replay::health(this);
-            let result = match enemy_moves::take_hit(this, damage, weapon, attacker) {
+            // A flammable fighter's armour doesn't stop fire (flammable_fire.rs).
+            let result = flammable_fire::without_armour_immunity(this, || match enemy_moves::take_hit(this, damage, weapon, attacker) {
                 Flow::Done(result) => result,
                 Flow::RunOriginal => battle::fighter_take_hit::original(this, damage, weapon, attacker),
-            };
+            });
             battle_replay::hit(this, damage, attacker, before);
             Flow::Done(result)
         }),
@@ -252,15 +253,14 @@ pub fn install() {
             }
             // The Uzi's burst counts each tile of a large enemy it covers (uzi_burst.rs).
             let burst = uzi_burst::begin(weapon, attacker, (x, y), (to_x, to_y));
-            let flow = double_hit::hit(weapon, attacker, x, y, to_x, to_y, apply);
-            if !burst {
-                return flow;
-            }
-            let result = match flow {
+            // Who is flammable now has no protection from this impact's fire (flammable_fire.rs).
+            let result = flammable_fire::impact(|| match double_hit::hit(weapon, attacker, x, y, to_x, to_y, apply) {
                 Flow::Done(result) => result,
                 Flow::RunOriginal => battle::weapon_hit::original(weapon, attacker, x, y, to_x, to_y, apply),
-            };
-            uzi_burst::over();
+            });
+            if burst {
+                uzi_burst::over();
+            }
             Flow::Done(result)
         }),
         // The heroes' flame and Ion Rifle beam from the gun (gun_height.rs).
@@ -275,11 +275,23 @@ pub fn install() {
         battle::weapon_attack_roll::replace(weapon_levels::roll),
         // One-turn stuns, then a stun an enemy has had resisted for the rest of the battle and
         // shown as that immunity (stun_turns.rs, stun_resistance.rs, immunity_messages.rs).
-        heroes::fighter_start_state::replace(stun_turns::start),
         // The Stun Gun's longer recharge (stun_gun_recharge.rs).
         bridge::items::stun_gun_fired::replace(stun_gun_recharge::fired),
-        battle::bestiary_reveal::replace(immunity_messages::reveal),
-        battle::bestiary_known::replace(stun_resistance::known),
+        // A flammable fighter has no immunity to fire (flammable_fire.rs).
+        heroes::fighter_start_state::replace(|target, kind, attacker| {
+            Flow::Done(flammable_fire::start(target, kind, || match stun_turns::start(target, kind, attacker) {
+                Flow::Done(started) => started,
+                Flow::RunOriginal => heroes::fighter_start_state::original(target, kind, attacker),
+            }))
+        }),
+        battle::bestiary_reveal::replace(|bestiary, unit, slot| match flammable_fire::immunity(unit, slot) {
+            Flow::RunOriginal => immunity_messages::reveal(bestiary, unit, slot),
+            done => done,
+        }),
+        battle::bestiary_known::replace(|bestiary, unit, slot| match flammable_fire::immunity(unit, slot) {
+            Flow::RunOriginal => stun_resistance::known(bestiary, unit, slot),
+            done => done,
+        }),
         canvas::game_file_read_line::replace(texts::read_line),
         heroes::hero_apply_healing_item::replace(gas_antidote::apply),
         menu::load_game::replace(|path| {

@@ -29,6 +29,7 @@
 //! Prints `gorky17: fire combo: NAME …` for each enemy planned while a flammable hero stands
 //! (also with `--no-flammable-combo`).
 
+use super::flammable_fire::fire_proof_armour;
 use bridge::battle::{self, ReachList, Unit};
 use bridge::items::{IGNITING_ATTACK_KINDS, Item, SECONDARY_ATTACK_HEALTH};
 use bridge::{Flow, Var, world};
@@ -184,7 +185,7 @@ fn let_in(unit: Unit) {
 }
 
 /// The grid cells of the heroes (`is_hero`, as the planner counts them: the allies too) that are
-/// flammable and whose armour is not immune to fire (the fire state's own check).
+/// flammable and whose armour does not stop the fire (flammable_fire.rs: by default none does).
 fn flammable_heroes() -> Vec<(i32, i32)> {
     let Some(grid) = battle::GRID.get() else { return Vec::new() };
     let (width, height) = (grid.width().get(), grid.height().get());
@@ -193,17 +194,12 @@ fn flammable_heroes() -> Vec<(i32, i32)> {
         for x in 0..width {
             let Some(object) = grid.cell(x, y).and_then(|cell| cell.unit) else { continue };
             let Some(unit) = Unit::of(object) else { continue };
-            if object.is_hero() && unit.flammable().get() > 0 && !fire_proof(unit) {
+            if object.is_hero() && unit.flammable().get() > 0 && !fire_proof_armour(unit) {
                 cells.push((x, y));
             }
         }
     }
     cells
-}
-
-/// The unit's armour is immune to fire (its first immunity, which the fire state checks).
-fn fire_proof(unit: Unit) -> bool {
-    unit.armour().get().and_then(|armour| armour.immune(0).get_checked()).is_some_and(|immune| immune.get() != 0)
 }
 
 /// Logs what the enemy planned while flammable heroes stand: its attack's kind, the damage the

@@ -154,6 +154,16 @@
   thrower and Molotov: `ReproBattle.sh` with `BattleShock.txt` and
   `--repair-items "1000;state 01b_sfinks 4;equip WEAPON Sullivan"` (plus `ammo AMMO Sullivan 30` for a gun) sets the
   spider burning (count 3) at the hit; the Molotov set Sullivan, beside it, burning too.
+- **Fire immunity against flammability:** no kind of enemy resists flammability (slot 8), so the seven immune to fire
+  (Cutter Pill, Invisible, Jet Elmer, Pain God, Sister of Mercy, SmokeRider, Stinger) do become flammable; but the
+  igniting hit clears the count first and burning is then refused, so in the original the bottle is wasted on them. The
+  Kevlar vest is the one armour that stops fire. Burning's damage at the turn's start asks no immunity.
+- **Port, flammable beats fire immunity** (`flammable_fire.rs`): while a fighter is flammable, and through the impact
+  that ignites it (which clears the count before it asks), the bestiary's fire slot answers no and its armour's fire
+  immunity is off, for burning, fire damage, the cards and the damage preview. Once burning it is protected again: a
+  further flame thrower hit does nothing, as one bottle opens it to one ignition. Checking: a start logs `flammable: NAME
+  burns despite its fire immunity`; a replay of `03__museum_corner` with vodka and then the flame thrower on the Jet
+  Elmer, played with the switch on and off.
 - **Counting down** (`f_004903d0` with 2): every count goes down by one at the end of the fighter's own side's turn: the
   heroes' as the enemies' turn starts, the enemies' as it ends. A fighter misses its side's turns while the count is
   above 0. So an enemy stunned in the player's turn misses its next 2 turns (seen in a run); by the same rule a hero

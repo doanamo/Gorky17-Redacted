@@ -163,7 +163,8 @@
 - **Port, the fire combo** (`fire_combo.rs`): the attacks whose hit sets a flammable target burning
   (`IGNITING_ATTACK_KINDS`: Garcia Long and the Headnail's) go for the flammable heroes. Only the Hornet makes heroes
   flammable, and only `01__port_park` puts Hornets with Garcias (no battle has Hornets with Headnails). While an enemy
-  plans with a flammable hero on the grid whose armour is not immune to fire (the fire state's check), a healthy enemy's
+  plans with a flammable hero on the grid whose armour does not stop the fire (only with
+  `--no-flammable-beats-immunity` can it: `Interface.md`, "States and the status label"), a healthy enemy's
   igniting attack that `secondaryWeapon` would leave out has it cleared until the plan is committed, and `weapon_reach`
   of an igniting attack gives each reach tile whose hit (`Item::hit_tiles`) covers such a hero efficiency 255 (2.55
   times the usual 100, the most the byte holds) in the planner's list, and an attack let in that way 0 on its other

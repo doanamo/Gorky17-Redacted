@@ -48,7 +48,7 @@ use super::unit_cards::{self, Row};
 use crate::game::items::item_tooltip::LEVEL_TEXT;
 use crate::game::texts;
 use bridge::battle::{
-    AimMode, BESTIARY, BESTIARY_ARMOUR, BattleMode, GRID, Unit, aim_mode_draw, bestiary_known,
+    AimMode, BESTIARY, BESTIARY_ARMOUR, BattleMode, GRID, IMMUNITY_FIRE, Unit, aim_mode_draw, bestiary_known,
     fighter_weapon_skill, tile_at,
 };
 use bridge::canvas::get_string;
@@ -57,6 +57,7 @@ use bridge::input::{MOUSE_X, MOUSE_Y};
 use bridge::items::{DAMAGE_TYPES, Item};
 use bridge::{Flow, GuestValue, Var};
 use super::uzi_burst;
+use super::flammable_fire;
 use super::weapon_levels::{self, UNROLLED_KINDS};
 use std::f64::consts::PI;
 use std::sync::Mutex;
@@ -222,7 +223,9 @@ fn known_defence(target: Unit, weapon: Item) -> (bool, Armour) {
     let armour_item = target.armour().get();
     let item_value = armour_item.map_or(0, |a| value(a.armour_value()));
     let bonus = value(target.armour_bonus());
-    let slot = DAMAGE_TYPES.iter().position(|&t| t == value(weapon.kind()));
+    // Being flammable takes the immunity to fire away (flammable_fire.rs).
+    let unprotected = flammable_fire::unprotected(target);
+    let slot = DAMAGE_TYPES.iter().position(|&t| t == value(weapon.kind())).filter(|&s| !(unprotected && s as u32 + 1 == IMMUNITY_FIRE));
     if target.object().is_hero() {
         let immune = slot.zip(armour_item).is_some_and(|(s, a)| value(a.immune(s as u32)) != 0);
         return (immune, Armour::Subtracted(bonus.max(item_value)));

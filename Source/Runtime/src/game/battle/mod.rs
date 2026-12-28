@@ -17,6 +17,7 @@ pub mod enemy_health;
 pub mod enemy_moves;
 pub mod enemy_turn;
 pub mod fire_combo;
+pub mod flammable_fire;
 pub mod grandma_turn;
 pub mod group_camera;
 pub mod gun_falloff;

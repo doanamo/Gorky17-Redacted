@@ -884,6 +884,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Difficulty",
+        name: "flammable-beats-immunity",
+        default: "true",
+        kind: Kind::Switch,
+        description: "A fighter made flammable, by vodka or petrol, loses its protection from fire until that wears off or it is set ablaze, so enemies immune to fire can burn too. Off: as the original, it stays immune.",
+    },
+    Setting {
+        section: "Difficulty",
         name: "uzi-hits-each-tile",
         default: "true",
         kind: Kind::Switch,
