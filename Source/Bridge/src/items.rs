@@ -90,6 +90,12 @@ pub struct Item {
     /// unit it hits; below 0 for a miss.
     #[at(0x1a9c)]
     rolled_damage: i32,
+    /// The enemy turns still to start before a weapon that recharges can fire again, only in
+    /// those classes (`Item::has_charges`): firing sets it (vtable +0xc8: 3 or 4 by the class),
+    /// `enemy_turn_start` takes one (vtable +0xc0), the weapon is ready at 0 (vtable +0xcc) and
+    /// `return_control` clears it (vtable +0xd4).
+    #[at(0x1ab4)]
+    recharge: i32,
 }
 
 /// Where an item on the ground is drawn (`item_draw`): x, y, z and the angle, through pointers.
@@ -119,6 +125,10 @@ impl Item {
         let p = ItemPlacement(self.0);
         Some([p.x().get_checked()?, p.y().get_checked()?, p.z().get_checked()?, p.angle().get_checked()?])
     }
+    /// Whether it is a weapon that recharges after a shot (`recharge` is only theirs).
+    pub fn recharges(self) -> bool {
+        self.weapon() != 0 && self.has_charges() != 0
+    }
     /// The item id of the ammo a weapon uses, if it points at one (None for a weapon thrown
     /// itself and for other items).
     pub fn ammo_id(self) -> Option<u32> {
@@ -139,7 +149,7 @@ impl Item {
     /// the others always hit).
     #[slot(0xc4)]
     pub fn can_miss(self) -> u32;
-    /// The charges left (vtable +0xd8).
+    /// The turns its recharge still takes, 0 when it is ready (vtable +0xd8; `Item::recharge`).
     #[slot(0xd8)]
     pub fn charges(self) -> i32;
     /// The tiles a hit at tile `to` from tile `from` covers, written to `tiles` (x, y bytes each)
@@ -358,6 +368,10 @@ pub fn item_set_place(this: Item, place: u32);
 /// hit areas.
 #[game_function(0x004b_4c10, untyped, guess)]
 pub fn weapon_create();
+
+/// Fastcall on a Stun Gun (vtable +0xc8 of its class, 0x50c5f8, classType 24, the Stun Gun's alone): it has fired: `recharge` to 4; hooked (stun_gun_recharge.rs).
+#[game_function(0x004b_9ca0, fastcall, sure, hook = replace)]
+pub fn stun_gun_fired(this: Item);
 
 /// The weapon classes' shared constructor: binds the script variables classType (the attack
 /// kind, +0x1a68), secondaryWeapon, max_damage (the damage, +0x1a70), longAttack,

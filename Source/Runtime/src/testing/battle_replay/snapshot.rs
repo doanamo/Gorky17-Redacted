@@ -9,7 +9,8 @@
 //!   the game keeps outside the script (away, the states' turns and their attacker, defending,
 //!   acted, counter flags, appearing), hand and armour, for an enemy the stuns it resists
 //!   (stun_resistance.rs), and for a hero the turn's action cost and its weapon levels;
-//! - **item**: id, owner, place, deleted, enabled;
+//! - **item**: id, owner, place, deleted, enabled, and for a weapon that recharges the turns
+//!   that still takes;
 //! - **object** (any other with a script): deleted, enabled, and for an obstacle (a barrel, a
 //!   crate) its grid square and away;
 //! - and for each, every **script variable** of its script instance (health, action points,
@@ -402,6 +403,9 @@ pub fn capture(point: Point) -> Snapshot {
             props.push(Prop::new("place", [item.place().get().map_or(0, |p| p.get())]));
             props.push(Prop::new("deleted", [item.deleted().get()]));
             props.push(Prop::new("enabled", [object.enabled().get()]));
+            if item.recharges() {
+                props.push(Prop::new("recharge", [item.recharge().get()]));
+            }
             "item"
         } else if !variables(object).is_empty() {
             props.push(Prop::new("deleted", [object.deleted().get()]));
@@ -554,6 +558,9 @@ pub fn restore(snapshot: &Snapshot) -> Vec<String> {
                 }
                 if let Some(enabled) = block.int("enabled") {
                     object.enabled().set(enabled as u32);
+                }
+                if let Some(turns) = block.int("recharge").filter(|_| item.recharges()) {
+                    item.recharge().set(turns as i32);
                 }
             }
             _ => {

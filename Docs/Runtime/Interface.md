@@ -160,8 +160,18 @@
   stunned in the player's turn would miss 1 and one stunned by an enemy (count 3) 3 (not checked).
 - **Stuns again:** nothing in the original limits how often a fighter is stunned: a stun started on a stunned fighter
   sets its count anew, and one that has run out can start again at once, so a party with enough darts and stun grenades
-  keeps any enemy, a boss too, from acting. The stun gun and the liquid nitrogen thrower recharge for a turn after a
-  shot ("Ładowanie" over the hero), so each alone cannot.
+  keeps any enemy, a boss too, from acting. The stun gun and the liquid nitrogen thrower recharge after a shot
+  ("Ładowanie" over the hero), so each alone cannot.
+- **Recharging:** six weapon classes hold a count of turns on the weapon itself, the number on the panel's battery:
+  firing sets it (the stun gun 4, the others 3 or 4), each start of the enemies' turn takes one (all weapons, in a bag
+  too) and at 0 it can fire again, so a stun gun fired in turn 1 is ready in turn 5 (seen in a run). `return_control`
+  clears it on every weapon while a battle runs: each battle starts with all ready, and a script that gives the player
+  control back in the middle of one would recharge them too (not seen in a run).
+- **Port, slower Stun Gun** (`stun_gun_recharge.rs`, `--stun-gun-recharge TURNS`, 4 the original): the Stun Gun's class
+  is its own (classType 24), so a hook on its fired method changes no other weapon. Its stun is the darts' but costs
+  nothing, so with a short recharge the darts pile up. Battle replays keep the count (`recharge`), so one played from a
+  later turn has the gun as it was. Checking: each shot logs `stun gun recharge: …`; a replay's `turns/` files list the
+  count turn by turn.
 - **Freeze and tranquilizer immunities** are the bestiary's slots 5 and 6, which are also the damage types of the
   nitrogen thrower (2) and the stun weapons (9): a stun weapon's hit asks `bestiary_reveal` for the slot in
   `fighter_start_state`, then again in `fighter_take_hit` right after the state started (seen in a run).

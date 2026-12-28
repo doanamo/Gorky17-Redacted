@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, fonts, text_edges};
-use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, grandma_turn, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_resistance, stun_turns, turn_speed, unit_cards, uzi_burst, weapon_levels};
+use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, grandma_turn, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_gun_recharge, stun_resistance, stun_turns, turn_speed, unit_cards, uzi_burst, weapon_levels};
 use crate::game::items::{bag_rows, chest_take, dynamic_loot, empty_chests, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, loading_fade, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
 use crate::game::motion::{area_markers, blood, camera, camera_return, claw_lift, effects, facing_arrows, popup_slide, screen_rects, shock_fade, square_marks, ui_mouse};
@@ -276,6 +276,8 @@ pub fn install() {
         // One-turn stuns, then a stun an enemy has had resisted for the rest of the battle and
         // shown as that immunity (stun_turns.rs, stun_resistance.rs, immunity_messages.rs).
         heroes::fighter_start_state::replace(stun_turns::start),
+        // The Stun Gun's longer recharge (stun_gun_recharge.rs).
+        bridge::items::stun_gun_fired::replace(stun_gun_recharge::fired),
         battle::bestiary_reveal::replace(immunity_messages::reveal),
         battle::bestiary_known::replace(stun_resistance::known),
         canvas::game_file_read_line::replace(texts::read_line),

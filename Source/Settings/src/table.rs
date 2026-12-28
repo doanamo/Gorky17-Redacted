@@ -870,6 +870,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Difficulty",
+        name: "stun-gun-recharge",
+        default: "8",
+        kind: Kind::Integer { min: 1, max: 99 },
+        description: "How many turns the Stun Gun takes to recharge after a shot, 1-99; every battle starts with it ready (8: one shot in most battles; 4: as the original).",
+    },
+    Setting {
+        section: "Difficulty",
         name: "stun-resistance",
         default: "true",
         kind: Kind::Switch,

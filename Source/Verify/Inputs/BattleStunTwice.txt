@@ -3,7 +3,7 @@
 # again in the next, which the spider resists ("stun resistance: … resists slot 6", the
 # immunity's text "Osłona przed ogłuszeniem" floating over it). After each shot the mouse rests
 # on the spider, so its card shows the tranquilizer's icon from the first. The stun gun and the
-# nitrogen thrower recharge for a turn after a shot, so only the dart gun fires twice here. The
+# nitrogen thrower recharge for some turns after a shot, so only the dart gun fires twice here. The
 # weapon is given before the battle, so its replay (turn 2 has `resists 0 1`) plays back.
 # Usage: INPUT=Source/Verify/Inputs/BattleStunTwice.txt Source/Verify/Repro/ReproBattle.sh
 #   --background --deterministic --quit-after-frames 3200 --quit-after-script 60

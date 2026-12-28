@@ -96,8 +96,9 @@
   `NAME@2`. Beside them: a unit's grid square, flags (away, enabled, deleted), the states' turn counts and their
   attacker, defending, `acted` (enemies only: in a hero it is uninitialized memory), effects, counter and appear fields,
   hand and armour, a hero's action cost, turn record, pending experience and weapon levels; an item's owner, place,
-  deleted, enabled; an obstacle's grid square and away (it can be pushed; `object` blocks of older replays lack them,
-  and a restore then leaves it on its first square); battle-wide the seed, the active hero, the Distractors made
+  deleted, enabled, and the turns a weapon still recharges; an obstacle's grid square and away (it can be pushed;
+  `object` blocks of older replays lack them, and a restore then leaves it on its first square); battle-wide the seed,
+  the active hero, the Distractors made
   (`distractors`, also written back by a restore) and the bestiary. A property that names an object (attacker, hand,
   armour, the active hero) is written only when its pointer is one of the level's objects, else as `-`: the game sets
   a fighter's state attacker nowhere but in `fighter_start_state` (`f_004900f0`), not when the fighter is built, so
