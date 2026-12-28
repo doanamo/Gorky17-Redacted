@@ -957,7 +957,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "full-loading-spinner",
         default: "true",
         kind: Kind::Switch,
-        description: "The loading spinner turns at least twice, so a quick load doesn't just flash it by. Off: it can vanish at once.",
+        description: "The loading spinner turns until the location is ready to show, at least twice. Off: as the original, it can vanish at once, and a black screen follows while the loading ends.",
     },
     Setting {
         section: "General",

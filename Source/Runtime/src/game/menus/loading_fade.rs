@@ -9,9 +9,9 @@
 //!
 //! **Here** the end of the loading screen (`stop_loading_animation`) starts a fade of our own: the
 //! window darkens the finished frame, everything on it included (`display::set_dark`), by a share
-//! worked out for each drawn frame, eased at both ends. It starts with the location's first frame,
-//! whatever comes between, and a slow frame moves it on by `LONGEST_FRAME` at most: the first ones,
-//! which make the location's textures, would otherwise skip its beginning.
+//! worked out for each drawn frame, eased at both ends. It starts with the location's first frame
+//! shown, after those the spinner covers (loading.rs), and a slow frame moves it on by
+//! `LONGEST_FRAME` at most.
 //!
 //! **The game's own fade** runs on meanwhile, only its quad is not drawn (`FADE_LEVEL` is 0 during
 //! the drawing), so what waits for it (scripts, replays, `camera_return.rs`) sees no difference. A
@@ -69,6 +69,9 @@ pub fn loaded() {
 
 /// Before `draw_screen`: how dark the window shows this frame.
 pub fn before_draw() {
+    if crate::game::menus::loading::held() {
+        return;
+    }
     let Some(mut fade) = FADE.get().filter(|_| CURRENT_SCREEN.get() == SCREEN_LOCATION) else { return };
     if crate::render::original_look::live() {
         FADE.set(None);

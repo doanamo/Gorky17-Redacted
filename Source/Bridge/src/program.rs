@@ -20,6 +20,10 @@ pub const TICK_RATE: Var<f32> = Var::at(0x0051_c7c0);
 /// due at TIMER_START + n / TICK_RATE, and runs at main_loop's first look after that.
 pub const TIMER_START: Var<f64> = Var::at(0x0053_5770);
 pub const TIMER_TICKS: Var<u32> = Var::at(0x0053_5764);
+/// Set by whoever kept the game from ticking for long (change_location after its loading):
+/// main_loop then starts the tick timer and the fraction anew at its next pass, instead of running
+/// every tick missed.
+pub const RESTART_CLOCK: Var<bool> = Var::at(0x0053_d0d0);
 /// The quit state: 0 running, 1 close asked (the window procedure sets it for WM_CLOSE), 2 ending; the message pump ends the game when it is set.
 pub const QUIT: Var<u32> = Var::at(0x0053_5888);
 /// The current location's or battle's level (the object its .lev file makes); none while no

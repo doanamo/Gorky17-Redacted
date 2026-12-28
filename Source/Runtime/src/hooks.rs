@@ -588,16 +588,18 @@ pub fn install() {
             quick_save::frame()
         }),
         // A battle or cutscene starting or ending shows the hidden panel (hud_restore.rs); the
-        // blood is drawn under what came after it (blood.rs). The fade in after loading
-        // (loading_fade.rs).
+        // blood is drawn under what came after it (blood.rs). The spinner held over the
+        // first frames after loading (loading.rs) and the fade in after them (loading_fade.rs).
         program::draw_screen::replace(|| {
             hud_restore::frame();
             blood::draw_order();
+            loading::before_draw();
             loading_fade::before_draw();
             if let Flow::RunOriginal = ui_mouse::draw_screen() {
                 program::draw_screen::original();
             }
             loading_fade::after_draw();
+            loading::after_draw();
             Flow::Done(())
         }),
         bridge::camera::camera_load_background::replace(crate::render::background_plane::load),
@@ -644,6 +646,7 @@ pub fn install() {
         panel::panel_hero_changed::replace(panel_hero::hero_changed),
         // The cinematic's caption fades by the time since its video started (render/caption.rs).
         video::play_video_file::replace(|name, second, third, fourth| {
+            loading::end("a video");
             crate::render::caption::video_started();
             let flow = video_skip::play_video_file(name, second, third, fourth);
             if let Flow::RunOriginal = flow {

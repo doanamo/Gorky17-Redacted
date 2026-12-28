@@ -298,6 +298,12 @@ pub fn frame_finished() {
     if !hardware() {
         return;
     }
+    if crate::game::menus::loading::held() {
+        // The window still shows the loading screen, which has no cursor.
+        s.drawn.frames.clear();
+        show(&mut s, None);
+        return;
+    }
     if crate::render::original_look::drawing() {
         // The original's look shown in the window draws the game's own cursor into its picture:
         // the Mac's is hidden meanwhile (else both showed, the game's a tick behind). A picture

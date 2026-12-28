@@ -31,8 +31,17 @@
 - **Not held** in the main/Escape menu (one screen) or at start-up. Unverified: which screen the videos run under.
 
 ## The loading spinner
-- **The game drops the spinner as soon as loading ends**, so on a fast Mac it only flashes; the port holds it for two
-  full turns (`loading.rs`, capped at 10 s). Checked by the `newgame` group.
+- **The game drops the spinner before the loading is over:** `change_location` flips two black frames after it, then come
+  the rest of `load_game` and the location's first frames, in which its textures and the port's shaders are made (the
+  first can take over a second, the second is slow too).
+- **Port** (`loading.rs`): the presenter's thread goes on turning the spinner (`display::hold`) until a frame of the
+  location is drawn in normal time, and for two full turns at least; the frames drawn meanwhile are not shown, only
+  their textures given back. The game's thread can't do it: it is busy inside single long frames. The game's clock
+  starts anew after each slow frame through `main_loop`'s own flag (`RESTART_CLOCK`), or it would run every tick missed.
+- **Deterministic runs** keep the game's own spinner for two turns and hold nothing. Checked by the `newgame` group.
+- **Check:** a run without `--deterministic`, with `--background --load N --trace-game --log-pacing`: `spinner held`
+  says how long, the longest time between two pictures and the frames covered; the frames after it have a normal `work`
+  (its own frame's includes the wait for the second turn).
 
 ## The fade in after loading
 - **The original fades in only a loaded save:** the load slot's click sets the fade's level to 1, and `load_game`

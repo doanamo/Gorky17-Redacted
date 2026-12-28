@@ -62,6 +62,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use crate::render::fonts::Shown;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 use winit::window::Window;
 
 /// The game's screen: 640×480, 16 bits per pixel.
@@ -182,9 +183,9 @@ unsafe impl Send for SendLayer {}
 
 /// The newest frame from the game thread, waiting for the presenter thread.
 /// With the original's picture to fade over it (`set_fade`), taken when the frame is: a frame
-/// shows the fade set for it, never one set for a later or earlier frame. The last: how dark it
-/// is shown (`set_dark`).
-static FRAME: Mutex<Option<(Frame, Option<(FadePicture, f32)>, f32)>> = Mutex::new(None);
+/// shows the fade set for it, never one set for a later or earlier frame. Then how dark it
+/// is shown (`set_dark`), and whether it came during a hold (`hold`): such a frame is never shown.
+static FRAME: Mutex<Option<(Frame, Option<(FadePicture, f32)>, f32, bool)>> = Mutex::new(None);
 /// The width in pixels of the picture's rectangle in the window (`fit`), for the Direct3D
 /// path's choice of resolution (render/renderer.rs).
 pub static PICTURE_WIDTH: AtomicU32 = AtomicU32::new(WIDTH as u32);
@@ -983,7 +984,8 @@ pub fn submit_picture_sized(picture: Vec<u16>, width: usize) {
 /// again over it (`shown`: the pixels it stands for are in `picture` too, so an equal picture has
 /// an equal `shown`) (ddraw.rs).
 pub fn submit_screen(picture: Vec<u16>, width: usize, video: Option<VideoPicture>, shown: Option<Arc<Shown>>) {
-    {
+    let held = holding();
+    if !held {
         let mut last = LAST.lock().unwrap();
         // With the fps overlay a repeated picture is shown again when the overlay's text has
         // changed since (twice a second), so it updates; not every repeat: in deterministic runs
@@ -1003,8 +1005,60 @@ pub fn submit_screen(picture: Vec<u16>, width: usize, video: Option<VideoPicture
     }
     let layer = NEXT_LAYER.lock().unwrap().take();
     let fade = FADE.lock().unwrap().take();
-    *FRAME.lock().unwrap() = Some((Frame::Picture(picture, width, layer, video, shown), fade, dark()));
+    *FRAME.lock().unwrap() = Some((Frame::Picture(picture, width, layer, video, shown), fade, dark(), held));
     wake_presenter();
+}
+
+/// A picture shown during a hold: 640 × 480 RGB 565, and what the window draws again over it.
+pub struct HeldPicture {
+    pub picture: Vec<u16>,
+    pub shown: Option<Arc<Shown>>,
+}
+
+/// The pictures the presenter shows by itself, over and over, instead of the game's frames.
+struct Hold {
+    pictures: Vec<HeldPicture>,
+    /// The first one shown, from when on, and how long each stays.
+    first: usize,
+    since: Instant,
+    step: Duration,
+    /// How many were shown, when the last was, and the longest time between two.
+    count: u32,
+    last: Instant,
+    longest: Duration,
+}
+
+static HOLD: Mutex<Option<Hold>> = Mutex::new(None);
+/// A hold never lasts longer than this: nothing that forgets to end it can hide the game.
+const LONGEST_HOLD: Duration = Duration::from_secs(10);
+
+/// Shows `pictures` in turn, `step` each, from the one numbered `first`, however busy the game's
+/// thread is, and none of the game's frames until `release` (game/menus/loading.rs). Game thread.
+pub fn hold(pictures: Vec<HeldPicture>, first: usize, step: Duration) {
+    if pictures.is_empty() {
+        return;
+    }
+    let now = Instant::now();
+    *HOLD.lock().unwrap() = Some(Hold { pictures, first, since: now, step, count: 0, last: now, longest: Duration::ZERO });
+    wake_presenter();
+}
+
+/// Ends the hold: the game's next frame is shown, the last held picture until then. How many were
+/// shown and the longest time between two; None without a hold.
+pub fn release() -> Option<(u32, Duration)> {
+    let hold = HOLD.lock().unwrap().take()?;
+    *LAST.lock().unwrap() = None;
+    Some((hold.count, hold.longest))
+}
+
+/// Whether a hold is on.
+fn holding() -> bool {
+    HOLD.lock().unwrap().as_ref().is_some_and(|h| h.since.elapsed() < LONGEST_HOLD)
+}
+
+/// The last picture handed over (`submit_screen`), if no Direct3D frame came after it.
+pub fn last_picture() -> Option<Vec<u16>> {
+    LAST.lock().unwrap().clone()
 }
 
 /// How dark the window shows the frames handed over now (the bits of 0 to 1), and the last
@@ -1073,7 +1127,7 @@ pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: 
     // the GPU it has none).
     *SHOWN_LAYER.lock().unwrap() = layer.as_ref().map(|l| Layer { pixels: if crate::game::menus::comparison_shots::keep_shown_layers() { l.pixels.clone() } else { Vec::new() }, letters: l.letters.clone(), ..*l });
     let fade = FADE.lock().unwrap().take();
-    *FRAME.lock().unwrap() = Some((Frame::Texture(SharedTexture(texture), frame, columns, layer, interface, letters), fade, dark()));
+    *FRAME.lock().unwrap() = Some((Frame::Texture(SharedTexture(texture), frame, columns, layer, interface, letters), fade, dark(), holding()));
     wake_presenter();
 }
 
@@ -1083,7 +1137,7 @@ pub fn submit_original(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame:
     *LAST.lock().unwrap() = None;
     NEXT_LAYER.lock().unwrap().take();
     let fade = FADE.lock().unwrap().take();
-    *FRAME.lock().unwrap() = Some((Frame::Original(SharedTexture(texture), frame, columns), fade, dark()));
+    *FRAME.lock().unwrap() = Some((Frame::Original(SharedTexture(texture), frame, columns), fade, dark(), holding()));
     wake_presenter();
 }
 
@@ -2389,7 +2443,16 @@ impl Display {
             started.send(Ok(())).ok();
             let mut presenter = Presenter { gpu, layer: sendable.0, timing: Vec::new() };
             // Until the window goes (`Display`'s drop ends the channel).
-            while woken.recv().is_ok() {
+            // During a hold it wakes by itself for the next picture.
+            use std::sync::mpsc::RecvTimeoutError;
+            let next = || {
+                let step = HOLD.lock().unwrap().as_ref().map(|h| h.step);
+                match step {
+                    Some(step) => !matches!(woken.recv_timeout(step), Err(RecvTimeoutError::Disconnected)),
+                    None => woken.recv().is_ok(),
+                }
+            };
+            while next() {
                 let began = std::time::Instant::now();
                 let changed = presenter.present();
                 crate::testing::pacing::present(began.elapsed());
@@ -2456,7 +2519,16 @@ impl Presenter {
     /// mapping change with it: window.rs).
     fn present(&mut self) -> bool {
         PENDING.store(false, Ordering::Release);
-        let Some((frame, fade, dark)) = FRAME.lock().unwrap().take() else { return false };
+        let waiting = FRAME.lock().unwrap().take();
+        let Some((frame, fade, dark, held)) = waiting else {
+            self.present_held();
+            return false;
+        };
+        if held {
+            self.skip(frame, fade);
+            self.present_held();
+            return false;
+        }
         let original = matches!(frame, Frame::Original(..));
         let (finished, columns, layer, interface, video, letters) = match frame {
             Frame::Picture(picture, width, layer, video, shown) => {
@@ -2483,16 +2555,8 @@ impl Presenter {
             l.width
         });
         let changed = SHOWN_WIDTH.swap(columns.width as u32, Ordering::Relaxed) != columns.width as u32;
-        if finished.is_some() && !original && PICTURE_FOR.swap(columns.width as u32, Ordering::Relaxed) != columns.width as u32 {
-            // The rectangle of the Direct3D path's frames in the window changes shape (it sizes
-            // its drawing from it). Only its own frames count: the 640 pictures of the original's
-            // look (render/original_look.rs) or a video between wide frames left the rectangle of
-            // a 640 frame behind, and the first wide frame after them made the twins anew at
-            // that size, the next one again at their own.
-            let d = DRAWABLE.load(Ordering::Relaxed);
-            let (_, _, w, h) = fit_picture(columns.width as u32, (d >> 32) as u32, d as u32);
-            PICTURE_WIDTH.store(w, Ordering::Relaxed);
-            PICTURE_HEIGHT.store(h, Ordering::Relaxed);
+        if finished.is_some() && !original {
+            Self::size_for(columns);
         }
         let number = finished.as_ref().map(|(_, n)| *n).max(fade.as_ref().and_then(|(_, t)| t.as_ref()).map(|(_, n, _)| *n));
         let asked = std::time::Instant::now();
@@ -2536,6 +2600,67 @@ impl Presenter {
         }
         self.count_gpu();
         changed
+    }
+
+    /// Sizes the Direct3D path's drawing for frames of `columns`.
+    fn size_for(columns: Columns) {
+        if PICTURE_FOR.swap(columns.width as u32, Ordering::Relaxed) != columns.width as u32 {
+            // The rectangle of the Direct3D path's frames in the window changes shape (it sizes
+            // its drawing from it). Only its own frames count: the 640 pictures of the original's
+            // look (render/original_look.rs) or a video between wide frames left the rectangle of
+            // a 640 frame behind, and the first wide frame after them made the twins anew at
+            // that size, the next one again at their own.
+            let d = DRAWABLE.load(Ordering::Relaxed);
+            let (_, _, w, h) = fit_picture(columns.width as u32, (d >> 32) as u32, d as u32);
+            PICTURE_WIDTH.store(w, Ordering::Relaxed);
+            PICTURE_HEIGHT.store(h, Ordering::Relaxed);
+        }
+    }
+
+    /// A frame that came during a hold: not shown, its textures given back to the game, and the
+    /// drawing sized for the ones after it, so that happens under the held picture too.
+    fn skip(&mut self, frame: Frame, fade: Option<(FadePicture, f32)>) {
+        let of_frame = match &frame {
+            Frame::Picture(..) => None,
+            Frame::Texture(_, n, columns, ..) => {
+                Self::size_for(*columns);
+                Some(*n)
+            }
+            Frame::Original(_, n, _) => Some(*n),
+        };
+        let of_fade = match &fade {
+            Some((FadePicture::Texture(_, n, _), _)) => Some(*n),
+            _ => None,
+        };
+        if let (Some(n), Ok(metal), Some(commands)) = (of_frame.max(of_fade), metal(), self.gpu.queue.commandBuffer()) {
+            commands.encodeSignalEvent_value(ProtocolObject::from_ref(&*metal.done), n);
+            commands.commit();
+        }
+    }
+
+    /// Shows the picture whose turn it is in a hold (`hold`), if one is on.
+    fn present_held(&mut self) {
+        let shown = {
+            let mut hold = HOLD.lock().unwrap();
+            let Some(h) = hold.as_mut().filter(|h| h.since.elapsed() < LONGEST_HOLD) else { return };
+            let turn = (h.since.elapsed().as_nanos() / h.step.as_nanos().max(1)) as usize;
+            let picture = &h.pictures[(h.first + turn) % h.pictures.len()];
+            self.gpu.upload_sized(&picture.picture, WIDTH);
+            let now = Instant::now();
+            h.count += 1;
+            h.longest = h.longest.max(now - h.last);
+            h.last = now;
+            picture.shown.clone()
+        };
+        // SAFETY: as in `present`.
+        let Some(drawable) = (unsafe { self.layer.nextDrawable() }) else { return };
+        // SAFETY: the drawable's texture is valid for this frame.
+        let target = unsafe { drawable.texture() };
+        let columns = Columns { width: WIDTH, of: crate::game::widescreen::WIDEST as usize };
+        let Some(commands) = self.gpu.draw(&target, None, false, columns, None, false, shown.as_deref(), None, None) else { return };
+        self.gpu.draw_overlay(&commands, &target);
+        commands.presentDrawable(ProtocolObject::from_ref(&*drawable));
+        commands.commit();
     }
 
     /// The fps overlay: the GPU time of the window's command buffers finished so far
