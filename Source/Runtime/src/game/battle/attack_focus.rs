@@ -3,11 +3,11 @@
 //!
 //! **An attack** is the steps `attack_start` queues for the attacker (attack_cards.rs), and an enemy's two
 //! waits before them, in which the camera goes there and the squares it reaches are shown. It is under
-//! way from the first of these steps the attacker takes until the last is done, then while what it fired is
-//! still flying or a target plays its hit or death. An enemy's is queued long before it plays, with its
-//! walk; until then it does not count.
+//! way from the first of these steps the attacker takes until just after the last is done. What it fired may
+//! still fly then, or a target play its hit or death: the focus leaves so slowly that they are seen in it.
+//! An enemy's is queued long before it plays, with its walk; until then it does not count.
 
-use super::attack_cards::{acting, covered, steps};
+use super::attack_cards::{covered, steps};
 use super::enemy_moves::pending;
 use bridge::battle::{ACTION_WAIT_BEFORE_ATTACK, ACTION_WAIT_SHOWING_TARGET, GRID, Unit};
 use bridge::characters::{ACTION_QUEUE_LENGTH, Character};
@@ -15,10 +15,9 @@ use bridge::items::Item;
 use bridge::world::WorldObject;
 use std::cell::RefCell;
 
-/// How long an attack still counts once its last step is done (a rocket flies for some 0.6 s), and the
-/// longest its targets hold it after that, in seconds.
-const FLIES: f64 = 0.9;
-const MOST: f64 = 3.0;
+/// How long an attack still counts once its last step is done, in seconds. A rocket flies for some 0.6 s,
+/// when the focus has hardly begun to leave (render/depth_of_field.rs, `EASES`).
+const HOLDS: f64 = 0.2;
 
 struct Attack {
     attacker: Unit,
@@ -82,7 +81,7 @@ pub fn under_way(t: f64) -> Vec<Fight> {
             }
             let since = t - *attack.done.get_or_insert(t);
             // Never begun: the attacker died, or its plan was undone.
-            attack.begun && (since < FLIES || (since < MOST && attack.targets.iter().any(|&u| acting(u))))
+            attack.begun && since < HOLDS
         });
         let fights = attacks.iter().filter(|a| a.begun);
         fights.map(|a| Fight { who: std::iter::once(a.attacker).chain(a.targets.iter().copied()).map(|u| u.object()).collect(), square: a.square }).collect()

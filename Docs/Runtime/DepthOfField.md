@@ -11,9 +11,8 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
   game pixel of blur there was plain to see in the middle of the picture.
 - **An attack** closes the zone in on the attacker, those it hits and the square aimed at (all there is with an attack
   on empty ground), and opens the lens further. An enemy's attack is queued with its plan, long before it plays: it
-  counts from the first of its two waits (0x32 and 0x33), when the game's camera goes there too, and after its last step
-  while a rocket may still fly or a target plays its hit or death. One killed is no longer among the shadow casters the
-  places come from, so its last place is kept.
+  counts from the first of its two waits (0x32 and 0x33), when the game's camera goes there too. One killed is no
+  longer among the shadow casters the places come from, so its last place is kept.
 - **The mouse** takes the place of that middle, only while the player is in control: in the enemies' turn it lies where
   it was left. What is pointed at gets sharp however far it is. A character pointed at is sharp whole, also near the
   frame's edges; the scenery painted behind it would take the focus past it.
@@ -24,6 +23,9 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
   wherever in the frame they stand.
 - **Sharp comes sooner than blurred:** an end of the zone that moves outward goes some three times as fast as one that
   moves inward, so whoever acts next is sharp in time.
+- **The focus leaves an attack gradually,** zone and lens together along one curve that starts and ends gently: at the
+  usual speed for what gets sharp, the whole picture would snap into focus. It starts just after the attacker's last step,
+  while a rocket may still fly or a target plays its hit or death. Those stay sharp, as the zone only widens.
 
 ## The lens
 - **Depths are distances:** in perspective the game's depth is the distance from the camera, for characters exactly and

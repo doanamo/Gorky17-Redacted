@@ -6,7 +6,8 @@
 //! can always read the fight. It starts from every character in the picture and comes in toward its middle
 //! (`Focus::lean`), blurring no one by more than `LEANS`. While an attack plays
 //! (game/battle/attack_focus.rs) it closes in on the attacker, those it hits and the square aimed at, and
-//! the lens opens further. What gets sharp does so quickly, what blurs does so slowly (`Focus::follow`).
+//! the lens opens further. What gets sharp does so quickly, what blurs does so slowly (`Focus::follow`), but
+//! an attack's focus leaves gradually as a whole (`EASES`).
 //!
 //! **The mouse:** while the player is in control and no attack plays, the zone comes in toward the place
 //! pointed at instead, which gets sharp itself. It follows slowly, so it doesn't jump over each crate the
@@ -74,6 +75,8 @@ const SHARPENS: f32 = 11.0;
 const BLURS: f32 = 4.0;
 const OPENS: f32 = 5.0;
 const CLOSES: f32 = 2.5;
+/// How long the focus takes to leave an attack, starting and ending gently (seconds).
+const EASES: f32 = 1.6;
 /// How much of the way to its middle, or to the place pointed at, the zone's ends come while no attack plays, and the most that may blur a
 /// character at one of them (game pixels, before the lens's soft start takes most of it off).
 const LEAN: f32 = 0.7;
@@ -226,6 +229,8 @@ struct Scenery {
 
 struct Focus<W = WorldObject> {
     zone: Option<Zone>,
+    /// How long the focus has been leaving the last attack; None once it has left (`EASES`).
+    leaving: Option<f32>,
     at: f64,
     scenery: Option<Scenery>,
     /// The place pointed at as the focus follows it, and how much it counts (0 to 1).
@@ -240,7 +245,7 @@ struct Focus<W = WorldObject> {
 
 impl<W> Default for Focus<W> {
     fn default() -> Focus<W> {
-        Focus { zone: None, at: 0.0, scenery: None, look: None, reach: 0.0, corner: 0.0, seen: HashMap::new() }
+        Focus { zone: None, leaving: None, at: 0.0, scenery: None, look: None, reach: 0.0, corner: 0.0, seen: HashMap::new() }
     }
 }
 
@@ -291,14 +296,28 @@ fn tall(body: [[f32; 3]; 2], view: [f32; 9]) -> f32 {
     (0..3).map(|r| ((body[1][r] - body[0][r]) / row(r)).powi(2)).sum::<f32>().sqrt() * row(2)
 }
 
+/// How much of its way the focus has gone, `t` seconds after it began to leave an attack.
+fn eased(t: f32) -> f32 {
+    let t = (t / EASES).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 impl<W: Copy + Eq + std::hash::Hash> Focus<W> {
-    /// The zone goes on toward `goal` for `seconds`.
-    fn follow(&mut self, goal: Zone, seconds: f32) -> Zone {
+    /// The zone goes on toward `goal`, an attack's or not, for `seconds`.
+    fn follow(&mut self, goal: Zone, attack: bool, seconds: f32) -> Zone {
         let Some(was) = self.zone else {
             self.zone = Some(goal);
+            self.leaving = attack.then_some(0.0);
             return goal;
         };
-        let part = |rate: f32| 1.0 - (-rate * seconds).exp();
+        // Leaving an attack: the share of the way left that keeps to the curve, also when the goal moves.
+        let leaves = if attack { None } else { self.leaving.map(|t| (eased(t), eased(t + seconds))).map(|(from, to)| (to - from) / (1.0 - from).max(1e-6)) };
+        self.leaving = if attack { Some(0.0) } else { self.leaving.map(|t| t + seconds).filter(|&t| t < EASES) };
+        let part = |rate: f32| {
+            let usual = |rate: f32| 1.0 - (-rate * seconds).exp();
+            // No faster than anything gets sharp: near its end the curve would jump after a goal that moves.
+            leaves.map_or(usual(rate), |share| share.min(usual(SHARPENS)))
+        };
         // An end that moves outward takes something in.
         let end = |was: f32, goal: f32, outward: bool| was + (goal - was) * part(if outward { SHARPENS } else { BLURS });
         let zone = Zone {
@@ -563,9 +582,9 @@ pub fn pass() {
                 let goal = bodies.iter().find(|b| b.2 && Some(b.0) == walker).map_or(goal, |b| Focus::<WorldObject>::keep(goal, b.1));
                 // So is a character pointed at.
                 let goal = pointed.and_then(|p| p.1).map_or(goal, |place| Focus::<WorldObject>::keep(goal, place));
-                focus.follow(goal, seconds as f32)
+                focus.follow(goal, false, seconds as f32)
             }
-            Some(goal) => focus.follow(goal, seconds as f32),
+            Some(goal) => focus.follow(goal, true, seconds as f32),
             None => focus.zone?,
         };
         let span = zone.span.map(f32::exp);
@@ -613,12 +632,28 @@ mod tests {
             let mut focus = Focus::<u32> { zone: Some(from), ..Focus::default() };
             let mut last = from;
             for _ in 0..12 {
-                last = focus.follow(to, 1.0 / 60.0);
+                last = focus.follow(to, false, 1.0 / 60.0);
             }
             (last.span[1] - from.span[1]) / (to.span[1] - from.span[1])
         };
         let (closes, widens) = (part(wide, narrow), part(narrow, wide));
         assert!(widens > 0.85 && (0.3..0.7).contains(&closes), "{widens} {closes}");
+    }
+
+    #[test]
+    fn the_focus_leaves_an_attack_gradually() {
+        let (wide, narrow) = (Zone { span: [-1.5, -0.2], heights: [0.0; 2], frame: [0.0; 4], open: CALM }, Zone { span: [-1.0, -0.8], heights: [0.0; 2], frame: [0.0; 4], open: FIGHT });
+        let mut focus = Focus::<u32>::default();
+        focus.follow(narrow, true, 0.0);
+        let frames = (EASES * 60.0) as usize;
+        let mut gone = vec![0.0];
+        for _ in 0..frames + 30 {
+            gone.push((focus.follow(wide, false, 1.0 / 60.0).span[1] + 0.8) / 0.6);
+        }
+        // Slow to start, never fast, and there in the end.
+        assert!(gone[frames / 8] < 0.06 && (0.45..0.55).contains(&gone[frames / 2]) && gone[frames + 30] > 0.99, "{gone:?}");
+        assert!(gone.windows(2).all(|w| (-1e-5..0.02).contains(&(w[1] - w[0]))), "{gone:?}");
+        assert!(focus.leaving.is_none());
     }
 
     #[test]
