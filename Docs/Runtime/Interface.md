@@ -170,14 +170,14 @@
   is not a hero is its one of that kind for the battle (the list is cleared when a level is made). Its later starts do
   nothing but float the slot's own immunity text ("Osłona przed ogłuszeniem"), and `bestiary_known` answers the slot as
   known, so the card shows the immunity's icon. Stuns are limited by count, not length: each keeps the original's two
-  turns (one-turn stuns are opt-in, below), because stun-locks made boss fights
+  turns, but one on a boss (below), because stun-locks made boss fights
   trivial, and a resistance shown as the game's own immunity is a rule players grasp at once. The hit's damage-type
   check is left alone: the resistance is to the state, not the weapon's damage. Battle replays keep it per enemy
   (`resists FROZEN TRANQUILIZED`). Checking: `stun` group, `BattleStunTwice.txt` (its header: the screens to look at);
   each start and resisted start logs `stun resistance: …`.
-- **Port, one-turn stuns** (`stun_turns.rs`, opt-in: `--short-boss-stuns` for bosses, `--short-stuns` for every
-  enemy): frozen or tranquilized started on an enemy in the player's turn is set to 1: it misses only
-  its next turn (and stays frozen, taking the extra damage, until that turn ends). Heroes and states started in the
+- **Port, one-turn stuns** (`stun_turns.rs`, default for bosses, off with `--no-short-boss-stuns`; opt-in for
+  every enemy, `--short-stuns`): frozen or tranquilized started on such an enemy in the player's turn is set to 1: it
+  misses only its next turn (and stays frozen, taking the extra damage, until that turn ends). Heroes and states started in the
   enemies' turn keep the original's counts. The bosses are those `enemy_health.rs` picks at the battle's first tick
   (above), noted whatever the health scales. Checking: each logs `stun turns: …` (`(boss)` when only the boss switch cut
   it); the `stun` group's runs (with `--no-stun-resistance`; the boss ones freeze through `--repair-items` `state`: the

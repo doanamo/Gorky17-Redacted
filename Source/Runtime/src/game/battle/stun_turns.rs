@@ -1,7 +1,8 @@
-//! stun_turns.rs: the player's stunning weapons stun an enemy for one turn. A dart, a stun
-//! grenade, the stun gun (tranquilized) or the liquid nitrogen thrower (frozen, which also makes
-//! the enemy take more damage) hit in the player's turn make the enemy miss only its next turn,
-//! so stunning sets up the team's attacks instead of taking enemies out of the fight.
+//! stun_turns.rs: the player's stunning weapons stun a boss (or, opt-in, every enemy) for one
+//! turn. A dart, a stun grenade, the stun gun (tranquilized) or the liquid nitrogen thrower
+//! (frozen, which also makes the enemy take more damage) hit in the player's turn make it miss
+//! only its next turn, so stunning sets up the team's attacks instead of taking it out of the
+//! fight.
 //!
 //! **The original** (`Runtime/Interface.md`, "States and the status label"): `fighter_start_state` sets a
 //! fixed count of turns, 2 for frozen and tranquilized (3 in the enemies' turn); the weapon's
@@ -11,11 +12,11 @@
 //! goes down as the player's turn ends; not checked in a run).
 //!
 //! **The hook** (`replace` on `fighter_start_state`): when it starts frozen or tranquilized on
-//! an enemy in the player's turn, the count is set to 1. Heroes, and states started in the
+//! an enemy in the player's turn, the count is set to 1 if the switches below cover it. Heroes, and states started in the
 //! enemies' turn (the enemies' own weapons), keep the original's counts. Any stun started on a
-//! fighter that is not a hero then goes to stun_resistance.rs, which shares this hook. Both
-//! switches are opt-in: `--short-boss-stuns` cuts only the bosses' stuns (enemy_health.rs notes
-//! the bosses at the battle's start), `--short-stuns` every enemy's.
+//! fighter that is not a hero then goes to stun_resistance.rs, which shares this hook. By
+//! default only the bosses' stuns are cut (enemy_health.rs notes the bosses at the battle's
+//! start; `--no-short-boss-stuns` leaves them); the opt-in `--short-stuns` cuts every enemy's.
 
 use bridge::battle::ENEMY_TURN_RUNNING;
 use bridge::characters::Character;
@@ -23,7 +24,8 @@ use bridge::heroes::{STATE_FROZEN, STATE_TRANQUILIZED, fighter_start_state};
 use bridge::{Flow, place};
 
 /// Hook on `fighter_start_state`: nothing for a stun the enemy resists, else the state started,
-/// then one turn for a stunned enemy, and the stun noted for its resistance (stun_resistance.rs).
+/// then one turn for a stunned boss (every enemy with `--short-stuns`), and the stun noted for its
+/// resistance (stun_resistance.rs).
 pub fn start(target: Character, kind: u32, attacker: u32) -> Flow<u32> {
     let state = crate::state();
     if !(state.short_stuns || state.short_boss_stuns || state.stun_resistance) || !matches!(kind, STATE_FROZEN | STATE_TRANQUILIZED) {

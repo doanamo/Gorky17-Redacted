@@ -808,7 +808,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         section: "Difficulty",
         name: "short-boss-stuns",
-        default: "false",
+        default: "true",
         kind: Kind::Switch,
         description: "Darts, stun grenades, the Stun Gun and the nitrogen thrower stun a boss for its next turn only; other enemies for two, unless short-stuns is on. Off: as the original, two turns.",
     },
