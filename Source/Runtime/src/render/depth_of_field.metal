@@ -3,10 +3,11 @@
 // camera is way.x + way.y * its row (game pixels) + way.z * its depth; `floor`: the level ground's depth
 // is floor.x + floor.y / (floor.z + floor.w * the row), not known where floor.z is 0; `frame`: the part of the
 // frame (left, top, right, bottom in game pixels) clear of the blur toward its edges, which is edges.x game
-// pixels once a point lies 1 / edges.yz past it; `span`: the distances that are
+// pixels once a point lies 1 / edges.yz past it; `rise`: the height of depth 0 and by how much it
+// grows with the depth, the lowest and the highest that are sharp (walking maps); `span`: the distances that are
 // sharp; `gain`: game pixels of blur for each share of its distance a point lies off them; `most`: the
 // most; `light`, `mist`, `motion`: 1 where these still wait to be laid over the twin; `debug` 1: near red, far blue.
-struct DepthOfField { float4 way; float4 floor; float4 frame; float4 edges; float2 size; float2 game; float2 span; float gain; float most; uint light; uint mist; uint motion; uint debug; };
+struct DepthOfField { float4 way; float4 floor; float4 frame; float4 rise; float4 edges; float2 size; float2 game; float2 span; float gain; float most; uint light; uint mist; uint motion; uint debug; };
 
 // The blurred picture's pixels are 2 of the twin's a side; a tile is 8 of those.
 #define DOF_TILE 8
@@ -43,11 +44,14 @@ static float out_of_focus(float2 at, float z, constant DepthOfField &f) {
     float d = max(f.way.x + f.way.y * row + f.way.z * z, 1e-4);
     if (nothing && f.floor.z == 0.0) d = f.span.y;   // the ground isn't known
     float off = d > f.span.y ? 1.0 - f.span.y / d : (d < f.span.x ? 1.0 - f.span.x / d : 0.0);
-    float far = abs(off) * f.gain;
+    // On a walking map: how far above (nearer) or below the heights that are sharp.
+    float h = f.rise.x + f.rise.y * z;
+    float up = max(h - f.rise.w, 0.0) + min(h - f.rise.z, 0.0);
+    float far = length(float2(off, up)) * f.gain;
     float2 g = at / f.game, past = max(max(f.frame.xy - g, g - f.frame.zw), 0.0) * f.edges.yz;
     float edge = f.edges.x * smoothstep(0.0, 1.0, length(past));
     float much = length(float2(far * far / (far + 0.4), edge));
-    return off < 0.0 ? -min(much, DOF_BEFORE * f.most) * f.game.y : min(much, f.most) * f.game.y;
+    return off < up ? -min(much, DOF_BEFORE * f.most) * f.game.y : min(much, f.most) * f.game.y;
 }
 
 // The twin with all it is still to get, squared (about linear).

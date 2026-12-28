@@ -30,13 +30,17 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
   logarithm of the furthest over the nearest distance runs from 0.14 (`05__lab_incubus`) to 0.9 (`03__museum_fatman`)
   over a whole map, and in the frame it is often half of that. A real lens would do nothing in the one and smear the
   other. So the blur is set by how far what the frame shows reaches, and follows as the view scrolls.
-- **Without perspective** (the walking maps but for some rooms, and the battle `01__port_heavy`) the distances are
-  worked out from the picture's row and the height the depth stands for, as if seen from about as far as battles are.
-  They count from the view's middle, so what is sharp is moved along with the map as it scrolls, or it would trail
-  behind the party.
-- **On those walking maps the lens is weaker:** the player looks for ways and things all over them, and a tower or a
-  roof that rises toward the camera fills much of the picture, which at a battle's strength is a smear. The blur of the
-  frame's edges is the same.
+- **Without perspective** (the walking maps but for some rooms, and the battle `01__port_heavy`) one takes for near what
+  is near in the picture, so the picture's rows alone tell the distance, as if seen from about as far as battles are.
+  The distance a camera would see, which a height shortens, looks wrong there: a roof got as sharp as ground at the
+  picture's other end and blurred when the ground beside it was pointed at.
+- **Heights count apart there:** what rises above the characters, or lies below their ground, blurs the more the further
+  it does, so a tower is clear at its foot and soft at its top. Pointing at something high takes the focus up to it, and
+  the ground gets soft.
+- **As such a map scrolls** the distances, which count from the view's middle, change: what is sharp is moved along with
+  the map, or it would trail behind the party.
+- **On those walking maps the lens is weaker,** as the player looks for ways and things all over them, but the blur of
+  the frame's edges stronger, as the view keeps the party in the middle.
 - **Where nothing is painted** (cracks in a floor, the void around the scenery) the depth is the far end. The ground's
   depth on that row is taken instead, or a crack in a sharp floor would blur.
 
