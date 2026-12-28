@@ -199,10 +199,10 @@ const NIGHT: [f32; 3] = [0.0042, 0.0050, 0.0064];
 const PAINTED: f32 = 5.2;
 /// How much of an attack's or a fire's light (lights.rs) the mist takes.
 const LIT: f32 = 1.6;
-/// The light on the mist a boat pushes up before it (linear) and how far it reaches (a walking map's
-/// pixels): over the black sea there is next to none, and the bank could not be told from the water.
-const BOW_LIGHT: [f32; 3] = [0.055, 0.065, 0.080];
-const BOW_LIT: f32 = 110.0;
+/// The light on the mist around a boat's bow and its trail (linear) and how far it reaches (a walking
+/// map's pixels): over the black sea there is next to none, and neither could be told from the water.
+const BOW_LIGHT: [f32; 3] = [0.082, 0.097, 0.119];
+const BOW_LIT: f32 = 100.0;
 /// How many of the depth picture's steps nearer than a character's feet the scenery there must be
 /// to count as hiding them.
 const HIDDEN: f32 = 8.0;
@@ -559,7 +559,7 @@ pub fn pass() {
             }
             false => None,
         };
-        for &(at, going) in wake.winds() {
+        for &(at, going) in wake.stirred() {
             let i = params[36] as usize;
             if i < lights::MOST {
                 let [x, y] = ground.on_ground(found.size, [at[0] * larger, at[1] * larger]);

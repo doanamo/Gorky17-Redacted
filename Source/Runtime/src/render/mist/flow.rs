@@ -59,16 +59,27 @@ const JUMP: f32 = 500.0;
 /// hull is a wall, unlike legs.
 const SAILING: (f32, f32) = (12.0, 28.0);
 const HULL_DRAG: f32 = 30.0;
-/// How far around its hull it keeps the mist away, and how much farther ahead of its bow; how wide the
-/// bank is it piles up beyond that (map pixels over the ground).
-const HULL_CLEARS: f32 = 8.0;
-const BOW_CLEARS: f32 = 80.0;
-const BOW_BANK: f32 = 28.0;
-/// How fast it shoves the mist there away and churns up the bank (a second), and the wind that runs before
-/// it: how much faster than the boat it blows ahead, and how fast aside, as shares of the boat's speed.
+/// How far around its hull it keeps the mist away, so its trail is a little wider than it, and how much
+/// farther at its bow; how wide the bank is beyond that (map pixels over the ground).
+const HULL_CLEARS: f32 = 12.0;
+const BOW_CLEARS: f32 = 18.0;
+const BOW_BANK: f32 = 15.0;
+/// How fast its bow blows the mist there away (a second), how much of that goes into the bank (the rest is
+/// gone), how fast the bank is churned up (a second), and the gust off the bow: how much faster than the
+/// boat it goes ahead, and how fast aside, as shares of the boat's speed.
 const BOW_SHOVE: f32 = 16.0;
-const BOW_CHURN: f32 = 3.5;
-const BOW_WIND: (f32, f32) = (1.2, 3.0);
+const BOW_KEEPS: f32 = 0.67;
+const BOW_CHURN: f32 = 3.0;
+const BOW_GUST: (f32, f32) = (0.3, 2.4);
+/// The curls it leaves along both sides of its trail, by turns: how far apart (map pixels over the
+/// ground), how wide (as a man's footfall's) and how strong.
+const TRAIL_CURLS: f32 = 22.0;
+const TRAIL_WIDE: f32 = 1.7;
+const TRAIL_TURNS: f32 = 1.3;
+/// Where in its trail the mist takes some of the light it takes at the bow (map pixels behind the
+/// stern), and how much of it.
+const TRAIL_LIT: f32 = 80.0;
+const TRAIL_SHARE: f32 = 1.6;
 /// How far a full blast throws the mist around it at once (map pixels), how fast its whirls turn
 /// (map pixels a second), how far it reaches, and how many whirls it leaves around it.
 const BLAST: f32 = 26.0;
@@ -294,8 +305,8 @@ pub struct Wake<Who> {
     pressure: Vec<f32>,
     piling: Vec<f32>,
     bodies: HashMap<Who, Body>,
-    /// Where the wind before each boat under way blows, on the map, and how far it has set in (0 to 1).
-    winds: Vec<([f32; 2], f32)>,
+    /// Where each boat under way stirs the mist, on the map: at its bow and in its trail, and how much (0 to 1).
+    stirred: Vec<([f32; 2], f32)>,
     frames: u64,
     steps: u64,
     last: Option<f64>,
@@ -344,7 +355,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             pressure: vec![0.0; cells],
             piling: vec![0.0; cells],
             bodies: HashMap::new(),
-            winds: Vec::new(),
+            stirred: Vec::new(),
             frames: 0,
             steps: 0,
             last: None,
@@ -399,16 +410,29 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             self.bodies.insert(object, body);
         }
         let mut sailing = Vec::new();
-        self.winds.clear();
+        self.stirred.clear();
         for &(object, hull) in hulls {
-            let (body, ground, pace) = self.moved(object, hull.at, passed, 1.0, SAILING.0, flat);
+            let (mut body, ground, pace) = self.moved(object, hull.at, passed, 1.0, SAILING.0, flat);
             if body.going > 0.0 {
                 // Off the end that goes first: the hull lies steadier than its way, which bobs.
-                let ahead = (hull.half[0] + BOW_CLEARS).copysign(ground[0] * hull.along[0] + ground[1] * hull.along[1]);
-                self.winds.push(([hull.at[0] + hull.along[0] * ahead, hull.at[1] + hull.along[1] * ahead * flat], body.going * body.going));
+                let first = 1f32.copysign(ground[0] * hull.along[0] + ground[1] * hull.along[1]);
+                let off = |ahead: f32| [hull.at[0] + hull.along[0] * ahead * first, hull.at[1] + hull.along[1] * ahead * first * flat];
+                let set_in = body.going * body.going;
+                self.stirred.push((off(hull.half[0]), set_in));
+                self.stirred.push((off(-hull.half[0] - TRAIL_LIT), TRAIL_SHARE * set_in));
             }
             if pace > SAILING.0 {
                 sailing.push((hull, ground, body.going * body.going));
+                // Its sides leave a curl each by turns, where the hull narrows to the stern.
+                body.walked += pace * passed;
+                if body.walked >= TRAIL_CURLS {
+                    body.walked = (body.walked - TRAIL_CURLS).min(TRAIL_CURLS);
+                    body.side = -body.side;
+                    let heading = [ground[0] / pace, ground[1] / pace];
+                    let (back, aside) = (-0.75 * hull.half[0], (0.7 * hull.half[1] + HULL_CLEARS) * body.side);
+                    let at = [hull.at[0] + heading[0] * back - heading[1] * aside, hull.at[1] + (heading[1] * back + heading[0] * aside) * flat];
+                    footfalls.push((at, heading, body.side, TRAIL_TURNS * body.going * body.going, TRAIL_WIDE));
+                }
             }
             self.bodies.insert(object, body);
         }
@@ -496,9 +520,9 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         (most(&self.fields[U]).max(most(&self.fields[V])), most(&self.fields[X]).max(most(&self.fields[Y])), most(&self.cleared).max(most(&self.blown)), cells(self.moving), cells(self.flowing))
     }
 
-    /// The winds before the boats under way this frame.
-    pub fn winds(&self) -> &[([f32; 2], f32)] {
-        &self.winds
+    /// Where the boats under way stir the mist this frame, and how much (0 to 1).
+    pub fn stirred(&self) -> &[([f32; 2], f32)] {
+        &self.stirred
     }
 
     /// The fluid's picture as last painted.
@@ -614,10 +638,10 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         })
     }
 
-    /// The mist of `cells` shoved out of their middle into a ring around it, so none is lost: each cell
-    /// with the share of `rate` taken there, and its share of the ring.
+    /// The mist of `cells` shoved out of their middle into a ring around it, `kept` of it (all, and
+    /// none is lost): each cell with the share of `rate` taken there, and its share of the ring.
     /// `lasts` of it stays away as a trodden path does, the rest is back within seconds.
-    fn shove(&mut self, cells: &[(usize, f32, f32)], rate: f32, lasts: f32) {
+    fn shove(&mut self, cells: &[(usize, f32, f32)], rate: f32, lasts: f32, kept: f32) {
         let (mut taken, mut ring) = (0.0, 0.0);
         let extra = &mut self.fields[EXTRA];
         for &(i, from, to) in cells {
@@ -632,7 +656,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             ring += to;
         }
         for &(i, _, to) in cells {
-            extra[i] = (extra[i] + taken * to / ring.max(1e-6)).min(MOST - 1.0);
+            extra[i] = (extra[i] + kept * taken * to / ring.max(1e-6)).min(MOST - 1.0);
         }
     }
 
@@ -644,7 +668,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
         let cells = self.around(g.at, g.reach, flat);
         if g.clears > 0.0 {
             let shares: Vec<_> = cells.iter().map(|&(i, share, _)| (i, middle(share), bank(share))).collect();
-            self.shove(&shares, g.clears.min(1.0), g.lasts.clamp(0.0, 1.0));
+            self.shove(&shares, g.clears.min(1.0), g.lasts.clamp(0.0, 1.0), 1.0);
         }
         // Which way its whirls turn: by where it is, so the same gust leaves the same whirls.
         let turn = (g.at[0] * 0.37 + g.at[1] * 0.61).fract() * std::f32::consts::TAU;
@@ -705,14 +729,14 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
                 let from = 1.0 - smooth((out / clears).clamp(0.0, 1.0));
                 // The bank: around the bow and thinner along the sides, none behind; more off the
                 // bow's shoulders than straight ahead, where it would only be shoved again.
-                let round = (1.0 - ((out - clears) / BOW_BANK).abs()).max(0.0) * (0.4 + ahead).max(0.0) * (1.0 - 0.75 * ahead * ahead);
+                let round = (1.0 - ((out - clears) / BOW_BANK).abs()).max(0.0) * (0.7 + ahead).max(0.0) * (1.0 - 0.75 * ahead * ahead);
                 if from > 0.0 {
-                    // Along with the hull, and before it as a wind: ahead faster than the boat, and
-                    // aside off the bow's shoulders.
+                    // Along with the hull, and off its bow as a gust: a little ahead, and aside off
+                    // the shoulders.
                     let before = ahead.max(0.0) * smooth((out / HULL_CLEARS + 1.0).clamp(0.0, 1.0));
-                    let wind: [f32; 2] = std::array::from_fn(|k| speed[k] * (1.0 + BOW_WIND.0 * before) + (way[k] - heading[k] * ahead) * fast * BOW_WIND.1 * before);
-                    self.fields[U][i] += (wind[0] - self.fields[U][i]) * drag * from;
-                    self.fields[V][i] += (wind[1] - self.fields[V][i]) * drag * from;
+                    let gust: [f32; 2] = std::array::from_fn(|k| speed[k] * (1.0 + BOW_GUST.0 * before) + (way[k] - heading[k] * ahead) * fast * BOW_GUST.1 * before);
+                    self.fields[U][i] += (gust[0] - self.fields[U][i]) * drag * from;
+                    self.fields[V][i] += (gust[1] - self.fields[V][i]) * drag * from;
                 }
                 self.fields[LIFT][i] = (self.fields[LIFT][i] + BOW_CHURN * pace * round * STEP).min(CHURNED);
                 if from > 0.0 || round > 0.0 {
@@ -720,7 +744,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
                 }
             }
         }
-        self.shove(&shares, 1.0 - (-STEP * BOW_SHOVE * pace).exp(), 1.0);
+        self.shove(&shares, 1.0 - (-STEP * BOW_SHOVE * pace).exp(), 1.0, BOW_KEEPS);
     }
 
     fn step(&mut self, walkers: &[([f32; 2], [f32; 2], f32, f32)], sailing: &[(Hull, [f32; 2], f32)], flat: f32) {
@@ -742,7 +766,7 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
                 let along = way[0] * heading[0] + way[1] * heading[1];
                 (i, middle(share), bank(share) * (1.0 - if along < 0.0 { 0.92 } else { 0.6 } * along * along))
             }).collect();
-            self.shove(&shares, 1.0 - (-STEP * SHOVE * pace).exp(), 1.0);
+            self.shove(&shares, 1.0 - (-STEP * SHOVE * pace).exp(), 1.0, 1.0);
         }
         for (hull, speed, going) in sailing {
             self.plough(hull, *speed, *going, flat);
@@ -1321,23 +1345,28 @@ mod tests {
         }
         let end = at(4.0);
         assert!(hull(end).holds([end[0] + 70.0 * along[0], end[1] + 35.0 * along[1]], 0.5) && !hull(end).holds([end[0], end[1] + 25.0], 0.5));
-        // Hardly any under it, well before its bow and in its lane, and banks off its shoulders and
-        // beyond the gap.
-        for (ahead, aside) in [(0.0, 0.0), (125.0, 0.0), (-110.0, 0.0)] {
+        // Hardly any under it, right at its bow and in its trail; all of it still well before the bow;
+        // and banks rolled off both sides, no wider than a little past the hull.
+        for (ahead, aside) in [(0.0, 0.0), (90.0, 0.0), (-110.0, 0.0)] {
             assert!(much(&wake, end, ahead, aside) < 0.4, "{ahead}, {aside}: {}", much(&wake, end, ahead, aside));
         }
-        for (ahead, aside) in [(70.0, -80.0), (70.0, 80.0), (160.0, 0.0)] {
-            assert!(much(&wake, end, ahead, aside) > 1.5, "{ahead}, {aside}: {}", much(&wake, end, ahead, aside));
+        assert!((much(&wake, end, 120.0, 0.0) - 1.0).abs() < 0.1, "{}", much(&wake, end, 120.0, 0.0));
+        for side in [-1.0, 1.0] {
+            let bank = [50.0, 60.0, 70.0, 80.0].map(|aside| much(&wake, end, 0.0, side * aside)).into_iter().fold(0.0, f32::max);
+            assert!(bank > 1.25 && much(&wake, end, 0.0, side * 110.0) < 1.1, "{side}: {bank}");
         }
-        // The wind before it, off the end that goes first.
-        let &[(wind, set_in)] = wake.winds() else { panic!("one boat, one wind") };
-        assert!((wind[0] - end[0] - 160.0 * along[0]).abs() < 1.0 && (wind[1] - end[1] - 80.0 * along[1]).abs() < 1.0 && set_in == 1.0, "{wind:?}, {set_in}");
+        // It stirs the mist at the end that goes first, and in its trail.
+        let &[(bow, set_in), (trail, _)] = wake.stirred() else { panic!("one boat") };
+        for (place, ahead) in [(bow, 80.0), (trail, -80.0 - TRAIL_LIT)] {
+            assert!((place[0] - end[0] - ahead * along[0]).abs() < 1.0 && (place[1] - end[1] - 0.5 * ahead * along[1]).abs() < 1.0, "{place:?}");
+        }
+        assert_eq!(set_in, 1.0);
         // Moored it bobs, and the mist comes to rest.
         for i in 1..=60 * 60 {
             let time = i as f64 / 60.0;
             wake.frame([512.0, 320.0], 4.0 + time, &[], &[(1, hull([end[0], end[1] + 1.2 * (time as f32 * 2.0).sin()]))], &[], 0.5);
         }
-        assert!(wake.moving.is_none() && wake.winds().is_empty(), "{:?}", wake.state());
+        assert!(wake.moving.is_none() && wake.stirred().is_empty(), "{:?}", wake.state());
     }
 
     #[test]
