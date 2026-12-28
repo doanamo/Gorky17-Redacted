@@ -341,7 +341,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "full-colour",
         default: "true",
         kind: Kind::Switch,
-        description: "Draws the scenery and the 3D textures in the full colours of the game's files, and smooths the steps of the scenery stored in 16 bits, so dark gradients show no bands. Off: as the original, 16-bit colours.",
+        description: "Draws the scenery and the 3D textures in the full colours of the game's files, and smooths the steps of the scenery stored in 16 bits, so dark gradients show no bands. The transitions into and out of battles keep the picture's full colours too. Off: as the original, 16-bit colours.",
     },
     Setting {
         section: "Picture",

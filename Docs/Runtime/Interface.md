@@ -128,7 +128,8 @@
   at full brightness over every other frame, and the panel appeared only when the fade ended.
 - **A location change must be a camera cut** of both position and zoom, or the previous location's zoom is blended in
   (`camera.rs`).
-- **The game's MMX cross-fade is slightly off** (blue one step high on every 5th step); left as is.
+- **The game's MMX cross-fade is slightly off** (blue one step high on every 5th step); it shows only where the game's
+  own pixels do (`Runtime/Direct3D.md`, "Full colour", Transitions).
 - Repro:
   `INPUT=Source/Verify/Inputs/WideVictory.txt Source/Verify/Repro/ReproBattle.sh --background --deterministic --victory 1100 --widescreen-width 854 --no-wide-menu --metal-scale 2 --quit-after-frames 1850 --save-screens DIR --screens-from 1806 --screens-every 1`:
   the fade is frames 1812 to 1836, none of them with a `_shown` picture (nothing drawn over the twin), and

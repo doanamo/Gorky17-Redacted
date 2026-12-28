@@ -1751,6 +1751,16 @@ pub fn game_over_text_x(x: f32) -> f32 {
 // left the last 2 pixels of each row to the MMX path undone (the game over screen's last 2
 // columns not red, the fades' not darkened); the plain path does them all.
 
+/// What the game does with its copies of the screen (render/screen_copies.rs).
+pub enum CopyUse {
+    /// `screen_copy`.
+    Copy,
+    /// `screen_copy_for_fade`, with its argument.
+    CopyForFade(u32),
+    /// `fade_draw`, with its arguments.
+    Fade { first: u32, share: u32 },
+}
+
 /// Replacement hook for the screen copies and the fade (`what` for the camera log; `original`:
 /// its own code): when the width they work with (640 + the frame's extra, as their width patches)
 /// isn't a multiple of 4, the original runs with the MMX flag cleared, then it is set back. As is
@@ -1763,15 +1773,20 @@ pub fn game_over_text_x(x: f32) -> f32 {
 /// full brightness over the darkened picture, a flash.
 /// Nor the letters and pictures the window draws over a twin (`next_lock_is_fade`): the summary's
 /// stayed on one of the two flipped twins, at full brightness over every other fade frame.
-pub fn without_mmx(what: &str, original: impl FnOnce() -> u32) -> Flow<u32> {
-    if what == "fade_draw" {
+pub fn without_mmx(what: &str, screen: CopyUse, original: impl FnOnce() -> u32) -> Flow<u32> {
+    if let CopyUse::Fade { first, share } = screen {
         crate::platform::mac::display::clear_layer();
         if let Some(r) = crate::state().ddraw.metal.as_mut() {
-            r.next_lock_is_fade();
+            r.next_lock_is_fade(first as usize, share as f32 / 256.0);
         }
     } else if let Some(r) = crate::state().ddraw.metal.as_mut() {
         // The copy is of the frame as shown, the interface the window draws included.
-        r.next_lock_is_copy();
+        r.next_lock_is_copy(match screen {
+            CopyUse::CopyForFade(0) => &[(0, false), (1, true)],
+            CopyUse::CopyForFade(1) => &[(2, true), (3, false)],
+            CopyUse::CopyForFade(2) => &[(2, false)],
+            _ => &[(0, false)],
+        });
     }
     if crate::state().log_camera {
         eprintln!(

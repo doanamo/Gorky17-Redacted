@@ -271,7 +271,18 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   its pixel is still the map's under it, so it meets the map without a seam; its own pixels are smoothed like the map's,
   with the map's colours where it is transparent; once per frame picture and place. Checked on `01_port`'s water at 8×
   brightness.
-- **Limits:** the Software Renderer, F1's original look and the other filters keep 16 bits. Check: `--save-screens` with
+- **Transitions** (`screen_copies.rs`, `renderer/screen_copies.rs`): the game copies the finished screen into a 16-bit
+  640×480 buffer of four pictures and draws from it the squeeze into a battle (`change_location`: each row of picture 0
+  stretched, its halves moving apart over the spinner) and the fades (`fade_draw`: two neighbouring pictures mixed; 1 is
+  picture 0 in grey, 2 the next location, so a cross-fade goes through grey). The port keeps the frame as the window shows
+  it at each copy, 8 bits a channel at the twin's size, and draws the same frames from that: the squeeze's rows and gaps
+  are noted from the game's own row copies, the fade's share from its call. The game still writes its 16-bit frames, so
+  memory holds the same picture and the twin is not read back; read back, the spinner counted as the interface's and was
+  painted with the sharp filter. Check: `ReproBattle.sh --background --deterministic --metal-scale 2 --widescreen-width 854
+  --no-wide-menu --save-screens DIR --screens-from 264 --screens-every 1 --quit-after-frames 300` (the squeeze, up to
+  frame 291) with and without `--no-full-colour`; the fade: `Runtime/Interface.md`, "The fade after a battle".
+- **Limits:** the Software Renderer, F1's original look and the other filters keep 16 bits (the transitions are in full
+  colour with every filter). Check: `--save-screens` with
   and without `--no-full-colour`, the darkest areas brightened.
 
 ## Picture edges

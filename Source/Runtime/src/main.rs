@@ -563,7 +563,8 @@ pub struct State {
     /// (render/background_plane.rs).
     pub upscale_whole_map: bool,
     /// Backgrounds and textures in their files' 8-bit colours, the 16-bit maps smoothed
-    /// (render/full_colour.rs).
+    /// (render/full_colour.rs), and the transitions drawn from such copies of the frame
+    /// (render/screen_copies.rs).
     pub full_colour: bool,
     /// The JPEG scenery's block edges smoothed within what its file allows (with full colour;
     /// render/renderer.rs, `make_background_map`).

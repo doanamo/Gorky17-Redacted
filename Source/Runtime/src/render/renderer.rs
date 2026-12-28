@@ -53,6 +53,7 @@ mod apart;
 mod dust;
 mod embers;
 mod scorch;
+mod screen_copies;
 mod blood;
 mod fire;
 mod mist;
@@ -526,7 +527,7 @@ const PLANE_FILL: u16 = 0xf81f ^ MARK;
 pub const PLANE_DEPTH_FILL: u16 = 0xfffe;
 
 
-const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("depth_of_field.metal"), include_str!("dust.metal"), include_str!("embers.metal"), include_str!("scorch.metal"), include_str!("blood.metal"), include_str!("fire.metal"), include_str!("smaa.metal"), include_str!("bloom.metal"), include_str!("colour_grade.metal"), include_str!("models.metal"));
+const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("depth_of_field.metal"), include_str!("dust.metal"), include_str!("embers.metal"), include_str!("scorch.metal"), include_str!("blood.metal"), include_str!("fire.metal"), include_str!("smaa.metal"), include_str!("bloom.metal"), include_str!("colour_grade.metal"), include_str!("screen_copies.metal"), include_str!("models.metal"));
 
 /// How the game's own 640×480 picture is scaled into the twins (`--filter`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -827,6 +828,8 @@ pub struct Renderer {
     bloom: bloom::Bloom,
     /// `fragment_colour_grade` (renderer/colour_grade.rs); None once it failed.
     colour_grade: Option<Option<Sampled>>,
+    /// The game's copies of the screen, for its transitions (renderer/screen_copies.rs).
+    screen_copies: screen_copies::ScreenCopies,
     /// The floating dust's pipeline and light (renderer/dust.rs).
     dust: dust::Dust,
     /// The embers' pipeline (renderer/embers.rs); None within once it failed.
@@ -1381,6 +1384,7 @@ impl Renderer {
             depth_of_field: depth_of_field::DepthOfField::new(),
             bloom: bloom::Bloom::new(),
             colour_grade: None,
+            screen_copies: screen_copies::ScreenCopies::default(),
             dust: dust::Dust::new(),
             embers: None,
             blood: blood::Blood::default(),
@@ -3517,22 +3521,6 @@ impl Renderer {
         self.background_next = true;
     }
 
-    /// The next `lock` is a fade's frame (the game's `fade_draw`): it writes the whole picture
-    /// from a copy made earlier, so nothing the twin showed stays. Its letters and pictures go
-    /// with it: those of an interface pass left unread are in no memory the fade could write
-    /// over, and the two flipped twins keep different ones (a battle's summary on one), which
-    /// showed at full brightness over every other frame of the fade.
-    pub fn next_lock_is_fade(&mut self) {
-        self.fade_next = true;
-    }
-
-    /// The next `lock` reads the picture for the game's copy of the screen (`screen_copy` and
-    /// the two for fades): guest memory gets the frame as the window shows it
-    /// (`interface_into_memory`).
-    pub fn next_lock_is_copy(&mut self) {
-        self.copy_next = true;
-    }
-
     /// Whether `m` is locked now (between its Lock and Unlock).
     pub fn is_locked(&self, m: Mem) -> bool {
         self.locked.contains_key(&m.surface)
@@ -3970,7 +3958,8 @@ impl Renderer {
         // toast's text, quick_save.rs). Read back there, the twin counted as the interface's and
         // the background was painted with the sharp filter while a toast showed, each frame
         // waiting for the GPU.
-        let color_newer = if background && lagging { false } else { drew || lagging };
+        // Nor is a twin read back that a fade's frame is drawn over whole (`draw_fade`).
+        let color_newer = if background && lagging || fade && self.fade_known() { false } else { drew || lagging };
         // The location's interface pass after the 3D: the game only writes over the picture
         // (the lock study), so it is not shrunk into memory; memory keeps the background it
         // wrote before the 3D, with `MARK` flipped so that any write counts, and the Unlock
@@ -4023,6 +4012,7 @@ impl Renderer {
         }
         if let (Some(i), false, true) = (index, is_depth, copy) {
             self.interface_into_memory(i, surface, unread);
+            self.keep_screen_copy(i);
         }
         if let Some(exact) = self.exact_depth.as_ref().filter(|_| is_depth) {
             write_picture(surface.pixels, surface.pitch, exact);
@@ -4203,8 +4193,16 @@ impl Renderer {
             let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);
             let portraits = crate::render::portraits::take_drawn(surface.pitch, cols(), H);
             self.targets[i].letters.unlock(drawn, portraits, &before, &mut after, cols());
+            if self.draw_fade(surface, depth) {
+                self.recycle([before, after]);
+                return;
+            }
         }
+        let squeeze = crate::render::screen_copies::take_squeeze().filter(|s| !is_depth && self.squeeze_ready(s, &mut after));
         self.unlock_with(surface, target, depth, overlay, &before, &after);
+        if let Some(s) = squeeze {
+            self.draw_squeeze(surface, depth, &s);
+        }
         self.recycle([before, after]);
     }
 

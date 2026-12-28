@@ -109,9 +109,9 @@ pub fn reference_triangle_draw(this: u32);
 #[game_function(0x0042_da80, cdecl, sure, hook = replace)]
 pub fn location_frame_thunk();
 
-/// Stretches one row of 16-bit pixels, nearest neighbour, with a 16.16 fixed-point step (draw_background_scaled's rows).
-#[game_function(0x0042_fd10, untyped, sure)]
-pub fn stretch_row();
+/// Stretches one row of 16-bit pixels, nearest neighbour, `width` pixels wide (16.16), moving `step` (16.16) through `from` a pixel (draw_background_scaled's rows, the squeeze's of change_location); hooked to know the squeeze's.
+#[game_function(0x0042_fd10, fastcall, sure, hook = replace)]
+pub fn stretch_row(to: u32, from: u32, width: u32, step: u32);
 
 /// Draws the location's background into the locked target stretched by the camera's scale (+0x54), row by row with stretch_row: the zoom on the CPU at 640x480 (whenever the hardware zoom is not drawing).
 #[game_function(0x0042_ff30, untyped, sure)]

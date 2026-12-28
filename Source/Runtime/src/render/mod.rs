@@ -1,6 +1,6 @@
 //! Rendering: the game's Direct3D 6 drawing done by Metal (`renderer`), and what improves it: the
 //! render scale, sharp 3D text, the zoom, the screen locks, smooth models (`models`), see-through models drawn whole (`whole_fade`), shadow maps
-//! and their soft edges (`shadows`), the characters lit by the scenery (`scenery_light`), where a pixel lies in the location (`ground`), specks of dust afloat in the small rooms (`dust`), drifting clouds' shadows (`clouds`), the ground mist (`mist`), the lens out of focus off the characters (`depth_of_field`), the glow around lights (`bloom`), the finished scene's colours (`colour_grade`) and the lights it takes (`lights`), the fire on a burning one (`fire`) on burning ground (`ground_fire`), from a flame thrower (`flame_jet`) and where a Molotov breaks or something explodes (`fire_burst`), the smoke of grenades, shots and the guided missile (`smoke_cloud`), the fires, the embers and the marks explosions leave (`blast_fire`, `embers`, `scorch`), a hit's blood (`blood`) or the game's flame over it (`flame`), upscaled and new textures (`textures`), the pictures' 8-bit
+//! and their soft edges (`shadows`), the characters lit by the scenery (`scenery_light`), where a pixel lies in the location (`ground`), specks of dust afloat in the small rooms (`dust`), drifting clouds' shadows (`clouds`), the ground mist (`mist`), the lens out of focus off the characters (`depth_of_field`), the glow around lights (`bloom`), the finished scene's colours (`colour_grade`), the squeeze and fades between locations (`screen_copies`) and the lights it takes (`lights`), the fire on a burning one (`fire`) on burning ground (`ground_fire`), from a flame thrower (`flame_jet`) and where a Molotov breaks or something explodes (`fire_burst`), the smoke of grenades, shots and the guided missile (`smoke_cloud`), the fires, the embers and the marks explosions leave (`blast_fire`, `embers`, `scorch`), a hit's blood (`blood`) or the game's flame over it (`flame`), upscaled and new textures (`textures`), the pictures' 8-bit
 //! colours (`full_colour`), the defeated enemies' pictures (`enemy_pictures`).
 
 // Unsafe: Metal (objc2 bindings), and vertex data handed to it as bytes.
@@ -39,6 +39,7 @@ pub mod ground_fire;
 pub mod clouds;
 pub mod bloom;
 pub mod colour_grade;
+pub mod screen_copies;
 pub mod depth_of_field;
 pub mod dust;
 pub mod embers;

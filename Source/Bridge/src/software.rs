@@ -85,9 +85,9 @@ pub fn converter_write_insert();
 #[game_function(0x0044_0346, untyped, sure)]
 pub fn copy_pixels_8();
 
-/// Copies a row of 2-byte pixels (same, identical formats).
-#[game_function(0x0044_03ad, untyped, sure)]
-pub fn copy_pixels_16();
+/// Copies a row of 2-byte pixels (same, identical formats; also the sprites' rows and the squeeze's of change_location); hooked to know the squeeze's.
+#[game_function(0x0044_03ad, cdecl, sure, hook = replace)]
+pub fn copy_pixels_16(to: u32, from: u32, count: i32);
 
 /// Copies a row of 3-byte pixels (same, identical formats).
 #[game_function(0x0044_0414, untyped, sure)]

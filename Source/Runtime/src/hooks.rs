@@ -9,13 +9,13 @@
 //! The bridge's `camera`, `console`, `effects` and `input` share their names with runtime modules,
 //! so their functions are named with the `bridge::` path.
 
-use crate::render::{self, depth_calibration, empty_locks, fonts, text_edges};
+use crate::render::{self, depth_calibration, empty_locks, fonts, screen_copies, text_edges};
 use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, flammable_fire, grandma_turn, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_gun_recharge, stun_resistance, stun_turns, turn_speed, unit_cards, uzi_burst, weapon_levels};
 use crate::game::items::{bag_rows, chest_take, dynamic_loot, empty_chests, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, loading_fade, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
 use crate::game::motion::{area_markers, blood, camera, camera_return, claw_lift, effects, facing_arrows, popup_slide, screen_rects, shock_fade, square_marks, ui_mouse};
 use crate::game::{party_level, span_patch, texts, walk_corners};
-use crate::game::widescreen::{self, wide_menu};
+use crate::game::widescreen::{self, CopyUse, wide_menu};
 use crate::platform::mac::cursor;
 use crate::state;
 use crate::testing::{battle_replay, dialogue_skip, script_events, studies};
@@ -519,14 +519,20 @@ pub fn install() {
         bridge::camera::camera_glide_update::replace(camera::glide_update),
         bridge::camera::camera_move_to::replace(widescreen::camera_jump),
         bridge::camera::return_control::replace(camera_return::return_control),
-        fades::screen_copy::replace(|| widescreen::without_mmx("screen_copy", fades::screen_copy::original)),
-        fades::screen_copy_for_fade::replace(|first| widescreen::without_mmx("screen_copy_for_fade", || fades::screen_copy_for_fade::original(first))),
-        fades::screen_copy_for_fade_2::replace(|first| {
-            widescreen::without_mmx("screen_copy_for_fade_2", || fades::screen_copy_for_fade_2::original(first))
+        fades::screen_copy::replace(|| widescreen::without_mmx("screen_copy", CopyUse::Copy, fades::screen_copy::original)),
+        fades::screen_copy_for_fade::replace(|which| {
+            widescreen::without_mmx("screen_copy_for_fade", CopyUse::CopyForFade(which), || fades::screen_copy_for_fade::original(which))
         }),
-        fades::fade_draw::replace(|level, second| {
+        fades::screen_copy_for_fade_2::replace(|which| {
+            widescreen::without_mmx("screen_copy_for_fade_2", CopyUse::CopyForFade(which), || fades::screen_copy_for_fade_2::original(which))
+        }),
+        fades::screen_copy_fill::replace(screen_copies::filled),
+        fades::screen_copy_free::entry(screen_copies::freed),
+        location::stretch_row::replace(|_, from, _, step| screen_copies::row_stretched(from, step)),
+        bridge::software::copy_pixels_16::replace(|_, _, count| screen_copies::row_copied(count)),
+        fades::fade_draw::replace(|first, share| {
             loading_fade::game_fades();
-            widescreen::without_mmx("fade_draw", || fades::fade_draw::original(level, second))
+            widescreen::without_mmx("fade_draw", CopyUse::Fade { first, share }, || fades::fade_draw::original(first, share))
         }),
         panel::item_list_draw::replace(item_list::draw),
         // An item's picture in the inventory screen or the panel's weapon slot gets its badges.
