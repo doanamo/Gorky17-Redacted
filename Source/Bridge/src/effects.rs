@@ -525,6 +525,14 @@ pub fn growing_beam_update();
 #[game_function(0x004a_3000, untyped, guess)]
 pub fn growing_beam_draw();
 
+/// Late draw of the Medusa's electric current (its vtable's +0x54): textured strips of bolts between her model's attachments "current1" to "current4"; hooked (render/lights.rs).
+#[game_function(0x004a_3c30, fastcall, guess, hook = replace)]
+pub fn electric_current_draw(this: WorldObject);
+
+/// Cdecl: makes the Medusa's electric current (`electric_current_draw`) for an attack (kind 0x1f of `attack_effect_start`) or for the scriptlet command VOLTAGE.
+#[game_function(0x004a_44e0, untyped, guess)]
+pub fn electric_current_create();
+
 /// Late draw of an eye laser: a textured strip from the target point (+0x2f0) to the attacker's attachment named at +0x304 (character_attachment_point, every drawing), attack_laser_scale wide.
 #[game_function(0x004a_4f80, untyped, guess)]
 pub fn eye_laser_draw();

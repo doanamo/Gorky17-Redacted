@@ -447,6 +447,7 @@ pub fn install() {
         bridge::effects::burning_ground_draw::replace(render::ground_fire::draw),
         bridge::effects::hand_stream_draw::replace(render::flame_jet::draw),
         bridge::effects::hand_spray_draw::replace(render::flame_jet::draw_spray),
+        bridge::effects::electric_current_draw::replace(render::lights::draw_current),
         bridge::effects::rocket_draw::replace(render::rocket_trail::draw),
         bridge::effects::sprite_effect_init::replace(|this, point, name, size, speed, red, green, blue| {
             let made = bridge::effects::sprite_effect_init::original(this, point, name, size, speed, red, green, blue);

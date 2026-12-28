@@ -191,7 +191,9 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   (`ground.rs`); its size times its colour (the vertices', times the texture's mean under it, from 8 × 8 of its texels)
   how much it adds. A frame's triangles are summed in squares of 64 game pixels, each a light: as strong as all it
   adds, in its glow's own colour deepened (a flame's texture is mostly dark around a bright core), reaching 34 game
-  pixels and as far again as it is wide. A light takes over one fading out near it and fades to a third in 0.11 s once
+  pixels and as far again as it is wide. The Medusa's current (`electric_current_draw`) is told by its hook and is one
+  light that reaches 45 pixels: its pictures are large, mostly dark and lie over each other, and it blazes for more than
+  a second, so by its size it lit the mist of the whole battle. A light takes over one fading out near it and fades to a third in 0.11 s once
   its effect is gone, so a flash of one tick shows at any frame rate; fire flickers with its own animation. The eight
   strongest are given out.
 - **A frame late:** the mist's pass runs before the effects are drawn, so it takes the lights of the frame before.

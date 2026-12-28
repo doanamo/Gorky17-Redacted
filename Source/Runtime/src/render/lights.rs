@@ -10,12 +10,15 @@
 //! its colours (the vertices' times the texture's mean under it) how strong. Texts and status
 //! marks add too, and are left out. The triangles of a frame are gathered into a few lights by
 //! where they are, and a light fades out over a moment after its effect has gone, so a flash of
-//! one tick is seen and doesn't flicker with the frame rate.
+//! one tick is seen and doesn't flicker with the frame rate. The Medusa's electric current is one
+//! light with a short reach of its own (`draw_current`): it is large on screen, but thin bolts.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
+use bridge::Flow;
 use bridge::windows::Buffer as GuestBuffer;
+use bridge::world::WorldObject;
 
 use crate::render::ground::Found;
 use crate::render::renderer::Vertex;
@@ -40,6 +43,12 @@ const BURST: f32 = 1.6;
 const FAINT: f32 = 0.33;
 /// How far it reaches, in game pixels at the ground: this, and as much again as it is wide.
 const REACH: f32 = 34.0;
+/// How far the Medusa's current reaches, however wide its bolts are spread, in game pixels at the
+/// ground. Its large, mostly dark pictures lie over each other in several squares, and blaze for more
+/// than a second: reaching as far as they are wide, they lit the mist of the whole battle.
+const CURRENT_REACH: f32 = 45.0;
+/// The one square all of the current is gathered in, off the screen.
+const CURRENT: (i32, i32) = (i32::MIN, i32::MIN);
 /// Lights nearer than this to each other (in the pattern's unit, a 640-pixel picture's width) are one.
 const SAME: f32 = 0.09;
 
@@ -90,6 +99,17 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
+    /// The Medusa's current is being drawn.
+    static DRAWING_CURRENT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Hook on `electric_current_draw`: what the original draws in it is gathered as one light of
+/// `CURRENT_REACH`.
+pub fn draw_current(current: WorldObject) -> Flow<()> {
+    DRAWING_CURRENT.set(true);
+    bridge::effects::electric_current_draw::original(current);
+    DRAWING_CURRENT.set(false);
+    Flow::Done(())
 }
 
 /// Whether the renderer's draws are wanted (`note`).
@@ -157,7 +177,8 @@ pub fn note(source: u32, destination: u32, vertices: &[Vertex], indices: Option<
                 (0..3).for_each(|k| colour[k] *= mean[k]);
             }
             let at = [(a.x + b.x + c.x) / 3.0, (a.y + b.y + c.y) / 3.0];
-            let glow = s.squares.entry(((at[0] / SQUARE).floor() as i32, (at[1] / SQUARE).floor() as i32)).or_default();
+            let square = if DRAWING_CURRENT.get() { CURRENT } else { ((at[0] / SQUARE).floor() as i32, (at[1] / SQUARE).floor() as i32) };
+            let glow = s.squares.entry(square).or_default();
             glow.area += area;
             glow.at = [glow.at[0] + area * at[0], glow.at[1] + area * at[1]];
             glow.z += area * (a.z + b.z + c.z) / 3.0;
@@ -212,14 +233,14 @@ pub fn frame(found: Found, floors: Option<&crate::render::ground::Floors>, view:
         // The lights so far fade out; each new one takes over one of them near it.
         let mut fading = s.lights.len();
         s.bursts.clear();
-        for (_, g) in squares {
+        for (square, g) in squares {
             let at = [g.at[0] / g.area, g.at[1] / g.area];
             // Over the floor it is seen above, on a map that has several (ground.rs, `Floors`).
             let place = floors.map_or(found.ground, |f| f.ground(found.ground, view.map_point(at))).place(view, found.size, at, g.z / g.area);
             let most = g.colour.iter().copied().fold(1e-6, f32::max);
             let strength = (most / GLOW).min(FULL);
             let colour = g.colour.map(|c| (c / most).powf(DEEP) * strength);
-            let reach = (REACH + g.area.sqrt()) / 640.0 * unit;
+            let reach = if square == CURRENT { CURRENT_REACH } else { REACH + g.area.sqrt() } / 640.0 * unit;
             if log {
                 eprintln!("gorky17: lights: glow at {:.0},{:.0} z {:.3} area {:.0} colour {:.2} {:.2} {:.2} place {:.3} {:.3} up {:.3}", at[0], at[1], g.z / g.area, g.area, g.colour[0] / g.area, g.colour[1] / g.area, g.colour[2] / g.area, place[0] / unit, place[1] / unit, place[2] / unit);
             }
