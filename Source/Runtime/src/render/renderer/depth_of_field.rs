@@ -33,6 +33,8 @@ struct Pictures {
 struct Lens {
     way: [f32; 4],
     floor: [f32; 4],
+    frame: [f32; 4],
+    edges: [f32; 4],
     size: [f32; 2],
     game: [f32; 2],
     span: [f32; 2],
@@ -135,6 +137,8 @@ impl Renderer {
         let lens = Lens {
             way: [params.way[0], params.way[1], params.way[2], 0.0],
             floor: params.floor,
+            frame: params.frame,
+            edges: [params.edges[0], params.edges[1], params.edges[2], 0.0],
             size: [w as f32, h as f32],
             game: [w as f32 / cols() as f32, h as f32 / H as f32],
             span: params.span,

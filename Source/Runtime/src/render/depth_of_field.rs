@@ -2,16 +2,20 @@
 //! before a film camera (Direct3D on Metal only; `Runtime/DepthOfField.md`; `--no-depth-of-field`
 //! turns it off). The original's picture is sharp everywhere.
 //!
-//! **The zone:** the lens is not sharp at one distance but over a zone of them (`Zone`), so nothing
-//! the player must see is ever lost. It spans every character in the picture; while an attack plays
+//! **The zone:** the lens is not sharp at one distance but over a zone of them (`Zone`), so the player
+//! can always read the fight. It starts from every character in the picture and comes in toward its middle
+//! (`Focus::lean`), blurring no one by more than `LEANS`. While an attack plays
 //! (game/battle/attack_focus.rs) it closes in on the attacker, those it hits and the square aimed at, and
 //! the lens opens further. What gets sharp does so quickly, what blurs does so slowly (`Focus::follow`).
 //!
-//! **The mouse:** while the player is in control and no attack plays, the zone leans toward the place
-//! pointed at (`Focus::lean`): that gets sharp, and the characters far off it a trace softer, never
-//! more than `LEANS`. It follows slowly, so it doesn't jump over each crate the mouse passes.
+//! **The mouse:** while the player is in control and no attack plays, the zone comes in toward the place
+//! pointed at instead, which gets sharp itself. It follows slowly, so it doesn't jump over each crate the
+//! mouse passes.
 //!
-//! **The lens** (`Lens`): a location's depths are distances from its camera, but how far they reach
+//! **The frame's edges** blur too: the sides of a fight are as far off as its middle, so distance alone would leave
+//! them sharp. The part around an attack, or the frame's middle, stays clear of it (`Focus::middle`).
+//!
+//! **The lens** (`gain`): a location's depths are distances from its camera, but how far they reach
 //! differs several times over between the battles' cameras, high above a street or low in a hall. The
 //! same lens would do nothing in one and smear the other, so it is made for each picture by how
 //! far what it shows of the scenery reaches (`reach`), and anew as the view scrolls.
@@ -40,27 +44,34 @@ use crate::render::zoom::View;
 
 /// How far out of focus the lens draws what lies as far off as the picture reaches (game pixels, a
 /// point's radius, at `depth-of-field-strength` 1): while the player looks around, and during an attack.
-const CALM: f32 = 1.7;
-const FIGHT: f32 = 2.3;
+const CALM: f32 = 3.0;
+const FIGHT: f32 = 4.0;
 /// The most, however far off: past it a wall close before the camera would be a smear.
-const MOST: f32 = 3.0;
+const MOST: f32 = 5.0;
 /// The logarithm of the furthest distance over the nearest, between which the lens is made for the
 /// picture's own (`reach`). Under it a camera sees nearly one distance and has little to blur; above it
 /// the furthest is a small part of the picture.
 const REACH: [f32; 2] = [0.04, 0.6];
 /// Room around a character in the zone, as a share of its height: for its width, and the claws and
 /// weapons it reaches out.
-const ROOM: f32 = 0.2;
+const ROOM: f32 = 0.08;
 /// How fast the zone takes in what is to get sharp, and leaves what is to blur, and how fast the
 /// lens opens and closes (shares of the way left a second).
 const SHARPENS: f32 = 11.0;
 const BLURS: f32 = 4.0;
 const OPENS: f32 = 5.0;
 const CLOSES: f32 = 2.5;
-/// How much of the way to the place pointed at the zone's ends lean, and the most that may blur a
+/// How much of the way to its middle, or to the place pointed at, the zone's ends come while no attack plays, and the most that may blur a
 /// character at one of them (game pixels, before the lens's soft start takes most of it off).
-const LEAN: f32 = 0.4;
-const LEANS: f32 = 0.9;
+const LEAN: f32 = 0.7;
+const LEANS: f32 = 1.3;
+/// The blur toward the frame's edges, as a share of how far the lens is open: the middle stays clear of it, by this
+/// share of the frame each way, it leans this much of the way to the mouse, and past the clear part
+/// the blur is whole after this share of half the frame.
+const EDGES: f32 = 0.5;
+const CLEAR: f32 = 0.45;
+const FRAME_LEAN: f32 = 0.25;
+const FADES: f32 = 0.6;
 /// How fast the focus follows the mouse, and how fast it starts and stops doing so (as the above).
 const LOOKS: f32 = 3.0;
 const HEEDS: f32 = 2.0;
@@ -82,6 +93,29 @@ const WALK_SIN: f32 = 0.5;
 
 /// Distances from the camera, nearest and furthest.
 type Span = [f32; 2];
+/// A part of the frame: left, top, right, bottom (game pixels).
+type Frame = [f32; 4];
+
+/// Where something is: how far off, and where in the frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Place {
+    span: Span,
+    frame: Frame,
+}
+
+impl Place {
+    fn and(self, o: Place) -> Place {
+        let ([a, b, c, d], [e, f, g, h]) = (self.frame, o.frame);
+        Place { span: [self.span[0].min(o.span[0]), self.span[1].max(o.span[1])], frame: [a.min(e), b.min(f), c.max(g), d.max(h)] }
+    }
+}
+
+/// What the mouse points at: the logarithm of its distance, and where in the frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Pointed {
+    distance: f32,
+    at: [f32; 2],
+}
 
 /// The distance from the camera of what is seen on row `y` (game pixels) at depth `z`:
 /// `at + down * y + deep * z`, in any unit (only shares of distances count).
@@ -110,10 +144,12 @@ impl Way {
     }
 }
 
-/// What is sharp, as logarithms of the nearest and furthest distance, and how far the lens is open.
+/// What is sharp, as logarithms of the nearest and furthest distance, the part of the frame that stays
+/// clear of the blur toward its edges, and how far the lens is open.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Zone {
     span: Span,
+    frame: Frame,
     open: f32,
 }
 
@@ -127,6 +163,10 @@ pub struct Params {
     /// Game pixels a point is blurred by for each share of its distance it lies off the zone, and the most.
     pub gain: f32,
     pub most: f32,
+    /// The part of the frame clear of the blur toward its edges; that blur in game pixels, and 1 over how far
+    /// past the clear part it is whole, each way.
+    pub frame: [f32; 4],
+    pub edges: [f32; 3],
 }
 
 /// The depths of a map (its key) at every `CELL`th pixel each way, `cols` a row.
@@ -140,12 +180,12 @@ struct Focus<W = WorldObject> {
     zone: Option<Zone>,
     at: f64,
     scenery: Option<Scenery>,
-    /// The place pointed at: the logarithm of its distance as the focus follows it, and how much it counts (0 to 1).
-    look: Option<(f32, f32)>,
+    /// The place pointed at as the focus follows it, and how much it counts (0 to 1).
+    look: Option<(Pointed, f32)>,
     /// How far the picture reaches (`reach`), as the lens is made for now.
     reach: f32,
     /// Where each character last was, and when.
-    seen: HashMap<W, (Span, f64)>,
+    seen: HashMap<W, (Place, f64)>,
 }
 
 impl<W> Default for Focus<W> {
@@ -201,10 +241,6 @@ fn tall(body: [[f32; 3]; 2], view: [f32; 9]) -> f32 {
     (0..3).map(|r| ((body[1][r] - body[0][r]) / row(r)).powi(2)).sum::<f32>().sqrt() * row(2)
 }
 
-fn join(spans: impl Iterator<Item = Span>) -> Option<Span> {
-    spans.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
-}
-
 impl<W: Copy + Eq + std::hash::Hash> Focus<W> {
     /// The zone goes on toward `goal` for `seconds`.
     fn follow(&mut self, goal: Zone, seconds: f32) -> Zone {
@@ -216,6 +252,7 @@ impl<W: Copy + Eq + std::hash::Hash> Focus<W> {
         // An end that moves outward takes something in.
         let end = |was: f32, goal: f32, outward: bool| was + (goal - was) * part(if outward { SHARPENS } else { BLURS });
         let zone = Zone {
+            frame: std::array::from_fn(|k| end(was.frame[k], goal.frame[k], (goal.frame[k] < was.frame[k]) == (k < 2))),
             span: [end(was.span[0], goal.span[0], goal.span[0] < was.span[0]), end(was.span[1], goal.span[1], goal.span[1] > was.span[1])],
             open: was.open + (goal.open - was.open) * part(if goal.open > was.open { OPENS } else { CLOSES }),
         };
@@ -223,49 +260,59 @@ impl<W: Copy + Eq + std::hash::Hash> Focus<W> {
         zone
     }
 
-    /// The mouse points at `place` (a distance; None while it doesn't count) for `seconds` more.
-    fn look(&mut self, place: Option<f32>, seconds: f32) {
+    /// The mouse points at `place` (None while it doesn't count) for `seconds` more.
+    fn look(&mut self, place: Option<Pointed>, seconds: f32) {
         let part = |rate: f32| 1.0 - (-rate * seconds).exp();
-        self.look = match (self.look, place.map(f32::ln)) {
-            (Some((at, heed)), Some(to)) => Some((at + (to - at) * part(LOOKS), heed + (1.0 - heed) * part(HEEDS))),
+        self.look = match (self.look, place) {
+            (Some((was, heed)), Some(to)) => {
+                let go = |was: f32, to: f32| was + (to - was) * part(LOOKS);
+                Some((Pointed { distance: go(was.distance, to.distance), at: [0, 1].map(|k| go(was.at[k], to.at[k])) }, heed + (1.0 - heed) * part(HEEDS)))
+            }
             (Some((at, heed)), None) => Some((at, heed * (1.0 - part(HEEDS)))).filter(|l| l.1 > 0.01),
             (None, Some(to)) => Some((to, 0.0)),
             (None, None) => None,
         };
     }
 
-    /// `zone` leaning toward the place pointed at: it takes in what is around that, `tall` either way (in
-    /// logarithms of distances), and its ends come nearer to it, by no more than blurs `LEANS` at the
-    /// lens's `gain`.
+    /// `zone`, which spans everyone, narrowed around its middle, or as far as the mouse counts around the
+    /// place pointed at: it takes in what is around that, `tall` either way (in logarithms of
+    /// distances), and its ends come nearer to it, by no more than blurs `LEANS` at the lens's `gain`.
     fn lean(&self, zone: Zone, tall: f32, gain: f32) -> Zone {
-        let Some((at, heed)) = self.look else { return zone };
+        let middle = 0.5 * (zone.span[0] + zone.span[1]);
+        let at = self.look.map_or(middle, |(l, heed)| middle + (l.distance - middle) * heed);
         let most = LEANS / gain.max(1e-3);
         let (first, last) = (at - tall, at + tall);
         let near = if first < zone.span[0] { first - zone.span[0] } else { (LEAN * (first - zone.span[0])).min(most) };
         let far = if last > zone.span[1] { last - zone.span[1] } else { (LEAN * (last - zone.span[1])).max(-most) };
-        Zone { span: [zone.span[0] + heed * near, zone.span[1] + heed * far], ..zone }
+        Zone { span: [zone.span[0] + near, zone.span[1] + far], ..zone }
     }
 
-    /// The zone the picture asks for: the characters `bodies` in it, and the attacks under way with the
-    /// distances of the squares they are aimed at. None with nobody to look at.
-    fn goal(&mut self, now: f64, bodies: &[(W, Span, bool)], fights: &[(Fight<W>, Option<f32>)]) -> Option<Zone> {
+    /// The part of the frame (`width` wide) that stays clear of the blur toward its edges while no attack
+    /// plays: its middle, moved a little toward the mouse.
+    fn middle(&self, width: f32) -> Frame {
+        let half = [0.5 * width, 0.5 * PANEL];
+        let at: [f32; 2] = std::array::from_fn(|k| half[k] + self.look.map_or(0.0, |(l, heed)| FRAME_LEAN * heed * (l.at[k] - half[k])));
+        [at[0] - CLEAR * half[0], at[1] - CLEAR * half[1], at[0] + CLEAR * half[0], at[1] + CLEAR * half[1]]
+    }
+
+    /// The zone the picture (`width` wide) asks for: the characters `bodies` in it, and the attacks under
+    /// way with the places of the squares they are aimed at. None with nobody to look at.
+    fn goal(&mut self, now: f64, width: f32, bodies: &[(W, Place, bool)], fights: &[(Fight<W>, Option<Place>)]) -> Option<Zone> {
         self.seen.retain(|_, (_, at)| now - *at < REMEMBERED);
-        self.seen.extend(bodies.iter().map(|&(who, span, _)| (who, (span, now))));
-        let fighting = join(fights.iter().flat_map(|(fight, square)| {
-            let who = fight.who.iter().filter_map(|w| self.seen.get(w).map(|s| s.0));
-            who.chain(square.map(|d| [d, d]))
-        }));
-        let (span, open) = match fighting {
-            Some(span) => (span, FIGHT),
-            None => (join(bodies.iter().filter(|b| b.2).map(|b| b.1))?, CALM),
-        };
-        Some(Zone { span: span.map(f32::ln), open })
+        self.seen.extend(bodies.iter().map(|&(who, place, _)| (who, (place, now))));
+        let fighting = fights.iter().flat_map(|(fight, square)| fight.who.iter().filter_map(|w| self.seen.get(w).map(|s| s.0)).chain(*square)).reduce(Place::and);
+        if let Some(place) = fighting {
+            return Some(Zone { span: place.span.map(f32::ln), frame: place.frame, open: FIGHT });
+        }
+        let all = bodies.iter().filter(|b| b.2).map(|b| b.1).reduce(Place::and)?;
+        Some(Zone { span: all.span.map(f32::ln), frame: self.middle(width), open: CALM })
     }
 }
 
-/// How far off the scenery is where the mouse points, or the ground where nothing is painted; None while that says nothing of what the player
-/// looks at: in the enemies' turn, a dialogue or a cutscene (which hide the panel), on the panel or its popups.
-fn pointed_at(scenery: &Scenery, way: Way, view: View, floor: [f32; 4]) -> Option<f32> {
+/// Where the mouse points: at the scenery, or the ground where nothing is painted. None while that says
+/// nothing of what the player looks at: in the enemies' turn, a dialogue or a cutscene (which hide the
+/// panel), on the panel or its popups.
+fn pointed_at(scenery: &Scenery, way: Way, view: View, floor: [f32; 4]) -> Option<Pointed> {
     let control = PANEL_SHOWN.get() && ENEMY_TURN_RUNNING.get() == 0 && !(ITEM_LIST_OPEN.get() || WEAPON_SKILLS_OPEN.get() || STATS_OPEN.get());
     let (x, y) = (MOUSE_X.get() as f32, MOUSE_Y.get() as f32);
     if !control || !(0.0..2.0 * view.centre[0]).contains(&x) || !(0.0..PANEL).contains(&y) {
@@ -276,12 +323,12 @@ fn pointed_at(scenery: &Scenery, way: Way, view: View, floor: [f32; 4]) -> Optio
         None if floor[2] != 0.0 => floor[0] + floor[1] / (floor[2] + floor[3] * y).max(1e-3),
         None => return None,
     };
-    Some(way.of(y, z))
+    Some(Pointed { distance: way.of(y, z).ln(), at: [x, y] })
 }
 
-/// How far off the ground of the battle's square `(x, y)` is, on the ground plane (camera space) of one
+/// Where the ground of the battle's square `(x, y)` is, on the ground plane (camera space) of one
 /// who stands there; None off the grid.
-fn square_distance(way: Way, view: View, plane: [f32; 4], (x, y): (i32, i32)) -> Option<f32> {
+fn square_place(way: Way, view: View, plane: [f32; 4], (x, y): (i32, i32)) -> Option<Place> {
     let [sx, sy] = view.screen_point(grid_on_map(x as f64 + 0.5, y as f64 + 0.5)?);
     // Two points on the way of sight, and where it meets the plane.
     let k = PERSPECTIVE.get().then(|| PERSPECTIVE_SCALE.get());
@@ -292,7 +339,8 @@ fn square_distance(way: Way, view: View, plane: [f32; 4], (x, y): (i32, i32)) ->
         return None;
     }
     let [_, y, z] = to_picture(std::array::from_fn(|i| ends[0][i] + (ends[1][i] - ends[0][i]) * t));
-    ((0.0..1.0).contains(&z)).then(|| way.of(y, z))
+    let d = way.of(y, z);
+    ((0.0..1.0).contains(&z)).then_some(Place { span: [d, d], frame: [sx, sy, sx, sy] })
 }
 
 /// The depths of the map the game holds now, read once per map.
@@ -370,7 +418,10 @@ pub fn pass() {
             let ends = [way.of(feet[1], feet[2]), way.of(head[1], head[2])];
             // A walking map's way tells how much nearer the head is, by its pitch how tall that makes one.
             let tall = if way.down == 0.0 { tall(body, axes) } else { (ends[0] - ends[1]).abs() / WALK_SIN };
-            (who, room(ends, tall), shown)
+            // Twice as wide as a man, whatever it holds or reaches out.
+            let wide = 0.35 * (feet[1] - head[1]).abs();
+            let frame = [feet[0].min(head[0]) - wide, head[1].min(feet[1]), feet[0].max(head[0]) + wide, feet[1].max(head[1])];
+            (who, Place { span: room(ends, tall), frame }, shown)
         })
         .collect();
     let params = FOCUS.with_borrow_mut(|focus| {
@@ -378,7 +429,7 @@ pub fn pass() {
         let fights: Vec<_> = fights
             .into_iter()
             .map(|fight| {
-                let square = plane.and_then(|p| square_distance(way, view, p, fight.square));
+                let square = plane.and_then(|p| square_place(way, view, p, fight.square));
                 (fight, square)
             })
             .collect();
@@ -396,10 +447,10 @@ pub fn pass() {
         let pointed = if fights.is_empty() { focus.scenery.as_ref().and_then(|s| pointed_at(s, way, view, floor)) } else { None };
         focus.look(pointed, if jumped { 0.0 } else { seconds as f32 });
         let gain = gain(focus.reach);
-        let zone = match focus.goal(now, &bodies, &fights) {
+        let zone = match focus.goal(now, width, &bodies, &fights) {
             // An attack's zone is its own.
             Some(goal) if fights.is_empty() => {
-                let tall = bodies.iter().map(|b| (b.1[1] / b.1[0]).ln()).fold(0.0, f32::max) * 0.5;
+                let tall = bodies.iter().map(|b| (b.1.span[1] / b.1.span[0]).ln()).fold(0.0, f32::max) * 0.5;
                 let goal = focus.lean(goal, tall, gain * goal.open);
                 focus.follow(goal, seconds as f32)
             }
@@ -408,11 +459,11 @@ pub fn pass() {
         };
         let span = zone.span.map(f32::exp);
         if s.depth_of_field_debug >= 2 {
-            eprintln!("gorky17: depth of field: {now:.3} s, {} attacks, {} characters, sharp {:.4} to {:.4}, open {:.2}, reaches {:.3}, pointed at {:.4} ({:.2})", fights.len(), bodies.len(), span[0], span[1], zone.open, focus.reach, focus.look.map_or(0.0, |l| l.0.exp()), focus.look.map_or(0.0, |l| l.1));
+            eprintln!("gorky17: depth of field: {now:.3} s, {} attacks, {} characters, sharp {:.4} to {:.4}, open {:.2}, reaches {:.3}, pointed at {:.4} ({:.2})", fights.len(), bodies.len(), span[0], span[1], zone.open, focus.reach, focus.look.map_or(0.0, |l| l.0.distance.exp()), focus.look.map_or(0.0, |l| l.1));
         }
         // Zoomed in the picture is larger, and its blur with it.
         let size = s.depth_of_field_strength * view.zoom;
-        Some(Params { way: [way.at, way.down, way.deep], span, floor, gain: gain * zone.open * size, most: MOST * size.max(0.1) })
+        Some(Params { way: [way.at, way.down, way.deep], span, floor, gain: gain * zone.open * size, most: MOST * size.max(0.1), frame: zone.frame, edges: [EDGES * zone.open * size, 1.0 / (FADES * view.centre[0]), 1.0 / (FADES * 0.5 * PANEL)] })
     });
     let (Some(params), Some(m)) = (params, s.ddraw.metal.as_mut()) else { return };
     m.depth_of_field_pass(target, &params);
@@ -429,21 +480,24 @@ mod tests {
     #[test]
     fn everyone_in_the_picture_is_sharp_until_an_attack_closes_in() {
         let mut focus = Focus::default();
-        let bodies = [(1u32, room([0.30, 0.28], 0.03), true), (2, room([0.50, 0.47], 0.03), true), (3, room([0.80, 0.76], 0.05), true), (4, room([0.95, 0.9], 0.05), false)];
-        let calm = focus.goal(0.0, &bodies, &[]).unwrap();
-        for (_, span, shown) in bodies {
+        let place = |ends, tall, x: f32| Place { span: room(ends, tall), frame: [x, 100.0, x + 40.0, 200.0] };
+        let bodies = [(1u32, place([0.30, 0.28], 0.03, 20.0), true), (2, place([0.50, 0.47], 0.03, 200.0), true), (3, place([0.80, 0.76], 0.05, 500.0), true), (4, place([0.95, 0.9], 0.05, 700.0), false)];
+        let calm = focus.goal(0.0, 640.0, &bodies, &[]).unwrap();
+        for (_, Place { span, .. }, shown) in bodies {
             assert_eq!(shown, calm.span[0] <= span[0].ln() + 1e-6 && span[1].ln() <= calm.span[1] + 1e-6);
         }
-        let attack = focus.goal(0.1, &bodies, &[(fight(&[1, 2]), Some(0.5))]).unwrap();
+        let attack = focus.goal(0.1, 640.0, &bodies, &[(fight(&[1, 2]), Some(Place { span: [0.5; 2], frame: [220.0, 200.0, 220.0, 200.0] }))]).unwrap();
+        // Clear of the blur toward the edges too, though one stands at the edge.
+        assert_eq!(attack.frame, [20.0, 100.0, 240.0, 200.0]);
         assert!(attack.open > calm.open && attack.span[0] <= 0.28f32.ln() && (0.5f32.ln()..0.76f32.ln()).contains(&attack.span[1]), "{attack:?}");
         // The one hit falls and is no longer drawn as the others: its place stays sharp.
-        let after = focus.goal(0.5, &bodies[..1], &[(fight(&[1, 2]), None)]).unwrap();
+        let after = focus.goal(0.5, 640.0, &bodies[..1], &[(fight(&[1, 2]), None)]).unwrap();
         assert!((after.span[1] - attack.span[1]).abs() < 0.05, "{after:?}");
     }
 
     #[test]
     fn what_gets_sharp_does_so_sooner_than_what_blurs() {
-        let (wide, narrow) = (Zone { span: [-1.5, -0.2], open: CALM }, Zone { span: [-1.0, -0.8], open: FIGHT });
+        let (wide, narrow) = (Zone { span: [-1.5, -0.2], frame: [0.0; 4], open: CALM }, Zone { span: [-1.0, -0.8], frame: [0.0; 4], open: FIGHT });
         let part = |from: Zone, to: Zone| {
             let mut focus = Focus::<u32> { zone: Some(from), ..Focus::default() };
             let mut last = from;
@@ -459,26 +513,28 @@ mod tests {
     #[test]
     fn the_zone_leans_to_the_mouse_and_keeps_everyone_readable() {
         let mut focus = Focus::<u32>::default();
-        let (zone, gain) = (Zone { span: [-0.6, -0.4], open: CALM }, 15.0);
-        assert_eq!(focus.lean(zone, 0.01, gain), zone);
+        let (zone, gain) = (Zone { span: [-0.6, -0.4], frame: [0.0; 4], open: CALM }, 20.0);
+        let at = |distance: f32| Some(Pointed { distance, at: [0.0; 2] });
+        let alone = focus.lean(zone, 0.01, gain);
+        assert!(alone.span[0] > zone.span[0] && alone.span[1] < zone.span[1]);
         for _ in 0..240 {
-            focus.look(Some((-0.55f32).exp()), 1.0 / 60.0);
+            focus.look(at(-0.55), 1.0 / 60.0);
         }
         // At the near end: the far one comes nearer, but blurs no one there by more than `LEANS`.
         let near = focus.lean(zone, 0.01, gain);
         assert!(near.span[1] < zone.span[1] - 0.03 && (zone.span[1] - near.span[1]) * gain <= LEANS + 1e-4, "{near:?}");
         // Past everyone: it is taken in whole.
         for _ in 0..240 {
-            focus.look(Some((-0.3f32).exp()), 1.0 / 60.0);
+            focus.look(at(-0.3), 1.0 / 60.0);
         }
         assert!(focus.lean(zone, 0.01, gain).span[1] > -0.3);
-        // The mouse on the panel: back to everyone, not at once.
+        // The mouse on the panel: back to the middle, not at once.
         focus.look(None, 1.0 / 60.0);
         assert!(focus.look.unwrap().1 > 0.9);
         for _ in 0..240 {
             focus.look(None, 1.0 / 60.0);
         }
-        assert_eq!(focus.lean(zone, 0.01, gain), zone);
+        assert_eq!(focus.lean(zone, 0.01, gain), alone);
     }
 
     #[test]

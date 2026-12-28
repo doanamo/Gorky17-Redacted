@@ -1,16 +1,18 @@
 // --- The depth of field (render/depth_of_field.rs; Runtime/DepthOfField.md) ---
 // `size`: the twin's; `game`: a game pixel's size in its pixels; `way`: a point's distance from the
 // camera is way.x + way.y * its row (game pixels) + way.z * its depth; `floor`: the level ground's depth
-// is floor.x + floor.y / (floor.z + floor.w * the row), not known where floor.z is 0; `span`: the distances that are
+// is floor.x + floor.y / (floor.z + floor.w * the row), not known where floor.z is 0; `frame`: the part of the
+// frame (left, top, right, bottom in game pixels) clear of the blur toward its edges, which is edges.x game
+// pixels once a point lies 1 / edges.yz past it; `span`: the distances that are
 // sharp; `gain`: game pixels of blur for each share of its distance a point lies off them; `most`: the
 // most; `light`, `mist`, `motion`: 1 where these still wait to be laid over the twin; `debug` 1: near red, far blue.
-struct DepthOfField { float4 way; float4 floor; float2 size; float2 game; float2 span; float gain; float most; uint light; uint mist; uint motion; uint debug; };
+struct DepthOfField { float4 way; float4 floor; float4 frame; float4 edges; float2 size; float2 game; float2 span; float gain; float most; uint light; uint mist; uint motion; uint debug; };
 
 // The blurred picture's pixels are 2 of the twin's a side; a tile is 8 of those.
 #define DOF_TILE 8
 // How many places a pixel's disc is looked up at, at most, and where: a spiral that covers the disc evenly
 // however many of them are taken, each as far from the middle as the square root of its number.
-#define DOF_TAPS 24
+#define DOF_TAPS 48
 constant float2 dof_spiral[DOF_TAPS] = {
     {0.7071f, 0.0000f}, {-0.9031f, 0.8273f}, {0.1382f, -1.5751f}, {1.1383f, 1.4847f},
     {-2.0889f, -0.3695f}, {1.9788f, -1.2587f}, {-0.6619f, 2.4621f}, {-1.2622f, -2.4304f},
@@ -18,6 +20,12 @@ constant float2 dof_spiral[DOF_TAPS] = {
     {-3.0590f, -1.7727f}, {3.5885f, -0.7889f}, {-2.1900f, 3.1151f}, {-0.5059f, -3.9044f},
     {3.1060f, 2.6178f}, {-4.1797f, 0.1728f}, {3.0488f, -3.0340f}, {-0.2040f, 4.4112f},
     {-2.9009f, -3.4763f}, {4.5954f, 0.6183f}, {-3.8937f, 2.7091f}, {1.0640f, -4.7295f},
+    {2.4609f, 4.2946f}, {-4.8109f, -1.5348f}, {4.6731f, -2.1591f}, {-2.0245f, 4.8375f},
+    {-1.8068f, -5.0235f}, {4.8078f, 2.5268f}, {-5.3403f, 1.4077f}, {3.0354f, -4.7208f},
+    {0.9656f, 5.6185f}, {-4.5761f, -3.5440f}, {5.8536f, -0.4850f}, {-4.0461f, 4.3737f},
+    {0.0295f, -6.0415f}, {4.1144f, 4.5356f}, {-6.1784f, -0.5726f}, {5.0063f, -3.7996f},
+    {-1.1390f, 6.2612f}, {-3.4311f, -5.4523f}, {6.2874f, 1.7231f}, {-5.8679f, 3.0113f},
+    {2.3189f, -6.2548f}, {2.5433f, 6.2475f}, {-6.1621f, -2.9203f}, {6.5861f, -2.0306f},
 };
 // How much of the most blur what lies before the sharp distances gets: a character there must still be known.
 #define DOF_BEFORE 0.6
@@ -28,14 +36,18 @@ constant float2 dof_spiral[DOF_TAPS] = {
 static float out_of_focus(float2 at, float z, constant DepthOfField &f) {
     float row = at.y / f.game.y;
     // Nothing is painted there, in a crack of the floor or around the scenery: as far as the ground would be.
-    if (z >= 1.0) {
-        if (f.floor.z == 0.0) return 0.0;
+    bool nothing = z >= 1.0;
+    if (nothing) {
         z = f.floor.x + f.floor.y / max(f.floor.z + f.floor.w * row, 1e-3);
     }
     float d = max(f.way.x + f.way.y * row + f.way.z * z, 1e-4);
+    if (nothing && f.floor.z == 0.0) d = f.span.y;   // the ground isn't known
     float off = d > f.span.y ? 1.0 - f.span.y / d : (d < f.span.x ? 1.0 - f.span.x / d : 0.0);
     float far = abs(off) * f.gain;
-    return sign(off) * min(far * far / (far + 0.4), off < 0.0 ? DOF_BEFORE * f.most : f.most) * f.game.y;
+    float2 g = at / f.game, past = max(max(f.frame.xy - g, g - f.frame.zw), 0.0) * f.edges.yz;
+    float edge = f.edges.x * smoothstep(0.0, 1.0, length(past));
+    float much = length(float2(far * far / (far + 0.4), edge));
+    return off < 0.0 ? -min(much, DOF_BEFORE * f.most) * f.game.y : min(much, f.most) * f.game.y;
 }
 
 // The twin with all it is still to get, squared (about linear).

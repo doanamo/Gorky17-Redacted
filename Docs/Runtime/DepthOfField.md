@@ -5,16 +5,20 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
 (the blur); effect: `Features.md`; cost: `Performance.md`, "Cost of the options". Off with `--no-depth-of-field`.
 
 ## What is sharp
-- **A zone, not one distance:** the player must be able to read the whole fight, so everything between the nearest and
-  the furthest character in the picture is sharp, and only what lies beyond them on either side blurs.
+- **A zone, not one distance:** the player must be able to read the whole fight, so the zone starts from the nearest and
+  the furthest character in the picture. Its ends then come in toward its middle, by no more than blurs a character at
+  one of them by some one game pixel, whatever the lens: narrow enough to be seen, and everyone is still known.
 - **An attack** closes the zone in on the attacker, those it hits and the square aimed at (all there is with an attack
   on empty ground), and opens the lens further. An enemy's attack is queued with its plan, long before it plays: it
   counts from the first of its two waits (0x32 and 0x33), when the game's camera goes there too, and after its last step
   while a rocket may still fly or a target plays its hit or death. One killed is no longer among the shadow casters the
   places come from, so its last place is kept.
-- **The mouse** leans the zone toward the scenery pointed at, only while the player is in control: in the enemies' turn
-  it lies where it was left. What is pointed at gets sharp however far it is; the characters far from it may blur by no
-  more than a fixed trace, whatever the lens.
+- **The mouse** takes the place of that middle, only while the player is in control: in the enemies' turn it lies where
+  it was left. What is pointed at gets sharp however far it is.
+- **The frame's edges** blur too, as with a lens whose sharp surface is curved: a battle's camera looks down so steeply
+  that the fight's left and right are as far off as the fight itself, so distance alone would leave the sides sharp.
+  While no attack plays, the clear part is the middle of the frame, a little toward the mouse; in an attack it is the
+  rectangle around those in it, who are sharp wherever in the frame they stand.
 - **Sharp comes sooner than blurred:** an end of the zone that moves outward goes some three times as fast as one that
   moves inward, so whoever acts next is sharp in time.
 
