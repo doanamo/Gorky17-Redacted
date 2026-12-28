@@ -21,6 +21,9 @@ pub(super) struct Bloom {
 
 #[derive(Clone)]
 struct Pictures {
+    /// The twin at the game's size before its fires, with where its 3D bodies are in its alpha.
+    before: Texture,
+    /// The same with its fires.
     small: Texture,
     lights: Texture,
     around: Blurred,
@@ -68,13 +71,13 @@ fn draw(commands: &CommandBuffer, pipeline: &Pipeline, into: &Texture, from: &[&
     }
 }
 
-/// The twin's `colour` at the game's size (`Pictures::small`), and where its 3D bodies are, by their outlines
+/// The twin's `colour` at the game's size (`into`), and where its 3D bodies are, by their outlines
 /// and the twin's depths.
-fn shrink(commands: &CommandBuffer, small: &Pipeline, colour: &Texture, bodies: Option<(Texture, Texture)>, pictures: &Pictures) {
+fn shrink(commands: &CommandBuffer, small: &Pipeline, colour: &Texture, bodies: Option<(Texture, Texture)>, into: &Texture) {
     let scale = [colour.width() as f32 / cols() as f32, colour.height() as f32 / H as f32];
     match &bodies {
-        Some((outlines, depth)) => draw(commands, small, &pictures.small, &[colour, outlines, depth], &[scale[0], scale[1], 0.0, 1.0]),
-        None => draw(commands, small, &pictures.small, &[colour], &[scale[0], scale[1], 0.0, 0.0]),
+        Some((outlines, depth)) => draw(commands, small, into, &[colour, outlines, depth], &[scale[0], scale[1], 0.0, 1.0]),
+        None => draw(commands, small, into, &[colour], &[scale[0], scale[1], 0.0, 0.0]),
     }
 }
 
@@ -118,7 +121,7 @@ impl Renderer {
                 texture(&self.device, MTLPixelFormat::RGBA16Float, w, h, MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok()
             };
             let blurred = |(spread, less): (f32, usize)| Some(Blurred { across: made(w.div_ceil(less), h)?, both: made(w.div_ceil(less), h.div_ceil(less))?, spread });
-            self.bloom.pictures = (|| Some(Pictures { small: made(w, h)?, lights: made(w, h)?, around: blurred(AROUND)?, place: blurred(PLACE)?, glows: [blurred(GLOWS[0])?, blurred(GLOWS[1])?, blurred(GLOWS[2])?] }))();
+            self.bloom.pictures = (|| Some(Pictures { before: made(w, h)?, small: made(w, h)?, lights: made(w, h)?, around: blurred(AROUND)?, place: blurred(PLACE)?, glows: [blurred(GLOWS[0])?, blurred(GLOWS[1])?, blurred(GLOWS[2])?] }))();
         }
         self.bloom.pictures.clone()
     }
@@ -140,8 +143,8 @@ impl Renderer {
         self.end_pass();
         let colour = self.targets[index].color.clone();
         let Some(commands) = command_buffer(&self.queue) else { return };
-        shrink(&commands, &small, &colour, self.bodies_seen(), &pictures);
-        spread_out(&commands, &blur, &pictures.small, &pictures.around, 2.0);
+        shrink(&commands, &small, &colour, self.bodies_seen(), &pictures.before);
+        spread_out(&commands, &blur, &pictures.before, &pictures.around, 2.0);
         // From what is blurred already, a pixel of it a step.
         spread_out(&commands, &blur, &pictures.around.both, &pictures.place, PLACE.1 as f32);
         commands.commit();
@@ -150,7 +153,7 @@ impl Renderer {
 
     /// How bright each place is, and where 3D bodies are (its alpha), for the colour grade; None before the first `surroundings_pass`.
     pub(super) fn place_brightness(&self) -> Option<[Texture; 2]> {
-        self.bloom.pictures.as_ref().map(|p| [p.place.both.clone(), p.small.clone()])
+        self.bloom.pictures.as_ref().map(|p| [p.place.both.clone(), p.before.clone()])
     }
 
     /// The glow of `target`'s twin as it is now, in a command buffer of its own, laid over the twin when its
@@ -167,8 +170,8 @@ impl Renderer {
         self.end_pass();
         let colour = self.targets[index].color.clone();
         let Some(commands) = command_buffer(&self.queue) else { return };
-        shrink(&commands, &small, &colour, self.bodies_seen(), &pictures);
-        draw(&commands, &lights, &pictures.lights, &[&pictures.small, &pictures.around.both, &pictures.place.both], &[0.0; 4]);
+        shrink(&commands, &small, &colour, self.bodies_seen(), &pictures.small);
+        draw(&commands, &lights, &pictures.lights, &[&pictures.small, &pictures.around.both, &pictures.place.both, &pictures.before], &[0.0; 4]);
         for glow in &pictures.glows {
             // A look-up at every second pixel, between two of them; at every one for a narrow blur.
             spread_out(&commands, &blur, &pictures.lights, glow, if glow.spread > 4.0 { 2.0 } else { 1.0 });

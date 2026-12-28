@@ -1,5 +1,6 @@
 //! The bloom: a soft glow around what shines in the scene (lamps, screens, fires), so lights stand out of
-//! the dark. Only what is far brighter than its surroundings glows, and next to nothing in a bright place.
+//! the dark. Only what is far brighter than its surroundings glows, the less the brighter the
+//! place is, and characters hardly outside the dark.
 //! The passes: renderer/bloom.rs, bloom.metal. `--no-bloom`, `--bloom-strength` (Runtime/Light.md, "Bloom").
 
 use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION};

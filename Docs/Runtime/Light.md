@@ -356,11 +356,14 @@ effect: `Features.md`; cost: `Performance.md`, "Cost of the options".
 - **What glows is far brighter than what surrounds it,** not merely bright: the paintings are dark, with next to nothing
   near white, so a plain threshold low enough for the lamps also takes pale ground and mist, and the whole street glows.
   The mean of some 20 game pixels around is what a light has to outshine. What is nearly white glows too.
-- **The eye gets used to a bright place** (`used_to_light`): the mean of some 60 game pixels around decides how much of
-  the glow is left, next to nothing in the lab's lit halls, whose pale walls and turquoise floor would burn out. It is
-  each place's own, not the whole picture's: a small lamp in the dark keeps its glow with a bright hall in view, and
+- **The brighter the place, the less it glows:** the mean of some 60 game pixels around decides how much is left: all
+  of it in the dark, about half in a half-lit street, next to nothing in the lab's lit halls, whose pale walls and
+  turquoise floor would burn out. It is each place's own, not the whole picture's: a small lamp in the dark keeps its glow with a bright hall in view, and
   nothing brightens or dims all over as the view scrolls. The museum's lights lie at 0.06 to 0.09 (linear), the lab's at
   0.2 and over.
+- **3D bodies are lit, not lights:** the game lights them far brighter than the painted floors, so by contrast alone pale
+  jeans or the Medusa's skin pass for lamps. In the dark they keep most of their glow, elsewhere hardly any. The flames
+  drawn over a body do glow: what is brighter than the picture from before the fires (`Pictures::before`) is not the body's.
 - **The surroundings are looked at before the fires are drawn** (`look_around`): by its own light a wide fire stands in
   as bright a place as the lab's walkway, and would hardly glow.
 - **At the game's own size:** lights are found in the scene shrunk to one pixel for each of the game's, so the glow is
@@ -369,14 +372,14 @@ effect: `Features.md`; cost: `Performance.md`, "Cost of the options".
   must not glow. **Known gap:** the effects the game draws after the shadows (its muzzle flashes and sprites) come later
   too and have no glow.
 - **Check:** with and without `--no-bloom`, the monitors in the museum's hall glow and so does burning ground
-  (`Fire.md`); `04_city`'s ground and the walkway in `05_laboratory` do not.
+  (`Fire.md`); the party and the enemies in `03__museum_monitor`, `04_city`'s ground and the walkway in `05_laboratory` do not.
 
 ## Colour grade, vignette and film grain
 Direct3D (Metal) only, not in F1's original look; the last step over the scene (`render/colour_grade.rs`).
 - **Its aim is the original's saturation,** which the mist, the clouds' shadows and the light take some of. Dull colours
   gain the most and vivid ones hardly, so uniforms and paint do not turn garish.
 - **Contrast:** the darker parts get deeper, and what is lit in a dark place brighter. In a bright place
-  (`used_to_light`, as for the bloom) what is lit gets a little dimmer instead: brightened too, the lab's turquoise
+  (`used_to_light`) what is lit gets a little dimmer instead: brightened too, the lab's turquoise
   floor, the brightest of the game, glared.
 - **The dark parts go only some of the way back to black:** the mist and the haze lay a thin grey over what the paintings
   leave black, and the dark look goes with it though the mean brightness does not rise (the port at the start: a quarter
@@ -391,7 +394,7 @@ Direct3D (Metal) only, not in F1's original look; the last step over the scene (
 - **The film grain** is for the dark parts only, as eyes see in little light: the darker, the more, but hardly ever more than
   the pixel's own light, as on black it could only add, and would lift it to grey. By the pixel alone it also showed on
   half-lit ground, in its cracks and dark texture, so it gives way where the place around is lit too, already well below
-  what counts as bright for the bloom (`used_to_light`). It changes 24 times a second, whatever the frame rate, or at 120 it blurs to nothing; the
+  what counts as a bright place (`used_to_light`). It changes 24 times a second, whatever the frame rate, or at 120 it blurs to nothing; the
   bodies have less of it, and a grain keeps its size on the screen at any resolution.
 - **Nothing gets bluer:** the light has a trace of warmth. Cool shadows made the mist look blue.
 - **Check:** `--save-screens` with `--start-look hardware`, with and without `--no-colour-grade`: the darkest quarter
