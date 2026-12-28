@@ -10,6 +10,7 @@ pub mod frame_time;
 pub mod characters;
 pub mod walk_ease;
 pub mod stride;
+pub mod feet;
 pub mod effects;
 pub mod blood;
 pub mod ui_mouse;

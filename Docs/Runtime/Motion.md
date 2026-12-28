@@ -163,15 +163,32 @@ own pose blending already is. Player view and switches: `Features.md`.
   being the pose stood in before or the animation the game now plays, so what follows the walk (an attack too) takes
   over from the stride. The game's players run on untouched and make the footstep sounds; the stride starts some
   frames before the walk's first (7.5 at the original's speed), which keeps it in step with them. Animated attachments move with the body.
+- **The original's feet slide all the way:** the standing foot goes back only about two thirds as fast as the body goes
+  on (a third to a half slower, by model; at the port's faster walk in a battle as much). Quicker steps alone would
+  need four a second.
+- **Port, the feet** (`feet.rs`; off: `--no-planted-feet`): each foot is held at its place in the world from its landing
+  to its lifting. The legs are found in the model: the bones that have points near the ground for a fifth of the walk
+  are the feet, and the bones between the two, by the points they share, the shins and thighs. What is held is the part
+  of the foot that stays on the ground the longest (the Medusa and the Jet Elmer walk on their toes). The leg follows by
+  a shear of its bones' matrices: all of the shift at the ankle, none at the hip, so nothing tears and a bent knee
+  stays bent. A foot lands ahead of its place in the animation by half of what it will be held back, and lifts early
+  when its leg can't reach farther (8% over its longest in the animation). A quarter power of the missing length is
+  made up by quicker steps (about 1.3 times), which the game's player gets too, for the sounds. As the walk ends, one
+  foot after the other steps into the standing pose.
+- **Whose feet:** models with two legs. The hound (four) and Garcia (his blocks share no point with his legs, and by
+  distance alone his legs come out wrong) keep the walk above, their feet sliding as in the original.
+- **A model's scale** in the world is `MODEL_SCALE` (the location's) times its own (`Model::size`, 22 to 45).
 - **Port, the speed** (`walk_speed.rs`): in a battle the walk's speed (character +0x30e0, set as the walking animation
   starts) is raised for each call of `character_update`, 130% by default, and the walk's animation gets as many frames
   more through `animation_player_tick`, so feet and footstep sounds keep to the ground. The easing's ticks stay. Out of
   battle the speed is the original's, as cutscenes are timed by it. A walk doesn't wait for its turn, so its turn goes
   as much faster (`EnemyTurns.md`, "Turning").
-- **Limit:** there are no animations for setting off or stopping: the poses are mixed number by number, so while the
-  body's speed changes a foot can still slide a little.
+- **Limit:** there are no animations for setting off or stopping: the poses are mixed number by number, so the
+  walk's end is a made-up step.
 - **Checking:** `Tools/Analysis/Scripts/WalkSteps.py` on a log with `--log-camera` prints how far each walk moves per
-  tick, by the game and as drawn; the log's `stride:` lines have the walk's frame, the game's own and the share.
+  tick, by the game and as drawn; the log's `stride:` lines have the walk's frame, the game's own and the share, and its
+  `feet:` lines what was found of each model's legs and how far each foot moved over the ground (0 while it `stands`, but for
+  the drawing it lands in).
 
 ## The motion blur
 `render/motion_blur.rs`, `render/renderer/motion_blur.rs`, `motion_blur.metal`; off with `--no-object-motion-blur`.

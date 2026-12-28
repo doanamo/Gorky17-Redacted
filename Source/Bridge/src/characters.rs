@@ -344,6 +344,12 @@ pub fn body_owner() -> Option<Character> {
     std::num::NonZeroU32::new(edi).map(Character)
 }
 
+/// The size of the location's character models: what `character_draw_model` scales them by (set
+/// as the location is loaded, 0.15 when its file has none).
+pub const MODEL_SCALE: Var<f32> = Var::at(0x0051_e24c);
+/// What a location multiplies its characters' walking speed by (its file's, else 1).
+pub const WALK_SCALE: Var<f32> = Var::at(0x0051_e250);
+
 /// Makes a .act object (object_load): class 0x50868c, drawn by character_draw; reads update, angle, rotSpeed (animated scenery).
 #[game_function(0x0042_1cf0, untyped, guess)]
 pub fn actor_create();

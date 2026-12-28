@@ -191,6 +191,9 @@ pub struct State {
     /// --no-smooth-walking: walking characters start and stop at once and jerk forward at each
     /// square of a battle, as the original (walk_ease.rs; by default drawn easing in and out).
     pub smooth_walking: bool,
+    /// --no-planted-feet: a walking character's feet slide over the ground, as in the original
+    /// (feet.rs; by default each stays where it stands; part of the smooth walking).
+    pub planted_feet: bool,
     /// `--object-motion-blur`: what moves in 3D is blurred along its motion (the default; off with
     /// --no-object-motion-blur; render/motion_blur.rs), `--object-motion-blur-strength` times a
     /// film camera's.
@@ -1211,6 +1214,7 @@ fn game() {
         fraction_at_draw: flag("--fraction-at-draw"),
         tick_characters: !on("--smooth-characters"),
         smooth_walking: on("--smooth-walking"),
+        planted_feet: on("--planted-feet"),
         object_motion_blur: on("--object-motion-blur"),
         object_motion_blur_strength: setting("--object-motion-blur-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=2.0).contains(v))),
         object_motion_blur_debug: value("--object-motion-blur-debug").and_then(|v| v.parse().ok()).unwrap_or(0),

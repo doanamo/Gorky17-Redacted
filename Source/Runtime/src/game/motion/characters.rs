@@ -185,15 +185,15 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
                 if jumped(t.previous, t.current) {
                     t.previous = t.current;
                 }
+                let shown = if blend_now { blend(t.previous, t.current, fraction) } else { now };
                 if walker {
                     let speed = (0..3).map(|i| (t.current[i] - t.previous[i]).powi(2)).sum::<f32>().sqrt();
                     let full = character.walk_velocity().coordinates().map(|v| v.get().powi(2)).iter().sum::<f32>().sqrt();
                     let speed = if full > 0.0 { speed / full } else { 0.0 };
                     STRIDES.with(|strides| {
-                        strides.borrow_mut().entry(here).or_insert_with(|| Stride::new(tick)).before_draw(character, tick, fraction, speed)
+                        strides.borrow_mut().entry(here).or_insert_with(|| Stride::new(tick)).before_draw(character, tick, fraction, speed, &stride::Places { drawn: shown, game })
                     });
                 }
-                let shown = if blend_now { blend(t.previous, t.current, fraction) } else { now };
                 if crate::state().log_camera {
                     eprintln!(
                         "gorky17: characters: tick {tick} obj {:#x} now {},{},{},{} shown {},{},{},{}",

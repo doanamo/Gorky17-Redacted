@@ -134,6 +134,18 @@ pub struct Model {
     part_count: u32,
     #[at(0x24)]
     parts: Option<ModelParts>,
+    /// How it is put into its object's space (`f_0044c060`, for `object_draw`): turned by these
+    /// angles, moved by `offset` and made `size` times as large.
+    #[at(0x28, inline)]
+    offset: Point,
+    #[at(0x34)]
+    turned_x: f32,
+    #[at(0x38)]
+    turned_y: f32,
+    #[at(0x3c)]
+    turned_z: f32,
+    #[at(0x5c)]
+    size: f32,
 }
 
 impl Model {

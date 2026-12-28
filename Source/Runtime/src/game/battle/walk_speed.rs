@@ -3,7 +3,7 @@
 //! A character moves by its walk's speed each tick (`Character::walk_speed`, set as its walking
 //! animation starts) while the animation goes on by a frame. While it walks in a battle, the
 //! speed is raised for the one call of its tick (`character_update`) and the animation gets as
-//! many frames more, so the feet, the footsteps' sounds and stride.rs keep to the ground.
+//! many frames more (and those of quicker steps, feet.rs), so the feet, the footsteps' sounds and stride.rs keep to the ground.
 //! turn_speed.rs turns a walking character as much faster: a walk ends however far its turn has
 //! come, so with less time it would leave the character facing another way.
 //!
@@ -26,10 +26,11 @@ pub fn share() -> f32 {
 /// Around `character_update` (`update`: the hook's own part).
 pub fn character_update(this: Character, update: impl FnOnce(Character) -> Flow) -> Flow {
     let share = share();
-    if share == 1.0 || this.walk_playing().get() == 0 {
+    let frames = share * crate::game::motion::stride::cadence(this);
+    if frames == 1.0 || this.walk_playing().get() == 0 {
         return update(this);
     }
-    for _ in 0..frames_more(this, program::TICKS.get(), share - 1.0) {
+    for _ in 0..frames_more(this, program::TICKS.get(), frames - 1.0) {
         this.tick_animations();
     }
     let speed = this.walk_speed().get();
