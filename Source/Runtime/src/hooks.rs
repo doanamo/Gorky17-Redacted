@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, fonts, screen_copies, text_edges};
-use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, flammable_fire, grandma_turn, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_gun_recharge, stun_resistance, stun_turns, turn_speed, unit_cards, uzi_burst, weapon_levels};
+use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, critical_hit_camera, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, flammable_fire, grandma_turn, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_gun_recharge, stun_resistance, stun_turns, turn_speed, unit_cards, uzi_burst, weapon_levels};
 use crate::game::items::{bag_rows, chest_take, dynamic_loot, empty_chests, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
 use crate::game::menus::{console, continue_game, loading, loading_fade, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
 use crate::game::motion::{area_markers, blood, camera, camera_return, claw_lift, effects, facing_arrows, popup_slide, screen_rects, shock_fade, square_marks, ui_mouse};
@@ -648,6 +648,7 @@ pub fn install() {
         bridge::sprites::jpeg_start_decompress::replace(crate::render::full_colour::jpeg_started),
         bridge::camera::camera_update_view::replace(|this, clamp| widescreen::update_view(this, clamp as u8 != 0)),
         bridge::camera::zoom_to::replace(widescreen::zoom_to),
+        bridge::camera::zoom_step::replace(critical_hit_camera::zoom_step),
         battle::screen_to_ground::replace(widescreen::screen_to_ground),
         models::set_view_frustum::replace(wide_menu::set_view_frustum),
         renderer::lock_render_target::replace(empty_locks::lock),

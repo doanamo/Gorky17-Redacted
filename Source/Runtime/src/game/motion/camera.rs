@@ -557,11 +557,12 @@ fn dolly_exact(ran: bool, n: (i32, i32)) -> Option<(f64, f64)> {
 }
 
 /// Where the DOLLY under way will leave the camera, the game's zoom being `zoom` on its way to
-/// `goal`: its goal, put on the map as the zoom at its end allows.
+/// `goal`: its goal, put on the map as the zoom at its end allows (the zoom's own end while it
+/// goes on until then, critical_hit_camera.rs).
 fn dolly_end(zoom: f32, goal: f32) -> (f64, f64) {
     let ticks = ((1.0 - CAMERA_DOLLY.progress().get()) / CAMERA_DOLLY.step().get().max(1e-3)).ceil();
     let change = ZOOM_STEP.get().abs() * ticks;
-    let end = zoom + (goal - zoom).clamp(-change, change);
+    let end = if crate::game::battle::critical_hit_camera::follows_zoom() { goal } else { zoom + (goal - zoom).clamp(-change, change) };
     within((CAMERA_DOLLY.goal_x().get() as f64, CAMERA_DOLLY.goal_y().get() as f64), end as f64, false)
 }
 

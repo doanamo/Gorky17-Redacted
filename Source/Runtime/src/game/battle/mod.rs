@@ -4,6 +4,7 @@
 pub mod aim;
 pub mod aim_ahead;
 pub mod attack_camera;
+pub mod critical_hit_camera;
 pub mod attack_cards;
 pub mod attack_focus;
 pub mod attack_preview;

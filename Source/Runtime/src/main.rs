@@ -306,6 +306,9 @@ pub struct State {
     /// with whatever square an earlier attack left, as the original (attack_camera.rs; by
     /// default with the square they attack).
     pub boss_attack_camera: bool,
+    /// --no-fix-critical-hit-camera: a critical hit's camera stops where the map's edge allowed at
+    /// half the zoom, as the original (critical_hit_camera.rs; by default it goes on with the zoom).
+    pub critical_hit_camera: bool,
     /// --no-fix-grandma-turn: a Grandma Child dying during the enemies' turn or while Grandma's
     /// body still fades calls End Turn again, as the original (grandma_turn.rs).
     pub grandma_turn: bool,
@@ -1229,6 +1232,7 @@ fn game() {
         claw_lift: on("--fix-claw-lift"),
         shots_from_the_gun: on("--fix-weapon-effects"),
         boss_attack_camera: on("--fix-boss-attack-camera"),
+        critical_hit_camera: on("--fix-critical-hit-camera"),
         grandma_turn: on("--fix-grandma-turn"),
         fire_combo: on("--flammable-combo"),
         flammable_fire: on("--flammable-beats-immunity"),

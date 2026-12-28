@@ -225,8 +225,8 @@ pub const SHAKE_COUNTER: Var<u32> = Var::at(0x0059_286c);
 /// Non-zero while the camera may go past the map's edges (`location_frame` sets it while it shakes); it also shows `reference_triangle_draw`'s lines, hooked away.
 pub const CAMERA_UNCLAMPED: Var<u8> = Var::at(0x0059_283d);
 
-/// Per tick: moves the zoom (0x51eccc) toward its target (0x51dff0) by the step (0x592848) and sets the camera's scale to it; also moves a DOLLY's camera (CAMERA_DOLLY, whole pixels) while SCRIPT_CAMERA is set.
-#[game_function(0x0041_fe80, untyped, sure)]
+/// Per tick: moves the zoom (0x51eccc) toward its target (0x51dff0) by the step (0x592848) and sets the camera's scale to it; also moves a DOLLY's camera (CAMERA_DOLLY, whole pixels) while SCRIPT_CAMERA is set; hooked (critical_hit_camera.rs).
+#[game_function(0x0041_fe80, cdecl, sure, hook = replace)]
 pub fn zoom_step();
 
 /// Starts a DOLLY's camera move (CAMERA_DOLLY) to a map point (x, y; the camera goes to it minus half the screen) with a progress step per tick (at least 0.001; 1 is a jump on the next tick); the scriptlet command DOLLY(point, time, zoom) calls it.

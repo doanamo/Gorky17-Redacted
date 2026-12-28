@@ -379,6 +379,11 @@ The game's own flame: drawn with `--no-volumetric-fire`, in walks and past nine 
   something else moves the camera meanwhile, the way leads to where that puts it. A DOLLY that only pans keeps its even
   speed; one with time 0 is a cut. The game's zoom and camera go as ever, so its decisions are unchanged; its clamp is
   off during the drawing, the position being kept in the range of the zoom shown without the game's truncations.
+- **A critical hit near the map's edge:** its DOLLY ends at half the zoom, so the original cuts its goal to the range
+  at that zoom and leaves the camera there while the range goes on opening: at zoom 2 the attack is up to 40 rows (53
+  columns at 640) further off the middle than the map's edge demands. **Fix** (`critical_hit_camera.rs`,
+  `--no-fix-critical-hit-camera`): in a battle a DOLLY stays at its goal until the zoom has ended. A point within 120
+  rows (160 columns) of the edge still can't be in the middle: the picture would show what lies past the scenery.
 - **The clamp's flag also shows a developers' aid:** while it is set, a level draws white lines between three reference
   points on its floor (`reference_triangle_draw`, `f_00421af0`), which would show as a triangle on the scenery while
   zoomed. The hook never lets it draw, with no switch. Check: `ReproSave.sh` with a save in a 640-wide room,

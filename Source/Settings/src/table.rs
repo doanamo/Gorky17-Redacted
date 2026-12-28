@@ -982,6 +982,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Fixes",
+        name: "fix-critical-hit-camera",
+        default: "true",
+        kind: Kind::Switch,
+        description: "The camera centres a lucky shot (a critical hit) near the edge of the map as well as the scenery allows. Off: as the original, it stops too early, leaving the attack off the middle.",
+    },
+    Setting {
+        section: "Fixes",
         name: "fix-grandma-turn",
         default: "true",
         kind: Kind::Switch,
