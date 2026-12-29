@@ -394,7 +394,8 @@ pub fn effect_started(kind: i32, from: (i32, i32), to: (i32, i32), sets_off: boo
 
 /// An attack's impact (the game's `weapon_hit`, which most classes' hits go through): what was on
 /// its way has landed, so its strike comes now. An impact of an attack whose effect never
-/// started (a blast set off by something else) moves the mist as a whole attack would.
+/// started (a time bomb or a mine that goes off, a blast set off by something else) moves the
+/// mist as a whole attack would.
 pub fn impact(kind: i32, from: (i32, i32), to: (i32, i32)) {
     attack(kind, from, to, true, false);
 }

@@ -331,7 +331,10 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   game never tells of.
 - **One attack, once:** an effect of several parts calls `attack_effect_start` again for each part, and the impact
   comes after: an attack of the same class on the same tile within two seconds is the same attack. An impact with no
-  effect before it (a blast set off by something else) moves the mist as a whole attack.
+  effect before it (a time bomb or a mine going off, a blast set off by something else) moves the mist as a whole attack.
+- **A time bomb and the Incubus's mine move nothing when laid or thrown:** their effects (kinds 0x25 and 0x2a,
+  `DELAYED_EFFECTS`) carry the weapon's class like any attack's but only leave the object. It goes off at the start of
+  a later enemies' turn with a `weapon_hit` and no effect before it.
 - **A barrel goes off with the hit that breaks it:** the game shows its explosion then, but deals its damage (the
   barrel's own `weapon_hit`, with no effect before it) half a second later, and tells nothing of it sooner. So an
   attack that hits a tile where an explosive barrel stands (the one obstacle with a single health point: `obs_barrel.ss`,

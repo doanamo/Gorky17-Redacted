@@ -427,6 +427,9 @@ pub fn attack_effect_start(attacker: Option<WorldObject>, effect: Option<AttackE
 /// The effects (`AttackEffect::kind`) that are a flame swung across the squares it hits: the heroes' flamethrower (`HandStream`) and the Reverend Insect's breath (`HandSpray`).
 pub const FLAME_EFFECTS: [u32; 2] = [0x19, 0x1e];
 
+/// The effects that only leave something to go off turns later, by a `weapon_hit` of its own: the hero lays a time bomb, the Incubus throws a mine (`incubus_mine_create`).
+pub const DELAYED_EFFECTS: [u32; 2] = [0x25, 0x2a];
+
 /// What `attack_effect_start` is given (the block `attack_queue_steps` makes for the attacker's `ACTION_CALL`): the effect's kind, the attacker's and the target's tiles, and the weapon.
 #[game_struct]
 pub struct AttackEffect {

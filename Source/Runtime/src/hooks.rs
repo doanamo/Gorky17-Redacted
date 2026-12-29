@@ -224,7 +224,8 @@ pub fn install() {
             uzi_burst::level_made();
             stun_resistance::level_made();
         }),
-        // Every attack moves the ground mist when its effect starts (render/mist/attacks.rs).
+        // Every attack moves the ground mist when its effect starts (render/mist/attacks.rs), but one that only
+        // leaves a time bomb or a mine: that moves it when it goes off (`weapon_hit`, below).
         bridge::effects::attack_effect_start::replace(|attacker, effect| {
             if let Some(e) = effect {
                 render::smoke_cloud::attack_starts((e.from_x().get(), e.from_y().get()), (e.to_x().get(), e.to_y().get()));
@@ -236,6 +237,7 @@ pub fn install() {
                 render::blast_fire::flame_starts(weapon, (e.from_x().get(), e.from_y().get()), (e.to_x().get(), e.to_y().get()));
             }
             if let Some(e) = effect
+                && !bridge::effects::DELAYED_EFFECTS.contains(&e.kind().get())
                 && let Some(kind) = e.weapon().get().and_then(crate::render::mist::attack_class)
             {
                 let to = (e.to_x().get(), e.to_y().get());

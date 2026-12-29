@@ -142,7 +142,7 @@ const EFFECTS: &[(i32, Effect)] = &[
     (7, effect(ENERGY_SHOT, BEAM, BOLT)),               // cw_blaster.s, wp_c_nato_cpt.ss
     (8, flown(None, STRIKE_FROM_ABOVE, 0.3)),            // cw_energy_beam.s, cw_lighting_strike.s, cw_missile.s
     (MISSILE, fallen(MISSILE_BLAST, 1.2, MISSILE_WAVE)), // cw_missile.s: 1.17 s on its way in the first battle
-    (9, effect(None, None, BIG_BLAST)),                 // cw_time_bomb.s, wp_timebomb_explode.s
+    (9, effect(None, None, BIG_BLAST)),                 // cw_time_bomb.s, wp_timebomb_explode.s: when it goes off
     (10, effect(None, None, BLOW)),                     // cw_axe.s, cw_baseball.s, cw_bayonet.s, cw_crowbar.s
     (11, flown(None, BLAST, 0.9)),                       // cw_grenade.s
     (12, flown(None, DART, 0.4)),                        // cw_knife_throwing.s
