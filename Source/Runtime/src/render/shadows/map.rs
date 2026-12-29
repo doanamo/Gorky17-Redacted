@@ -293,7 +293,7 @@ pub fn before_draw(zbuffer: &crate::render::renderer::Mem) {
 }
 
 /// The scenery's depth (0..1) at a game pixel as the shadows take it: the ramp of open stairs there (`ramps`).
-fn depth_for_shadows(zbuffer: &crate::render::renderer::Mem, stairs: &[ramps::Ramp], view: &View, x: u32, y: u32) -> f32 {
+pub fn depth_for_shadows(zbuffer: &crate::render::renderer::Mem, stairs: &[ramps::Ramp], view: &View, x: u32, y: u32) -> f32 {
     let z = crate::render::background_plane::scenery_depth(zbuffer, x, y) as f32 / 65535.0;
     if stairs.is_empty() { z } else { ramps::laid(stairs, view.map_point([x as f32 + 0.5, y as f32 + 0.5]), z) }
 }
@@ -621,6 +621,8 @@ struct Frame {
     /// The light: the battle's point, or the walk's offsets from the casters' feet.
     point: Option<[f32; 3]>,
     offsets: Vec<[f32; 3]>,
+    /// The walk's lamp itself.
+    lamp: Option<[f32; 3]>,
     /// `--log-shadow`: per object, the point nearest the camera by both routes (from the model,
     /// `mesh_faces`; back from the screen, `collect`), to compare.
     nearest: std::collections::HashMap<Object, ([f32; 3], [f32; 3])>,
@@ -635,6 +637,7 @@ impl Frame {
         self.facing.clear();
         self.point = None;
         self.offsets.clear();
+        self.lamp = None;
         self.nearest.clear();
     }
 }
@@ -735,8 +738,11 @@ pub fn note_light(light: [f32; 3], feet: [f32; 3], object: Object) {
         f.casters.insert(object);
         if perspective {
             f.point = Some(light);
-        } else if f.offsets.len() < 64 {
-            f.offsets.push(sub(light, feet));
+        } else {
+            f.lamp = Some(light);
+            if f.offsets.len() < 64 {
+                f.offsets.push(sub(light, feet));
+            }
         }
     });
 }
@@ -1150,7 +1156,7 @@ struct ShadowParams {
     /// Not 0 where no shadows are drawn, only the clouds' (`cloud_pass`).
     only_clouds: u32,
     unused: [u32; 2],
-    /// `penumbra::Floor`: two directions on the ground (the first's `w`: 1 / the sine of the light's height) and up.
+    /// `penumbra::Floor`: two directions on the ground (their `w`: 1 / the sine of the light's height, and how many model units a length is) and up.
     along: [f32; 4],
     beside: [f32; 4],
     up: [f32; 4],
@@ -1166,17 +1172,30 @@ const NO_BRIDGE: [[f32; 4]; 3] = [[0.0, 0.0, 0.0, -1.0]; 3];
 /// ground is bent to the feet on it by up to this.
 const BRIDGE_BELOW: f32 = 0.006;
 
+/// A map point at a camera depth, in the walk's camera space.
+fn map_to_camera(view: &View, p: [f32; 2], depth: f32) -> [f32; 3] {
+    let at = view.screen_point(p);
+    // Direct3D's pixel centres lie at whole coordinates.
+    screen_to_camera(at[0] - 0.5, at[1] - 0.5, depth * SCREEN_DEPTH, PROJECTION_WIDTH.get() as f32, PROJECTION_HEIGHT.get() as f32, None)
+}
+
+/// The walk's light with a bridge in the location: from its middle to the lamp, in place of the mean from
+/// everyone's feet, which turns as they walk and slid the bridge's shadow along. Its depth goes by the
+/// scenery's Z, or the shadow would move with the line's slope, too.
+fn bridge_light(bridge: &ramps::Bridge, lamp: [f32; 3], line: Line) -> Light {
+    let middle = |[a, b]: [f32; 2]| 0.5 * (a + b);
+    let p = bridge.ramp.point(middle(bridge.reach), middle(bridge.ramp.sides));
+    let toward = sub(lamp, map_to_camera(&View::now(), p, Line::GAME.depth(bridge.ramp.at(p))));
+    Light::Direction([toward[0], toward[1], toward[2] / line.slope])
+}
+
 /// The bridges in view as casters (render/shadows/ramps.rs): their triangles in camera space, and `ShadowParams::bridge`
 /// for the first. Only in the walk, whose light is a direction.
 fn bridge_casters(bridges: &[ramps::Bridge], line: Line, light: Light) -> (Vec<[f32; 3]>, [[f32; 4]; 3]) {
     let Light::Direction(toward) = light else { return (Vec::new(), NO_BRIDGE) };
     let view = View::now();
     let (w, h) = (PROJECTION_WIDTH.get() as f32, PROJECTION_HEIGHT.get() as f32);
-    let camera = |p: [f32; 2], z: f32| {
-        let at = view.screen_point(p);
-        // Direct3D's pixel centres lie at whole coordinates.
-        screen_to_camera(at[0] - 0.5, at[1] - 0.5, line.depth(z + BRIDGE_BELOW) * SCREEN_DEPTH, w, h, None)
-    };
+    let camera = |p: [f32; 2], z: f32| map_to_camera(&view, p, line.depth(z + BRIDGE_BELOW));
     let outside = |p: [f32; 2]| {
         let at = view.screen_point(p);
         (-at[0]).max(at[0] - w).max(-at[1]).max(at[1] - h)
@@ -1254,7 +1273,17 @@ fn shadow_pass(own: bool) -> bool {
     let view = FRAME.with_borrow(|frame| {
         // A body fading out alone in view has the light of the last frame with a caster.
         let light = frame_light(frame).or(LAST_LIGHT.get().filter(|_| own || !bridges.is_empty() && floor.is_some()))?;
+        let light = match (bridges.first(), frame.lamp) {
+            (Some(bridge), Some(lamp)) => bridge_light(bridge, lamp, line),
+            _ => light,
+        };
         LAST_LIGHT.set(Some(light));
+        if crate::state().log_shadow && !bridges.is_empty() && let Light::Direction(d) = light {
+            // Where a point 0.05 (Z) above the floor throws its shadow, in frame pixels: the same all along a crossing.
+            let falls = 0.05 / (line.slope * d[2]);
+            let corner = View::now().screen_point([0.0; 2]);
+            eprintln!("gorky17: shadow: bridge light {:.4} {:.4} {:.4} slope {:.4} falls {:.2} {:.2} map at {:.1} {:.1}", d[0], d[1], d[2], line.slope, falls * d[0] * 0.5 * PROJECTION_WIDTH.get() as f32, falls * d[1] * 0.5 * PROJECTION_HEIGHT.get() as f32, corner[0], corner[1]);
+        }
         let (cast, under) = bridge_casters(&bridges, line, light);
         under_bridge = under;
         // Beside the characters' (`frame.triangles`): the bridge has no lighting of its own.
@@ -1341,7 +1370,7 @@ fn shadow_pass(own: bool) -> bool {
             only_clouds: 0,
             unused: [0; 2],
             along: [floor.along[0], floor.along[1], floor.along[2], 1.0 / floor.light_height],
-            beside: [floor.beside[0], floor.beside[1], floor.beside[2], 0.0],
+            beside: [floor.beside[0], floor.beside[1], floor.beside[2], 1.0 / floor.unit],
             up: floor.up,
             bridge: under_bridge,
         };
@@ -1401,7 +1430,7 @@ pub fn cloud_pass(own: bool) {
     });
 }
 
-/// This frame's light: the battle's point, or the mean of the walk's offsets (a direction).
+/// This frame's light: the battle's point, or the mean of the walk's offsets (a direction; with a bridge `bridge_light`).
 /// The casters' faces turned away from the light (wound outward by `mesh_faces`): the map holds
 /// the far side of each body ("second-depth" shadow mapping), so a body's own side turned from
 /// the light is not shaded by its other side (the game's lighting lights those; else a head's

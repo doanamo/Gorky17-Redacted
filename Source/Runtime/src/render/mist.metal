@@ -237,7 +237,9 @@ kernel void mist_light(texture3d<float, access::write> out [[texture(0)]], textu
         for (int i = 0; i < int(m.standing.x); i++) {
             float2 to = m.feet[i].xy - (g - 0.5);
             float w = 1.0 / (dot(to, to) + 1.0);
-            bent += w * (m.feet[i].w - sp.slope * (m.feet[i].w - m.feet[i].z) / 0.998 - sp.offset);
+            float stands = (m.feet[i].w - m.feet[i].z) / 0.998, own = m.feet[i].w - sp.slope * stands - sp.offset;
+            float3 up = camera_point(g, (z0 - sp.offset - own) / sp.slope, sp) - camera_point(m.feet[i].xy + 0.5, stands, sp);
+            bent += w * own * bends(dot(sp.up.xyz, up) * sp.beside.w, sp);
             weights += w;
         }
         if (weights > 0.0) bent /= weights;

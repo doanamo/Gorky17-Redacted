@@ -161,7 +161,7 @@ Module: `render/shadows/ramps.rs`.
   moved, and the feet measured step and floor in turn, which shifted the location's line and with it every shadow.
 - **So for the shadows they are the ramp that is walked on:** the plane through the steps, meeting the ground at the link's
   ends, takes the place of steps and holes before the depths are smoothed (`lay_stairs`), and where the feet are
-  measured. The game's Z-buffer keeps the painted depths, or legs behind the stairs would no longer show through them.
+  measured, for the mist, too. The game's Z-buffer keeps the painted depths, or legs behind the stairs would no longer show through them.
 - **How they are told:** at least three holes between steps along most rows of the link. The other links lie on solid stairs
   (the museum), driveways (the city) and ladders (the port), whose own depths do.
 - **A bridge casts a shadow** (with `scenery-animation-depths`, which finds it): its pictures have hardly any, and the
@@ -169,13 +169,21 @@ Module: `render/shadows/ramps.rs`.
   in the air. Its plate goes into the shadow map as two faces 0.006 (Z) below the ground walked on, so it doesn't shade
   itself; the ground, the mist and who passes under it take it as any caster's, with the same light, softness and
   strength. While it slides out each half casts up to the gap. It casts with nobody in view, too, by the last light.
+- **It stands still while people walk.** The lamp has one place on the map, but the light is the mean of the ways to it
+  from everyone's feet, which turns as they walk, and the measured line's slope drifts: together they slid the shadow by
+  some 9 pixels during a crossing. With a bridge in the location the light is the way from the bridge's middle, its depth
+  by the scenery's Z (`bridge_light`). And the ground takes a caster's own offset only near that caster's height
+  (`bends`), on the ground and in the mist: who stood on the landing moved the shadow on the disc.
 - **Where a walker's shadow and the bridge's meet** the map knows only the nearest, the walker: a point under the bridge
   (`under_bridge`) keeps its shadow whoever cast it, or the walkers cut holes into the bridge's shadow.
 - **Who walks on either shadows the floors below,** fading out toward the ends that meet an upper floor: who stands there
   doesn't, and the shadow would go out at one step.
 - **Check:** a save in the observatory with the bridge out, `--log-shadow` (`link` lines: the stairs found; the walkers'
-  `ground` lines keep `off the line` under 0.004 on the stairs), and the picture divided by the same with `--shadow-debug
+  `ground` lines keep `off the line` under 0.004 on the stairs; `bridge light` lines: `falls` stays the same all along a
+  crossing, `map at` is the scroll to line pictures up by), and the picture divided by the same with `--shadow-debug
   3`: the shadows alone.
+  `--ground-mist-debug 5` shows the shadow in the mist; its edge down the bridge wanders with the mist's swell, also with
+  nobody walking.
 
 ## Animated scenery
 Depths of background sprites, which the shadows, the mist and the light fall on. Module: `render/sprite_depths.rs`

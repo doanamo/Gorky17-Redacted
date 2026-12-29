@@ -90,11 +90,13 @@ pub struct Floor {
     pub light_height: f32,
     /// How high the caster is (from `floor`: the tallest).
     pub tallest: f32,
+    /// One model unit's length.
+    pub unit: f32,
 }
 
 impl Default for Floor {
     fn default() -> Floor {
-        Floor { along: [1.0, 0.0, 0.0], beside: [0.0, 0.0, 1.0], up: [0.0, 1.0, 0.0, 0.0], light_height: 1.0, tallest: 0.0 }
+        Floor { along: [1.0, 0.0, 0.0], beside: [0.0, 0.0, 1.0], up: [0.0, 1.0, 0.0, 0.0], light_height: 1.0, tallest: 0.0, unit: 1.0 }
     }
 }
 
@@ -112,7 +114,7 @@ fn floor_under(at: [f32; 3], top: f32, light: [f32; 3]) -> Floor {
     let unit = if PERSPECTIVE.get() { (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt() } else { x[0].hypot(z[0]) }.max(1e-9);
     let way: [f32; 3] = std::array::from_fn(|i| light[i] - at[i]);
     let far = (way[0] * way[0] + way[1] * way[1] + way[2] * way[2]).sqrt().max(1e-9);
-    Floor { along: x.map(|v| v / unit), beside: z.map(|v| v / unit), up: ground_plane(at).map(|v| v * unit), light_height: (way[1] / far).clamp(LOWEST_LIGHT, 1.0), tallest: ((top - at[1]) * unit).max(0.0) }
+    Floor { along: x.map(|v| v / unit), beside: z.map(|v| v / unit), up: ground_plane(at).map(|v| v * unit), light_height: (way[1] / far).clamp(LOWEST_LIGHT, 1.0), tallest: ((top - at[1]) * unit).max(0.0), unit }
 }
 
 /// This frame's floor: the first caster's, with the height of the tallest. None without casters.

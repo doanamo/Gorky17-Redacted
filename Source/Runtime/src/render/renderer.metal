@@ -768,7 +768,7 @@ struct ShadowParams {
     uint debug; float inv_range; float lit_scale; float body;   // --shadow-debug; 1 / the map's depth range (camera units); facing buffer pixels per game pixel
     float4 light_at;                       // the light: a point (w 1) or toward it (w 0), camera space
     uint fine_scenery; uint only_clouds; uint unused[2];   // the scenery's depths upscaled (background_plane.rs); no shadows (`cloud_light` alone)
-    float4 along; float4 beside;           // two directions on the ground at right angles, as long as each other in the world; w: 1 / the sine of the light's height, unused
+    float4 along; float4 beside;           // two directions on the ground at right angles, as long as each other in the world; w: 1 / the sine of the light's height, model units in a length
     float4 up;                             // height over the ground in those lengths: up . p + w
     float4 bridge[3];                      // of what hides the light from a point: its place along and across a bridge (0 to 1 on it), how far off
 };
@@ -797,6 +797,27 @@ static float smooth_scenery(float2 g, const device float4 *smooth) {
         }
     return weights > 0.0 ? sum / weights : own;
 }
+// The camera-space point at game position `g` and camera depth `depth`. Screen x, y are 0.998 x
+// the camera's, as its depth (render/shadows/map.rs, SCREEN_DEPTH). Direct3D's pixel centres lie
+// at whole coordinates.
+static float3 camera_point(float2 g, float depth, constant ShadowParams &s) {
+    float2 sc = g - 0.5;
+    float nx = 2.0 * sc.x / s.frame_w - 1.0, ny = 1.0 - 2.0 * sc.y / s.frame_h;
+    float cz = -depth;
+    return s.perspective != 0 ? float3(nx * cz / (s.k * 0.998), ny * cz / (s.k * 0.998), cz) : float3(nx / 0.998, ny / 0.998, cz);
+}
+// How far a floor may lie off a caster's ground and still count as it, and how far the scenery
+// seen must lie above a step of the way to the light to hide it (model units: a character is
+// about 25 tall). A point lies under the ground from `BELOW` down, wholly (in the walk) from `LOWER`: the
+// walk's depths put a walkway's floor within 1.5 of its characters' ground, the water beside it 2 to 4 lower.
+constant float FLOOR_GAP = 3.0;
+constant float BELOW = 1.5;
+constant float LOWER = 2.0;
+// How much of a caster's own offset the ground takes at a point `h` (model units) over the caster's ground. With a
+// bridge in the location, none on the floors well below: whoever crossed it bent them, and moved its shadow there.
+static float bends(float h, constant ShadowParams &s) {
+    return any(s.bridge[0].xyz != 0.0) ? 1.0 - smoothstep(LOWER, 2.0 * LOWER, -h) : 1.0;
+}
 // The scenery's camera depth at game position `g`: `smooth_scenery` through the location's line,
 // bent toward each caster's own offset near its feet (render/shadows/map.rs, feet_offset): weighted
 // by 1 / distance², so at a caster's feet exactly its offset, and smoothly between casters.
@@ -809,32 +830,17 @@ static float scenery_depth(float2 g, constant ShadowParams &s, constant float4 *
         float2 to = feet[i].xy - (g - 0.5);
         float w = 1.0 / (dot(to, to) + 1.0);
         wsum += w;
-        wbend += w * feet[i].w;
+        float4 ground = feet[s.feet + i];
+        wbend += w * feet[i].w * bends(dot(ground.xyz, camera_point(g, (z - s.offset - feet[i].w) / s.slope, s)) + ground.w, s);
     }
     float bend = wsum > 0.0 ? wbend / wsum : 0.0;
     return (z - s.offset - bend) / s.slope;
-}
-// The camera-space point at game position `g` and camera depth `depth`. Screen x, y are 0.998 x
-// the camera's, as its depth (render/shadows/map.rs, SCREEN_DEPTH). Direct3D's pixel centres lie
-// at whole coordinates.
-static float3 camera_point(float2 g, float depth, constant ShadowParams &s) {
-    float2 sc = g - 0.5;
-    float nx = 2.0 * sc.x / s.frame_w - 1.0, ny = 1.0 - 2.0 * sc.y / s.frame_h;
-    float cz = -depth;
-    return s.perspective != 0 ? float3(nx * cz / (s.k * 0.998), ny * cz / (s.k * 0.998), cz) : float3(nx / 0.998, ny / 0.998, cz);
 }
 // Where camera-space point `p` lies on screen, as a game position (the inverse of `camera_point`).
 static float2 game_of(float3 p, constant ShadowParams &s) {
     float2 n = s.perspective != 0 ? p.xy * (s.k * 0.998) / p.z : p.xy * 0.998;
     return float2((n.x + 1.0) * 0.5 * s.frame_w, (1.0 - n.y) * 0.5 * s.frame_h) + 0.5;
 }
-// How far a floor may lie off a caster's ground and still count as it, and how far the scenery
-// seen must lie above a step of the way to the light to hide it (model units: a character is
-// about 25 tall). A point lies under the ground from `BELOW` down, wholly (in the walk) from `LOWER`: the
-// walk's depths put a walkway's floor within 1.5 of its characters' ground, the water beside it 2 to 4 lower.
-constant float FLOOR_GAP = 3.0;
-constant float BELOW = 1.5;
-constant float LOWER = 2.0;
 // Whether what is seen at game position `g` with depth `d` stands before the scenery: a character or
 // an object (its depth is the camera depth).
 static bool before_scenery(float2 g, float d, const device float *scenery, texture2d<float> fine, texture2d<float> low,

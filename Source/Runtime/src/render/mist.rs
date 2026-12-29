@@ -458,11 +458,14 @@ pub fn pass() {
     let seconds = s.frame_time().as_secs_f64();
     let (strength, debug) = (s.ground_mist_strength, s.ground_mist_debug);
     let standing = crate::render::shadows::penumbra::standing();
-    // Where each stands on the scenery: its depth there, before the renderer is borrowed. None for
+    // Where each stands on the scenery: its depth there (on open stairs the ramp's, as between two steps the
+    // floor far below is seen), before the renderer is borrowed. None for
     // feet outside the frame drawn: the game still tells the feet of who stands just beyond its edge.
+    let (stairs, _) = crate::render::shadows::ramps::stairs();
+    let seen_from = View::now();
     let under: Vec<Option<f32>> = standing.iter().map(|&(_, at, _)| {
         let inside = at[0] >= 0.0 && at[1] >= 0.0 && at[0] < crate::game::widescreen::active() as f32 && at[1] < 480.0;
-        inside.then(|| crate::render::background_plane::scenery_depth(&depths, at[0] as u32, at[1] as u32) as f32 / 65535.0)
+        inside.then(|| crate::render::shadows::map::depth_for_shadows(&depths, &stairs, &seen_from, at[0] as u32, at[1] as u32))
     }).collect();
     let Some(m) = s.ddraw.metal.as_mut() else { return };
     STATE.with_borrow_mut(|state| {
