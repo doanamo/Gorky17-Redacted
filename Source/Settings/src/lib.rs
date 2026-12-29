@@ -57,6 +57,8 @@ pub const ORIGINAL_VALUES: &[(&str, &str)] = &[
     ("walk-speed", "100"),
     // The turns the original's Stun Gun takes to recharge.
     ("stun-gun-recharge", "4"),
+    // The turns the original's Medusa takes until she can stun again.
+    ("medusa-stun-recharge", "4"),
     // The original offers no other screen size.
     ("hardware-look-resolution", "640x480"),
 ];

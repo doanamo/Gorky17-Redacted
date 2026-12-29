@@ -20,8 +20,8 @@
   Tranq), flammable (Hornet), burning only on a flammable target, which stops being flammable (Garcia Long, Headnail,
   the human enemies' pistols and rifles; the heroes' weapons: "States and the status label" in `Runtime/Interface.md`). Reverend
   Insect (frozen) and Stinger Long (tranquilized) start their state and deal no damage; Schizo Gas starts none. Only the
-  pistols and rifles can miss. Medusa Short sets a counter of 4 when used and is unavailable until it is back to 0
-  (counted down by vtable +0xc0; per turn, not checked). Every enemy attack's damage type is 6, which no armour or
+  pistols and rifles can miss. Medusa Short recharges for 4 turns when used, as the Stun Gun ("Recharging" in
+  `Runtime/Interface.md`; the port's count is longer). Every enemy attack's damage type is 6, which no armour or
   bestiary immunity covers, except Medusa Long (3) and the Nato captain's Energy Thrower (the heroes' class 7, type 11).
 - **Port** (`enemy_damage.rs`): a `replace` hook on `script_preprocess_file` appends `max_damage = N;` after a template
   the table names (`enemy_damage.txt`, built in; `--enemy-damage FILE` another; `--no-stronger-weak-enemies` none) and

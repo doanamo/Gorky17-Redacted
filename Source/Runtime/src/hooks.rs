@@ -283,8 +283,9 @@ pub fn install() {
         battle::weapon_attack_roll::replace(weapon_levels::roll),
         // One-turn stuns, then a stun an enemy has had resisted for the rest of the battle and
         // shown as that immunity (stun_turns.rs, stun_resistance.rs, immunity_messages.rs).
-        // The Stun Gun's longer recharge (stun_gun_recharge.rs).
+        // The longer recharge of the Stun Gun and of Medusa's stun attack (stun_gun_recharge.rs).
         bridge::items::stun_gun_fired::replace(stun_gun_recharge::fired),
+        bridge::items::medusa_stun_fired::replace(stun_gun_recharge::medusa_fired),
         // A flammable fighter has no immunity to fire (flammable_fire.rs).
         heroes::fighter_start_state::replace(|target, kind, attacker| {
             Flow::Done(flammable_fire::start(target, kind, || match stun_turns::start(target, kind, attacker) {

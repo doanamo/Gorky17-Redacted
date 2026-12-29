@@ -385,3 +385,7 @@ pub fn stun_gun_fired(this: Item);
 /// armour shares, +0x1a84-0x1a8c) by pointer, so a script's later assignment is what counts.
 #[game_function(0x004c_de30, untyped, guess)]
 pub fn weapon_init();
+
+/// Fastcall on the Medusa's Short Attack, her stun (vtable +0xc8 of its class, 0x510edc, that attack's alone; `wp_medusashort.ss`): it has fired: `recharge` to 4; hooked (stun_gun_recharge.rs).
+#[game_function(0x004d_6570, fastcall, sure, hook = replace)]
+pub fn medusa_stun_fired(this: Item);

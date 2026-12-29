@@ -27,7 +27,7 @@ wp_paingod.ss          20   # 15: up to 9 in one battle
 wp_headnail.ss         20   # 10
 wp_sinershort.ss       25   # 20
 wp_lucyshort.ss        25   # 15
-wp_medusashort.ss      25   # 20: tranquilizes, then waits 4 turns
+wp_medusashort.ss      25   # 20: tranquilizes, then recharges (stun_gun_recharge.rs)
 wp_guard1.ss           25   # 20: boss, right arm
 wp_guard3.ss           25   # 20: boss, left arm
 wp_fatmanshort.ss      25   # 20: boss

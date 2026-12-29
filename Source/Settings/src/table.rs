@@ -912,6 +912,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Difficulty",
+        name: "medusa-stun-recharge",
+        default: "8",
+        kind: Kind::Integer { min: 1, max: 99 },
+        description: "How many turns Medusa takes until she can use her stun attack again, 1-99; every battle starts with it ready (8: once in most battles; 4: as the original).",
+    },
+    Setting {
+        section: "Difficulty",
         name: "stun-resistance",
         default: "true",
         kind: Kind::Switch,
