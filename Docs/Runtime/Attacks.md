@@ -173,6 +173,19 @@
   widescreen, a weapon that can miss, a known armour class, an immune enemy, a side or back hit. Seen: the spider
   (rocket launcher, grenade from beside it, hovered in the normal mode), a hero in a grenade's blast (green bar).
 
+## Melee weapons and the Pistol
+- **Original:** of the melee weapons the game gives (attack kind 10), the Axe has 20 damage, the Baseball Bat and the
+  Crowbar 15, the Bayonet 10; the Pistol has 15 (`Datamine.md`, "Weapons"). The Pistol can miss, needs ammo and loses
+  damage beyond 3 squares; a melee weapon always hits (its class, vtable 0x50c4ec, answers 0 to `Item::can_miss`),
+  needs none and reaches 1 square. Against medium and heavy armour each of them loses at least as much as the Pistol
+  (15% and 25%; the Bayonet the same, the Axe 20% and 30%). They all gain levels alike ("Weapon levels"), and a weapon
+  used every turn gains them faster than one kept for its ammo.
+- **Port** (`melee_damage.rs`): the Axe gets the Pistol's 15. `max_damage` is a script variable of the weapon's object
+  and saves keep it, so it is set on the objects once `change_location` or `load_game` is through, and to the original's
+  20 with `--no-balanced-melee-damage`, also in a save made with 15. A replay recorded without the setting keeps 20.
+- **Checking:** `--level 01_port --dump-items 300` (the Axe lies in a chest there) lists it with 15, or 20 with the
+  switch; `gorky17: melee damage: …` lines name each weapon changed.
+
 ## Weapon levels
 - **Original:** a hero's weapon list (up to 50 entries of item id, level, hits) gives its level with each weapon; a
   weapon not in it is level 1, and a fighter that is not a hero counts as 10 (`item_level_for_hero`). After an impact's

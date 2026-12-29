@@ -164,7 +164,7 @@ pub fn background_sprite_draw_depths();
 #[game_function(0x004b_4040, thiscall, sure)]
 pub fn background_sprite_draw(this: BackgroundSprite);
 
-/// Thiscall: the constructor of a level (class 0x50b888, for every .lev: object_load, f_00473cd0): binds its script variables to the fields from +0x390, bossmonsterLevel at +0x394; the level's objects are made after it, and its first tick comes once they all are; hooked (enemy_health.rs).
+/// Thiscall: the constructor of a level (class 0x50b888, for a .lev: object_load, f_00473cd0; not run by loading a save or entering the port): binds its script variables to the fields from +0x390, bossmonsterLevel at +0x394; the level's objects are made after it, and its first tick comes once they all are; hooked (enemy_health.rs).
 #[game_function(0x004b_4620, untyped, sure, hook = entry)]
 pub fn level_init();
 

@@ -174,7 +174,10 @@ pub fn run(actions: &[Action]) {
                         script_item_new(args);
                     }
                     // No fourth argument (a count).
-                    None => script_weapon_new(args),
+                    None => {
+                        script_weapon_new(args);
+                        crate::game::battle::melee_damage::set_all();
+                    }
                 }
                 eprintln!("gorky17: repair: new {script} for {owner}");
                 if matches!(action, Action::Equip(..)) {

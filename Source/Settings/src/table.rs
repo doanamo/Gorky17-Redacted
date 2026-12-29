@@ -870,6 +870,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Difficulty",
+        name: "balanced-melee-damage",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Lowers the Axe's damage from 20 to 15, so no melee weapon is stronger than the Pistol. Off: the original damage.",
+    },
+    Setting {
+        section: "Difficulty",
         name: "dynamic-loot",
         default: "true",
         kind: Kind::Switch,

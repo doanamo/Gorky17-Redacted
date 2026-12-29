@@ -24,6 +24,7 @@ pub mod group_camera;
 pub mod gun_falloff;
 pub mod gun_height;
 pub mod incubus_blast;
+pub mod melee_damage;
 pub mod panel_hero;
 pub mod portrait;
 pub mod unit_cards;

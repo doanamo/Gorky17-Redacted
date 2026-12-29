@@ -303,6 +303,9 @@ pub struct State {
     /// `--stun-gun-recharge TURNS`: the turns until a fired Stun Gun can fire again (default 8;
     /// stun_gun_recharge.rs); 4 is the original.
     pub stun_gun_recharge: i32,
+    /// --no-balanced-melee-damage: the Axe keeps the original's damage, more than the Pistol's
+    /// (melee_damage.rs; by default as much as the Pistol's).
+    pub balanced_melee_damage: bool,
     /// --no-stun-resistance: an enemy can be frozen and tranquilized again and again, as the
     /// original (stun_resistance.rs; by default once each a battle).
     pub stun_resistance: bool,
@@ -1287,6 +1290,7 @@ fn game() {
         short_stuns: on("--short-stuns"),
         short_boss_stuns: on("--short-boss-stuns"),
         stun_gun_recharge: setting("--stun-gun-recharge", |v| v.parse().ok().filter(|v: &i32| (1..=99).contains(v))),
+        balanced_melee_damage: on("--balanced-melee-damage"),
         stun_resistance: on("--stun-resistance"),
         gas_antidote: on("--working-gas-antidote"),
         fix_corner_walking: on("--fix-corner-walking"),

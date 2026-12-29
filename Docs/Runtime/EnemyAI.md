@@ -201,7 +201,8 @@
   in it: Kozov, BT, Slavsky and Medusa in the museum) is carried from location to location as the same object with its
   health, together with the items in the bags, and stays in every battle's object list (disabled when not in the party).
   When `level_init` starts, the object list holds only these (the last location's own objects are gone); the new level's
-  objects are added after. Loading a save does not run `level_init`: its objects come from the save. A new game started
+  objects are added after. Loading a save does not run `level_init`: its objects come from the save. Nor does
+  entering the port (`--level 01_port`); `change_location` runs for every arrival. A new game started
   by the console (`--level`) has met nobody yet, so a battle loaded that way holds only the party. Seen in a played
   game's Stinger battle (quick save in the observatory, walking into `fight_stinger`): Kozov (max 390), BT (670) and
   Slavsky (260) were in its list.

@@ -281,6 +281,8 @@ pub const KIND_ARMOUR: u32 = 0x1e;
 pub const KIND_PLAIN: u32 = 0x14;
 /// The item id of the Explosives (`cw_explosives.s`, string.tab 1010; no script makes them).
 pub const EXPLOSIVES: u32 = 1010;
+/// The item id of the Axe (`cw_axe.s`, string.tab 42).
+pub const AXE: u32 = 42;
 /// The item id of the Stun Gun (`cw_shocker.s`, string.tab 52).
 pub const STUN_GUN: u32 = 52;
 /// The item id of the combat gas antidote (`ci_gas_antidotes.s`, string.tab 1044).
