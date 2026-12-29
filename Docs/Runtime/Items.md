@@ -210,8 +210,10 @@
   `giveman.spr` has the panel (147 × 168) and its four buttons pressed.
 - **Here** (`count_dialog.rs`): the update and the drawing are replaced; opening, giving and closing stay the game's. The
   panel is put together once per loaded set from frame 0's columns and rows, the item's box wider and the count's box
-  wider and taller (the pressed looks of - and + with it). The slider's handle is the metal of the scroll bars' (frame 1
-  of `inventory.spr`, its rows 2-26 and columns 3-11) turned sideways, by our own reference, as the game loads that set
+  wider and taller (the pressed looks of - and + with it). Frame 0's dark insides have marks that show as a pattern when
+  repeated, so both boxes are filled from the inventory's background (frame 0 of `inventory.spr`), which has the same
+  material in large pieces: its description box and its bag. The slider's handle is the metal of the scroll bars'
+  (frame 1 there, its rows 2-26 and columns 3-11) turned sideways. Both by our own reference, as the game loads that set
   only while the inventory is open. The dialog keeps the giving and the receiving hero, whose small portraits (frame 2
   of the hero's portrait set, as on the battle panel) are drawn left and right of the item. The receiver's number counts
   items as the dialog's opening counts the giver's: those of the same id and owner, wherever they are (for ammo, their

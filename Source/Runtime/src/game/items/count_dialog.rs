@@ -12,10 +12,10 @@
 //! **Here** both functions are replaced, doing what the original does with the same four buttons.
 //! The slider runs from 0 to all: a press on its handle takes hold of it, one beside it brings it
 //! there, and it follows the mouse until the button is let go. The panel is made from frame 0's own
-//! pixels (`columns`, `rows`), the areas without a pattern stretched back and forth (`stretch`), so
-//! nothing shows a seam; the slider's handle is the scroll bars' turned sideways (`handle`); the
-//! arrows look as the sprite's own - and + (`arrow`). The dialog is in the middle of the screen, also
-//! of a wide frame.
+//! pixels (`columns`, `rows`), the bronze stretched back and forth (`stretch`), so nothing shows a
+//! seam, and its boxes' dark insides are pieces of the inventory screen's background (`INSIDES`).
+//! The slider's handle is the scroll bars' turned sideways (`handle`); the arrows look as the
+//! sprite's own - and + (`arrow`). The dialog is in the middle of the screen, also of a wide frame.
 //!
 //! `--no-give-slider` turns it off; the original's looks keep the original dialog.
 
@@ -41,7 +41,7 @@ const CLOSED: u32 = 2;
 
 /// The panel's width and its top row on the screen.
 const WIDTH: usize = 233;
-const TOP: i32 = 135;
+const TOP: i32 = 137;
 /// Frame 0's size.
 const SOURCE: (usize, usize) = (147, 168);
 
@@ -58,10 +58,10 @@ use Button::*;
 /// Each button's place on the panel (left, top, right, bottom, inclusive: - and + taller
 /// than the original's, Accept and Cancel wider) and the frame of its pressed look.
 const BUTTONS: [(Button, [i32; 4], u32); 4] = [
-    (Less, [10, 81, 41, 126], 1),
-    (More, [188, 81, 219, 126], 2),
-    (Accept, [15, 143, 115, 164], 3),
-    (Cancel, [117, 143, 217, 164], 4),
+    (Less, [10, 81, 41, 122], 1),
+    (More, [188, 81, 219, 122], 2),
+    (Accept, [15, 139, 115, 160], 3),
+    (Cancel, [117, 139, 217, 160], 4),
 ];
 
 /// Where the heroes' portraits, the item's picture and the arrows between them have their middle,
@@ -80,7 +80,7 @@ const LABEL: (i32, i32) = (51, 6);
 const SLIDER_PLACE: (i32, i32) = (56, 111);
 const SLIDER_LEFT: i32 = 69;
 const SLIDER_RIGHT: i32 = 165;
-const SLIDER_AREA: [i32; 4] = [54, 107, 181, 126];
+const SLIDER_AREA: [i32; 4] = [54, 107, 181, 124];
 /// The slider's number among the buttons (`CountDialog::pressed`), after `BUTTONS`.
 const SLIDER: usize = BUTTONS.len();
 /// The fonts of the name, and of the labels, and the sprite font of the count.
@@ -266,16 +266,16 @@ fn art(set: SpriteSet) -> Option<Arc<Art>> {
         return Some(art.clone());
     }
     let inventory = crate::game::battle::portrait::inventory_sprites()?;
-    let scroll = guest_frame(inventory, SCROLL_HANDLE)?;
-    let art = Arc::new(make(&source, &scroll, |frame| guest_frame(set, frame))?);
+    let (background, scroll) = (guest_frame(inventory, 0)?, guest_frame(inventory, SCROLL_HANDLE)?);
+    let art = Arc::new(make(&source, &background, &scroll, |frame| guest_frame(set, frame))?);
     *kept = Some((source, art.clone()));
     Some(art)
 }
 
-/// Makes the pictures (`scroll`: the scroll bars' handle); None when the frames are not the size
-/// they are known to have.
-fn make(source: &Frame, scroll: &Frame, frame: impl Fn(u32) -> Option<Arc<Frame>>) -> Option<Art> {
-    if (source.width, source.height) != SOURCE || (scroll.width, scroll.height) != (15, 29) {
+/// Makes the pictures (`background`: the inventory screen's; `scroll`: the scroll bars' handle);
+/// None when the frames are not the size they are known to have.
+fn make(source: &Frame, background: &Frame, scroll: &Frame, frame: impl Fn(u32) -> Option<Arc<Frame>>) -> Option<Art> {
+    if (source.width, source.height) != SOURCE || (scroll.width, scroll.height) != (15, 29) || (background.width, background.height) != (640, 480) {
         return None;
     }
     let mut pressed = Vec::new();
@@ -288,13 +288,13 @@ fn make(source: &Frame, scroll: &Frame, frame: impl Fn(u32) -> Option<Arc<Frame>
             }
             // As tall as `rows` makes them.
             Less | More if (f.width, f.height) == (36, 40) => {
-                let rows = (0..6).chain(stretch(6, 8, 7)).chain(8..32).chain(stretch(32, 33, 6)).chain(33..40);
+                let rows = (0..6).chain(stretch(6, 8, 5)).chain(8..32).chain(stretch(32, 33, 4)).chain(33..40);
                 Arc::new(picked(&f, &vec![(0..36).collect(); 40], rows))
             }
             _ => return None,
         });
     }
-    Some(Art { panel: Arc::new(panel(source)), pressed, arrow: Arc::new(arrow()), handle: handle(scroll) })
+    Some(Art { panel: Arc::new(panel(source, background)), pressed, arrow: Arc::new(arrow()), handle: handle(scroll) })
 }
 
 /// A picture of `f`'s rows `rows`, of each the columns `columns` lists for it.
@@ -326,13 +326,26 @@ fn columns(y: usize) -> Vec<usize> {
 /// The panel's rows: the count's box taller, for the slider, by rows of the -'s and +'s faces above
 /// and below the signs.
 fn rows() -> impl Iterator<Item = usize> {
-    (0..84).chain(stretch(84, 88, 9)).chain(88..113).chain(stretch(113, 116, 8)).chain(116..SOURCE.1)
+    (0..84).chain(stretch(84, 88, 7)).chain(88..113).chain(stretch(113, 116, 6)).chain(116..SOURCE.1)
 }
 
-/// The panel: frame 0 with its columns and rows as `columns` and `rows` say.
-fn panel(source: &Frame) -> Frame {
+/// The dark insides of the item's box and the count's: their place on the panel (left, top), their
+/// size, and the left and top of the piece of the inventory screen's background that fills them (its
+/// description box and its bag: the same material, wide enough in one piece, where `columns` would
+/// repeat the marks on frame 0's).
+const INSIDES: [([usize; 2], [usize; 2], [usize; 2]); 2] = [([17, 17], [201, 50], [210, 360]), ([54, 79], [128, 46], [20, 325])];
+
+/// The panel: frame 0 with its columns and rows as `columns` and `rows` say, and its boxes' `INSIDES`.
+fn panel(source: &Frame, background: &Frame) -> Frame {
     let columns: Vec<_> = (0..SOURCE.1).map(columns).collect();
-    picked(source, &columns, rows())
+    let mut panel = picked(source, &columns, rows());
+    for ([left, top], [width, height], [x, y]) in INSIDES {
+        for row in 0..height {
+            let (to, from) = ((top + row) * panel.width + left, (y + row) * background.width + x);
+            panel.pixels[to..to + width].copy_from_slice(&background.pixels[from..from + width]);
+        }
+    }
+    panel
 }
 
 /// The colours (565) of the sprite's own - and +: their light edge, their face and their dark edge.
@@ -444,9 +457,10 @@ mod tests {
     fn the_pictures_are_made_whole() {
         assert!((0..SOURCE.1).all(|y| columns(y).len() == WIDTH && columns(y).iter().all(|&x| x < SOURCE.0)));
         let blank = |(width, height): (usize, usize)| Frame { width, height, pixels: vec![Some(1); width * height] };
-        let panel = panel(&blank(SOURCE));
-        assert_eq!((panel.width, panel.height, panel.pixels.len()), (WIDTH, 178, WIDTH * 178));
-        let art = make(&blank(SOURCE), &blank((15, 29)), |frame| Some(Arc::new(blank(if frame < 3 { (36, 40) } else { (58, 22) })))).unwrap();
+        let background = blank((640, 480));
+        let panel = panel(&blank(SOURCE), &background);
+        assert_eq!((panel.width, panel.height, panel.pixels.len()), (WIDTH, 174, WIDTH * 174));
+        let art = make(&blank(SOURCE), &background, &blank((15, 29)), |frame| Some(Arc::new(blank(if frame < 3 { (36, 40) } else { (58, 22) })))).unwrap();
         for (made, (_, r, _)) in art.pressed.iter().zip(BUTTONS) {
             assert!(made.width as i32 >= r[2] - r[0] && made.height as i32 >= r[3] - r[1] + 1);
         }
