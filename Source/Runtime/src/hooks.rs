@@ -49,7 +49,7 @@ fn mesh_faces(faces: Option<models::MeshFaces>, count: i32, callback: u32, funct
 /// drawn over the bag's and the item list's pictures: its text is not kept inside them (fonts.rs).
 fn tooltip() {
     quick_save::draw_toast();
-    if bare_screen::cursor_hidden() {
+    if bare_screen::mode_hidden() {
         return;
     }
     fonts::over_item_pictures(|| {
@@ -584,7 +584,6 @@ pub fn install() {
         // the map's edges, which the smooth camera (zoomed) and the screen shake need.
         location::reference_triangle_draw::replace(|_| Flow::Done(())),
         location::active_area_draw::replace(|_| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
-        battle::walk_mode_draw::replace(|_| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
         battle::selection_marks_draw::replace(|| if bare_screen::hidden() { Flow::Done(()) } else { square_marks::draw() }),
         battle::square_frame_draw::replace(|_, _, _, _, _| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
         battle::facing_arrows_draw::replace(|field_x, field_y| {

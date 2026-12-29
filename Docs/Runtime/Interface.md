@@ -100,11 +100,12 @@
   and battle messages stay, and out of battle the walk mode's draw (`walk_mode_draw`) shows over a usable object a
   cursor of its own sprite set and the object's name, and the active areas carry their pulsing arrows
   (`active_area_draw`), and a click on the ground leaves a ring where the party goes (`walk_target_draw`, class
-  0x509884's draw, texture disturb.3df). The port skips those draws, the walk mode's whole draw included, while it is 0
-  (`bare_screen.rs`); they only draw, so no state changes. The cursor and tooltips are skipped only inside
-  `location_mode_draw` (the walk and battle modes), so other screens keep them; the burning flame stays (part of the
-  status draw, but an effect). Check: `ReproHud.sh`'s input with `--no-panel-returns`, pictures with and without
-  `--no-space-hides-interface`.
+  0x509884's draw, texture disturb.3df). The port skips those draws but the cursor's while it is 0 (`bare_screen.rs`);
+  they only draw, so no state changes. The walk mode's draw still runs, as it draws the pointer too: its other parts are
+  skipped one by one. Tooltips are skipped only inside `location_mode_draw` (the walk and battle modes), so other
+  screens keep them; the burning flame stays (part of the status draw, but an effect). F2's and F3's pictures of the
+  port's look have no cursor then (`cursor.rs`). Check: `ReproHud.sh`'s input with `--no-panel-returns`, pictures with
+  and without `--no-space-hides-interface`.
 - **The game re-shows the panel (Space toggles it) almost never**, so an accidental hide persists everywhere; the port
   shows it again when a battle or cutscene starts/ends and after every load (`hud_restore.rs`). Repro: `ReproHud.sh`.
   Not seen: a cutscene start or end.

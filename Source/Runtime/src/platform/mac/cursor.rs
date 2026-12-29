@@ -14,7 +14,8 @@
 //! since the last one become one picture with its hotspot (the mouse point), sent to the window
 //! (window.rs) when it changed; macOS then moves it with the mouse at once. A flip with no
 //! cursor drawn, or a picture put straight on the screen (videos, the loading screen), hides it.
-//! F2's and F3's pictures of the port's frame get it drawn over them (`draw_over_bgra`).
+//! F2's and F3's pictures of the port's frame get it drawn over them (`draw_over_bgra`), unless
+//! Space hid the interface (bare_screen.rs): the cursor stays on the screen then, not in them.
 //! Whatever frame the game picks, it's shown: nothing here knows the cursor kinds.
 //!
 //! **Software cursor**, the game's own, in deterministic and background runs (so the tests'
@@ -168,6 +169,8 @@ struct State {
     drawn: Drawn,
     /// What the window shows now (None: no cursor).
     shown: Option<Picture>,
+    /// The last cursor kept was drawn while Space hid the interface: not for F2's and F3's pictures.
+    bare: bool,
     /// --check-cursor: the pixels the game is expected to draw (x, y, the pixel, its value) for
     /// the draws since the last flip, and the counts so far (draws, pixels, pixels that differed).
     expected: Vec<(i32, i32, Var<u16>, u16)>,
@@ -182,6 +185,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     seen: BTreeSet::new(),
     drawn: Drawn { frames: Vec::new() },
     shown: None,
+    bare: false,
     expected: Vec::new(),
     checked: (0, 0, 0),
     flips: 0,
@@ -211,15 +215,18 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
     if dx > 0 || dy > 0 || -dx >= f.width as i32 || -dy >= f.height as i32 {
         return Flow::RunOriginal;
     }
-    // Space hid the interface (game/battle/bare_screen.rs): no cursor, so the Mac's is hidden at
-    // the flip too.
-    if crate::game::battle::bare_screen::cursor_hidden() {
+    // Space hid the interface (game/battle/bare_screen.rs): the cursor stays, but F2's and F3's
+    // pictures have none. The game's own is left out of the frame they save, the Mac's is not
+    // drawn over it (`shown_at`).
+    let bare = crate::game::battle::bare_screen::mode_hidden();
+    let software = !hardware() || crate::render::original_look::drawing();
+    if bare && software && crate::game::menus::comparison_shots::pending() {
         return Flow::Done(());
     }
     if CHECK.load(Ordering::Relaxed) {
         expect_drawing(&mut s, &f, x, y);
     }
-    if !hardware() || crate::render::original_look::drawing() {
+    if software {
         // The game draws it (also into a picture in the original's look, render/original_look.rs);
         // in the location's interface pass with its sprites on the GPU the window draws it, as
         // the interface's other sprites (over a wide frame's panel layer too); elsewhere over a
@@ -234,6 +241,7 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
         };
     }
     s.drawn.frames.push((f, dx, dy));
+    s.bare = bare;
     Flow::Done(())
 }
 
@@ -345,12 +353,14 @@ fn show(s: &mut State, picture: Option<Picture>) {
 /// The Mac's cursor where the frame just drawn has it, for F2's and F3's pictures of the port's
 /// frame (comparison_shots.rs: the window shows it over the frame, so the frame lacks it): its
 /// picture and the game pixel of its top left corner, from the mouse point the frame was drawn
-/// with. None with the software cursor (the frame has the game's) or when none is shown.
+/// with. None with the software cursor (the frame has the game's), when none is shown, or when
+/// Space hid the interface.
 fn shown_at() -> Option<(Picture, i32, i32)> {
     if !hardware() {
         return None;
     }
-    let p = STATE.lock().unwrap().shown.clone()?;
+    let s = STATE.lock().unwrap();
+    let p = s.shown.clone().filter(|_| !s.bare)?;
     let (x, y) = (MOUSE_X.get() - p.hot_x as i32, MOUSE_Y.get() - p.hot_y as i32);
     Some((p, x, y))
 }

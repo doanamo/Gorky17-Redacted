@@ -1,5 +1,5 @@
-//! bare_screen.rs: Space hides the whole interface, not only the panel, for pictures of the
-//! game without any.
+//! bare_screen.rs: Space hides the whole interface but the cursor, not only the panel, for
+//! pictures of the game without any.
 //!
 //! **The original:** `game_keys_update` (`f_0045a870`) flips the "panel shown" byte
 //! (`battle::PANEL_SHOWN`) on Space, and only the panel's draw looks at it: the cursor, the
@@ -12,13 +12,12 @@
 //! pulse their arrows (`active_area_draw`); a click on the ground leaves a ring
 //! where the party goes (`walk_target_draw`).
 //!
-//! **The change:** while the byte is 0 those draws are skipped (each hook asks `hidden`), the
-//! walk mode's whole draw too (all of it is interface). They
-//! only draw, so the game's state is the same. The cursor (`platform/mac/cursor.rs`, the Mac's
-//! and the game's) and the tooltips go only inside the location's mode draw
-//! (`location_mode_draw`: the walk and the battle modes), so the screens drawn elsewhere keep
-//! them; the state label goes, the flame of a burning character stays (an effect, not the
-//! interface). The port's own cards on units go too. Everything comes back with Space, and
+//! **The change:** while the byte is 0 those draws are skipped (each hook asks `hidden`), all but
+//! the cursor, so the player still sees where the mouse is. They only draw, so the game's state
+//! is the same. The tooltips go only inside the location's mode draw (`location_mode_draw`: the
+//! walk and the battle modes), so the screens drawn elsewhere keep them; the state label goes, the flame of a burning character stays (an effect, not the
+//! interface). The port's own cards on units go too. F2's and F3's pictures of the port's look
+//! have no cursor either then (`platform/mac/cursor.rs`). Everything comes back with Space, and
 //! with the panel (`hud_restore.rs`). `--no-space-hides-interface`: Space hides only the panel.
 
 use bridge::battle::PANEL_SHOWN;
@@ -36,8 +35,9 @@ pub fn hidden() -> bool {
     !crate::state().space_hides_panel_only && !PANEL_SHOWN.get()
 }
 
-/// True when the cursor and tooltips drawn now are left out: hidden, inside the mode draw.
-pub fn cursor_hidden() -> bool {
+/// True while the location's mode draw runs with the interface hidden: its tooltips are left out,
+/// and its cursor is left out of F2's and F3's pictures.
+pub fn mode_hidden() -> bool {
     hidden() && MODE_DRAW.with(|m| m.get())
 }
 
@@ -46,7 +46,7 @@ pub fn label_hidden() -> bool {
     hidden() && STATUS_DRAW.with(|s| s.get())
 }
 
-/// Runs the location's mode draw, marked for `cursor_hidden`.
+/// Runs the location's mode draw, marked for `mode_hidden`.
 pub fn mode_draw<R>(draw: impl FnOnce() -> R) -> R {
     MODE_DRAW.with(|m| m.set(true));
     let result = draw();

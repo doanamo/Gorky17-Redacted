@@ -738,8 +738,8 @@ pub fn walk_mode_update();
 
 /// The walk mode's draw (thiscall on the mode, vtable +8): the brackets, the panel while shown,
 /// and over an object the player can use, the cursor from the set at 0x651b4c (centred on the
-/// mouse) and its name; hooked (bare_screen.rs).
-#[game_function(0x0045_12b0, thiscall, guess, hook = replace)]
+/// mouse) and its name, else the pointer.
+#[game_function(0x0045_12b0, thiscall, guess)]
 pub fn walk_mode_draw(mode: BattleMode);
 
 /// Stdcall (x, y): the screen point (only x < 640, y < 480) to a 3D pick (f_00496640) and a map point, then acts on it (f_00427780) with a sound for yes or no; its 640 is fixed (widescreen: clicks right of 640 ignored).

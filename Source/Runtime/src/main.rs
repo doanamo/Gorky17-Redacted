@@ -545,7 +545,7 @@ pub struct State {
     /// location changes, as in the original (hud_restore.rs).
     pub original_hud: bool,
     /// --no-space-hides-interface: Space hides only the panel, as the original (bare_screen.rs;
-    /// by default the cursor, brackets, squares, labels and messages go with it).
+    /// by default the brackets, squares, labels and messages go with it).
     pub space_hides_panel_only: bool,
     /// --no-keep-item-picked: out of battle the use mode (a bandage on a hero) ends after one
     /// use, as in the original, instead of picking the next item of the same kind (item_reuse.rs).

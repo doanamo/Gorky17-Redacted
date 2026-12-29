@@ -1019,7 +1019,7 @@ group_direct3d() {
     # likewise) and the cursor (at the mouse, 600,150 in the frame: 2700,675 in the picture), and
     # the original's 640x480.
     use_new_game_save "$d/WideShots"
-    run "$d/wide_shots.txt" --hardware-cursor --deterministic --skip-intro-videos --metal --metal-scale 2 --widescreen-width 854 --load 1 --input Source/Verify/Inputs/WideShots.txt --quit-after-frames 300 --saves "$d/WideShots"
+    run "$d/wide_shots.txt" --hardware-cursor --trace-cursor --deterministic --skip-intro-videos --metal --metal-scale 2 --widescreen-width 854 --load 1 --input Source/Verify/Inputs/WideShots.txt --quit-after-frames 300 --saves "$d/WideShots"
     local -a wide_shots=("$d"/WideShots/Screenshots/*.png)
     expect "wide shots: F2, F3, F2, F3 saved" "$(ls "$d/WideShots/Screenshots" | sed -E 's/^[0-9_-]+_//' | paste -sd, -)" "improved.png,hardware.png,improved.png,software.png,improved.png,hardware.png,improved.png,software.png"
     expect "wide shots: sizes" "$(for f in "${wide_shots[@]}"; do file -b "$f" | grep -oE '[0-9]+ x [0-9]+' | head -1; done | paste -sd, -)" "3843 x 2160,2560 x 1920,3843 x 2160,640 x 480,3843 x 2160,2560 x 1920,3843 x 2160,640 x 480"
@@ -1027,6 +1027,7 @@ group_direct3d() {
     same_share() { python3 -I Tools/Analysis/Scripts/SameRegion.py "$1" "$2" "$3" "$4" "$5" "$6" | awk '/RESULT/ { split($4, s, "="); print (s[2] < 0.5 ? "differs" : "same") }'; }
     expect "wide shots: interface until Space" "$(same_share "${wide_shots[0]}" "${wide_shots[4]}" 0 1980 3843 180),$(same_share "${wide_shots[2]}" "${wide_shots[6]}" 0 1980 3843 180),$(same_share "${wide_shots[1]}" "${wide_shots[5]}" 0 1760 2560 160),$(same_share "${wide_shots[3]}" "${wide_shots[7]}" 0 440 640 40)" "differs,differs,differs,differs"
     expect "wide shots: cursor until Space" "$(same_share "${wide_shots[0]}" "${wide_shots[4]}" 2700 680 60 40)" "differs"
+    expect "wide shots: the window's cursor after Space" "$(grep -oE '^gorky17: cursor (shown|hidden)' "$d/wide_shots.txt" | tail -1)" "gorky17: cursor shown"
     # The original hardware look's shadows, the game's own, in a wide frame's picture and a 640
     # one's (WideShadows.txt): under the characters in both. The rest that differs is their idle
     # animation (about 19,000 pixels darker; with the shadow tiles left at the wide frame's width, 112,000).
