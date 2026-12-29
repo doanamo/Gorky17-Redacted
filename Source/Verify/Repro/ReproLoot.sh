@@ -1,5 +1,5 @@
 #!/bin/bash
-# Repro for dynamic_loot.rs. Checks, in three chests and a safe, that their amounts follow the difficulty, once:
+# Repro for dynamic_loot.rs and spare_ammo.rs. Checks, in four chests and a safe, that their amounts follow the difficulty, once:
 #   store   01_port_store's chest on easy, looked into, left full and quick-saved; then loaded on
 #           hard: the amounts stay easy's, nothing is printed again, and Sullivan can take them.
 #   shop    04_city_shop's chest on easy, whose party lacks everything there: more grenades than
@@ -12,6 +12,10 @@
 #           unopened, which cuts the list, all 8 are there after loading, with --no-dynamic-loot too.
 #   safe    01_port_chief's safe opened with its code on hard, left full and quick-saved; then
 #           loaded on easy: nothing is printed again, and Sullivan takes hard's amounts.
+#   spare   01_port_silos' chest with the party's guns dry and one Uzi without rounds: two rows added,
+#           left full and quick-saved; then loaded, where Sullivan takes both. The luck comes from
+#           the chest and the party, so it is the same in every run.
+#   dry     the same party without spare ammo: nothing added.
 #   off     the store's chest with --no-dynamic-loot: the original's amounts.
 # Prints ok/DIFF lines, exit code 1 on a difference. Background, deterministic (a few seconds);
 # logs in Build/Repro/Loot.
@@ -54,7 +58,13 @@ wait
 run unopened_taken unopened LootCitadelUnopened 1950 1900 --load 31 --no-dynamic-loot &
 run off off LootSave 3000 2940 --level 01_port_store --no-dynamic-loot &
 wait
-run safe_taken safe LootSafeReload 1500 1450 --load 31 --loot-difficulty easy
+run safe_taken safe LootSafeReload 1500 1450 --load 31 --loot-difficulty easy &
+dry="1500;delete su_am_pistol;delete ov_am_pistol;delete tr_am_pistol;delete su_am_rifle;delete ov_am_rifle;delete tr_am_rifle;weapon cw_chaingun.s Sullivan"
+run spare spare LootSpare 3400 3100 --level 01_port_silos --repair-items "$dry" &
+wait
+run dry dry LootSpare 3300 3100 --level 01_port_silos --no-spare-ammo --repair-items "$dry" &
+run spare_taken spare LootSpareReload 1500 1450 --load 31 &
+wait
 
 # The chests' own items and those made with short names, by item id.
 tapes="(01st_atape.|m.....) id58=0x48" grenades="(04cs_gas_grenade.|m.....) id58=0x403" knives="(01cit_knife_throw..|m.....) id58=0x28"
@@ -74,6 +84,10 @@ expect "safe: grenades, painkillers" "$(count safe '01pch_grenade.*owner= '), $(
 expect "safe, loaded on easy: not changed again" "$(grep -c 'gorky17: loot' "$out/safe_taken.txt" || true)" 0
 expect "safe, taken: stun gun, grenade, painkiller, and 8 shells in Sullivan's stack" \
     "$(count safe_taken '01pch_.*owner=[Ss]ullivan'), $(count safe_taken 'su_am_shotgun .*count=8 ')" "3, 1"
+expect "spare: rows added" "$(count spare 'box01_psilos_itm_spare. .*owner= ')" 2
+expect "spare, loaded and taken: rifle and pistol rounds Sullivan has" \
+    "$(count spare_taken 'box01_psilos_itm_spare4 .*owner=[Ss]ullivan .*count=2 '), $(count spare_taken 'box01_psilos_itm_spare5 .*owner=[Ss]ullivan .*count=1 ')" "1, 1"
+expect "dry: nothing added" "$(count dry 'box01_psilos_itm_spare')" 0
 expect "off: rifle rounds, tapes" "$(rounds off), $(count off '01st_atape.*owner= ')" "count=6, 6"
 expect "off: nothing printed" "$(grep -c 'gorky17: loot' "$out/off.txt" || true)" 0
 expect "errors" "$(cat "$out"/*.txt | grep -ciE 'fatal|BOX ERROR|MessageBox' || true)" 0

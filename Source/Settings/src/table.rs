@@ -891,6 +891,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Difficulty",
+        name: "spare-ammo",
+        default: "true",
+        kind: Kind::Switch,
+        description: "With dynamic-loot, a chest may hold a round or two for a gun the party has run dry, by chance: likelier for the pistol and the rifle than for the Uzi and the shotgun. Off: chests only hold the original's sorts of ammo.",
+    },
+    Setting {
+        section: "Difficulty",
         name: "short-stuns",
         default: "false",
         kind: Kind::Switch,

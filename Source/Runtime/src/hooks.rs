@@ -11,7 +11,7 @@
 
 use crate::render::{self, depth_calibration, empty_locks, fonts, screen_copies, screen_copies::Tint, text_edges};
 use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, critical_hit_camera, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, flammable_fire, grandma_turn, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, melee_damage, panel_hero, portrait, status_label, stun_gun_recharge, stun_resistance, stun_turns, turn_speed, unit_cards, uzi_burst, weapon_levels};
-use crate::game::items::{bag_rows, chest_take, count_dialog, dynamic_loot, empty_chests, gas_antidote, give_counts, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
+use crate::game::items::{bag_rows, chest_take, count_dialog, dynamic_loot, empty_chests, gas_antidote, give_counts, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, spare_ammo, stun_guns, walk_heal};
 use crate::game::menus::{battle_return, console, continue_game, loading, loading_fade, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
 use crate::game::motion::{area_markers, blood, camera, camera_return, claw_lift, effects, facing_arrows, popup_slide, screen_rects, shock_fade, square_marks, ui_mouse};
 use crate::game::{party_level, span_patch, texts, walk_corners};
@@ -313,9 +313,12 @@ pub fn install() {
         bridge::program::new_game_start::entry(resume_music::game_started),
         menu::save_game::replace(save_info::save),
         menu::capture_menu_thumbnail::replace(save_info::capture),
-        script::script_preprocess_file::replace(|file, found| match stun_guns::preprocess(file, found) {
-            Flow::RunOriginal => enemy_damage::preprocess(file, found),
-            done => done,
+        // Around the others: it adds to what they leave of a chest's script.
+        script::script_preprocess_file::replace(|file, found| {
+            spare_ammo::preprocess(file, found, |file, found| match stun_guns::preprocess(file, found) {
+                Flow::RunOriginal => enemy_damage::preprocess(file, found),
+                done => done,
+            })
         }),
         // Igniting attacks go for the flammable heroes (fire_combo.rs); the search keeps its
         // distances (enemy_ai.rs).

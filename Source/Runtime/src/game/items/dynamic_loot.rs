@@ -40,6 +40,9 @@
 //! `--no-dynamic-loot` too, as one chest of the original has such a list; it also finds the items
 //! that a save's list has already lost. `ChestLists.py` checks all this over the game's chests.
 //!
+//! **Rows added:** a gun the party has run dry may get a few rounds the chest never held
+//! (spare_ammo.rs), in rows after the chest's own.
+//!
 //! The part of the game is the location's folder, noted when its data loads (`location_loading`).
 //! Prints `gorky17: loot: ...`: what the party has, and for each row what it held, what each
 //! difficulty gives and which one was used.
@@ -48,11 +51,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use bridge::chest::{ChestWindow, chest_window_open};
 use bridge::items::{Item, KIND_AMMO, KIND_PLAIN, TRANQUILIZER_ANTIDOTE};
-use bridge::script::{SCRIPT_INT, SCRIPT_STRING, ScriptArgs, ScriptEntry, script_item_new, script_string, script_weapon_new};
+use bridge::script::{SCRIPT_INT, SCRIPT_STRING, ScriptArgs, ScriptEntry, ScriptInstance, script_item_new, script_string, script_weapon_new};
 use bridge::world::{WorldObject, objects};
 use bridge::{Flow, GameStr, place};
 
-use super::party;
+use super::{party, spare_ammo};
 
 /// The share of its listed damage a hit is worth: about 75% for a hero halfway up the weapon's
 /// levels, and a quarter of that lost to armour, killing blows, defending and immune enemies.
@@ -255,8 +258,17 @@ struct Listed {
     items: Vec<Item>,
 }
 
-/// An item to make: its name, the script that makes it, and whether that is a weapon's.
-type New = (GameStr, GameStr, bool);
+/// An item to make.
+#[derive(Clone, Copy)]
+struct New {
+    name: GameStr,
+    /// The script that makes it.
+    script: GameStr,
+    /// That is a weapon's.
+    weapon: bool,
+    /// The rounds of an ammo item.
+    rounds: Option<u32>,
+}
 
 /// Hook on `chest_window_open`: changes the chest's items the first time, then lets the original
 /// fill the window with them.
@@ -273,11 +285,14 @@ pub fn opened(window: ChestWindow, chest: WorldObject, busy: u32) -> Flow {
 /// exception in a call that runs a script can jump over this frame (Tools/Recompiler/Design.md,
 /// section 15).
 fn make(new: [Option<New>; MOST_NEW]) {
-    for (name, script, weapon) in new.into_iter().flatten() {
-        let Some(args) = ScriptArgs::allocate(3) else { break };
-        args.arg(0).set_string(name);
-        args.arg(1).set_string(script);
-        if weapon { script_weapon_new(args) } else { script_item_new(args) };
+    for new in new.into_iter().flatten() {
+        let Some(args) = ScriptArgs::allocate(4) else { break };
+        args.arg(0).set_string(new.name);
+        args.arg(1).set_string(new.script);
+        if let Some(rounds) = new.rounds {
+            args.arg(2).set_integer(rounds);
+        }
+        if new.weapon { script_weapon_new(args) } else { script_item_new(args) };
     }
 }
 
@@ -303,8 +318,42 @@ fn adjust(chest: WorldObject, difficulty: &Difficulty) -> [Option<New>; MOST_NEW
             Sort::Throwable | Sort::Healing => made.extend(set_items(listed, given as usize, true)),
         }
     }
+    if crate::state().spare_ammo {
+        made.extend(add_spares(chest, &listed, &stock));
+    }
     for (slot, item) in new.iter_mut().zip(made) {
         *slot = Some(item);
+    }
+    new
+}
+
+/// Rolls the rounds for guns that ran dry and gives each a row after the chest's own; returns
+/// the items to make.
+fn add_spares(chest: WorldObject, listed: &[Listed], stock: &Stock) -> Vec<New> {
+    let guns: Vec<_> = stock.guns.iter().map(|g| spare_ammo::Gun { ammo: g.ammo, count: g.count, rounds: g.rounds }).collect();
+    let held: Vec<u32> = listed.iter().map(|row| row.items[0].id().get()).collect();
+    let chest_name = chest.name_text();
+    let mut new = Vec::new();
+    for spare in spare_ammo::roll(&chest_name, &guns, &held, stock.throwables + stock.healing - stock.wounds) {
+        let Some((rows, entry)) = chest.script().get().and_then(|script| {
+            let rows = row_count(script)?;
+            Some((rows, row_entry(script, rows.value().get() + 1)?))
+        }) else {
+            eprintln!("gorky17: loot:   {chest_name} declares no more rows");
+            break;
+        };
+        let n = rows.value().get() + 1;
+        let item = format!("{chest_name}_spare{n}").into_bytes();
+        let (Some(name), Some(script), Some(list)) =
+            (GameStr::lasting(&item), GameStr::lasting(spare.script.as_bytes()), GameStr::lasting(&marked(&[item])))
+        else {
+            break;
+        };
+        entry.value_type().set(SCRIPT_STRING);
+        entry.set_text(list);
+        rows.value().set(n);
+        eprintln!("gorky17: loot:   {}: {} added, as the party ran dry (row {n})", self::name(spare.ammo), spare.rounds);
+        new.push(New { name, script, weapon: false, rounds: Some(spare.rounds) });
     }
     new
 }
@@ -388,7 +437,10 @@ fn set_items(row: &Listed, given: usize, mark: bool) -> Vec<New> {
     let added: Vec<Vec<u8>> = short_names(&names[0]).filter(|name| !taken(name)).take(given - kept).collect();
     let new = added
         .iter()
-        .filter_map(|name| Some((GameStr::lasting(name)?, GameStr::lasting(script.as_bytes())?, THROWABLES.contains(&id))))
+        .filter_map(|name| {
+            let (name, script) = (GameStr::lasting(name)?, GameStr::lasting(script.as_bytes())?);
+            Some(New { name, script, weapon: THROWABLES.contains(&id), rounds: None })
+        })
         .collect();
     set_list(row, kept, added, mark);
     new
@@ -438,15 +490,24 @@ fn marked(names: &[Vec<u8>]) -> Vec<u8> {
     list
 }
 
+/// The variable that counts a chest's rows.
+fn row_count(script: ScriptInstance) -> Option<ScriptEntry> {
+    script.entries(1000).find(|e| e.value_type().get() == SCRIPT_INT && e.name_text().as_deref() == Some("cnt_itm"))
+}
+
+/// The variable that lists the items of row `n`, if the script declares it.
+fn row_entry(script: ScriptInstance, n: u32) -> Option<ScriptEntry> {
+    let name = format!("itm_{n}");
+    script.entries(1000).find(|e| e.name_text().as_deref() == Some(&name))
+}
+
 /// A chest's rows that still hold something; None for one already changed, or without any.
 fn listed(chest: WorldObject) -> Option<Vec<Listed>> {
     let script = chest.script().get()?;
-    let entries = || script.entries(1000);
-    let count = entries().find(|e| e.value_type().get() == SCRIPT_INT && e.name_text().as_deref() == Some("cnt_itm"))?.value().get();
+    let count = row_count(script)?.value().get();
     let mut rows = Vec::new();
     for n in 1..=count.min(MOST_ROWS as u32) {
-        let name = format!("itm_{n}");
-        let Some(entry) = entries().find(|e| e.value_type().get() == SCRIPT_STRING && e.name_text().as_deref() == Some(&name)) else { continue };
+        let Some(entry) = row_entry(script, n).filter(|e| e.value_type().get() == SCRIPT_STRING) else { continue };
         let list = script_string(entry.value().get());
         if list.ends_with(',') {
             return None;

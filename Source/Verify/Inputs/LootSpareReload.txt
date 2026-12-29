@@ -1,0 +1,5 @@
+# LootSpare.txt's quick save loaded, the open chest looked into again and emptied (ReproLoot.sh).
+900 move 493 325    # the chest, open: a right click shows its items
+950 click right
+1200 move 314 360   # "Take All", below five rows
+1220 click left

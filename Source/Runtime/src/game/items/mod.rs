@@ -1,4 +1,4 @@
-//! Items: chests (taking ammo, empty ones drawn steady, their amounts by the party's need), the inventory screen and its bag's rows, the dialog asking how many to give, the counts on the portraits while giving, the gas antidote, badges on weapon pictures, the item list, the order of the item lists, using items one after another, tooltips,
+//! Items: chests (taking ammo, empty ones drawn steady, their amounts by the party's need, spare rounds for a dry gun), the inventory screen and its bag's rows, the dialog asking how many to give, the counts on the portraits while giving, the gas antidote, badges on weapon pictures, the item list, the order of the item lists, using items one after another, tooltips,
 //! the items of a hero who leaves the party, the observatory chest's Stun Gun, and the panel's heal
 //! button out of battle.
 
@@ -16,5 +16,6 @@ pub mod item_order;
 pub mod item_reuse;
 pub mod item_tooltip;
 pub mod party;
+pub mod spare_ammo;
 pub mod stun_guns;
 pub mod walk_heal;

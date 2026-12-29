@@ -181,6 +181,14 @@
   loot switched off too, and finds the items a cut list has lost by their names, also those that earlier builds
   added as `<first item>_more<i>`. `ChestLists.py` (checked in `RunReports.sh`) puts every row together for every
   number of items a difficulty can give: none is over 127, and no made name is used twice.
+- **Rows added:** the window has room for 13 rows in memory and centres those it shows with its three buttons, 5 at most
+  on the screen (no chest of the game has more than 4). It reads `itm_1` to `itm_N`, N being `cnt_itm`. The game can't
+  add a variable to a compiled script, so every chest's script declares two rows more than its own (`spare_ammo.rs`).
+- **A save sets a script's variables by name**; one the script doesn't declare is skipped, so saves load across builds
+  that declare other rows.
+- **Spare ammo:** the original's chests hold a sort of ammo only where its makers put it, so a gun run dry can stay so
+  for many chests, whatever the party's need. `spare_ammo.rs` (its header has the rule) may add a round or two for such
+  guns, at random. The chest's own rows don't pay for them; low odds and a cap keep the total near the original's.
 - **Other containers:** the chief's safe (`.are`) and the three battle boxes (`.obs_i`) have the same `itm_N`, `cnt_itm`
   and `funcID` and open the same window (`f_0045b350`, `f_00457340`), so they change too. The park battle's `01pr_box2`
   lists its first rifle ammo item twice and its second never: the original gives the first one's 6 rounds twice, and the
@@ -191,16 +199,17 @@
   charges and the rare heavy ones), and a stock of one battle's health lasts about three battles.
 - **The difficulties are drafted on a model** (`LootBalance.py`, checked in `RunReports.sh`): the game's battles and
   containers in order, played by a typical player (35% of the enemies' health by ammo and throwables, 30% healed: ends
-  as that save), a thrifty one (25%, 20%) and a wasteful one (50%, 42%). Normal leaves the wasteful player nearly all of
-  the original's loot and the typical one a bit over half of the original's final surplus; hard about a tenth of it, and
-  a wasteful player often runs short; easy keeps the typical player near the original and gives the wasteful one more,
-  who then never runs out. The targets alone don't tell normal from hard before the city: the starting ammo keeps the
-  port's stock above both, and the museum's battles bring it below both. So each has its own least (what a stocked party
-  finds) and most (what a party in need finds). The model knows no order of battles within a part, no missed chests and
-  no single player's favourite weapon: play decides.
+  as that save), a thrifty one (25%, 20%) and a wasteful one (50%, 42%), who may be lopsided too and always fire the
+  strongest gun that has rounds. Normal leaves the wasteful player nearly all of the original's loot and the typical one
+  a bit over half of the original's final surplus; hard about a tenth of it, and a wasteful player often runs short,
+  less with the spare rounds, which a player who doesn't run dry never sees; easy keeps the typical player near the
+  original and gives the wasteful one more, who then never runs out. The targets alone don't tell normal from hard
+  before the city: the starting ammo keeps the port's stock above both, and the museum's battles bring it below both. So
+  each has its own least (what a stocked party finds) and most (what a party in need finds). The model knows no order of
+  battles within a part and no missed chests: play decides.
 - **Checking:** `ReproLoot.sh` (the port store's chest and the chief's safe changed, saved, loaded on another difficulty
   and taken; the city shop's with grenades added, also left full, saved and loaded; the citadel's with its long list;
-  the switch); the unit tests hold the agreed amounts.
+  the silos' chest with spare rounds in two rows; the switches); the unit tests hold the agreed amounts.
 
 ## Items of heroes who leave or die
 - **The game drops a leaving hero's items**; the port gives them to the leader (`party.rs`). It does not repair saves
