@@ -188,6 +188,16 @@ own pose blending already is. Player view and switches: `Features.md`.
   they stand by the angle drawn.
 - **A walk can outlast its way:** a soldier that walks on after its shot keeps the walk's animation playing for some 12
   ticks after it has arrived, so the feet settle by the body's speed, not by the game's walking flag.
+- **Turning on the spot, the original:** the model turns as one piece, its feet spinning on the ground. For a turn of
+  more than 0.1 radians it plays the stepping animation (kind 3), whose steps don't fit the turn and which is still being
+  blended in (9 ticks) when a hero's turn is over (3 to 5 ticks).
+- **Turning on the spot, the port** (`feet/turning.rs`; off with the planted feet): each foot is held with the way it
+  points, its leg twisted from the hip down, and one after the other steps round the body to where it stands after the
+  turn, the one on the side of the turn first and at most 1.6 radians past the other. The drawing turns at most 0.25
+  radians a tick, as fast as the feet can follow (`turn_speed.rs`, `Behind`), so a hero is drawn up to some 9 ticks
+  behind the game, whose angle and timing stay (a hero's shot comes some 40 ticks after its turn). The stepping
+  animation still moves the upper body; the feet land on the ground however high it lifts them. A character that hasn't
+  walked yet has its legs found in its usual walk (`Character::usual_walk`).
 - **Whose feet:** the heroes', the soldiers' and those monsters' whose model gives exactly two legs with a thigh and a
   shin; the log's `feet:` lines name each model met. All others keep the walk above, their feet sliding as in the
   original: those with more parts on the ground (the hound, the Sphinx, the Cutter Pill, the Squeaker) and some on two
@@ -206,7 +216,9 @@ own pose blending already is. Player view and switches: `Features.md`.
   tick, by the game and as drawn; the log's `stride:` lines have the walk's frame, the game's own and the share, and its
   `feet:` lines what was found of each model's legs and how far each foot moved over the ground (0 while it `stands`, but for
   the drawing it lands in); `apart` is the way between them to the side, 1 as in the walk, below 0 crossed; `ahead` is
-  how far each is before its hip, in lengths of the leg (both under -0.25: the body has left them behind).
+  how far each is before its hip, in lengths of the leg (both under -0.25: the body has left them behind). Those of a
+  turn on the spot say what is left `to turn`, and for each foot whether it is `held` (moving 0), `steps` or `follows` the
+  pose again, how far it is `away` from under the hip, the leg's `twist` and how high the sole is.
 
 ## The motion blur
 `render/motion_blur.rs`, `render/renderer/motion_blur.rs`, `motion_blur.metal`; off with `--no-object-motion-blur`.

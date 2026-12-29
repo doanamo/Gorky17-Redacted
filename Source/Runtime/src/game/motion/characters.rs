@@ -38,6 +38,7 @@
 
 use super::stride::{self, Stride};
 use super::walk_ease::{self, Places};
+use crate::game::battle::turn_speed::{self, Behind};
 use bridge::Var;
 use bridge::battle::BATTLE_RUNNING;
 use bridge::characters::{Character, DRAW_HOLDING, DRAW_RELEASING};
@@ -85,6 +86,7 @@ thread_local! {
     static TRACKS: RefCell<HashMap<WorldObject, Track>> = RefCell::new(HashMap::new());
     static PLACES: RefCell<HashMap<WorldObject, Places>> = RefCell::new(HashMap::new());
     static STRIDES: RefCell<HashMap<WorldObject, Stride>> = RefCell::new(HashMap::new());
+    static BEHIND: RefCell<HashMap<WorldObject, Behind>> = RefCell::new(HashMap::new());
     static HOLDS: RefCell<HashMap<WorldObject, Hold>> = RefCell::new(HashMap::new());
     /// Values written for the drawing in progress: (where, shown, the tick's).
     static WRITTEN: RefCell<Vec<(Var<f32>, f32, f32)>> = const { RefCell::new(Vec::new()) };
@@ -158,8 +160,18 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
                 let game = at.map(|v| v.get());
                 // A unit the end of its turn has put straight still turns there (turn_speed.rs).
                 let mut now = game;
-                now[3] += crate::game::battle::turn_speed::still_to_turn(character, tick);
+                now[3] += turn_speed::still_to_turn(character, tick);
                 let walker = blend_now && crate::state().smooth_walking && here.is_fighter();
+                if walker && crate::state().planted_feet {
+                    // One placed elsewhere faces there at once.
+                    if tracks.get(&here).is_some_and(|t| (0..3).any(|i| (now[i] - t.current[i]).abs() > JUMP)) {
+                        BEHIND.with(|behind| behind.borrow_mut().remove(&here));
+                    }
+                    let on_the_spot = !walk_ease::walks(character) && character.walk_playing().get() == 0;
+                    now[3] -= BEHIND.with(|behind| {
+                        behind.borrow_mut().entry(here).or_insert_with(|| Behind::new(tick, now[3])).follow(tick, now[3], on_the_spot, MAX_GAP)
+                    });
+                }
                 if walker {
                     let place = [game[0], game[1], game[2]];
                     let eased = PLACES.with(|places| {
@@ -188,8 +200,9 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
                 let shown = if blend_now { blend(t.previous, t.current, fraction) } else { now };
                 if walker {
                     let way = (0..3).map(|i| (t.current[i] - t.previous[i]).powi(2)).sum::<f32>().sqrt();
+                    let to_turn = turn(shown[3], game[3]) + turn_speed::turn_under_way(character);
                     STRIDES.with(|strides| {
-                        strides.borrow_mut().entry(here).or_insert_with(|| Stride::new(tick)).before_draw(character, tick, fraction, way, &stride::Places { drawn: shown, game })
+                        strides.borrow_mut().entry(here).or_insert_with(|| Stride::new(tick)).before_draw(character, tick, fraction, way, &stride::Places { drawn: shown, game, to_turn })
                     });
                 }
                 if crate::state().log_camera {
@@ -211,6 +224,7 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
     });
     STRIDES.with(|strides| strides.borrow_mut().retain(|k, _| seen.contains(k)));
     PLACES.with(|places| places.borrow_mut().retain(|k, _| seen.contains(k)));
+    BEHIND.with(|behind| behind.borrow_mut().retain(|k, _| seen.contains(k)));
     HOLDS.with(|holds| holds.borrow_mut().retain(|k, _| seen.contains(k)));
 }
 

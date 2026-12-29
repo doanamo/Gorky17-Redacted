@@ -15,6 +15,7 @@
 //!
 //! Part of `--smooth-walking`. With `--log-camera` a line per character and drawing.
 
+use super::feet::turning::{self, Instant, Turning};
 use super::feet::{Feet, Gait, Moment, Stand};
 use bridge::characters::Character;
 use bridge::models::{Animation, AnimationPlayer, BLEND_INTO_NEW, Pose};
@@ -61,6 +62,8 @@ pub struct Stride {
     /// How the model walks on its feet (feet.rs), for the walk's animation it was worked out for.
     gait: Option<(Animation, Option<Rc<Gait>>)>,
     feet: Option<Feet>,
+    /// The feet while it turns on the spot.
+    turning: Option<Turning>,
     /// The body doesn't move on: the walk is over, or plays on where the character has arrived.
     stopped: bool,
     /// Ticks since it stopped.
@@ -71,6 +74,8 @@ pub struct Stride {
 pub struct Places {
     pub drawn: [f32; 4],
     pub game: [f32; 4],
+    /// What it has still to turn, by the turn it does now, as it is drawn (radians, signed).
+    pub to_turn: f32,
 }
 
 thread_local! {
@@ -127,7 +132,7 @@ fn smooth(share: f32) -> f32 {
 
 impl Stride {
     pub fn new(tick: u32) -> Self {
-        Stride { tick, frame: [0.0; 2], share: [0.0; 2], full: 0.0, walking: false, leaving: false, blending: false, parts: Default::default(), gait: None, feet: None, stopped: false, ended: [0.0; 2] }
+        Stride { tick, frame: [0.0; 2], share: [0.0; 2], full: 0.0, walking: false, leaving: false, blending: false, parts: Default::default(), gait: None, feet: None, turning: None, stopped: false, ended: [0.0; 2] }
     }
 
     /// Before the location's drawing: goes on to `tick`, the body drawn moving `way` world units
@@ -172,6 +177,12 @@ impl Stride {
             self.gait = gait.map(|(walk, set)| (walk, Gait::of(character, set, walk).map(Rc::new)));
             self.feet = None;
         }
+        // One that hasn't walked yet turns on the spot.
+        let turns = !walking && turning::turns(places.to_turn);
+        if turns && self.gait.is_none() && crate::state().planted_feet {
+            let walk = character.usual_walk().zip(body.set().get_checked());
+            self.gait = walk.map(|(walk, set)| (walk, Gait::of(character, set, walk).map(Rc::new)));
+        }
         let gait = self.gait.as_ref().and_then(|g| g.1.clone());
         if walking {
             set_cadence(character, gait.as_ref().map_or(1.0, |g| g.cadence(moved, Stand::new(character, places.game).scale)));
@@ -210,14 +221,38 @@ impl Stride {
             let mut pose = part.pose(player, walking, frame, share).filter(|_| walking || self.leaving || share > 0.0);
             if i == 0 && let Some(gait) = &gait {
                 let ended = self.stopped.then(|| between(self.ended));
-                let drawn = Stand::new(character, places.drawn);
-                if ended.is_some_and(Feet::settled) || part.standing.is_empty() {
+                let (drawn, game) = (Stand::new(character, places.drawn), Stand::new(character, places.game));
+                // Exact for days of play.
+                let time = (tick & 0xf_ffff) as f32 + f;
+                if part.standing.is_empty() {
+                    (self.feet, self.turning) = (None, None);
+                } else if !walking && (turns || self.turning.is_some()) {
+                    let now = Instant { drawn, game, to_turn: places.to_turn, time, standing: &part.standing };
+                    let pose = pose.get_or_insert_with(|| part.standing.clone());
+                    let (feet, turning) = (self.feet.take(), &mut self.turning);
+                    let turning = turning.get_or_insert_with(|| match &feet {
+                        Some(feet) => Turning::after_walk(gait, feet, pose, &now),
+                        None => Turning::new(gait, pose, drawn),
+                    });
+                    let before = turning.clone();
+                    turning.pose(gait, pose, &now);
+                    if crate::state().log_camera && let Some(x) = character.x().get_checked() {
+                        eprintln!("gorky17: feet: tick {tick} obj {:#x} to turn {:.2} {}", x.place(), places.to_turn, turning.moved(&before, gait, drawn.angle, pose));
+                    }
+                    if turning.done(time) {
+                        self.turning = None;
+                    }
+                } else if ended.is_some_and(Feet::settled) {
                     self.feet = None;
                 } else if walking || self.feet.is_some() {
-                    let feet = self.feet.get_or_insert_with(|| Feet::new(gait, &part.standing, drawn));
+                    let turning = self.turning.take();
+                    let feet = self.feet.get_or_insert_with(|| match turning {
+                        Some(turning) => Feet::after_turn(gait, turning, &part.standing, drawn, time),
+                        None => Feet::new(gait, &part.standing, drawn),
+                    });
                     let pose = pose.get_or_insert_with(|| part.standing.clone());
                     let before = feet.clone();
-                    feet.pose(gait, pose, &Moment { drawn, game: Stand::new(character, places.game), frame, step: moved / quicker, ended, standing: &part.standing });
+                    feet.pose(gait, pose, &Moment { drawn, game, frame, step: moved / quicker, ended, time, standing: &part.standing });
                     if crate::state().log_camera && let Some(x) = character.x().get_checked() {
                         eprintln!("gorky17: feet: tick {tick} obj {:#x} {}", x.place(), feet.moved(&before, gait, drawn, pose));
                     }

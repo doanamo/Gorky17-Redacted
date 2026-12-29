@@ -35,6 +35,9 @@ pub struct Character {
     /// How many models hang on its attachments (`hung`).
     #[at(0x30d0)]
     hung_count: u32,
+    /// The kind of its usual walk (`usual_walk`), below 0 for one played backwards.
+    #[at(0x30d8)]
+    walk_kind: i32,
     /// Non-zero while it plays its walking animation (`character_play_walk` sets it, any other
     /// animation started clears it).
     #[at(0x30dc)]
@@ -74,6 +77,9 @@ pub struct Character {
     /// The walking area it is in: its index in `WALK_GRIDS`.
     #[at(0x3190)]
     walk_area: u32,
+    /// Which of its sets of animation names it uses (by the weapon held).
+    #[at(0x31cc)]
+    animation_names: u32,
     /// The angle (radians) its turn goes to: set when a turn (action 0x12) or a walk step (0x11)
     /// starts, from the step or the direction of the next square.
     #[at(0x31d4)]
@@ -229,6 +235,12 @@ impl Attachment {
 }
 
 impl Character {
+    /// The animation of its usual walk, as `character_play_walk` picks it with none queued.
+    pub fn usual_walk(self) -> Option<crate::models::Animation> {
+        let kind = self.walk_kind().get().unsigned_abs();
+        let name = GameStr(fixed(self.0.get() + 0x2cc + self.animation_names().get() * 0x4d8 + kind * 0x10));
+        self.animation().set().get_checked()?.named(name)
+    }
     /// One tick more of its body's and animated attachments' animations, with their sounds
     /// where it stands.
     pub fn tick_animations(self) {

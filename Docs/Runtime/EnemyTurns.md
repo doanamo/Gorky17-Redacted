@@ -59,8 +59,8 @@
   logs `turn end: …`, and `--log-camera` the angle and the one shown. An attack straight on after a diagonal walk:
   `BattleDiagonalAttack.txt` (its header) logs no `turn end` and the angle stays. Playing the turning animation (kind 3)
   there changes nothing in Sullivan's pictures. Each turn on the spot logs `turn speed: …`; the run of "Enemy turn
-  pauses" with and without `--turn-speed 100 --no-smooth-turning`. Not checked on screen: how the model's turning
-  animation fits the eased turn.
+  pauses" with and without `--turn-speed 100 --no-smooth-turning`. How the feet go round with a turn, and why it is drawn
+  a little behind: `Motion.md`, "Walking".
 
 ## Deaths in the enemies' turn
 - **A death in the original** (`fighter_death` `f_00490570` → `character_die` `f_00425340`): the unit is marked dead at

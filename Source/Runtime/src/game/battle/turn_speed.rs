@@ -22,6 +22,9 @@
 //!   straight: that turn sets its facing, and one that walked diagonally and attacks the same way
 //!   would turn away from its target and back.
 //!
+//! **On the spot** a turn is drawn no faster than the feet can step round with it (`Behind`,
+//! `DRAWN_SPEED`; feet/turning.rs), a few ticks behind the game. Off with `--no-planted-feet`.
+//!
 //! The model's turning animation is the game's. Each turn on the spot logs `turn speed: …`,
 //! each unit put straight `turn end: …`.
 
@@ -161,8 +164,57 @@ fn straighten(turn: f32) -> Vec<f32> {
     lefts
 }
 
+/// The full speed a turn on the spot is drawn at (radians a tick): as fast as the feet can step
+/// round with it, a quarter turn in 9 ticks. The heroes' own takes 3.
+const DRAWN_SPEED: f32 = 0.25;
+
+/// How far a character's drawing is behind its turn on the spot, for its feet to step round
+/// (motion/feet/turning.rs). The game's angle is the original's.
+pub struct Behind {
+    tick: u32,
+    angle: f32,
+    /// What it has still to turn as drawn, and how far it turned in the last tick (radians, signed).
+    left: f32,
+    step: f32,
+}
+
+impl Behind {
+    pub fn new(tick: u32, angle: f32) -> Self {
+        Behind { tick, angle, left: 0.0, step: 0.0 }
+    }
+
+    /// What is left to turn on `tick`, the game having it at `angle`. Of a turn that isn't
+    /// `on_the_spot` nothing is held back.
+    pub fn follow(&mut self, tick: u32, angle: f32, on_the_spot: bool, most_ticks: u32) -> f32 {
+        let (gap, turn) = (tick.wrapping_sub(self.tick), signed(self.angle, angle));
+        if gap > most_ticks {
+            *self = Behind::new(tick, angle);
+            return 0.0;
+        }
+        (self.tick, self.angle) = (tick, angle);
+        if on_the_spot {
+            self.left += turn;
+        }
+        for _ in 0..gap {
+            let last = if self.step * self.left > 0.0 { self.step.abs() } else { 0.0 };
+            self.step = eased(last, self.left.abs(), DRAWN_SPEED).min(self.left.abs()).copysign(self.left);
+            self.left -= self.step;
+        }
+        self.left
+    }
+}
+
+/// What a character has still to turn by the turn on the spot it does now (radians, signed).
+pub fn turn_under_way(this: Character) -> f32 {
+    let turns = this.action().get_checked().is_some_and(|action| action.kind().get() == ACTION_TURN);
+    let Some(angle) = this.angle().get_checked().filter(|_| turns) else { return 0.0 };
+    let left = signed(angle.get(), this.turn_target().get());
+    // Half a turn goes the way the game takes.
+    if left.abs() > 3.0 { left.abs().copysign(this.turn_speed().get()) } else { left }
+}
+
 /// The turn from direction `a` to `b` (radians, signed), the shorter way round.
-fn signed(a: f32, b: f32) -> f32 {
+pub fn signed(a: f32, b: f32) -> f32 {
     (b - a + PI).rem_euclid(TAU) - PI
 }
 
@@ -186,7 +238,7 @@ fn eased(last: f32, left: f32, full: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{RAMP, distance, eased, signed, straighten};
+    use super::{Behind, DRAWN_SPEED, RAMP, distance, eased, signed, straighten};
 
     /// The steps of a turn of `angle` from rest.
     fn turn(angle: f32, full: f32) -> Vec<f32> {
@@ -215,6 +267,27 @@ mod tests {
                 assert!(steps.len() as f32 <= angle / full + RAMP + 2.0, "{} steps", steps.len());
             }
         }
+    }
+
+    #[test]
+    fn a_quick_turn_is_drawn_no_faster_than_the_feet_step() {
+        // A hero's quarter turn, and one across the angle's wrap.
+        for (from, steps) in [(0.0, [0.33, 0.67, 0.47, 0.1]), (6.0, [0.33, 0.67, 0.47, 0.1]), (1.0, [-0.33, -0.67, -0.47, -0.1])] {
+            let (mut behind, mut angle) = (Behind::new(0, from), from);
+            let (mut last, mut ticks) = (0.0, 0);
+            for tick in 1..30u32 {
+                let step = steps.get(tick as usize - 1).copied().unwrap_or(0.0);
+                angle = (angle + step).rem_euclid(std::f32::consts::TAU);
+                let left = behind.follow(tick, angle, true, 8);
+                let drawn = last + step - left;
+                assert!(drawn.abs() <= DRAWN_SPEED * 1.02 && drawn * steps[0] >= 0.0, "{drawn} at {tick}");
+                ticks += u32::from(drawn != 0.0);
+                last = left;
+            }
+            assert!(last == 0.0 && ticks <= 10, "{last} left after {ticks} ticks");
+        }
+        // A walk's turn isn't held back.
+        assert_eq!(Behind::new(0, 0.0).follow(1, 0.8, false, 8), 0.0);
     }
 
     #[test]

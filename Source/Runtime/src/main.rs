@@ -191,7 +191,7 @@ pub struct State {
     /// --no-smooth-walking: walking characters start and stop at once and jerk forward at each
     /// square of a battle, as the original (walk_ease.rs; by default drawn easing in and out).
     pub smooth_walking: bool,
-    /// --no-planted-feet: a walking character's feet slide over the ground, as in the original
+    /// --no-planted-feet: a walking or turning character's feet slide over the ground, as in the original
     /// (feet.rs; by default each stays where it stands; part of the smooth walking).
     pub planted_feet: bool,
     /// `--object-motion-blur`: what moves in 3D is blurred along its motion (the default; off with

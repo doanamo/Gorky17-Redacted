@@ -294,9 +294,14 @@ pub struct AnimationSet {
     /// The poses of all its frames, one after the other.
     #[at(0x0)]
     poses: u32,
+    /// Its animations' records, one after the other.
+    #[at(0x4)]
+    animations: u32,
     /// How many bones each pose has.
     #[at(0x8)]
     bone_count: u32,
+    #[at(0x10)]
+    animation_count: i32,
 }
 
 /// `AnimationPlayer::blending`: between two keyframes, by the time since the tick.
@@ -378,6 +383,12 @@ impl Animation {
 }
 
 impl AnimationSet {
+    /// Its animation of that name, found as `animation_player_set` finds it.
+    pub fn named(self, name: GameStr) -> Option<Animation> {
+        let (first, name) = (self.animations().get(), name.to_bytes());
+        let mut all = (0..self.animation_count().get().max(0) as u32).filter(|_| first != 0).map(|i| Animation(fixed(first + i * 0x44)));
+        all.find(|animation| animation.name().to_bytes().eq_ignore_ascii_case(&name))
+    }
     /// The pose of a frame (its number in the whole set).
     pub fn frame(self, frame: i32) -> Option<Pose> {
         let poses = self.poses().get();
