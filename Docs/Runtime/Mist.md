@@ -241,20 +241,24 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **Who moves it:** each shadow caster's feet (so only with soft shadows on), by where they stood a frame before, the
   more the nearer walking pace. A character put elsewhere (over 500 map pixels a second) moves nothing. The mist
   within 8 pixels of the feet takes 0.55 of their speed (legs are no wall) and is churned up.
-- **A larger unit moves more of it, by its body and not its squares** (`girth.rs`): the Stinger on 3 × 3 squares is no
-  wider than a Garcia on 2 × 2, the Cripple on as many twice as wide. So the lower half of the body, which goes through
-  the mist, is measured from the shadow map's triangles: how far it spreads around the upright, on average over its
-  first seconds in view, as steps change it. Its path, the mist it takes along, its stride and its footfalls' puffs are
-  a man's and a share of what its body has more, as most of a man's path is room around him that a larger body has no
-  more of: 1.2 times as wide for a Garcia and the Stinger, 1.5 for the Cripple. Who stands on one square, and all
-  outside a battle, move as much as a man.
+- **How much an enemy moves goes by its body, not its squares** (`girth.rs`): the Stinger on 3 × 3 squares is no
+  wider than a Garcia on 2 × 2, the Cripple on as many twice as wide, and a Hound fills its one square far less than
+  a man. So the lower half of the body, which goes through the mist, is measured from the shadow map's triangles, on
+  average over its first seconds in view, as steps change it. Its path, the mist it takes along, its stride and its
+  footfalls' puffs go by that; heroes, and all outside a battle, move as much as a man.
+  - **Larger, on 2 × 2 and 3 × 3: by how far it spreads around the upright.** A man's path and a share of what its body
+    has more, as most of a man's path is room around him that a larger body has no more of: 1.2 times as wide for a
+    Garcia and the Stinger, 1.5 for the Cripple.
+  - **Smaller than a man: by the surface of its lower half,** the root of its share of a man's: 0.65 for a Hound, 0.8 for
+    the Little Girl, 0.4 for the Judge's and Grandma's children. The spread does not tell a small body: a Hound's, along
+    its way, is larger than a man's.
   - **Measured over the ground, not in camera space,** whose depths are squashed: there an Incubus seen from the side
     was three times as wide as another in the same pose. `VIEW_TRANSFORM` and `WORLD_TRANSFORM` undone give true lengths.
-  - **Check:** `--ground-mist-debug 9` prints each unit's spread and path (`treads a path`).
+  - **Check:** `--ground-mist-debug 9` prints each enemy's spread, surface and path (`treads a path`).
 - **A walk sets in over a moment:** a walker moves the mist by the square of how far into its walk it is, which
-  takes 0.7 s for a man and so much longer for a wider unit. At once in full, a unit on 3 × 3 squares blew a hole as
-  wide as itself the moment it set off. A spot of thin mist under whoever stands was tried instead and looked wrong:
-  the mist lies around the legs of who stands in it.
+  takes 0.7 s for a man or a smaller unit and so much longer for a wider one. At once in full, a unit on 3 × 3
+  squares blew a hole as wide as itself the moment it set off. A spot of thin mist under whoever stands was tried
+  instead and looked wrong: the mist lies around the legs of who stands in it.
 - **A trodden path:** a walker shoves the mist from under its feet, all of it within some 12 pixels and less out to
   50, into a ring around them: beside its way, less ahead, hardly behind (where it would fill the path at once), so
   none is lost. It shoves what the flow has brought under its feet too, first of all: the bank it shoved up ahead a
@@ -367,7 +371,8 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **Three gusts along it,** the outer two blown on outward. They reach past the body's own width: the body hides what is
   cleared under it, and with a few pixels more nothing of it was seen.
 - **By the unit's size:** how far they reach and how hard they push goes by its squares, not by its body as a
-  walker's path (1 on one square, 1.7 on 2 × 2, 2.4 on 3 × 3). The body's own length only says where along it they lie.
+  walker's path (1 on one square, 1.7 on 2 × 2, 2.4 on 3 × 3), but a body smaller than a man counts for as much less as
+  on its path. The body's own length only says where along it they lie.
 - **A push, not a blast:** it swells and dies down over 0.4 s, with few whirls. All at once and with a grenade's whirls it
   drew rings in the mist around the body and looked too strong.
 - **Check:** `--ground-mist-debug 9` prints each fall and its size (`falls to the ground`): `--level 01__port_castlegate --deterministic --input

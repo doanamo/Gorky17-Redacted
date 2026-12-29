@@ -17,6 +17,7 @@ use bridge::models::{Animation, AnimationSound};
 use bridge::world::WorldObject;
 
 use super::flow::Gust;
+use super::girth::Girths;
 use crate::render::ground::Found;
 use crate::render::shadows::{map, penumbra};
 use crate::render::zoom::View;
@@ -47,7 +48,8 @@ const TAKES: f32 = 0.4;
 /// past its own width, as it hides what is cleared under it.
 const REACH: f32 = 17.0;
 /// How much larger a body counts for each square more its unit's side is long: less than a square, as
-/// it does not fill them.
+/// it does not fill them. One smaller than a man counts for as much less as it is smaller
+/// (`Girths::smaller`).
 const WIDER: f32 = 0.7;
 
 #[derive(Default)]
@@ -137,9 +139,9 @@ fn is_fall(name: &[u8]) -> bool {
 
 /// This frame's part of the gusts of the bodies that have landed, in the fluid's own lengths (as
 /// `attacks::gusts`). A body that is not drawn (off the screen, or without soft shadows) moves nothing.
-pub fn gusts(found: Found, view: View, seconds: f64, larger: f32, flat: f32) -> Vec<Gust> {
+pub fn gusts(found: Found, view: View, seconds: f64, larger: f32, flat: f32, girths: &Girths) -> Vec<Gust> {
     let new = STATE.with_borrow_mut(|s| std::mem::take(&mut s.new));
-    let new = if new.is_empty() { Vec::new() } else { pushes(new, found, view, seconds, larger, flat) };
+    let new = if new.is_empty() { Vec::new() } else { pushes(new, found, view, seconds, larger, flat, girths) };
     STATE.with_borrow_mut(|s| {
         s.pushes.extend(new);
         let parts = s.pushes.iter_mut().flat_map(|p| p.part(seconds)).collect();
@@ -149,7 +151,7 @@ pub fn gusts(found: Found, view: View, seconds: f64, larger: f32, flat: f32) -> 
 }
 
 /// The pushes of the bodies that landed since the last frame.
-fn pushes(new: Vec<WorldObject>, found: Found, view: View, seconds: f64, larger: f32, flat: f32) -> Vec<Push> {
+fn pushes(new: Vec<WorldObject>, found: Found, view: View, seconds: f64, larger: f32, flat: f32, girths: &Girths) -> Vec<Push> {
     let bodies = penumbra::bodies();
     let ground = found.ground;
     let place = |p: [f32; 3]| {
@@ -168,9 +170,9 @@ fn pushes(new: Vec<WorldObject>, found: Found, view: View, seconds: f64, larger:
             [at[0] / larger, at[1] / larger / flat]
         }).collect();
         let lying = Lying::of(&points)?;
-        let size = 1.0 + WIDER * (super::side(object) - 1.0);
+        let size = (1.0 + WIDER * (super::side(object) - 1.0)) * girths.smaller(object);
         if crate::state().ground_mist_debug == 9 {
-            eprintln!("gorky17: mist: {} falls to the ground at map {:.0}, {:.0}, {:.0} long and {:.0} wide, of size {size:.1}", object.name_text(), lying.middle[0] * larger, lying.middle[1] * larger * flat, 2.0 * lying.half[0], 2.0 * lying.half[1]);
+            eprintln!("gorky17: mist: {} falls to the ground at map {:.0}, {:.0}, {:.0} long and {:.0} wide, of size {size:.2}", object.name_text(), lying.middle[0] * larger, lying.middle[1] * larger * flat, 2.0 * lying.half[0], 2.0 * lying.half[1]);
         }
         Some(Push { gusts: lying.gusts(size, flat), began: seconds, done: 0.0 })
     }).collect()

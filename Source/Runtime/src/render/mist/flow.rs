@@ -371,8 +371,9 @@ impl<Who: Copy + Eq + Hash> Wake<Who> {
             let ground = [body.speed[0], body.speed[1] / flat];
             let pace = ground[0].hypot(ground[1]);
             // A walk sets in over a moment, a wider walker's over a longer one: its path opens as
-            // it goes, not all at once under where it stood.
-            body.going = if pace > 2.0 { (body.going + passed / (SETS_OFF * wide)).min(1.0) } else { (body.going - passed / SETS_OFF).max(0.0) };
+            // it goes, not all at once under where it stood. A smaller one's takes as long as a man's:
+            // its few steps would else clear more.
+            body.going = if pace > 2.0 { (body.going + passed / (SETS_OFF * wide.max(1.0))).min(1.0) } else { (body.going - passed / SETS_OFF).max(0.0) };
             if pace > 2.0 {
                 walkers.push((at, ground, wide, body.going * body.going));
                 body.walked += pace * passed;
@@ -1211,16 +1212,18 @@ mod tests {
     #[test]
     fn a_wider_walker_treads_a_wider_path() {
         // A walker three times as wide as a man clears the mist far beside its way, where a man's
-        // path has long ended.
-        let beside = |wide: f32| {
+        // path has long ended, and one smaller than a man clears less than he does.
+        let cleared = |wide: f32| {
             let mut wake = open();
             for i in 0..=120 {
                 let time = i as f64 / 60.0;
                 wake.frame([512.0, 320.0], time, &[(1, [400.0 + time as f32 * 60.0, 320.0], wide)], &[], 0.5);
             }
-            wake.cleared[cell_of(&wake, [470.0, 320.0 + 20.0])]
+            (wake.cleared[cell_of(&wake, [470.0, 320.0 + 20.0])], wake.cleared.iter().sum::<f32>())
         };
+        let beside = |wide: f32| cleared(wide).0;
         assert!(beside(1.0) < 0.2 && beside(3.0) > 0.6, "{} {}", beside(1.0), beside(3.0));
+        assert!(cleared(0.65).1 < 0.7 * cleared(1.0).1, "{} {}", cleared(0.65).1, cleared(1.0).1);
     }
 
     #[test]

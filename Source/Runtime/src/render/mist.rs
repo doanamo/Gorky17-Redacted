@@ -285,7 +285,7 @@ struct State {
     /// Each character's ground under its feet (the scenery's depth there), eased, and when.
     stands: HashMap<WorldObject, f32>,
     eased: Option<f64>,
-    /// How wide each large unit's body is.
+    /// How large each enemy's body is.
     girths: girth::Girths,
     /// Whether this is the port's map, where the boat lands (`LANDING`).
     landing: bool,
@@ -487,10 +487,10 @@ pub fn pass() {
         // The fluid counts in a walking map's pixels: a battle's picture shows all larger.
         let larger = if ground.walk() { 1.0 } else { BATTLE };
         let small = |p: [f32; 2]| [p[0] / larger, p[1] / larger];
-        // A unit on 2 x 2 or 3 x 3 of a battle's squares treads a wider path, by the size of its body.
-        let large: Vec<WorldObject> = standing.iter().map(|s| s.0).filter(|&who| side(who) > 1.0).collect();
-        state.girths.measure(&large, seconds);
-        let mut feet: Vec<(WorldObject, [f32; 2], f32)> = standing.iter().map(|&(who, at, _)| (who, small(view.map_point(at)), if large.contains(&who) { state.girths.path(who) } else { 1.0 })).collect();
+        // A battle's enemies tread a wider or narrower path than a man, by the size of their bodies.
+        let enemies: Vec<WorldObject> = standing.iter().map(|s| s.0).filter(|&who| !who.is_hero_class() && bridge::battle::Unit::of(who).is_some()).collect();
+        state.girths.measure(&enemies, seconds);
+        let mut feet: Vec<(WorldObject, [f32; 2], f32)> = standing.iter().map(|&(who, at, _)| (who, small(view.map_point(at)), state.girths.path(who))).collect();
         // Each character's depths are a little off the scenery's under it (`Runtime/Light.md`, "Shadow
         // maps"): by how much its feet are, so the shader can stand it on the ground. The ground as
         // fitted where the scenery under the feet is the ground (its depths come in steps, and feet
@@ -571,7 +571,7 @@ pub fn pass() {
             eprintln!("gorky17: mist: {} lights come up as blasts at {seconds:.2} s", gusts.len());
         }
         gusts.extend(due.iter().flat_map(|c| attacks::gusts(c.attack.kind, c.part, c.places[0], c.places[1], larger, flat)));
-        gusts.extend(falls::gusts(found, view, seconds, larger, flat));
+        gusts.extend(falls::gusts(found, view, seconds, larger, flat, &state.girths));
         if debug == 9 && seconds.fract() < 0.02 {
             let (fastest, carried, away, moving, flowing) = wake.state();
             if moving > 0 {
