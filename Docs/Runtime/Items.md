@@ -209,11 +209,14 @@
   nothing and closes. Its buttons and texts have their places in a table, moved by 260, 140 at the first opening, and
   `giveman.spr` has the panel (147 × 168) and its four buttons pressed.
 - **Here** (`count_dialog.rs`): the update and the drawing are replaced; opening, giving and closing stay the game's. The
-  panel is put together from frame 0's columns and rows once per loaded set: the count's box stretched, the row of
-  Accept and Cancel twice, from its dark top line on, the lower corners' screws left out of the first copy. The dialog
+  panel is put together once per loaded set from frame 0's columns and rows, the item's box and the count's box
+  stretched. The slider's handle is the scroll bars' (frame 1 of `inventory.spr`, by our own reference: the game loads
+  that set only while the inventory is open), its bars take the colours of the stat bars in `herostats.spr`. The dialog
   keeps the giving and the receiving hero, whose small portraits (frame 2 of the hero's portrait set, as on the battle
   panel) are drawn left and right of the item. The receiver's number counts items as the dialog's opening counts the
   giver's: those of the same id and owner, wherever they are (for ammo, their counts).
+- **Limit:** the slider's handle moves over 104 pixels, so with more items than that it skips some counts; - and + reach
+  them.
 - **Check:** `INPUT=Source/Verify/Inputs/InventoryCount.txt Source/Verify/Repro/ReproBattle.sh --headless --deterministic --trace-game --quit-after-frames 520 --dump-items 510`:
   a `count dialog:` line per button and change of the slider, then 3 Pistol Ammo left with the first hero and 9 more
   with the second.

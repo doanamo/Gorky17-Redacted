@@ -20,21 +20,19 @@
 294 move 270 40     # over the second hero's portrait
 300 click left      # drops it there: the count dialog opens
 310 move 400 380    # off the dialog
-# Its buttons and slider (count_dialog.rs; --trace-game prints each): from 1 of 12, all, one fewer,
-# half, one more; then the slider's handle dragged past its right end and back to 9, and Accept: 9 go
-# to the second hero.
-350 move 370 268    # Max
+# Its slider and buttons (count_dialog.rs; --trace-game prints each): from 1 of 12, a press right of
+# the handle brings it to 6, one more, one fewer, then the handle is dragged past the right end and
+# back to 9, and Accept: 9 go to the second hero.
+350 move 321 254    # the slider's middle: 6
 360 click left
-370 move 228 222    # -
+370 move 406 254    # +
 380 click left
-390 move 268 268    # Half
+390 move 228 254    # -
 400 click left
-410 move 406 222    # +
-420 click left
-430 move 329 235    # the handle, at 7
+430 move 321 254    # the handle, at 6
 435 down left
 440 move 480 300    # past the right end: all
-445 move 348 235    # 9
+445 move 347 254    # 9
 455 up left
-460 move 268 300    # Accept
+460 move 268 298    # Accept
 470 click left
