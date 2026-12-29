@@ -48,6 +48,9 @@ pub struct Stride {
     frame: [f32; 2],
     /// The walk's share of the pose.
     share: [f32; 2],
+    /// World units the walk moves in a tick at its full speed. The game shortens the last step of
+    /// each straight, before a corner too, to what is left of it: the longest one counts.
+    full: f32,
     /// The game plays the walk.
     walking: bool,
     /// The game's own blend into the standing pose, from the walk's last, still runs.
@@ -124,12 +127,12 @@ fn smooth(share: f32) -> f32 {
 
 impl Stride {
     pub fn new(tick: u32) -> Self {
-        Stride { tick, frame: [0.0; 2], share: [0.0; 2], walking: false, leaving: false, blending: false, parts: Default::default(), gait: None, feet: None, stopped: false, ended: [0.0; 2] }
+        Stride { tick, frame: [0.0; 2], share: [0.0; 2], full: 0.0, walking: false, leaving: false, blending: false, parts: Default::default(), gait: None, feet: None, stopped: false, ended: [0.0; 2] }
     }
 
-    /// Before the location's drawing: goes on to `tick`, the body drawn moving by `speed` (the
-    /// share of a full step) each tick up to it, and gives the character's models their poses.
-    pub fn before_draw(&mut self, character: Character, tick: u32, fraction: f32, speed: f32, places: &Places) {
+    /// Before the location's drawing: goes on to `tick`, the body drawn moving `way` world units
+    /// each tick up to it, and gives the character's models their poses.
+    pub fn before_draw(&mut self, character: Character, tick: u32, fraction: f32, way: f32, places: &Places) {
         let body = character.animation();
         let playing = body.animation().get_checked();
         if body.held().get() != 0 || playing.is_none() {
@@ -137,11 +140,16 @@ impl Stride {
             return;
         }
         let walking = character.walk_playing().get() != 0;
+        if walking {
+            let step = character.walk_velocity().coordinates().map(|v| v.get().powi(2)).iter().sum::<f32>().sqrt();
+            self.full = if self.walking { self.full.max(step) } else { step };
+        }
+        let full = self.full;
         let gap = tick.wrapping_sub(self.tick);
         let blending = body.blending().get() == BLEND_INTO_NEW;
         let changed = playing != self.parts[0].played;
         if gap > super::characters::MAX_GAP {
-            *self = Stride { walking, ..Stride::new(tick) };
+            *self = Stride { full, walking, ..Stride::new(tick) };
         } else if self.walking && !walking {
             self.leaving = true;
         } else if walking {
@@ -158,7 +166,7 @@ impl Stride {
         self.walking = walking;
         let share = crate::game::battle::walk_speed::share();
         // World units moved in a frame of the walk at the original's speed.
-        let moved = character.walk_velocity().coordinates().map(|v| v.get().powi(2)).iter().sum::<f32>().sqrt() / share;
+        let moved = full / share;
         if walking && self.gait.as_ref().map(|g| Some(g.0)) != Some(playing) {
             let gait = playing.zip(body.set().get_checked()).filter(|_| crate::state().planted_feet);
             self.gait = gait.map(|(walk, set)| (walk, Gait::of(character, set, walk).map(Rc::new)));
@@ -171,7 +179,7 @@ impl Stride {
         let quicker = cadence(character);
         let rate = share * quicker;
         if gap > 0 {
-            let (ticks, speed) = (gap as f32, speed.clamp(0.0, 1.0));
+            let (ticks, speed) = (gap as f32, if full > 0.0 { (way / full).clamp(0.0, 1.0) } else { 0.0 });
             if walking && self.share[1] == 0.0 {
                 self.frame[1] = start(rate);
             }
@@ -211,7 +219,7 @@ impl Stride {
                     let before = feet.clone();
                     feet.pose(gait, pose, &Moment { drawn, game: Stand::new(character, places.game), frame, step: moved / quicker, ended, standing: &part.standing });
                     if crate::state().log_camera && let Some(x) = character.x().get_checked() {
-                        eprintln!("gorky17: feet: tick {tick} obj {:#x} {}", x.place(), feet.moved(&before, gait, drawn));
+                        eprintln!("gorky17: feet: tick {tick} obj {:#x} {}", x.place(), feet.moved(&before, gait, drawn, pose));
                     }
                 }
             }

@@ -174,10 +174,18 @@ own pose blending already is. Player view and switches: `Features.md`.
   stays bent. A foot lands ahead of its place in the animation by half of what it will be held back, and lifts early
   when its leg can't reach farther (8% over its longest in the animation). A quarter power of the missing length is
   made up by quicker steps (about 1.3 times), which the game's player gets too, for the sounds. As the body stops, one
-  foot after the other steps into the standing pose.
+  foot after the other steps into the standing pose: the one in the air first, at the speed it has, and the other as
+  that lands. The body glides on for the easing's ticks after the game has stopped, so a longer wait leaves both feet
+  behind it.
 - **Turning on the way:** a walk starts before its turn is done, so the body turns over a held foot, by up to half a
   turn. A foot that gets too far to the side of its place lifts early and steps back in a few frames; in the air it
-  turns with the body and stays on its own side of it, so the legs don't cross.
+  turns with the body and stays on its own side of it, so the legs don't cross. Toward the outside it may be much
+  farther off: characters stand up to three times as wide as they walk, and lifting such a foot as the walk starts
+  leaves both in the air.
+- **The game's own values that jump** and must not lead the feet: the walk's speed (`walk_velocity`) is cut to what is
+  left for the last step of each straight, and stays so while the character turns at a corner, so the longest step of
+  the walk counts (`stride.rs`); and the angle, which the end of a unit's turn sets at once, so the feet step to where
+  they stand by the angle drawn.
 - **A walk can outlast its way:** a soldier that walks on after its shot keeps the walk's animation playing for some 12
   ticks after it has arrived, so the feet settle by the body's speed, not by the game's walking flag.
 - **Whose feet:** the heroes', the soldiers' and those monsters' whose model gives exactly two legs with a thigh and a
@@ -197,7 +205,8 @@ own pose blending already is. Player view and switches: `Features.md`.
 - **Checking:** `Tools/Analysis/Scripts/WalkSteps.py` on a log with `--log-camera` prints how far each walk moves per
   tick, by the game and as drawn; the log's `stride:` lines have the walk's frame, the game's own and the share, and its
   `feet:` lines what was found of each model's legs and how far each foot moved over the ground (0 while it `stands`, but for
-  the drawing it lands in); `apart` is the way between them to the side, 1 as in the walk, below 0 crossed.
+  the drawing it lands in); `apart` is the way between them to the side, 1 as in the walk, below 0 crossed; `ahead` is
+  how far each is before its hip, in lengths of the leg (both under -0.25: the body has left them behind).
 
 ## The motion blur
 `render/motion_blur.rs`, `render/renderer/motion_blur.rs`, `motion_blur.metal`; off with `--no-object-motion-blur`.
