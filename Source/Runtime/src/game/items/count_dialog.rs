@@ -13,8 +13,9 @@
 //! The slider runs from 0 to all: a press on its handle takes hold of it, one beside it brings it
 //! there, and it follows the mouse until the button is let go. The panel is made from frame 0's own
 //! pixels (`columns`, `rows`), the areas without a pattern stretched back and forth (`stretch`), so
-//! nothing shows a seam; the slider's handle and the arrows look as the sprite's own - and +
-//! (`slider`, `arrow`). The dialog is in the middle of the screen, also of a wide frame.
+//! nothing shows a seam; the slider's handle is the scroll bars' turned sideways (`handle`); the
+//! arrows look as the sprite's own - and + (`arrow`). The dialog is in the middle of the screen, also
+//! of a wide frame.
 //!
 //! `--no-give-slider` turns it off; the original's looks keep the original dialog.
 
@@ -78,10 +79,10 @@ const COUNT: (i32, i32) = (116, 105);
 const LABEL: (i32, i32) = (51, 6);
 /// The slider: its picture's left and top, where its handle's middle is at 0 and at all, and where
 /// a press takes hold of it (left, top, right, bottom, inclusive).
-const SLIDER_PLACE: (i32, i32) = (56, 110);
-const SLIDER_LEFT: i32 = 62;
-const SLIDER_RIGHT: i32 = 172;
-const SLIDER_AREA: [i32; 4] = [55, 107, 180, 126];
+const SLIDER_PLACE: (i32, i32) = (56, 111);
+const SLIDER_LEFT: i32 = 69;
+const SLIDER_RIGHT: i32 = 165;
+const SLIDER_AREA: [i32; 4] = [54, 107, 181, 126];
 /// The slider's number among the buttons (`CountDialog::pressed`), after `BUTTONS`.
 const SLIDER: usize = BUTTONS.len();
 /// The fonts of the name, and of the labels and the heroes' numbers, and the sprite font of the count.
@@ -151,7 +152,7 @@ pub fn update(this: CountDialog) -> Flow<u32> {
         this.pressed().set(number);
         if hovered == Some(SLIDER) {
             let off = x - handle_x(this.count().get(), this.owned().get());
-            GRAB.store(if off.abs() <= HANDLE as i32 / 2 { off } else { 0 }, Relaxed);
+            GRAB.store(if off.abs() <= HANDLE.0 as i32 / 2 { off } else { 0 }, Relaxed);
             play(INVENTORY_SELECT_SOUND);
         }
     }
@@ -233,8 +234,8 @@ pub fn draw(this: CountDialog) -> Flow {
     }
     draw_text_centred(NAME_FONT, left + NAME.0, top + NAME.1, get_string(item.id().get()), item_list::screen_colour([0xff; 3]), true);
     with_game_str(count.to_string().as_bytes(), |text| sprite_font_draw_centred(left + COUNT.0, top + COUNT.1, text, COUNT_FONT));
-    let handle = handle_x(count, owned) - SLIDER_PLACE.0 - HANDLE as i32 / 2;
-    draw_made(&slider(handle as usize), left + SLIDER_PLACE.0, top + SLIDER_PLACE.1);
+    let handle = handle_x(count, owned) - SLIDER_PLACE.0 - HANDLE.0 as i32 / 2;
+    draw_made(&slider(&art, handle as usize), left + SLIDER_PLACE.0, top + SLIDER_PLACE.1);
     for (button, r, _) in BUTTONS {
         let text = match button {
             Accept => ACCEPT_TEXT,
@@ -249,11 +250,13 @@ pub fn draw(this: CountDialog) -> Flow {
     Flow::Done(())
 }
 
-/// The pictures made from the game's: the panel and each button's pressed look, and the arrow.
+/// The pictures made from the game's: the panel, each button's pressed look, the
+/// arrow, and the slider's handle.
 struct Art {
     panel: Arc<Frame>,
     pressed: Vec<Arc<Frame>>,
     arrow: Arc<Frame>,
+    handle: Frame,
 }
 
 /// The pictures made last, with the frame 0 they are made from (decoded once while it is loaded).
@@ -267,14 +270,17 @@ fn art(set: SpriteSet) -> Option<Arc<Art>> {
     {
         return Some(art.clone());
     }
-    let art = Arc::new(make(&source, |frame| guest_frame(set, frame))?);
+    let inventory = crate::game::battle::portrait::inventory_sprites()?;
+    let scroll = guest_frame(inventory, SCROLL_HANDLE)?;
+    let art = Arc::new(make(&source, &scroll, |frame| guest_frame(set, frame))?);
     *kept = Some((source, art.clone()));
     Some(art)
 }
 
-/// Makes the pictures; None when the frames are not the size they are known to have.
-fn make(source: &Frame, frame: impl Fn(u32) -> Option<Arc<Frame>>) -> Option<Art> {
-    if (source.width, source.height) != SOURCE {
+/// Makes the pictures (`scroll`: the scroll bars' handle); None when the frames are not the size
+/// they are known to have.
+fn make(source: &Frame, scroll: &Frame, frame: impl Fn(u32) -> Option<Arc<Frame>>) -> Option<Art> {
+    if (source.width, source.height) != SOURCE || (scroll.width, scroll.height) != (15, 29) {
         return None;
     }
     let mut pressed = Vec::new();
@@ -293,7 +299,7 @@ fn make(source: &Frame, frame: impl Fn(u32) -> Option<Arc<Frame>>) -> Option<Art
             _ => return None,
         });
     }
-    Some(Art { panel: Arc::new(panel(source)), pressed, arrow: Arc::new(arrow()) })
+    Some(Art { panel: Arc::new(panel(source)), pressed, arrow: Arc::new(arrow()), handle: handle(scroll) })
 }
 
 /// A picture of `f`'s rows `rows`, of each the columns `columns` lists for it.
@@ -369,10 +375,28 @@ fn arrow() -> Frame {
     Frame { width, height, pixels }
 }
 
-/// The slider's square handle, and the groove's rows in the slider's picture: a dark edge, the
-/// filled rows' colours (565, the numbers'), left of the handle only, and a lit edge.
-const HANDLE: usize = 13;
-const GROOVE_TOP: usize = 4;
+/// The scroll bars' handle in inventory.spr: its frame, and in it the metal's rows and columns
+/// (the rest is the bar's track).
+const SCROLL_HANDLE: u32 = 1;
+const METAL_ROWS: std::ops::Range<usize> = 2..27;
+const METAL_COLUMNS: std::ops::Range<usize> = 3..12;
+/// The slider's handle, with a dark line around the metal.
+const HANDLE: (usize, usize) = (27, 11);
+
+/// The slider's handle: the scroll bars' turned sideways, its rows from left to right and its
+/// columns from top to bottom, so the light still comes from the upper left.
+fn handle(scroll: &Frame) -> Frame {
+    let pixel = |x: usize, y: usize| {
+        let (row, column) = (METAL_ROWS.start + x.wrapping_sub(1), METAL_COLUMNS.start + y.wrapping_sub(1));
+        if x > 0 && y > 0 && row < METAL_ROWS.end && column < METAL_COLUMNS.end { scroll.pixels[row * scroll.width + column] } else { Some(DARK) }
+    };
+    let pixels = (0..HANDLE.1).flat_map(|y| (0..HANDLE.0).map(move |x| pixel(x, y))).collect();
+    Frame { width: HANDLE.0, height: HANDLE.1, pixels }
+}
+
+/// The slider's groove in its picture: its first row, a dark edge, then the rows filled left of the
+/// handle (565, the count's colours), then a lit edge.
+const GROOVE_TOP: usize = 3;
 const FILLED: [u16; 3] = [0x7db8, 0x5cb4, 0x3b8f];
 const GROOVE_EDGE: u16 = 0x5aca;
 
@@ -380,16 +404,15 @@ const GROOVE_EDGE: u16 = 0x5aca;
 static SLIDER_MADE: Mutex<Option<(usize, Arc<Frame>)>> = Mutex::new(None);
 
 /// The slider's picture with its handle at column `at`.
-fn slider(at: usize) -> Arc<Frame> {
+fn slider(art: &Art, at: usize) -> Arc<Frame> {
     let mut made = SLIDER_MADE.lock().unwrap();
     if let Some((_, frame)) = made.as_ref().filter(|m| m.0 == at) {
         return frame.clone();
     }
-    let width = (SLIDER_RIGHT - SLIDER_LEFT) as usize + HANDLE;
+    let width = (SLIDER_RIGHT - SLIDER_LEFT) as usize + HANDLE.0;
     let pixel = |x: usize, y: usize| {
-        if (at..at + HANDLE).contains(&x) {
-            let (light, dark) = (x == at || y == 0, x == at + HANDLE - 1 || y == HANDLE - 1);
-            return Some(if light == dark { METAL } else if light { LIGHT } else { DARK });
+        if (at..at + HANDLE.0).contains(&x) {
+            return art.handle.pixels[y * HANDLE.0 + x - at];
         }
         match y.checked_sub(GROOVE_TOP)? {
             0 => Some(DARK),
@@ -398,8 +421,8 @@ fn slider(at: usize) -> Arc<Frame> {
             _ => None,
         }
     };
-    let pixels = (0..HANDLE).flat_map(|y| (0..width).map(move |x| pixel(x, y))).collect();
-    let frame = Arc::new(Frame { width, height: HANDLE, pixels });
+    let pixels = (0..HANDLE.1).flat_map(|y| (0..width).map(move |x| pixel(x, y))).collect();
+    let frame = Arc::new(Frame { width, height: HANDLE.1, pixels });
     *made = Some((at, frame.clone()));
     frame
 }
@@ -416,7 +439,7 @@ mod tests {
 
     #[test]
     fn the_slider_gives_back_every_count() {
-        for owned in 1..=99 {
+        for owned in 1..=SLIDER_RIGHT - SLIDER_LEFT {
             assert!((0..=owned).all(|count| count_at(handle_x(count, owned), owned) == count));
             assert_eq!([count_at(-50, owned), count_at(500, owned)], [0, owned]);
         }
@@ -428,9 +451,13 @@ mod tests {
         let blank = |(width, height): (usize, usize)| Frame { width, height, pixels: vec![Some(1); width * height] };
         let panel = panel(&blank(SOURCE));
         assert_eq!((panel.width, panel.height, panel.pixels.len()), (WIDTH, 178, WIDTH * 178));
-        let art = make(&blank(SOURCE), |frame| Some(Arc::new(blank(if frame < 3 { (36, 40) } else { (58, 22) })))).unwrap();
+        let art = make(&blank(SOURCE), &blank((15, 29)), |frame| Some(Arc::new(blank(if frame < 3 { (36, 40) } else { (58, 22) })))).unwrap();
         for (made, (_, r, _)) in art.pressed.iter().zip(BUTTONS) {
             assert!(made.width as i32 >= r[2] - r[0] && made.height as i32 >= r[3] - r[1] + 1);
+        }
+        for x in [SLIDER_LEFT, SLIDER_RIGHT] {
+            let slider = slider(&art, (x - SLIDER_PLACE.0) as usize - HANDLE.0 / 2);
+            assert_eq!(slider.pixels.len(), slider.width * slider.height);
         }
     }
 
