@@ -79,9 +79,9 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
   worked out for each pixel took several milliseconds), and the twin's depths are read again only beside an edge.
 - **Checking:** `--depth-of-field-debug 1` tints what is out of focus, blue behind the zone and red before it; `2` logs
   the zone, the attacks, the place pointed at and the view each frame, and how many game pixels each character in the
-  picture is blurred by (`*`: in an attack). A light picture (`--background`) needs `--soft-shadows` too, as the
-  characters' places come with these. Enemies who attack one after the other from far apart: the enemies' turns of a
-  replay of `04__city_crossing`, where the one who fires and the one hit must stay near 0 for a quarter of a second after the
-  hit. An attack at the back with men in front: a replay of
-  `03__museum_lumber`. The mouse: `03__museum_child`, pointing at the back wall, then near the camera. The scenery's
-  line: `03__museum_corner`, where the ground under an attack must not be tinted.
+  picture is blurred by (`*`: in an attack). With `--no-real-shadows` a light picture (`--background`) needs
+  `--soft-shadows` too, as the characters' places come with either. Enemies who attack one after the other from far
+  apart: the enemies' turns of a replay of `04__city_crossing`, where the one who fires and the one hit must stay near 0
+  for a quarter of a second after the hit. An attack at the back with men in front: a replay of `03__museum_lumber`. The
+  mouse: `03__museum_child`, pointing at the back wall, then near the camera. The scenery's line: `03__museum_corner`,
+  where the ground under an attack must not be tinted.

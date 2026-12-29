@@ -48,24 +48,24 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **A character's depths are a little off the scenery's under it**, each by its own amount (`Light.md`, "Shadow maps":
   up to 0.014 in Z, where the mist's whole height is about 0.012 in a battle), so some stood, to the mist, above it or
   under the ground. Each caster's feet give how much deeper the ground under them is than the character there, and a
-  character's pixels (nearer than the scenery) are moved by that of the feet nearest on screen. The ground's depth
-  there is the fitted ground's where the scenery under the feet is within a step and a half of it (the picture's
-  depths come in steps, and idle feet sway across them), going over to the scenery's own (a platform) from there to
-  three steps, and is eased over 0.15 s: a switch between the two, or a step crossed while walking, moved the mist on
-  the legs at once, which flickered. Without soft shadows there are no feet, and characters keep their own depths.
-  Scenery more than eight depth steps before the feet hides them (a wall the character stands behind) and is not
-  what it stands on: its ground is then the fitted one. The game also tells the feet of who stands just beyond the
-  frame's edge, where there is no scenery to read: such a character keeps the ground it had (the fitted one if it was
-  never inside). Read as the far depth it stood a third of the depths' range under its feet, and whatever stood near
-  it inside the frame, taking a share of that, sank into the mist for as long as the camera stayed there (the big
-  crate's lower corners in `01__port_park`, in the opening pan and when the camera goes to another hero). Check:
-  `--log-shadow`, the `mist: stands` lines (`kept` stays within a few depth steps, `seen None` outside the frame).
-  Only pixels within 40 game pixels of some feet are moved
-  in full, none beyond 70 (1.8 times that in a battle): a chest is nearer than the scenery too but no caster, and
-  moved by the feet nearest on screen, one of them behind a wall, its mist jumped as the characters walked about.
-  A character's pixel is nearer than the scenery in its own row and in those above and below: where the ground goes
-  from one depth step to the next, the upscaled depths' edge lies a little off the game's, and those rows, a whole step
-  nearer than the game's depth there, were moved as a character's, which striped the mist around everyone.
+  character's pixels (nearer than the scenery) are moved by that of the feet nearest on screen. The ground's depth there
+  is the fitted ground's where the scenery under the feet is within a step and a half of it (the picture's depths come
+  in steps, and idle feet sway across them), going over to the scenery's own (a platform) from there to three steps, and
+  is eased over 0.15 s: a switch between the two, or a step crossed while walking, moved the mist on the legs at once,
+  which flickered. With neither real nor soft shadows there are no feet, and characters keep their own depths. Scenery
+  more than eight depth steps before the feet hides them (a wall the character stands behind) and is not what it stands
+  on: its ground is then the fitted one. The game also tells the feet of who stands just beyond the frame's edge, where
+  there is no scenery to read: such a character keeps the ground it had (the fitted one if it was never inside). Read as
+  the far depth it stood a third of the depths' range under its feet, and whatever stood near it inside the frame,
+  taking a share of that, sank into the mist for as long as the camera stayed there (the big crate's lower corners in
+  `01__port_park`, in the opening pan and when the camera goes to another hero). Check: `--log-shadow`, the `mist:
+  stands` lines (`kept` stays within a few depth steps, `seen None` outside the frame). Only pixels within 40 game
+  pixels of some feet are moved in full, none beyond 70 (1.8 times that in a battle): a chest is nearer than the scenery
+  too but no caster, and moved by the feet nearest on screen, one of them behind a wall, its mist jumped as the
+  characters walked about. A character's pixel is nearer than the scenery in its own row and in those above and below:
+  where the ground goes from one depth step to the next, the upscaled depths' edge lies a little off the game's, and
+  those rows, a whole step nearer than the game's depth there, were moved as a character's, which striped the mist
+  around everyone.
 - **The scenery's depths come in steps** (8 bits): in a battle a step is about a fourteenth of a character's height,
   a third of the mist's, and ground that is not quite level (a raised slab) showed bands 3 to 4 game pixels wide. The
   pass evens each depth out over the surface around it, up to 5 game pixels up and down the picture (the steps run
@@ -245,9 +245,9 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **Each step through the volume takes the fluid of the place it is over**, not the pixel's: a path is a cut through
   the mist, seen from the side, with its near bank standing before it. The amount is the mist's density and, squared,
   the height of its top; churning raises the top by 0.4 for each unit and makes it lumpier.
-- **Who moves it:** each shadow caster's feet (so only with soft shadows on), by where they stood a frame before, the
-  more the nearer walking pace. A character put elsewhere (over 500 map pixels a second) moves nothing. The mist
-  within 8 pixels of the feet takes 0.55 of their speed (legs are no wall) and is churned up.
+- **Who moves it:** each shadow caster's feet (so only with real or soft shadows on), by where they stood a frame
+  before, the more the nearer walking pace. A character put elsewhere (over 500 map pixels a second) moves nothing. The
+  mist within 8 pixels of the feet takes 0.55 of their speed (legs are no wall) and is churned up.
 - **How much an enemy moves goes by its body, not its squares** (`girth.rs`): the Stinger on 3 × 3 squares is no
   wider than a Garcia on 2 × 2, the Cripple on as many twice as wide, and a Hound fills its one square far less than
   a man. So the lower half of the body, which goes through the mist, is measured from the shadow map's triangles, on
@@ -377,7 +377,8 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   and the SmokeRider's two men, whose falls are not measured.
 - **Where the body lies, not where it stood:** it falls up to a square past its feet. The triangles gathered for the
   shadow map give its middle, length and width over the ground, measured from its feet, as a character's depths are a
-  little off the ground's. So a body off the screen, or without soft shadows, moves nothing, as with walkers.
+  little off the ground's. So a body off the screen, or with neither real nor soft shadows, moves nothing, as with
+  walkers.
 - **Three gusts along it,** the outer two blown on outward. They reach past the body's own width: the body hides what is
   cleared under it, and with a few pixels more nothing of it was seen.
 - **By the unit's size:** how far they reach and how hard they push goes by its squares, not by its body as a

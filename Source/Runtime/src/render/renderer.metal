@@ -1023,7 +1023,7 @@ static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> ma
         float shadowed = scenery_shadow(pixel, g, p, s, feet, map, owners, min_map, whose, radius);
         // Whose shadow: green where the map named a caster, red where none; the soft edge's radius: black 0, white the widest.
         if (debug == 10) return whose > 0 ? float4(0.3, 1.0, 0.3, 1.0) : float4(1.0, 0.3, 0.3, 1.0);
-        if (debug == 8) return float4(float3(radius / s.widest), 1.0);
+        if (debug == 8) return float4(float3(radius / max(s.widest, 1e-9)), 1.0);
         if (debug == 2) return shadowed > 0.5 ? float4(1.0, 0.3, 0.3, 1.0) : float4(0.3, 0.3, 1.0, 1.0);
         // Not through a floor: the map holds only the casters, so their shadows reach down through
         // the floor they stand on onto any lower level the camera sees beside it (the original's

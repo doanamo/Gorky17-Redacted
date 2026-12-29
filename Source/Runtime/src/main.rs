@@ -668,7 +668,8 @@ pub struct State {
     /// shadow-texture, 512 or 1024 (render/shadows/resolution.rs).
     pub shadow_texture: u32,
     /// The shadows' soft edge: of the game's own, the blur radius at a shadow's tip as a share of its length
-    /// (render/shadows/penumbra.rs; 0 = off); of the shadow maps, the size of the light (render/shadows/map.rs, `LIGHT_SIZE`).
+    /// (render/shadows/penumbra.rs; 0 = off, as with --no-soft-shadows); of the shadow maps, the size of the light
+    /// (render/shadows/map.rs, `LIGHT_SIZE`), whatever soft-shadows says.
     pub shadow_penumbra: f32,
     /// Shadows from shadow maps instead of the game's (render/shadows/map.rs; the default, Direct3D path
     /// only): `--no-real-shadows` keeps the game's, with their soft edge unless
@@ -1451,7 +1452,7 @@ fn game() {
         gpu_interface: !flag("--no-gpu-interface"),
         check_interface_lock: flag("--check-interface-lock"),
         shadow_texture: if on("--soft-shadows") { setting("--shadow-texture", render::shadows::resolution::parse) } else { render::shadows::resolution::ORIGINAL },
-        shadow_penumbra: if on("--soft-shadows") { setting("--shadow-penumbra", render::shadows::penumbra::parse) } else { 0.0 },
+        shadow_penumbra: if on("--real-shadows") || on("--soft-shadows") { setting("--shadow-penumbra", render::shadows::penumbra::parse) } else { 0.0 },
         dump_shadow_map: value("--dump-shadow-map").map(std::path::PathBuf::from),
         shadow_maps: on("--real-shadows"),
         shadow_all_faces: flag("--shadow-all-faces"),

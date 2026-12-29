@@ -34,7 +34,8 @@
 //!   exactly). Near the feet the radius is under half a texel and the texel is the game's.
 //!
 //! `--shadow-penumbra F` (the radius at a shadow's tip as a share of its length; 0 = off),
-//! `--no-soft-shadows` turns it off.
+//! `--no-soft-shadows` turns it off. With the shadow maps `caster` notes the casters whatever these say:
+//! the maps, the depth of field, the mist and the dust need to know who stands where.
 
 use bridge::models::{CASTER_LIGHT_MATRIX, CASTER_LIGHT_TRANSLATION, CASTER_TRANSFORM, Model, PERSPECTIVE, PERSPECTIVE_SCALE};
 use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH};
@@ -264,7 +265,8 @@ pub fn caster(
     object: Option<WorldObject>,
     model: Option<Model>,
 ) -> Flow<u32> {
-    if crate::state().shadow_penumbra <= 0.0 {
+    let state = crate::state();
+    if state.shadow_penumbra <= 0.0 && !(state.shadow_maps && state.direct3d) {
         return Flow::RunOriginal;
     }
     let before = this.count().get();

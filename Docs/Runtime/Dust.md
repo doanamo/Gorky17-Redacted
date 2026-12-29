@@ -68,8 +68,8 @@ the options".
   pillar. Where someone walks nothing stands, whatever the picture says.
 - **Steps of 1/30 s,** whatever the frame rate; the specks are carried every frame, so they move smoothly. Only the
   cells around what moves are stepped, and air at rest costs nothing.
-- **Who stirs it:** the characters among the shadow casters, so only with soft shadows on. A jump (a scriptlet places
-  someone) stirs nothing.
+- **Who stirs it:** the characters among the shadow casters, so only with real or soft shadows on. A jump (a scriptlet
+  places someone) stirs nothing.
 - **Check:** the unit test `preview` prints the flow and its whirls for a walk past a pillar, and the cost:
   `cargo test --release --offline --manifest-path Source/Runtime/Cargo.toml dust::air -- --ignored --nocapture`.
   `--log-shadow` prints a room's floor, body height, obstacles and the time each frame takes.

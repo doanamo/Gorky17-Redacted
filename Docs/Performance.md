@@ -126,15 +126,15 @@ Hook dispatch (`rt_replaced`: a binary search over the hooks, a boxed call and t
 
 ## Background runs
 
-What a run of the Trabant battle uses (`--level 01__port_trabant`, 1500 frames with `--deterministic`, 12 s in real time), start included:
+What a run of the Trabant battle uses (`--level 01__port_trabant`, 1500 frames with `--deterministic`, 12 s in real time), start included (GPU: the spans of `--log-frame-timing`, added up):
 
 | Run | Deterministic: CPU, GPU time | Real time: CPU of one core, GPU busy |
 |---|---|---|
-| `--background --full-picture` (at 2×) | 4.7–7 s, 3.5 s | 25%, 35% |
-| `--background` | 3–4 s, 0.6 s | 12%, 1% |
+| `--background --full-picture` (at 2×) | 4.7–7 s, 6.5 s | 25%, 45% |
+| `--background` | 3–4 s, 1.5 s | 12%, 10% |
 | `--headless` | 1 s, 0 | 6%, 0 |
 
-The resolution is the largest part of the light picture's gain, then the effects over the whole picture; a longer run gains more, as the start (textures, about 0.5–1 s) is the same. Turning everything off gains nothing more: `--no-real-shadows` costs about 1 s more of the CPU, for the game's own shadows. In a headless run what is left is the scenery and the interface. Memory is 0.8 GB headless and 1.1 GB otherwise.
+The resolution is the largest part of the light picture's gain, then the effects over the whole picture; a longer run gains more, as the start (textures, about 0.5–1 s) is the same. The real shadows are most of the GPU time left, but `--no-real-shadows` costs up to 1 s more of the CPU, for the game's own shadows. In a headless run what is left is the scenery and the interface. Memory is 0.8 GB headless and 1.1 GB otherwise.
 
 ## The original hardware look
 

@@ -232,12 +232,13 @@
 ## Background runs
 - **`window.rs`:** never activated, window never shown, no sound device, Mac input ignored, game treated as active. All
   `TestRuntime.sh` and repro runs use it.
-- **The light picture** (`light_picture.rs`, off with `--full-picture`): its switches stand between the command line's and
-  the settings file's, so what a run names wins over them and they win over a replay's own settings. A replay recorded
-  in such a run keeps the settings without them. The real shadows, the smooth models, the whole-map scenery and the
-  interface pass stay on: without them the game's own slower ways do the work on the CPU. Nothing is drawn into the
-  hidden window. Its threads have macOS's utility priority, which leaves the fast cores to other programs and costs no
-  measurable time; the lower background priority (`taskpolicy -b`) makes a run about three times as long.
+- **The light picture** (`light_picture.rs`, off with `--full-picture`): its switches stand between the command line's
+  and the settings file's, so what a run names wins over them and they win over a replay's own settings. A replay
+  recorded in such a run keeps the settings without them. The real shadows, the smooth models, the whole-map scenery and
+  the interface pass stay on: without them the game's own slower ways do the work on the CPU. Its `--no-soft-shadows` is
+  for runs with `--no-real-shadows`, whose soft edge is worked out on the CPU. Nothing is drawn into the hidden window.
+  Its threads have macOS's utility priority, which leaves the fast cores to other programs and costs no measurable time;
+  the lower background priority (`taskpolicy -b`) makes a run about three times as long.
 - **Headless** asks `object_draw` for none of a model's parts instead of leaving out more, because the game relies on
   the rest of its drawing in three ways: `object_draw` says whether the object is in view, without which a click finds no
   chest; each animated sprite in view reads the clock, which moves the deterministic clock on (without them a location's

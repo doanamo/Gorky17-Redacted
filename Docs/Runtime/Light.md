@@ -29,7 +29,11 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
 - **Check:** a penumbra just above 0 must give the same pictures as 0.
 
 ### Shadow maps
-- **Depends on the penumbra hook** for the casters' feet; with penumbra 0 there are no shadow maps.
+- **Depends on the penumbra hook** (`penumbra.rs`, `caster`) for the casters' feet, as do the depth of field, the mist
+  and the dust, so it notes them whatever `soft-shadows` and `shadow-penumbra` say. `soft-shadows` is the game's own
+  shadows' alone; `shadow-penumbra` is the light's size too, 0 a hard edge. With `--no-real-shadows --no-soft-shadows`
+  nobody notes the feet. Check: a deterministic battle replay with `--soft-shadows` and with `--no-soft-shadows` gives
+  the same pictures.
 - **The feet are the model's origin** (the character's place) on the ground, not the middle of the box the game
   projects: the box is the pose's, so it follows what the pose reaches out with. In Garcia's roar (arms thrown forward)
   its middle moves by up to 9 of the model's 12 units of width, over 20 pixels on screen, which would slide the shadow's

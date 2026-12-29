@@ -59,6 +59,7 @@ pub const LONGEST_RUN: u64 = 600;
 const CHANGES: &[(&[&str], &[&str])] = &[
     (&["--metal-scale", "--render-scale"], &["--metal-scale", "1"]),
     (&["--smaa", "--no-smaa", "--msaa", "--battery-msaa"], &["--no-smaa", "--msaa", "1"]),
+    // The game's own shadows' soft edge, worked out on the CPU (with --no-real-shadows; the real ones keep theirs).
     (&["--soft-shadows", "--shadow-penumbra"], &["--no-soft-shadows"]),
     (&["--shadow-light-scale"], &["--shadow-light-scale", "4"]),
     (&["--rim-light"], &["--no-rim-light"]),

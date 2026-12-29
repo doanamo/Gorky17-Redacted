@@ -138,7 +138,8 @@ fn is_fall(name: &[u8]) -> bool {
 }
 
 /// This frame's part of the gusts of the bodies that have landed, in the fluid's own lengths (as
-/// `attacks::gusts`). A body that is not drawn (off the screen, or without soft shadows) moves nothing.
+/// `attacks::gusts`). A body that is not drawn (off the screen, or with neither real nor soft
+/// shadows) moves nothing.
 pub fn gusts(found: Found, view: View, seconds: f64, larger: f32, flat: f32, girths: &Girths) -> Vec<Gust> {
     let new = STATE.with_borrow_mut(|s| std::mem::take(&mut s.new));
     let new = if new.is_empty() { Vec::new() } else { pushes(new, found, view, seconds, larger, flat, girths) };
