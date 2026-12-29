@@ -1,6 +1,6 @@
 //! count_dialog.rs: the dialog asking how many of a stack to give another hero shows the transfer
 //! (the giving hero, an arrow, the item, an arrow, the receiving hero, and on each hero's portrait
-//! how many they have after it) and has a slider between - and +, under the count.
+//! how many they have after it, if any) and has a slider between - and +, under the count.
 //!
 //! **The original** (`count_dialog_update` `f_004b3110`, `count_dialog_draw` `f_004b3330`): the
 //! sprite set `giveman.spr` (frame 0: the 147x168 panel; frames 1 to 4: -, +, Accept and Cancel
@@ -24,7 +24,7 @@ use crate::platform::mac::cursor::{Frame, guest_frame};
 use crate::render::pictures::draw_made;
 use crate::state;
 use bridge::battle::PANEL_SHOWN;
-use bridge::canvas::{draw_text_centred, get_string, sprite_font_draw_centred, text_width};
+use bridge::canvas::{draw_text_centred, get_string, sprite_font_draw_centred};
 use bridge::heroes::{Hero, PORTRAIT_NORMAL};
 use bridge::input::{KEY_ESCAPE, LEFT_BUTTON, MOUSE_X, MOUSE_Y, RIGHT_BUTTON, key_pressed, mouse_button_clicked, mouse_button_held, mouse_button_pressed};
 use bridge::interface::{MOUSE_SPRITES, TOOLTIP_TEXT};
@@ -71,8 +71,6 @@ const RECEIVER: (i32, i32) = (194, 41);
 const PICTURE: (i32, i32) = (116, 40);
 const ARROWS: [(i32, i32); 2] = [(71, 40), (161, 40)];
 const NAME: (i32, i32) = (116, 57);
-/// Where a hero's number has its right edge and top, from the portrait's middle: in its top right corner.
-const NUMBER: (i32, i32) = (20, -22);
 /// The count's middle and last row.
 const COUNT: (i32, i32) = (116, 105);
 /// A wide button's text: its middle from the button's left, its top from the button's top.
@@ -85,7 +83,7 @@ const SLIDER_RIGHT: i32 = 165;
 const SLIDER_AREA: [i32; 4] = [54, 107, 181, 126];
 /// The slider's number among the buttons (`CountDialog::pressed`), after `BUTTONS`.
 const SLIDER: usize = BUTTONS.len();
-/// The fonts of the name, and of the labels and the heroes' numbers, and the sprite font of the count.
+/// The fonts of the name, and of the labels, and the sprite font of the count.
 const NAME_FONT: u32 = 2;
 const LABEL_FONT: u32 = 3;
 const COUNT_FONT: u32 = 1;
@@ -215,12 +213,9 @@ pub fn draw(this: CountDialog) -> Flow {
     }
     // The transfer: what the giver keeps and what the receiver has then.
     let (count, owned) = (this.count().get(), this.owned().get());
-    let colour = item_list::number_colour();
     let hero = |hero: Hero, at: (i32, i32), has: i32| {
         draw_sprite_centred(left + at.0, top + at.1, hero.portrait().get(), PORTRAIT_NORMAL);
-        let digits = has.to_string();
-        let width = with_game_str(digits.as_bytes(), |text| text_width(LABEL_FONT, text));
-        item_badges::draw_count(left + at.0 + NUMBER.0 - width, top + at.1 + NUMBER.1, digits.as_bytes(), colour);
+        item_badges::draw_hero_count(left + at.0, top + at.1, has);
     };
     if let Some(giver) = this.giver().get() {
         hero(giver, GIVER, owned - count);
@@ -242,7 +237,7 @@ pub fn draw(this: CountDialog) -> Flow {
             Cancel => CANCEL_TEXT,
             Less | More => continue,
         };
-        draw_text_centred(LABEL_FONT, left + r[0] + LABEL.0, top + r[1] + LABEL.1, get_string(text), colour, true);
+        draw_text_centred(LABEL_FONT, left + r[0] + LABEL.0, top + r[1] + LABEL.1, get_string(text), item_list::number_colour(), true);
     }
     if let Some(mouse) = MOUSE_SPRITES.get() {
         draw_sprite_frame(mouse, MOUSE_X.get(), MOUSE_Y.get(), 0, None);

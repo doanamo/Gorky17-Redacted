@@ -72,8 +72,8 @@ pub fn inventory_close();
 #[game_function(0x0042_dec0, untyped, sure)]
 pub fn inventory_update();
 
-/// The inventory screen's item box: name, then ammo count, or Max Damage and the light/medium/heavy armor percentages (100 - [[item+0x1a84/88/8c]]) of a weapon, or the flags of a kind 0x14/0x1e item.
-#[game_function(0x0042_e790, untyped, sure)]
+/// The inventory screen's item box: name, then ammo count, or Max Damage and the light/medium/heavy armor percentages (100 - [[item+0x1a84/88/8c]]) of a weapon, or the flags of a kind 0x14/0x1e item; its draw calls it each frame after the portraits; hooked (give_counts.rs).
+#[game_function(0x0042_e790, cdecl, sure, hook = replace)]
 pub fn item_description_draw();
 
 /// Fills `INVENTORY_BAG` and `INVENTORY_BAG_COUNTS` with the shown hero's bag items of one tab (0: weapons and ammo with a count, 1: kinds 0x14 and 0x1e, 2: the rest; one entry per id, counted); tab 0 is then ordered each weapon followed by its ammo, then the rest, each in the location's object order; hooked (item_order.rs).

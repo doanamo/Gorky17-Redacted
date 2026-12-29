@@ -26,7 +26,31 @@ pub struct UseItemMode {
     previous: Option<BattleMode>,
 }
 
+/// The give mode's object out of battle (`GIVE_ITEM_MODE`).
+#[game_struct]
+pub struct GiveItemMode {
+    /// The item being given.
+    #[at(0x68)]
+    item: Option<Item>,
+}
+
+/// The give mode's object in a battle (`BATTLE_GIVE_ITEM_MODE`).
+#[game_struct]
+pub struct BattleGiveItemMode {
+    /// The item being given.
+    #[at(0x6c)]
+    item: Option<Item>,
+}
+
 impl BattleMode {
+    /// The mode as the give mode out of battle, for its own object (`GIVE_ITEM_MODE`).
+    pub fn as_give_item_mode(self) -> GiveItemMode {
+        GiveItemMode(self.0)
+    }
+    /// The mode as the give mode in a battle, for its own object (`BATTLE_GIVE_ITEM_MODE`).
+    pub fn as_battle_give_item_mode(self) -> BattleGiveItemMode {
+        BattleGiveItemMode(self.0)
+    }
     /// The mode as the use mode, for the use mode's own object (`use_item_mode_update`'s).
     pub fn as_use_item_mode(self) -> UseItemMode {
         UseItemMode(self.0)
@@ -827,6 +851,10 @@ pub fn game_over_start(this: BattleMode);
 pub const NORMAL_MODE: BattleMode = BattleMode(crate::value::fixed(0x0065_0710));
 /// The aim mode (vtable 0x508c64, its update aim_mode_update): enter_aim_mode and counter_attack_start make it current with a weapon.
 pub const AIM_MODE: BattleMode = BattleMode(crate::value::fixed(0x0064_ff30));
+/// The give mode out of battle (its update give_item_mode_update): enter_give_item_mode makes it current with an item.
+pub const GIVE_ITEM_MODE: BattleMode = BattleMode(crate::value::fixed(0x0065_1c18));
+/// The give mode in a battle (its update battle_give_item_mode_update): enter_battle_give_item_mode makes it current with an item.
+pub const BATTLE_GIVE_ITEM_MODE: BattleMode = BattleMode(crate::value::fixed(0x0064_fe48));
 /// The end-of-turn mode (vtable 0x508d74): end_turn_mode_enter, end_turn_mode_update.
 pub const END_TURN_MODE: BattleMode = BattleMode(crate::value::fixed(0x0064_fd24));
 /// The game over mode.

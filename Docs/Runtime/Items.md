@@ -222,6 +222,17 @@
   a `count dialog:` line per button and change of the slider, then 3 Pistol Ammo left with the first hero and 9 more
   with the second.
 
+## The heroes' counts while giving
+- **The original** has two give modes, objects of their own that `enter_give_item_mode` (out of battle) and
+  `enter_battle_give_item_mode` make current with the item picked in the list; the item is in the mode's object, at 0x68
+  out of battle and at 0x6c in one (0x68 is there the mode before). The mode ends before the count dialog opens. In the
+  inventory the item dragged is `HELD_ITEM`, which still belongs to its hero until it is dropped on another.
+- **Here** (`give_counts.rs`): the numbers count as the count dialog does, so the giver's includes the item on the mouse.
+  The inventory draws the portraits, their marks, then the item's description, the bag and last the held item; the
+  numbers go in before the description, so the held item covers them.
+- **Check:** `INPUT=Source/Verify/Inputs/InventoryCount.txt` as above, or `BattleItemList.txt` with `--quit-after-script 60`:
+  a `give counts:` line per hero whose number changes.
+
 ## An item held on the mouse when the inventory closes
 - **Original bug:** closing the inventory (Escape) with an item on the mouse leaves it at place 0, lost; the port puts
   it back in the bag (`inventory_close.rs`). Repro:

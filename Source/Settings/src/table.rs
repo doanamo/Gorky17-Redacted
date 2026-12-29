@@ -1290,6 +1290,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Inventory",
+        name: "give-counts",
+        default: "true",
+        kind: Kind::Switch,
+        description: "While you drag an item in the inventory or choose who to give one to, the portraits show how many of it each hero has. Off: no numbers, as the original.",
+    },
+    Setting {
+        section: "Inventory",
         name: "keep-item-list",
         default: "true",
         kind: Kind::Switch,

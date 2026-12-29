@@ -96,6 +96,21 @@ pub fn draw_count(x: i32, y: i32, count: &[u8], colour: u32) {
     with_game_str(&marked, |text| draw_text::original(COUNT_FONT, x - shift, y, text, colour, true));
 }
 
+/// Where a hero's count has its right edge and top, from the portrait's middle: in the portrait's
+/// top right corner.
+const HERO_COUNT: (i32, i32) = (17, -21);
+
+/// Draws how many of an item a hero has, on the hero's portrait with its middle at `x`, `y`;
+/// nothing for none.
+pub fn draw_hero_count(x: i32, y: i32, count: i32) {
+    if count == 0 {
+        return;
+    }
+    let digits = count.to_string();
+    let width = with_game_str(digits.as_bytes(), |text| text_width(COUNT_FONT, text));
+    draw_count(x + HERO_COUNT.0 - width, y + HERO_COUNT.1, digits.as_bytes(), number_colour());
+}
+
 /// Where the inventory screen's draw sets a bag cell's stack count (`COUNT_FONT`): its left
 /// edge this far from the cell's right, `COUNT_DY` below its top.
 const BAG_COUNT_DX: i32 = 10;

@@ -78,19 +78,24 @@ pub fn inventory_sprites() -> Option<SpriteSet> {
     })
 }
 
-/// Part of the hook on `draw_sprite_frame`: after the panel's strip under the portrait
-/// of a hero who has acted, draws the inventory screen's bars across the portrait. The call itself goes on.
-pub fn bars(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) {
-    if frame != STRIP_FRAME || part.is_none() || PANEL_SPRITES.get() != Some(set) || BATTLE_RUNNING.get() == 0 || !crate::state().turn_marks {
-        return;
+/// The party place whose strip under the portrait the panel draws with this `draw_sprite_frame`, if
+/// it is one: the portrait is drawn by then.
+pub fn strip_place(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> Option<u32> {
+    if frame != STRIP_FRAME || part.is_none() || PANEL_SPRITES.get() != Some(set) {
+        return None;
     }
-    let strip_of = |i: u32| {
+    (0..PARTY.count().get()).find(|&i| {
         let r = PORTRAIT_RECTS.rect(i);
         x == r.left().get().wrapping_add(STRIP_DX) && y == r.top().get().wrapping_add(STRIP_DY)
-    };
-    let Some(place) = (0..PARTY.count().get()).find(|&i| strip_of(i)) else {
+    })
+}
+
+/// Part of the hook on `draw_sprite_frame`: with the panel's strip under the portrait (`place`)
+/// of a hero who has acted, draws the inventory screen's bars across the portrait. The call itself goes on.
+pub fn bars(place: u32) {
+    if BATTLE_RUNNING.get() == 0 || !crate::state().turn_marks {
         return;
-    };
+    }
     if !PARTY.hero(place).get().is_some_and(|hero| hero.turn_record().get() != 0) {
         return;
     }
