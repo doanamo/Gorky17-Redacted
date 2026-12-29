@@ -166,7 +166,7 @@ group_smoke() {
         "${unit_tests[@]}" --no-run && exec bash -c 'taskpolicy -B -p $$; exec "$@"' _ "${unit_tests[@]}"
     ) > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "512 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "515 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -529,17 +529,19 @@ group_cursor() {
     # mouse; in attack mode a 45x45 crosshair centred on the mouse, its frame picked by what's under
     # it (6 + a value / 10: 7 off target, 16 on a tile in reach). Deterministic runs keep the game's
     # own (software) cursor; --check-cursor compares cursor.rs' decoding with what the game draws:
-    # equal, except in the fade to black after loading the save (frames 119-128), which darkens the
-    # finished picture, cursor and all. The Mac's cursor (the default in the window;
-    # --hardware-cursor here): the game's cursor isn't drawn into the picture but sent to the
-    # window at each change: the pointer from the load menu, none while the battle location loads
-    # and its dialogue plays, the crosshairs centred. The two runs go side by side.
+    # equal, except in the game's own fade from black after loading the save (frames 119-128), which
+    # darkens the picture it draws, cursor and all: --no-loading-fade keeps that fade (the port's
+    # darkens only what the window shows), so that the check has a difference to find. The Mac's
+    # cursor (the default in the window; --hardware-cursor here): the game's cursor isn't drawn into
+    # the picture but sent to the window at each change: the pointer from the load menu, none while
+    # the battle location loads and its dialogue plays, the crosshairs centred. The two runs go side
+    # by side.
     use_new_game_save "$d/CursorLoad"
     use_new_game_save "$d/CursorLoadHardware"
     local C="$d/battle_cursors.txt" H="$d/battle_cursors_hardware.txt"
-    (run "$H" --trace-game --trace-cursor --hardware-cursor --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleCursors.txt --quit-after-frames 1200 --saves "$d/CursorLoadHardware"; exit $code) &
+    (run "$H" --trace-game --trace-cursor --hardware-cursor --no-loading-fade --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleCursors.txt --quit-after-frames 1200 --saves "$d/CursorLoadHardware"; exit $code) &
     local hardware=$!
-    run "$C" --trace-game --trace-cursor --check-cursor --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleCursors.txt --quit-after-frames 1200 --saves "$d/CursorLoad"
+    run "$C" --trace-game --trace-cursor --check-cursor --no-loading-fade --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleCursors.txt --quit-after-frames 1200 --saves "$d/CursorLoad"
     local code_software=$code
     set +e; wait $hardware; local code_hardware=$?; set -e
     expect "cursor: the ways the game draws it" "$code_software|$(grep '^gorky17: cursor: ' "$C" | sed 's/^gorky17: cursor: //' | paste -sd'|' -)" \

@@ -17,8 +17,9 @@
   below, each screen pixel the area-weighted average of the game pixels it covers. Background runs have no Mac cursor,
   so the unit test on `mouse.spr` checks the upscale.
 - **The main menu's cursor is a 3D lens flare**, not a sprite; it stays the game's.
-- **Check:** the only mismatch between predicted and drawn cursor pixels is during a fade to black (the fade darkens the
-  cursor too). `cursor` group.
+- **Check:** the only mismatch between predicted and drawn cursor pixels is during the game's own fade after loading a
+  save (`--no-loading-fade`), which darkens the cursor too; the port's fade leaves the game's picture as it is. `cursor`
+  group.
 
 ## Holding the cursor inside the window
 - **Why:** in a window the mouse leaves the picture before the game's edge scrolling fires. The original clipped the
