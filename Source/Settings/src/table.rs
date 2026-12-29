@@ -873,7 +873,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "balanced-melee-damage",
         default: "true",
         kind: Kind::Switch,
-        description: "Lowers the Axe's damage from 20 to 15, so no melee weapon is stronger than the Pistol. Off: the original damage.",
+        description: "Lowers the damage of the Axe from 20 to 15 and of the Baseball Bat and the Crowbar from 15 to 12, so no melee weapon is stronger than the Pistol (15) and the Axe stays the best of them. Off: the original damage.",
     },
     Setting {
         section: "Difficulty",

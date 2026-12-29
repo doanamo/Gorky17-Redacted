@@ -180,11 +180,12 @@
   needs none and reaches 1 square. Against medium and heavy armour each of them loses at least as much as the Pistol
   (15% and 25%; the Bayonet the same, the Axe 20% and 30%). They all gain levels alike ("Weapon levels"), and a weapon
   used every turn gains them faster than one kept for its ammo.
-- **Port** (`melee_damage.rs`): the Axe gets the Pistol's 15. `max_damage` is a script variable of the weapon's object
-  and saves keep it, so it is set on the objects once `change_location` or `load_game` is through, and to the original's
-  20 with `--no-balanced-melee-damage`, also in a save made with 15. A replay recorded without the setting keeps 20.
-- **Checking:** `--level 01_port --dump-items 300` (the Axe lies in a chest there) lists it with 15, or 20 with the
-  switch; `gorky17: melee damage: …` lines name each weapon changed.
+- **Port** (`melee_damage.rs`): the Axe gets the Pistol's 15 and, so that it stays the best of them as in the original,
+  the Baseball Bat and the Crowbar 12; the Bayonet keeps 10. `max_damage` is a script variable of the weapon's object and
+  saves keep it, so it is set on the objects once `change_location` or `load_game` is through, and to the original's
+  with `--no-balanced-melee-damage`, also in a save made without it. A replay recorded without the setting keeps the
+  original's.
+- **Checking:** `--level 01_port --dump-items 300` (the Axe and the Bat lie in a chest there) lists their damage; `gorky17: melee damage: …` lines name each weapon changed.
 
 ## Weapon levels
 - **Original:** a hero's weapon list (up to 50 entries of item id, level, hits) gives its level with each weapon; a
