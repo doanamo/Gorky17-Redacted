@@ -1,6 +1,6 @@
 //! Testing and looking into the game: studies that print or save what the running game does
 //! (`studies`, `texture_study`, `pacing`), the frame rate overlay, item repairs for repros
-//! (`save_repair`), battle replays (`battle_replay`), the `weaken` and `hurt` console commands
+//! (`save_repair`), battle replays (`battle_replay`), the `weaken`, `hurt` and `control` console commands,
 //! dialogues that move on by themselves (`dialogue_skip`), what input scripts can wait for
 //! (`script_events`) and the light picture of background runs (`light_picture`).
 
@@ -16,6 +16,7 @@ pub mod save_repair;
 pub mod battle_replay;
 pub mod weaken;
 pub mod hurt;
+pub mod control;
 pub mod dialogue_skip;
 pub mod script_events;
 pub mod light_picture;

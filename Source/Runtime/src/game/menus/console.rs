@@ -27,7 +27,7 @@
 //! (`continue_game::load_save`), and the menu is left; the launcher's Saves tab starts the game
 //! with it. A save that cannot be opened leaves the main menu up.
 //! The hook on `console_keys_update`, on its first call, also registers our own commands (`fps`:
-//! fps_overlay.rs; `weaken`: weaken.rs; `hurt`: hurt.rs) with `add_command`, through the game's own
+//! fps_overlay.rs; `weaken`: weaken.rs; `hurt`: hurt.rs; `control`: control.rs) with `add_command`, through the game's own
 //! `console_command_register` (the node and its name from the game's heap: the list keeps both).
 
 use bridge::console::{Console, ConsoleCommand, DEBUG_FLAG, console_command_register, console_keys_update, console_level};
@@ -46,6 +46,7 @@ pub fn keys_update(this: Console) -> Flow {
         crate::testing::fps_overlay::register_command();
         crate::testing::weaken::register_command();
         crate::testing::hurt::register_command();
+        crate::testing::control::register_command();
     }
     let saved = DEBUG_FLAG.get();
     DEBUG_FLAG.set(true);

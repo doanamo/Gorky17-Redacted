@@ -179,7 +179,8 @@
   (`gorky17: error: console command level ignored: …`). Without a name, the console's goes to the default battle.
 - **Our own commands** go at the head of the game's command list (`console.rs`, `add_command`): `fps` (the timing
   overlay), `hurt N` (`hurt.rs`: every party hero loses N health, at least 1 left; the game's `heal` refills only the
-  active hero) and `weaken` (`weaken.rs`: every enemy fighter left at 1 health point, so the next hit kills it by the
+  active hero), `control NAME` (`control.rs`: the party's hero whose name contains NAME becomes the active one) and
+  `weaken` (`weaken.rs`: every enemy fighter left at 1 health point, so the next hit kills it by the
   game's own death: fall, fade-out, removal; `weaken poison` also poisons them, so the start of their next turn kills
   them). Health is an int behind the pointer at +0x248a8, its maximum behind +0x248ac. Repros: `BattleKill.txt` with
   `ReproDeath.sh`, `BattlePoisonDeaths.txt` ("Deaths in the enemies' turn" in `Runtime/EnemyTurns.md`).

@@ -43,6 +43,7 @@ pub fn call(call: &mut bridge::windows::WinCall) -> bool {
         || crate::testing::fps_overlay::call(c, name)
         || crate::testing::weaken::call(c, name)
         || crate::testing::hurt::call(c, name)
+        || crate::testing::control::call(c, name)
         || threads::call(c)
         || kernel32::call(c, name)
         || registry::call(c, name)

@@ -1,0 +1,89 @@
+# Clicks ahead in quick succession while a hero walks out of a battle (feet.rs: a foot in the air whose
+# landing changes must go on from where it is). "continue" loads the newest save, which needs
+# McFadden in the party and open ground below the middle of the picture; she becomes the active
+# hero, then a click every 8 frames sends her on. With --log-camera her `feet:` lines tell: no
+# foot of hers moves more than some 12 in a drawing, and `stretched` stays under 1.3.
+# Run with: --background --deterministic --skip-videos --skip-dialogues --log-camera
+#   --saves <a copy of a save> --game-folder "$(Tools/GameFolder.sh)" --quit-after-script 100
+100 move 320 207         # onto "continue"
+200 click left           # loads the newest save
+400 key backquote
+410 type control fadden  # testing/control.rs
+420 key enter
+430 key backquote
+460 move 450 330
+462 click left
+470 click left
+478 click left
+486 click left
+494 click left
+502 click left
+510 click left
+518 click left
+526 click left
+534 click left
+542 click left
+550 click left
+558 click left
+566 click left
+574 click left
+582 click left
+590 click left
+598 click left
+606 click left
+614 click left
+622 click left
+630 click left
+638 click left
+646 click left
+654 click left
+662 click left
+670 click left
+678 click left
+686 click left
+694 click left
+702 click left
+710 click left
+718 click left
+726 click left
+734 click left
+742 click left
+750 click left
+758 click left
+766 click left
+774 click left
+782 click left
+790 click left
+798 click left
+806 click left
+814 click left
+822 click left
+830 click left
+838 click left
+846 click left
+854 click left
+862 click left
+870 click left
+878 click left
+886 click left
+894 click left
+902 click left
+910 click left
+918 click left
+926 click left
+934 click left
+942 click left
+950 click left
+958 click left
+966 click left
+974 click left
+982 click left
+990 click left
+998 click left
+1006 click left
+1014 click left
+1022 click left
+1030 click left
+1038 click left
+1046 click left
+1054 click left

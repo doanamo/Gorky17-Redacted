@@ -217,6 +217,12 @@ own pose blending already is. Player view and switches: `Features.md`.
   ahead or to the side. So no foot is held farther from its place in the animation than half a leg's length (`PULLED`),
   nor much farther than the leg reaches (`DRAGS`): past that it slides. On a straight way a human's standing foot stays
   within 0.4. The Medusa takes steps as long as its short legs, so for it the limit follows from its walk.
+- **An order given while a foot is in the air** changes where that foot lands: clicks ahead in quick succession each make
+  a short walk whose end is known at once, in the middle of a step. The foot goes on from where it is to the new place
+  (`started`), at most twice as fast as it goes on average on a straight way (`FASTEST`), and stands where it gets to.
+  Put straight onto the way to the new place it jumps ahead of the body and drags a bent leg out to half as long again,
+  the most with McFadden: her steps are short and slow for her speed, so her feet may be the farthest from their place.
+  Check: `WalkClicks.txt`.
 - **The game's own values that jump** and must not lead the feet: the walk's speed (`walk_velocity`) is cut to what is
   left for the last step of each straight, and stays so while the character turns at a corner, so the longest step of
   the walk counts (`stride.rs`); and the angle, which the end of a unit's turn sets at once, so the feet step to where
@@ -252,7 +258,9 @@ own pose blending already is. Player view and switches: `Features.md`.
   `feet:` lines what was found of each model's legs and how far each foot moved over the ground (0 while it `stands`, but for
   the drawing it lands in); `apart` is the way between them to the side, 1 as in the walk, below 0 crossed; `ahead` is
   how far each is before its hip, in lengths of the leg (both under -0.25: the body has left them behind); `pulled` is how
-  far each is from its place in the animation, and `long` how long its leg is, both in lengths of the leg. Those of a
+  far each is from its place in the animation, and `long` how long its leg is, both in lengths of the leg; `stretched` is
+  how many times its length the thigh or the shin is drawn at (a bent leg can be stretched without being `long`; a
+  human's mostly under 1.2, up to 1.35 with quick orders). Those of a
   turn on the spot say what is left `to turn`, and for each foot whether it is `held` (moving 0), `steps` or `follows` the
   pose again, how far it is `away` from under the hip, the leg's `twist` and how high the sole is.
 

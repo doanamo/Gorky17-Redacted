@@ -21,7 +21,8 @@
 //! (`Arrival`); the steps before go a little quicker for that, by a few percent mostly. Where no
 //! landing fits, or a walk ends some other way, one foot after the other steps to its place in the
 //! standing pose once the body stops, the second as the first lands, so that the body doesn't leave
-//! both behind.
+//! both behind. An order given while a foot is in the air can change where it lands: it goes on
+//! from where it is then (`started`), no faster than `FASTEST`, and stands where it gets to.
 //!
 //! A turn on the spot: turning.rs.
 //!
@@ -53,6 +54,9 @@ const ASIDE: f32 = 0.4;
 const WIDE: f32 = 1.25;
 /// How near a foot in the air comes to the middle between the feet, in the same shares.
 const OWN_SIDE: f32 = 0.1;
+/// How fast a foot goes over the ground at most once an order has changed where it lands, in times the
+/// mean of a step straight ahead.
+const FASTEST: f32 = 2.0;
 /// How many frames of the walk a foot takes to step back to its side.
 const BACK_TO_SIDE: f32 = 6.0;
 /// The farthest a foot is drawn from its place in the animation, past which it slides: in lengths of the
@@ -174,6 +178,10 @@ impl Leg {
     /// How far from under the hip, ahead or behind, the leg can put the ankle at its height.
     fn reach(&self, ankle: Vector, hip: Vector) -> f32 {
         ((self.longest * STRETCH).powi(2) - (hip[1] - ankle[1]).powi(2)).max(0.0).sqrt()
+    }
+    /// How many times its length the thigh or the shin is drawn at, whichever more (modelled upright).
+    fn stretched(&self, pose: &[f32]) -> f32 {
+        self.upper.iter().map(|bone| length(std::array::from_fn(|i| pose[bone * 12 + 3 + i]))).fold(0.0, f32::max)
     }
 }
 
@@ -404,6 +412,11 @@ fn mix(a: Flat, b: Flat, share: f32) -> Flat {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * share)
 }
 
+/// Where a way to `to` began that is `at` after `share` of it (`mix`).
+fn started(at: Flat, to: Flat, share: f32) -> Flat {
+    mix(to, at, 1.0 / (1.0 - share.clamp(0.0, 0.999)))
+}
+
 /// Where a character stands and looks, in the world.
 #[derive(Clone, Copy)]
 pub struct Stand {
@@ -446,7 +459,7 @@ impl Stand {
 }
 
 /// How a walk ends: one foot lands where it stands afterwards, and the other closes up to it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Arrival {
     /// The foot that lands first, and the walk's frame it does so at.
     first: usize,
@@ -522,8 +535,8 @@ enum Step {
     Stands,
     /// In the air from a frame of the walk to another, `off` its way (the model's x and z) from its
     /// place in the pose at the first: it turns with the body. Or straight `from` a place in the world
-    /// to where it stands after the walk.
-    Swings { since: f32, lands: f32, off: [f32; 2], from: Option<Flat> },
+    /// to where it stands after the walk. `changed`: it lifted for another place than it goes to now.
+    Swings { since: f32, lands: f32, off: [f32; 2], from: Option<Flat>, changed: bool },
     /// Closing up to the other one as the walk ends (`Arrival`), its times as `Moment::time`.
     Closes(Settling),
     /// Stepping into the standing pose.
@@ -574,6 +587,9 @@ pub struct Feet {
     twist: Option<([f32; 2], f32)>,
     /// The body's angle at the last drawing.
     angle: f32,
+    /// The walk's frame at the last drawing, and how it was to end.
+    frame: Option<f32>,
+    arrival: Option<Arrival>,
     /// How far each is from its place in the animation, in lengths of the leg (for the log).
     pulled: [f32; 2],
 }
@@ -626,7 +642,7 @@ impl Feet {
     /// The feet as they stand in `pose`.
     pub fn new(gait: &Gait, pose: &[f32], stand: Stand) -> Self {
         let legs = gait.legs.each_ref();
-        Feet { at: legs.map(|l| stand.place(l.contact.at(pose))), high: legs.map(|l| l.ankle.at(pose)[1]), step: [Step::Stands; 2], first: None, twist: None, angle: stand.angle, pulled: [0.0; 2] }
+        Feet { at: legs.map(|l| stand.place(l.contact.at(pose))), high: legs.map(|l| l.ankle.at(pose)[1]), step: [Step::Stands; 2], first: None, twist: None, angle: stand.angle, frame: None, arrival: None, pulled: [0.0; 2] }
     }
 
     /// The feet of a character that sets off while it turns on the spot.
@@ -637,12 +653,12 @@ impl Feet {
             let settling = Settling { from: at[k], high: high[k], flying: 0.0, since: None, done: 0.5 };
             if in_the_air[k] { Step::Settles(settling) } else { Step::Stands }
         });
-        Feet { at, high, step, first: None, twist: Some((twist, time)), angle: stand.angle, pulled: [0.0; 2] }
+        Feet { at, high, step, first: None, twist: Some((twist, time)), angle: stand.angle, frame: None, arrival: None, pulled: [0.0; 2] }
     }
 
     /// For the log: how far each foot has moved over the ground since `before`, what it does, how
-    /// far apart they are to the side (1: as in the walk on average, below 0: crossed), and how far
-    /// each is ahead of its hip in `pose`, in lengths of the leg.
+    /// far apart they are to the side (1: as in the walk on average, below 0: crossed), how far each
+    /// is ahead of its hip in `pose`, in lengths of the leg, and how far its bones are stretched.
     pub fn moved(&self, before: &Feet, gait: &Gait, stand: Stand, pose: &[f32]) -> String {
         let foot = |k: usize| {
             let moved = (self.at[k][0] - before.at[k][0]).hypot(self.at[k][1] - before.at[k][1]);
@@ -657,7 +673,8 @@ impl Feet {
         let apart = (stand.side(self.at[1]) - stand.side(self.at[0])) / (gait.legs[1].side - gait.legs[0].side);
         let long = gait.legs.each_ref().map(|leg| length(std::array::from_fn(|i| leg.ankle.at(pose)[i] - leg.hip.at(pose)[i])) / leg.longest);
         let ahead = gait.legs.each_ref().map(|leg| (leg.ankle.at(pose)[2] - leg.hip.at(pose)[2]) / leg.longest);
-        format!("{}, {}, apart {apart:.2}, ahead {:.2} {:.2}, pulled {:.2} {:.2}, long {:.2} {:.2}", foot(0), foot(1), ahead[0], ahead[1], self.pulled[0], self.pulled[1], long[0], long[1])
+        let drawn = gait.legs.each_ref().map(|leg| leg.stretched(pose));
+        format!("{}, {}, apart {apart:.2}, ahead {:.2} {:.2}, pulled {:.2} {:.2}, long {:.2} {:.2}, stretched {:.2} {:.2}", foot(0), foot(1), ahead[0], ahead[1], self.pulled[0], self.pulled[1], long[0], long[1], drawn[0], drawn[1])
     }
 
     /// True once both feet stand as in the standing pose.
@@ -730,11 +747,11 @@ impl Feet {
                     // Walking on before it stood: a foot in the air goes on in it.
                     let closes = now.arrival.is_some_and(|a| a.first != k);
                     if let Step::Settles(Settling { done, .. }) | Step::Closes(Settling { done, .. }) = self.step[k]
-                        && !(closes && matches!(self.step[k], Step::Closes(_)))
+                        && !(closes && self.arrival == now.arrival && matches!(self.step[k], Step::Closes(_)))
                     {
                         let off = now.drawn.back([self.at[k][0] - own[0], self.at[k][1] - own[1]]);
                         let lands = now.frame + (leg.lands - now.frame).rem_euclid(gait.frames);
-                        self.step[k] = if done > 0.0 && done < 1.0 { Step::Swings { since: now.frame, lands, off, from: None } } else { Step::Stands };
+                        self.step[k] = if done > 0.0 && done < 1.0 { Step::Swings { since: now.frame, lands, off, from: None, changed: false } } else { Step::Stands };
                     }
                     self.walk(gait, k, now, pose, own, ankle, hip, &mut lift)
                 }
@@ -772,6 +789,7 @@ impl Feet {
                 }
             }
         }
+        (self.frame, self.arrival) = (Some(now.frame), now.arrival);
     }
 
     /// Where foot `k` is on the walk; `own` its place in the pose.
@@ -801,7 +819,7 @@ impl Feet {
             let quick = aside && on_ground && stands - since_landing > 2.0 * BACK_TO_SIDE;
             let lands = since + if quick { BACK_TO_SIDE } else { next };
             let last = now.arrival.is_some_and(|a| a.lands_with(k, lands));
-            self.step[k] = Step::Swings { since, lands, off, from: last.then_some(self.at[k]) };
+            self.step[k] = Step::Swings { since, lands, off, from: last.then_some(self.at[k]), changed: false };
         }
         if let Some(a) = now.arrival.filter(|a| a.first != k) {
             // The step after that one is the last: up to it, as the body stops.
@@ -820,28 +838,43 @@ impl Feet {
                 return at;
             }
         }
-        let Step::Swings { since, lands, off, from } = self.step[k] else { return own };
+        let Step::Swings { since, lands, mut off, mut from, mut changed } = self.step[k] else { return own };
         let share = if lands > since { (now.frame - since) / (lands - since) } else { 1.0 };
         let stands_on = stands - (lands - leg.lands).rem_euclid(gait.frames).min(stands);
         // Half of the way it is held back over is before its place, half behind.
         let ahead = (now.slip(gait) * stands_on / 2.0).min((reach + hip[2] - ankle[2]).max(0.0));
-        let mut to = [0.0, ahead];
+        let to = [0.0, ahead];
         let last = now.arrival.filter(|a| a.lands_with(k, lands)).map(|a| a.stand(now).place(leg.contact.at(now.standing)));
-        if let Some(place) = last {
-            to = now.drawn.back([place[0] - own[0], place[1] - own[1]]);
+        // On the walk's last step it comes down as it gets there.
+        let (gone, gone_last) = (smooth(share), (share + smooth(share)) / 2.0);
+        // An order given meanwhile changes where it lands: it goes on from where it is.
+        match last {
+            Some(place) if share > 0.0 && self.arrival != now.arrival => (from, changed) = (Some(started(self.at[k], place, gone_last)), true),
+            None if from.is_some() => {
+                off = started(now.drawn.back([self.at[k][0] - own[0], self.at[k][1] - own[1]]), to, gone);
+                (from, changed) = (None, true);
+            }
+            _ => {}
         }
-        let [x, z] = mix(off, to, smooth(share));
-        let mut at = now.drawn.turned(x, z);
-        if let (Some(from), Some(place)) = (from, last) {
-            // It comes down as it gets there.
-            let there = mix(from, place, (share + smooth(share)) / 2.0);
-            at = [there[0] - own[0], there[1] - own[1]];
-        }
+        self.step[k] = Step::Swings { since, lands, off, from, changed };
+        let at = match (from, last) {
+            (Some(from), Some(place)) => mix(from, place, gone_last),
+            _ => {
+                let to = last.map_or(to, |place| now.drawn.back([place[0] - own[0], place[1] - own[1]]));
+                let [x, z] = mix(off, to, gone);
+                let way = now.drawn.turned(x, z);
+                [own[0] + way[0], own[1] + way[1]]
+            }
+        };
+        // Where it can't get in time it doesn't jump: it lands on the way there.
+        let most = FASTEST * now.step * gait.frames / (gait.frames - stands) * self.frame.map_or(0.0, |frame| (now.frame - frame).max(0.0));
+        let far = (at[0] - self.at[k][0]).hypot(at[1] - self.at[k][1]);
+        let at = if changed && far > most { mix(self.at[k], at, most / far) } else { at };
         *lift = LIFT * (share.clamp(0.0, 1.0) * std::f32::consts::PI).sin();
         if share >= 1.0 {
             self.step[k] = Step::Stands;
         }
-        [own[0] + at[0], own[1] + at[1]]
+        at
     }
 }
 
@@ -1073,6 +1106,37 @@ mod tests {
             feet.pose(&gait, &mut now, &Moment { drawn, game, frame: i as f32, step: 1.0, ended, time: 0.0, standing: &standing, arrival: None, left: 0.0, corner: false });
             for (a, b) in before.at.iter().zip(&feet.at).filter(|_| i >= 32) {
                 assert!((a[0] - b[0]).hypot(a[1] - b[1]) < 1.5, "{a:?} to {b:?} at {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_foot_in_the_air_goes_on_from_where_it_is_as_the_order_changes() {
+        let (gait, poses) = (Gait::new(&figure(), &walk(), &mut String::new()).unwrap(), walk());
+        let standing = pose([(0.0, 0.0); 2]);
+        let stand = |x: f32| Stand { at: [x, 0.0], angle: 0.0, scale: 1.0, offset: [0.0; 2] };
+        // A walk's end known, moved farther and unknown again, each at any moment of the step.
+        for start in 41..41 + FRAMES {
+            let mut feet = Feet::new(&gait, &standing, stand(0.0));
+            for i in 1..80 {
+                let x = 1.5 * i as f32;
+                let ends = |more: f32| {
+                    let landing = |k: usize| i as f32 + (gait.legs[k].lands - i as f32).rem_euclid(FRAMES as f32);
+                    let first = usize::from(landing(1) < landing(0));
+                    let lands = landing(first);
+                    Arrival { first, lands, rest: 5.0, end: [1.5 * lands + 5.0 + more, 0.0], faces: 0.0, pace: 1.0 }
+                };
+                let arrival = match i - start.min(i) {
+                    1..=3 => Some(ends(0.0)),
+                    4..=6 => Some(ends(3.0)),
+                    _ => None,
+                };
+                let before = feet.at;
+                feet.pose(&gait, &mut poses[i % FRAMES].clone(), &Moment { drawn: stand(x), game: stand(x), frame: i as f32, step: 1.5, ended: None, time: i as f32, standing: &standing, arrival, left: 20.0, corner: false });
+                // A step is 3 a frame on average.
+                for (a, b) in before.iter().zip(&feet.at).filter(|_| i > start) {
+                    assert!((b[0] - a[0]).abs() < 3.0 * FASTEST + 0.01, "{} to {} at {i}, the order changed from {start}", a[0], b[0]);
+                }
             }
         }
     }
