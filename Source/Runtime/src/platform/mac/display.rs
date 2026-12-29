@@ -406,7 +406,8 @@ pub fn nlmeans(pixels: &mut [u32], width: usize, height: usize, noise: f32, fact
     let mut gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
     let gpu = gpu.get_or_insert_with(|| NlmeansGpu::new().map_err(|e| eprintln!("gorky17: warning: no video denoise (non-local means): {e}")));
     if let Ok(gpu) = gpu {
-        gpu.run(&mut pixels[..n], width, height, (factor * noise).powi(2), 2.0 * noise * noise);
+        // On the video's decoder thread, which has no pool of its own (autorelease.rs).
+        objc2::rc::autoreleasepool(|_| gpu.run(&mut pixels[..n], width, height, (factor * noise).powi(2), 2.0 * noise * noise));
     }
 }
 
@@ -2476,7 +2477,8 @@ impl Display {
             };
             while next() {
                 let began = std::time::Instant::now();
-                let changed = presenter.present();
+                // The drawable and the encoders go when the frame is done (autorelease.rs).
+                let changed = objc2::rc::autoreleasepool(|_| presenter.present());
                 crate::testing::pacing::present(began.elapsed());
                 if changed {
                     // A frame of another width (widescreen.rs: the location in full screen) sits

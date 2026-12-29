@@ -13,6 +13,9 @@ pub mod vsync;
 // Unsafe: Core Graphics' cursor functions.
 #[allow(unsafe_code)]
 pub mod trap;
+// Unsafe: the Objective-C runtime's autorelease pools.
+#[allow(unsafe_code)]
+pub mod autorelease;
 pub mod cursor;
 pub mod audio;
 // Unsafe: FFmpeg's C API.

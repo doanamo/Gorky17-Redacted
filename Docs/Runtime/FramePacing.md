@@ -47,6 +47,18 @@ Costs: `Performance.md`.
 - **Why:** on one shared queue the present waits for the display and the game's next shrink queues behind it.
   `ProfileBridge.sh`.
 
+## Pools on our threads
+- **A thread we start has no autorelease pool,** so what Apple's frameworks hand out autoreleased (command encoders, the
+  layer's drawables) stays until the thread exits. Every thread that calls Metal again and again needs its own:
+  `autorelease.rs`.
+- **The drawables cost more than memory:** each one a displayed window presents holds a kernel shared event
+  (`IOSurfaceSharedEvent`), and macOS has 65,535 for all programs together. Without a pool the presenter keeps one for each
+  frame shown. Once they run out, `newSharedEvent` gives nil in every process and another copy of the game ends at its
+  start with "no Metal event", until the game that holds them closes. Plain events (`newEvent`) still work then.
+- **A hidden window never shows it:** its presents are dropped and take no events, so `--background` runs stay level with or
+  without the pool. Check it with a shown window: `Source/Verify/Measure/WatchSharedEvents.sh` beside the game (it only reads the
+  kernel's counts). A game holds its own two (`metal()`) and a few for the window's drawables, however long it runs.
+
 ## Filters and multisampling
 - **Separate settings:** `filter` (MetalFX by default) for the location background and the main menu;
   `upscale-interface` for the interface ("The interface upscaled" in `Runtime/Interface.md`), sharp without it;

@@ -20,6 +20,7 @@ Numbers are from an Apple M-series Mac with `--background --full-picture` and th
 | `ProfileRealTime.sh OPTION [options]` | CPU instructions and time a frame in real time, with and without an option: shows work repeated within a frame because the clock moves, which deterministic runs (their clock stands still within a frame) hide |
 | `ProfilePower.sh`, `ProfileMenu.sh` | Real time at 60 Hz: CPU % of one core and GPU utilisation (`ioreg`, system-wide) |
 | `ProfileVideo.sh NAME [options]` | The opening cutscene in real time: CPU % of one core for the whole process (ended threads too), GPU utilisation, a 6 s CPU sample, how long the game waited for pictures |
+| `WatchSharedEvents.sh [SECONDS] [EVERY]` | The Mac's kernel shared events, only read, beside a game with a shown window: a steady rise is a leak (`Runtime/FramePacing.md`, "Pools on our threads") |
 | `--dump-video FILE OUT --processed` (game option) | Every picture of a video through the video layer's filters as fast as possible: its wall time with and without a filter is that filter's cost |
 | `CompareShadowFrames.sh`, `CompareWideInterfaceLock.sh`, `CompareGpuInterface.sh`, `CompareLocationChange.sh` (locations changed and saves loaded, against another build), `DiffBmp.py` | Pictures before and after a change, to prove a change keeps the picture |
 | `--log-frame-timing` (game option) | Per frame (`bridge: timing`): frame time, CPU wait for the GPU, GPU busy, each command buffer's GPU time |

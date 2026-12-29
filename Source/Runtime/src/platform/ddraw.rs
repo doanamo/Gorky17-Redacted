@@ -1187,6 +1187,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
             crate::testing::pacing::frame(dd.frames, waiting, waited);
             crate::platform::mac::cursor::frame_finished();
             crate::platform::mac::trap::game_frame();
+            crate::platform::mac::autorelease::next_frame();
             crate::render::shadows::map::end_frame();
             // The original's looks shown in the window (render/original_look.rs) draw without the
             // port's renderer: their frames are shown from the back buffer and nothing swaps, so that the GPU's
