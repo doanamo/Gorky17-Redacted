@@ -113,22 +113,32 @@ pub fn text(font: u32, x: i32, y: i32, text: GameStr, colour: u32, shadow: bool)
     Flow::Done(())
 }
 
+/// How many an item stands for: its count for ammo, else 1.
+fn amount(item: Item) -> i32 {
+    if item.kind_number() == KIND_AMMO { item.count().get().map_or(0, |c| c.get() as i32) } else { 1 }
+}
+
+/// The items of the same id as `item` that `hero` owns.
+fn owned_items(item: Item, hero: Hero) -> impl Iterator<Item = Item> {
+    let name = hero.name().map(|n| n.to_bytes());
+    let id = item.id().get();
+    // Only an item has an owner name: ask first (other objects have junk there).
+    world::objects(MAX_OBJECTS)
+        .filter_map(WorldObject::as_item)
+        .filter(move |i| i.id().get() == id)
+        .filter(move |i| name.as_ref().is_some_and(|name| i.owner().get_checked().is_some_and(|owner| owner.eq_ignore_ascii_case(name))))
+}
+
+/// How many of `item`'s sort `hero` has, counted as the count dialog counts the giving hero's.
+pub fn owned(item: Item, hero: Hero) -> i32 {
+    owned_items(item, hero).map(amount).sum()
+}
+
 /// How many of a hand item's sort its hero has: the one in the hand and those in the bag with
 /// the same item id (for ammo, the counts), as `item_list_fill_and_sort` counts the bag's.
 fn hand_count(item: Item, hero: Hero) -> i32 {
-    let Some(name) = hero.name().map(|n| n.to_bytes()) else { return 1 };
-    let id = item.id().get();
-    let ammo = item.kind_number() == KIND_AMMO;
-    let amount = |i: Item| if ammo { i.count().get().map_or(0, |c| c.get() as i32) } else { 1 };
-    // Only an item has an owner name: ask first (other objects have junk there).
-    let in_bag: i32 = world::objects(MAX_OBJECTS)
-        .filter_map(WorldObject::as_item)
-        .filter(|&i| i != item && i.id().get() == id)
-        .filter(|i| i.place().get().is_some_and(|p| p.get() == PLACE_BAG))
-        .filter(|i| i.owner().get_checked().is_some_and(|owner| owner.eq_ignore_ascii_case(&name)))
-        .map(amount)
-        .sum();
-    amount(item) + in_bag
+    let in_bag = |i: &Item| *i != item && i.place().get().is_some_and(|p| p.get() == PLACE_BAG);
+    amount(item) + owned_items(item, hero).filter(in_bag).map(amount).sum::<i32>()
 }
 
 /// The count of a hand slot's item, where the bag shows a stack's count (font 3 at its upper

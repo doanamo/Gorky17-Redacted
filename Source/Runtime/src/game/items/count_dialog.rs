@@ -1,6 +1,6 @@
 //! count_dialog.rs: the dialog asking how many of a stack to give another hero gets buttons for
-//! two fewer, two more, half and all, on a wider panel in the middle of the screen, which also
-//! shows who gives (the portrait left of the item) and who gets it (right).
+//! half and all, on a wider panel in the middle of the screen, which also shows who gives (the
+//! portrait left of the item) and who gets it (right), each with how many they have now.
 //!
 //! **The original** (`count_dialog_update` `f_004b3110`, `count_dialog_draw` `f_004b3330`): the
 //! sprite set `giveman.spr` (frame 0: the 147x168 panel; frames 1 to 4: -, +, Accept and Cancel
@@ -9,13 +9,11 @@
 //! another hero's portrait; out of the inventory it is a mode of its own, over the location and
 //! the battle panel. A button acts when the mouse is let go over the one it went down on.
 //!
-//! **Here** both functions are replaced, doing what the original does with eight buttons: -2, -,
-//! + and +2 around the count, Half and Max under them, then Accept and Cancel. Half is rounded
-//! down, but at least 1. The panel is made from frame 0's own pixels (`columns`, `rows`): the cells
-//! of - and + twice, the row of Accept and Cancel twice, and the areas without a pattern
-//! stretched back and forth (`stretch`), so nothing shows a seam. -2 and +2 are drawn on the
-//! cells' faces in the look of the sprite's own signs (`engrave`). In a wide frame the mode's
-//! dialog is in its middle.
+//! **Here** both functions are replaced, doing what the original does with six buttons: Half and
+//! Max in a row of their own under the count. Half is rounded down, but at least 1. The panel is
+//! made from frame 0's own pixels (`columns`, `panel`): the row of Accept and Cancel twice, and
+//! the areas without a pattern stretched back and forth (`stretch`), so nothing shows a seam. In a
+//! wide frame the mode's dialog is in its middle.
 //!
 //! `--no-count-buttons` turns it off; the original's looks keep the original dialog.
 
@@ -52,8 +50,6 @@ enum Button {
     More,
     Accept,
     Cancel,
-    LessTwo,
-    MoreTwo,
     Half,
     Max,
 }
@@ -61,26 +57,27 @@ use Button::*;
 
 /// Each button's place on the panel (left, top, right, bottom, inclusive: as large as the
 /// original's, Accept and the others in its rows wider) and the frame of its pressed look.
-const BUTTONS: [(Button, [i32; 4], u32); 8] = [
-    (Less, [52, 81, 83, 116], 1),
-    (More, [147, 81, 178, 116], 2),
+const BUTTONS: [(Button, [i32; 4], u32); 6] = [
+    (Less, [10, 81, 41, 116], 1),
+    (More, [188, 81, 219, 116], 2),
     (Accept, [15, 166, 115, 187], 3),
     (Cancel, [117, 166, 217, 187], 4),
-    (LessTwo, [10, 81, 41, 116], 1),
-    (MoreTwo, [188, 81, 219, 116], 2),
     (Half, [15, 133, 115, 154], 3),
     (Max, [117, 133, 217, 154], 4),
 ];
 
 /// Where the item's picture, the giving and the receiving hero's portrait and the count have their
-/// middle, the item's name its middle and top, and the giver's number of it, beside the giver, its
-/// right and top.
+/// middle, and the item's name its middle and top.
 const PICTURE: (i32, i32) = (116, 42);
 const GIVER: (i32, i32) = (39, 42);
 const RECEIVER: (i32, i32) = (194, 42);
 const COUNT: (i32, i32) = (116, 109);
 const NAME: (i32, i32) = (116, 57);
-const OWNED: (i32, i32) = (82, 20);
+/// The heroes' numbers of the item, beside their portraits: the giver's left edge, the receiver's
+/// right edge, and their top.
+const GIVER_NUMBER: i32 = 62;
+const RECEIVER_NUMBER: i32 = 171;
+const NUMBER_TOP: i32 = 20;
 /// A wide button's text: its middle from the button's left, its top from the button's top.
 const LABEL: (i32, i32) = (51, 6);
 /// The fonts of the name, of the labels and the number, and the sprite font of the count.
@@ -98,8 +95,6 @@ fn counted(button: Button, count: i32, owned: i32) -> i32 {
     match button {
         Less => (count - 1).max(0),
         More => (count + 1).min(owned.max(count)),
-        LessTwo => (count - 2).max(0),
-        MoreTwo => (count + 2).min(owned.max(count)),
         Half => (owned / 2).max(1).min(owned),
         Max => owned,
         Accept | Cancel => count,
@@ -190,9 +185,16 @@ pub fn draw(this: CountDialog) -> Flow {
         crate::render::pictures::draw_made(&art.pressed[pressed as usize], left + r[0], top + r[1]);
     }
     let colour = item_list::number_colour();
-    let owned = this.owned().get().to_string();
-    let width = with_game_str(owned.as_bytes(), |text| text_width(LABEL_FONT, text));
-    item_badges::draw_count(left + OWNED.0 - width, top + OWNED.1, owned.as_bytes(), colour);
+    let number = |owned: i32, x: &dyn Fn(i32) -> i32| {
+        let digits = owned.to_string();
+        let wide = with_game_str(format!("x{digits}").as_bytes(), |text| text_width(LABEL_FONT, text));
+        let mark = wide - with_game_str(digits.as_bytes(), |text| text_width(LABEL_FONT, text));
+        item_badges::draw_count(left + x(wide) + mark, top + NUMBER_TOP, digits.as_bytes(), colour);
+    };
+    number(this.owned().get(), &|_| GIVER_NUMBER);
+    if let Some(receiver) = this.receiver().get() {
+        number(item_badges::owned(item, receiver), &|wide| RECEIVER_NUMBER - wide);
+    }
     let count = format!("{:02}", this.count().get());
     with_game_str(count.as_bytes(), |text| sprite_font_draw_centred(left + COUNT.0, top + COUNT.1, text, COUNT_FONT));
     draw_text_centred(NAME_FONT, left + NAME.0, top + NAME.1, get_string(item.id().get()), item_list::screen_colour([0xff; 3]), true);
@@ -204,7 +206,7 @@ pub fn draw(this: CountDialog) -> Flow {
             Cancel => draw_text_centred(LABEL_FONT, x, y, get_string(CANCEL_TEXT), colour, true),
             Half => own(COUNT_HALF),
             Max => own(COUNT_MAX),
-            Less | More | LessTwo | MoreTwo => {}
+            Less | More => {}
         }
     }
     if let Some(mouse) = MOUSE_SPRITES.get() {
@@ -240,58 +242,32 @@ fn make(source: &Frame, frame: impl Fn(u32) -> Option<Arc<Frame>>) -> Option<Art
     if (source.width, source.height) != SOURCE {
         return None;
     }
-    let mut panel = panel(source);
-    let face = |x: usize, y: usize| source.pixels[(FACE.1 + mirror(y, FACE.3)) * SOURCE.0 + FACE.0 + mirror(x, FACE.2)];
-    let ink = |f: &Frame, at: [(usize, usize); 3]| at.map(|(x, y)| f.pixels[y * f.width + x]);
     let mut pressed = Vec::new();
-    for (button, r, number) in BUTTONS {
+    for (button, _, number) in BUTTONS {
         let f = frame(number)?;
-        let sign = match button {
-            Accept | Cancel | Half | Max if (f.width, f.height) == (58, 22) => {
-                pressed.push(Arc::new(widened(&f)));
-                continue;
-            }
-            _ if (f.width, f.height) != (36, 40) => return None,
-            Less | More => {
-                pressed.push(f);
-                continue;
-            }
-            LessTwo => MINUS_TWO,
-            _ => PLUS_TWO,
-        };
-        // The colours of the sprite's + (its light edge, its face, its dark edge): on the panel
-        // and pressed.
-        let more = frame(2)?;
-        let origin = (r[0] as usize, r[1] as usize);
-        engrave(&mut panel, origin, PLAIN_AREA, &face, sign, ink(source, [(116, 92), (118, 92), (121, 93)]));
-        let mut down = Frame { width: f.width, height: f.height, pixels: f.pixels.clone() };
-        engrave(&mut down, (0, 0), PRESSED_AREA, &face, sign, ink(&more, [(15, 9), (16, 12), (20, 12)]));
-        pressed.push(Arc::new(down));
+        pressed.push(match button {
+            Accept | Cancel | Half | Max if (f.width, f.height) == (58, 22) => Arc::new(widened(&f)),
+            Less | More if (f.width, f.height) == (36, 40) => f,
+            _ => return None,
+        });
     }
-    Some(Art { panel: Arc::new(panel), pressed })
+    Some(Art { panel: Arc::new(panel(source)), pressed })
 }
 
-/// Index `t` of a run of `n` pixels repeated back and forth.
-fn mirror(t: usize, n: usize) -> usize {
-    let p = t % (2 * n);
-    if p < n { p } else { 2 * n - 1 - p }
-}
-
-/// The source pixels `from..to` made `len` long: to the end, some of the way back and to the end
-/// again, so it starts and ends as they do and never jumps (at most three times as long).
+/// The source pixels `from..to` made `len` long: to the end, back and to the end again as often as
+/// needed, the last time only some of the way back, so it starts and ends as they do and never jumps.
 fn stretch(from: usize, to: usize, len: usize) -> impl Iterator<Item = usize> {
     let n = to - from;
-    let (back, odd) = ((len - n) / 2, (len - n) % 2);
-    (from..to).chain(std::iter::repeat_n(to - 1, odd)).chain((to - back..to).rev()).chain(to - back..to)
+    let (extra, odd) = ((len - n) / 2, (len - n) % 2);
+    let turns = (0..extra / n).map(move |_| n).chain([extra % n]);
+    (from..to).chain(std::iter::repeat_n(to - 1, odd)).chain(turns.flat_map(move |back| (to - back..to).rev().chain(to - back..to)))
 }
 
 /// The source columns of the panel's columns: in the rows down to the item's box, in those of
 /// the count, and in those of the wide buttons.
 fn columns() -> [Vec<usize>; 3] {
     let top = (0..20).chain(stretch(20, 95, 161)).chain(95..147);
-    // The -'s cell ends with the light line at 49 and starts, after such a line, at 8; the +'s
-    // runs from the light line at 98 to before the next one at 139.
-    let count = (0..50).chain(8..60).chain(stretch(60, 90, 33)).chain(90..139).chain(98..147);
+    let count = (0..55).chain(stretch(55, 95, 126)).chain(95..147);
     let buttons = (0..20).chain(stretch(20, 68, 91)).chain(68..80).chain(stretch(80, 128, 91)).chain(128..147);
     [top.collect(), count.collect(), buttons.collect()]
 }
@@ -328,93 +304,14 @@ fn widened(f: &Frame) -> Frame {
     Frame { width: columns.len(), height: f.height, pixels }
 }
 
-/// A piece of frame 0 without a pattern, Accept's face (x, y, width, height): laid over the signs.
-const FACE: (usize, usize, usize, usize) = (18, 137, 48, 13);
-/// The part of a small button's face its sign and the sign's shade are in (x, y, width, height,
-/// from the button's place): on the panel and in the pressed looks.
-const PLAIN_AREA: [usize; 4] = [4, 6, 27, 28];
-const PRESSED_AREA: [usize; 4] = [6, 7, 24, 26];
-
-/// The signs of -2 and +2, strokes as thick as they can be with both in a button.
-const MINUS_TWO: [&str; 16] = [
-    "............##########",
-    "............##########",
-    "............##########",
-    "............##########",
-    "..................####",
-    "..................####",
-    "##########..##########",
-    "##########..##########",
-    "##########..##########",
-    "##########..##########",
-    "............####......",
-    "............####......",
-    "............##########",
-    "............##########",
-    "............##########",
-    "............##########",
-];
-const PLUS_TWO: [&str; 16] = [
-    "............##########",
-    "............##########",
-    "............##########",
-    "...####.....##########",
-    "...####...........####",
-    "...####...........####",
-    "##########..##########",
-    "##########..##########",
-    "##########..##########",
-    "##########..##########",
-    "...####.....####......",
-    "...####.....####......",
-    "...####.....##########",
-    "............##########",
-    "............##########",
-    "............##########",
-];
-
-/// Clears `area` of the button at `origin` with `face` and draws `sign` in its middle as the
-/// sprite's own signs are: a light edge at the upper left, a dark one at the lower right, and the
-/// face darker beside it. `ink`: the light edge's colour, the sign's and the dark edge's.
-fn engrave(f: &mut Frame, origin: (usize, usize), area: [usize; 4], face: &impl Fn(usize, usize) -> Option<u16>, sign: [&str; 16], ink: [Option<u16>; 3]) {
-    let [left, top, width, height] = area;
-    let (sign_left, sign_top) = ((width - sign[0].len()) / 2, (height - sign.len()) / 2);
-    let set = |x: i32, y: i32| {
-        let (x, y) = (x - sign_left as i32, y - sign_top as i32);
-        x >= 0 && y >= 0 && sign.get(y as usize).is_some_and(|row| row.as_bytes().get(x as usize) == Some(&b'#'))
-    };
-    for y in 0..height {
-        for x in 0..width {
-            let (sx, sy) = (x as i32, y as i32);
-            let pixel = if set(sx, sy) {
-                let light = !set(sx - 1, sy) || !set(sx, sy - 1);
-                let dark = !set(sx + 1, sy) || !set(sx, sy + 1);
-                ink[if light == dark { 1 } else if light { 0 } else { 2 }]
-            } else {
-                let near = |d: i32| (-d..=d).any(|dy| (-d..=d).any(|dx| set(sx + dx, sy + dy)));
-                let eighths = if near(1) { 5 } else if near(2) { 6 } else { 8 };
-                face(x, y).map(|c| dimmed(c, eighths))
-            };
-            f.pixels[(origin.1 + top + y) * f.width + origin.0 + left + x] = pixel;
-        }
-    }
-}
-
-/// A 565 colour at `eighths` of its brightness.
-fn dimmed(c: u16, eighths: u32) -> u16 {
-    let c = c as u32;
-    let channel = |mask: u32| ((c & mask) * eighths / 8) & mask;
-    (channel(0xf800) | channel(0x07e0) | channel(0x001f)) as u16
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn counts_stay_between_none_and_all() {
-        assert_eq!([Less, LessTwo, More, MoreTwo].map(|b| counted(b, 1, 12)), [0, 0, 2, 3]);
-        assert_eq!([Less, LessTwo, More, MoreTwo].map(|b| counted(b, 11, 12)), [10, 9, 12, 12]);
+        assert_eq!([Less, More].map(|b| counted(b, 1, 12)), [0, 2]);
+        assert_eq!([(Less, 0), (More, 12)].map(|(b, count)| counted(b, count, 12)), [0, 12]);
         assert_eq!([1, 2, 5, 12].map(|owned| counted(Half, 1, owned)), [1, 1, 2, 6]);
         assert_eq!(counted(Max, 3, 12), 12);
     }

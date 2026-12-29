@@ -515,7 +515,7 @@ pub struct State {
     pub trackpad_scrolling: bool,
     /// The inventory's bag laid out and scrolled by rows (bag_rows.rs).
     pub bag_rows: bool,
-    /// The dialog asking how many to give with -2, +2, Half and Max (count_dialog.rs).
+    /// The dialog asking how many to give with Half and Max and both heroes (count_dialog.rs).
     pub count_buttons: bool,
     /// --no-span-patch: the Software Renderer's call (`software::SPAN_PATCH_SLIP`) applies
     /// the wrong patcher to a copied span routine, as in the original; the copy check then stops

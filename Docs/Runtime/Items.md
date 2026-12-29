@@ -209,12 +209,13 @@
   nothing and closes. Its buttons and texts have their places in a table, moved by 260, 140 at the first opening, and
   `giveman.spr` has the panel (147 × 168) and its four buttons pressed.
 - **Here** (`count_dialog.rs`): the update and the drawing are replaced; opening, giving and closing stay the game's. The
-  panel is put together from frame 0's columns and rows once per loaded set. The - and + cells repeat from one light
-  dividing line to the next (columns 8-49 and 98-138), the row of Accept and Cancel from its dark top line; the lower
-  row's screws are left out of the first copy. The dialog keeps the giving and the receiving hero, whose small
-  portraits (frame 2 of the hero's portrait set, as on the battle panel) are drawn left and right of the item.
+  panel is put together from frame 0's columns and rows once per loaded set: the count's box stretched, the row of
+  Accept and Cancel twice, from its dark top line on, the lower corners' screws left out of the first copy. The dialog
+  keeps the giving and the receiving hero, whose small portraits (frame 2 of the hero's portrait set, as on the battle
+  panel) are drawn left and right of the item. The receiver's number counts items as the dialog's opening counts the
+  giver's: those of the same id and owner, wherever they are (for ammo, their counts).
 - **Check:** `INPUT=Source/Verify/Inputs/InventoryCount.txt Source/Verify/Repro/ReproBattle.sh --headless --deterministic --trace-game --quit-after-frames 520 --dump-items 510`:
-  a `count dialog:` line per button, then 7 Pistol Ammo left with the first hero and 5 more with the second.
+  a `count dialog:` line per button, then 5 Pistol Ammo left with the first hero and 7 more with the second.
 
 ## An item held on the mouse when the inventory closes
 - **Original bug:** closing the inventory (Escape) with an item on the mouse leaves it at place 0, lost; the port puts
