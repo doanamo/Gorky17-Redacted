@@ -16,6 +16,11 @@ pub const SOUND_DEAD_ZONE: Var<f32> = Var::at(0x0063_bcdc);
 pub const ITEM_CHOOSE_SOUND: GameStr = GameStr(crate::value::fixed(0x0051_f5f4));
 /// The menu's sound of a choice taken, "keyaccept".
 pub const KEY_ACCEPT_SOUND: GameStr = GameStr(crate::value::fixed(0x0051_dbf0));
+/// The inventory's sound of its tabs' weapons button, "invbuttonweapons"; the count dialog's Accept
+/// and Cancel play it too.
+pub const INVENTORY_BUTTON_SOUND: GameStr = GameStr(crate::value::fixed(0x0051_f610));
+/// The count dialog's sound of its - and + buttons, "invselect".
+pub const INVENTORY_SELECT_SOUND: GameStr = GameStr(crate::value::fixed(0x0052_4acc));
 /// The battle's sound of an attack refused, "battle_noammo": `attack_start` plays it (at
 /// INTERFACE_SOUND_PLACE, volume 1) for a tile out of the weapon's reach or a weapon without ammo.
 pub const NO_AMMO_SOUND: GameStr = GameStr(crate::value::fixed(0x0052_6d7c));

@@ -515,6 +515,8 @@ pub struct State {
     pub trackpad_scrolling: bool,
     /// The inventory's bag laid out and scrolled by rows (bag_rows.rs).
     pub bag_rows: bool,
+    /// The dialog asking how many to give with -2, +2, Half and Max (count_dialog.rs).
+    pub count_buttons: bool,
     /// --no-span-patch: the Software Renderer's call (`software::SPAN_PATCH_SLIP`) applies
     /// the wrong patcher to a copied span routine, as in the original; the copy check then stops
     /// the program (span_patch.rs).
@@ -1379,6 +1381,7 @@ fn game() {
         continue_entry: on("--continue-entry"),
         trackpad_scrolling: on("--trackpad-scrolling"),
         bag_rows: on("--bag-rows"),
+        count_buttons: on("--count-buttons"),
         original_span_patch: flag("--no-span-patch"),
         original_inventory: !on("--return-held-item"),
         original_console: !on("--easy-console"),

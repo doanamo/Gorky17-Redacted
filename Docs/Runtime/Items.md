@@ -201,6 +201,20 @@
 - **Not determined:** items found owned but at place 0 and position 0,0,0, which vanish at the next location change; one
   known cause is below, `Item_SetPlace` is another candidate.
 
+## The dialog asking how many to give
+- **The original** (`count_dialog_open` `f_004b2fb0`, `_update` `f_004b3110`, `_draw` `f_004b3330`, `_close`
+  `f_004b3280`, `item_count_transfer` `f_004b3630`): opened for ammo, or when the hero has more than one of the item. The
+  inventory screen runs it itself; opened by a give from the battle panel it is the current mode and draws the panel
+  first, at 260, 140 in any frame width. The count starts at 1 and goes from 0 to all of them; Accept with 0 gives
+  nothing and closes. Its buttons and texts have their places in a table, moved by 260, 140 at the first opening, and
+  `giveman.spr` has the panel (147 × 168) and its four buttons pressed.
+- **Here** (`count_dialog.rs`): the update and the drawing are replaced; opening, giving and closing stay the game's. The
+  panel is put together from frame 0's columns and rows once per loaded set. The - and + cells repeat from one light
+  dividing line to the next (columns 8-49 and 98-138), the row of Accept and Cancel from its dark top line; the lower
+  row's screws are left out of the first copy.
+- **Check:** `INPUT=Source/Verify/Inputs/InventoryCount.txt Source/Verify/Repro/ReproBattle.sh --headless --deterministic --trace-game --quit-after-frames 520 --dump-items 510`:
+  a `count dialog:` line per button, then 7 Pistol Ammo left with the first hero and 5 more with the second.
+
 ## An item held on the mouse when the inventory closes
 - **Original bug:** closing the inventory (Escape) with an item on the mouse leaves it at place 0, lost; the port puts
   it back in the bag (`inventory_close.rs`). Repro:

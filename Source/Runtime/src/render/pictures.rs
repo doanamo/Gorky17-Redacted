@@ -250,6 +250,26 @@ pub fn draw_own(frame: &Arc<Frame>, part: Option<(usize, usize, usize, usize)>, 
     note(Some(plain(frame)), part, (x, y), [tint[0], tint[1], tint[2], 1.0]);
 }
 
+/// A whole picture of the port's own (a frame it made and keeps) at `x`, `y` of the sprites'
+/// target, within their clip: the window draws it when `own_pictures`, else its pixels are written.
+pub fn draw_made(frame: &Arc<Frame>, x: i32, y: i32) {
+    if own_pictures() {
+        draw_own(frame, None, x, y, [1.0; 3]);
+        return;
+    }
+    let (columns, rows) = (SPRITE_CLIP.left().get()..=SPRITE_CLIP.right().get(), SPRITE_CLIP.top().get()..=SPRITE_CLIP.bottom().get());
+    for (i, &colour) in frame.pixels.iter().enumerate() {
+        let (px, py) = (x + (i % frame.width) as i32, y + (i / frame.width) as i32);
+        if let Some(colour) = colour
+            && columns.contains(&px)
+            && rows.contains(&py)
+            && let Some(pixel) = SPRITE_TARGET.pixel(px, py)
+        {
+            pixel.set(colour);
+        }
+    }
+}
+
 /// `width` × `height` of `colour` at `x`, `y` of the sprites' target, within their clip: a fill
 /// the window draws. Only when `own_pictures`.
 pub fn fill(x: i32, y: i32, width: i32, height: i32, colour: u16) {

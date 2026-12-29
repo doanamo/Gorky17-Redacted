@@ -476,6 +476,10 @@ impl TextBuffer {
         crate::machine::wr8(end + text.len() as u32, 0);
         true
     }
+    /// Makes its text empty.
+    pub fn clear(self) {
+        crate::machine::wr8(self.text.0.get(), 0);
+    }
     /// Its text as a string the game's functions take.
     pub fn text(self) -> GameStr {
         self.text

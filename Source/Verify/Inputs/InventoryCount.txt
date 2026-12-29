@@ -20,3 +20,17 @@
 294 move 270 40     # over the second hero's portrait
 300 click left      # drops it there: the count dialog opens
 310 move 400 380    # off the dialog
+# Its buttons (count_dialog.rs; --trace-game prints each): from 1 of 12, two more, all, half, two
+# fewer, one more, then Accept: 5 go to the second hero.
+350 move 406 222    # +2
+360 click left
+370 move 370 268    # Max
+380 click left
+390 move 268 268    # Half
+400 click left
+410 move 228 222    # -2
+420 click left
+430 move 366 222    # +
+440 click left
+450 move 268 300    # Accept
+460 click left

@@ -61,7 +61,7 @@ use bridge::panel::{
     BUTTON_SHUTTERS, HOVERED_BUTTON, INVENTORY_BUTTON, PANEL_BUTTONS, PANEL_SPRITES, PRESSED_BUTTON, PUSH_BUTTON, panel_button_available,
 };
 use bridge::renderer::SCREEN_FORMAT;
-use bridge::sprites::{SPRITE_CLIP, SPRITE_TARGET, SpriteSet, draw_sprite_frame};
+use bridge::sprites::{SpriteSet, draw_sprite_frame};
 use bridge::world::{self, WorldObject};
 use crate::platform::mac::cursor::Frame;
 use std::sync::{Arc, Mutex};
@@ -921,22 +921,7 @@ pub fn draw() {
     let face = if pressed { &f.pressed } else { &f.plain };
     let button = PANEL_BUTTONS.rect(PUSH_BUTTON);
     let (left, top) = (button.left().get() + FACE_X - BUTTON_X, button.top().get() + FACE_Y - BUTTON_Y);
-    if crate::render::pictures::own_pictures() {
-        crate::render::pictures::draw_own(face, None, left, top, [1.0; 3]);
-    } else {
-        let clip = SPRITE_CLIP;
-        let (cl, ct, cr, cb) = (clip.left().get(), clip.top().get(), clip.right().get(), clip.bottom().get());
-        for (i, &v) in face.pixels.iter().enumerate() {
-            let (x, y) = (left + (i % FACE_W) as i32, top + (i / FACE_W) as i32);
-            if let Some(v) = v
-                && (cl..=cr).contains(&x)
-                && (ct..=cb).contains(&y)
-                && let Some(pixel) = SPRITE_TARGET.pixel(x, y)
-            {
-                pixel.set(v);
-            }
-        }
-    }
+    crate::render::pictures::draw_made(face, left, top);
     let shutter = BUTTON_SHUTTERS.shutter(PUSH_BUTTON);
     if let Some(sprites) = shutter.sprites().get() {
         draw_sprite_frame(sprites, shutter.x().get(), shutter.y().get(), shutter.frame().get() as u32, None);

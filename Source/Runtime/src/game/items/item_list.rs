@@ -60,7 +60,7 @@ use bridge::panel::{
 };
 use bridge::renderer::SCREEN_FORMAT;
 use bridge::sound::{INTERFACE_SOUND_PLACE, ITEM_CHOOSE_SOUND, sound_slot_play};
-use bridge::sprites::{SPRITE_CLIP, SPRITE_TARGET, SpriteSet, draw_sprite_frame, fit_sprite_in_rect, with_rect};
+use bridge::sprites::{SpriteSet, draw_sprite_frame, fit_sprite_in_rect, with_rect};
 use bridge::{Flow, with_game_str};
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -308,36 +308,24 @@ fn background(l: &Layout, f: Arc<Frame>) -> Arc<Frame> {
     b
 }
 
-/// Draws the panel's background (frame 0 of the item list's sprite set, `background`) into the
-/// game's picture, inside the game's clip rectangle; over the 3D picture on the GPU the window
-/// draws it (`pictures::draw_own`).
+/// Draws the panel's background (frame 0 of the item list's sprite set, `background`).
 fn draw_background(l: &Layout, set: SpriteSet) {
     let Some(f) = crate::platform::mac::cursor::guest_frame(set, 0) else {
         return;
     };
     let b = background(l, f);
-    if crate::render::pictures::own_pictures() {
-        crate::render::pictures::draw_own(&b, None, l.x, l.y, [1.0; 3]);
-        return;
-    }
-    let clip = SPRITE_CLIP;
-    let (cl, ct, cr, cb) = (clip.left().get(), clip.top().get(), clip.right().get(), clip.bottom().get());
-    for (i, p) in b.pixels.iter().enumerate() {
-        let (px, py) = (l.x + (i % b.width) as i32, l.y + (i / b.width) as i32);
-        if let Some(v) = *p
-            && (cl..=cr).contains(&px)
-            && (ct..=cb).contains(&py)
-            && let Some(pixel) = SPRITE_TARGET.pixel(px, py)
-        {
-            pixel.set(v);
-        }
-    }
+    crate::render::pictures::draw_made(&b, l.x, l.y);
 }
 
-/// The colour of the list's numbers, as the original works it out from the screen's pixel
-/// format: 0xd2, 0xd2 and 0xc0 in its three channels, in the format's order.
+/// The colour of the list's numbers: 0xd2, 0xd2 and 0xc0 in its three channels.
 pub(crate) fn number_colour() -> u32 {
-    [0xd2, 0xd2, 0xc0]
+    screen_colour([0xd2, 0xd2, 0xc0])
+}
+
+/// A colour as the original works it out from the screen's pixel format: its three channels in
+/// the format's order.
+pub(crate) fn screen_colour(channels: [i32; 3]) -> u32 {
+    channels
         .iter()
         .enumerate()
         .map(|(k, &value): (usize, &i32)| {

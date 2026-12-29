@@ -1283,6 +1283,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Inventory",
+        name: "count-buttons",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Adds -2, +2, Half and Max buttons when you give another hero part of a stack. Off: only - and +, as the original.",
+    },
+    Setting {
+        section: "Inventory",
         name: "keep-item-list",
         default: "true",
         kind: Kind::Switch,

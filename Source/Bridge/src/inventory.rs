@@ -5,7 +5,7 @@ use crate::{GameStr, Var};
 use crate::heroes::Hero;
 use crate::items::Item;
 use crate::panel::{PortraitRects, ScrollWidget};
-use crate::sprites::Rect;
+use crate::sprites::{Rect, SpriteSet};
 use crate::value::fixed;
 
 /// The file name of the inventory screen's sprite set, "inventory.spr" (frame 3: the bars across
@@ -83,12 +83,44 @@ pub fn inventory_bag_fill(tab: i32);
 /// The count dialog ("GiveMan.spr"): how many of a stack to give, asked when it is dropped on
 /// another hero's portrait in the inventory or given from the battle panel.
 #[game_struct]
-pub struct CountDialog {}
+pub struct CountDialog {
+    /// Its sprite set (frame 0 the panel, 1 to 4 its buttons pressed: -, +, Accept, Cancel).
+    #[at(0x4)]
+    sprites: Option<SpriteSet>,
+    /// How many there are to give (the most the count takes), and the count, from 1 at the start.
+    #[at(0x8)]
+    owned: i32,
+    #[at(0xc)]
+    count: i32,
+    /// Opened by the inventory screen; else it is the current mode, over the location.
+    #[at(0x10)]
+    from_inventory: bool,
+    /// The item given.
+    #[at(0x14)]
+    item: Option<Item>,
+    /// The button the mouse went down on and the one it is over (-1: none).
+    #[at(0x2c)]
+    pressed: i32,
+    #[at(0x30)]
+    hovered: i32,
+}
 
-/// Draws the count dialog (the item's picture and name, the count between - and +, Accept and Cancel), after the battle panel when it was opened from there; the inventory screen draws it over its hand slot; hooked (fonts.rs: its text ignores the item pictures under it).
+/// Opens the count dialog (thiscall: the giving hero, the hero it goes to, the item, whether from the inventory): makes it the current mode unless from the inventory, counts what the hero has and starts at 1; the first time it moves the table of its buttons' and texts' places to 260, 140.
+#[game_function(0x004b_2fb0, untyped, sure)]
+pub fn count_dialog_open();
+
+/// The count dialog's update (its vtable +4 as the mode; `inventory_update` calls it): a button acts when the mouse is let go over the one it went down on, Escape or a right click cancels; 2 when it closed, else 0; hooked (count_dialog.rs).
+#[game_function(0x004b_3110, thiscall, sure, hook = replace)]
+pub fn count_dialog_update(this: CountDialog) -> u32;
+
+/// Closes the count dialog: the mode before becomes current again (not from the inventory), and its sprite set is let go.
+#[game_function(0x004b_3280, thiscall, sure)]
+pub fn count_dialog_close(this: CountDialog);
+
+/// Draws the count dialog (the item's picture and name, the count between - and +, Accept and Cancel), after the battle panel when it was opened from there; the inventory screen draws it over its hand slot; hooked (count_dialog.rs; fonts.rs: its text ignores the item pictures under it).
 #[game_function(0x004b_3330, thiscall, sure, hook = replace)]
 pub fn count_dialog_draw(this: CountDialog);
 
-/// The count dialog's confirm (item dragged onto another hero's portrait in the inventory): moves the chosen number of an ammo stack from the source hero's stack to the destination hero's (both found by find_owner_item_stack; nothing happens if either is missing); an emptied stack that is the equipped item goes back to the bag, never deleted; other items change owner.
-#[game_function(0x004b_3630, untyped, guess)]
-pub fn item_count_transfer();
+/// The count dialog's confirm (item dragged onto another hero's portrait in the inventory): moves the chosen number of an ammo stack from the source hero's stack to the destination hero's (both found by find_owner_item_stack; nothing happens if either is missing); an emptied stack that is the equipped item goes back to the bag, never deleted; other items change owner; then closes the dialog.
+#[game_function(0x004b_3630, thiscall, sure)]
+pub fn item_count_transfer(this: CountDialog);

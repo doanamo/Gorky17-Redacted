@@ -48,9 +48,17 @@ pub fn input_message_handler();
 #[game_function(0x0040_4250, cdecl, sure, hook = replace)]
 pub fn key_pressed(key: u32) -> u32;
 
+/// True if one of the mask's mouse buttons (0 any) is held down, or was pressed or clicked since the last clear.
+#[game_function(0x0040_47c0, cdecl, sure)]
+pub fn mouse_button_held(mask: u32) -> u32;
+
 /// True if one of the mask's mouse buttons (1 left, 2 right; 0 any) was pressed since the last frame (MOUSE_PRESSED).
 #[game_function(0x0040_4810, cdecl, guess)]
 pub fn mouse_button_pressed(mask: u32) -> u32;
+
+/// True if one of the mask's mouse buttons (0 any) is in MOUSE_CLICKED.
+#[game_function(0x0040_4840, cdecl, sure)]
+pub fn mouse_button_clicked(mask: u32) -> u32;
 
 /// Clears the mouse buttons pressed and clicked since the last clear (MOUSE_PRESSED, 0x5358dc); 0x404970 also clears those held.
 #[game_function(0x0040_4990, untyped, guess)]

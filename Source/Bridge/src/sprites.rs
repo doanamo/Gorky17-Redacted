@@ -179,6 +179,10 @@ pub fn sprite_batch_flush();
 #[game_function(0x0045_e150, thiscall, guess, hook = replace)]
 pub fn sprite_draw_world(this: SpriteSet, point: Option<Point>, frame: u32, size: f32, alpha: f32, red: u32, green: u32, blue: u32);
 
+/// Draws a sprite frame with its middle at x, y (nothing without a sprite set).
+#[game_function(0x0047_d740, cdecl, sure)]
+pub fn draw_sprite_centred(x: i32, y: i32, sprite: Option<SpriteSet>, frame: u32);
+
 /// Fits a sprite frame into a rectangle (rect, sprite set, frame): the frame's width and height, then f_0047d6a0(rect, width, height); how the inventory screen and the battle panel draw item pictures; hooked (item_badges.rs).
 #[game_function(0x0047_d7b0, cdecl, guess, hook = replace)]
 pub fn fit_sprite_in_rect(rect: Rect, sprite: Option<SpriteSet>, frame: u32);

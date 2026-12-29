@@ -270,6 +270,10 @@ pub fn get_string(id: u32) -> GameStr;
 #[game_function(0x0047_a6e0, cdecl, guess, hook = replace)]
 pub fn sprite_font_draw(x: f32, y: f32, code: u32, font: u32) -> i32;
 
+/// Draws a text in a sprite font (`sprite_font_draw`) centred on x, its baseline at y; the count dialog's count.
+#[game_function(0x0047_a970, cdecl, sure)]
+pub fn sprite_font_draw_centred(x: i32, y: i32, text: GameStr, font: u32);
+
 /// The width of a text in the menu font (thiscall, text; in ST0): the sum of the characters' advances.
 #[game_function(0x0047_ab90, thiscall, sure)]
 pub fn menu_text_width(this: MenuFont, text: GameStr) -> f64;

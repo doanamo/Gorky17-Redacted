@@ -40,6 +40,21 @@ heal_party  fr  Soigner l'équipe
 heal_party  pl  Ulecz drużynę
 heal_party  ru  Вылечить отряд
 
+# The buttons for half and all of a stack, above "Accept" and "Cancel", when giving a part of it to
+# another hero (count_dialog.rs). At most 100 pixels wide: about 12 letters.
+count_half  en  Half
+count_half  de  Hälfte
+count_half  es  Mitad
+count_half  fr  Moitié
+count_half  pl  Połowa
+count_half  ru  Половина
+count_max  en  Max
+count_max  de  Max
+count_max  es  Máx
+count_max  fr  Max
+count_max  pl  Maks
+count_max  ru  Макс
+
 # Quick save and load (quick_save.rs), all drawn with the main menu's font, which has no capital
 # letters (the game's own menu texts are lower case too: string.tab 300-311, Polish "zapisz grę",
 # "odczytaj grę", "wolna pozycja"). quick_save is the quick slot's name in the load and save menus,
