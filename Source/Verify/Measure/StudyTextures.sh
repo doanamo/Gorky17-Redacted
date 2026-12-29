@@ -12,7 +12,7 @@ cd "$root"
 frames=${1:-1200}
 D=Build/Logs/TextureStudy
 rm -rf "$D"; mkdir -p "$D"
-Source/Verify/Repro/ReproBattle.sh --background --deterministic --metal-scale 3.5 --dump-textures "$D" --quit-after-frames "$frames" > "$D/Log.txt" 2>&1 || true
+Source/Verify/Repro/ReproBattle.sh --background --full-picture --deterministic --metal-scale 3.5 --dump-textures "$D" --quit-after-frames "$frames" > "$D/Log.txt" 2>&1 || true
 for f in "$D"/*.bmp; do
     sips -s format png "$f" --out "${f%.bmp}.png" > /dev/null && rm "$f"
 done

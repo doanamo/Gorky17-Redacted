@@ -2433,6 +2433,7 @@ impl Display {
         let sendable = SendLayer(layer.clone());
         let thread = std::thread::Builder::new().name("present".into()).spawn(move || {
             let sendable = sendable;
+            crate::testing::light_picture::lower_priority();
             let gpu = match Gpu::new() {
                 Ok(g) => g,
                 Err(e) => {
@@ -2560,8 +2561,9 @@ impl Presenter {
         }
         let number = finished.as_ref().map(|(_, n)| *n).max(fade.as_ref().and_then(|(_, t)| t.as_ref()).map(|(_, n, _)| *n));
         let asked = std::time::Instant::now();
+        // A light background run draws nothing into its hidden window.
         // SAFETY: nextDrawable may return None (window hidden or busy): skip the frame then.
-        let drawable = unsafe { self.layer.nextDrawable() };
+        let drawable = if crate::testing::light_picture::on() { None } else { unsafe { self.layer.nextDrawable() } };
         crate::testing::pacing::drawable(asked.elapsed());
         let commands = drawable.and_then(|drawable| {
             // `--log-pacing`: whether the window server showed it or replaced it unseen.

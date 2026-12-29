@@ -10,7 +10,7 @@ D=Build/Logs/ComparePaint
 rm -rf "$D"; mkdir -p "$D/skip" "$D/all"
 for way in skip all; do
     extra=(); [ $way = all ] && extra=(--no-paint-changes-only)
-    Source/Verify/Repro/ReproBattle.sh --background --deterministic --metal-scale 2 --quit-after-frames 1200 \
+    Source/Verify/Repro/ReproBattle.sh --background --full-picture --deterministic --metal-scale 2 --quit-after-frames 1200 \
         --save-screens "$D/$way" --screens-every 1200 ${extra[@]+"${extra[@]}"} "$@" > "$D/$way.txt" 2>&1 || true
 done
 for f in $(cd "$D/all" && ls *.png); do

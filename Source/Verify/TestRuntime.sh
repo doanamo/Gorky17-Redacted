@@ -125,7 +125,8 @@ run() {
     # The scripts click at fixed places of the picture, also after a hero's walk: no walk camera
     # unless a run asks for it (the first of two switches counts).
     # shellcheck disable=SC2086
-    "$P" --background --no-high-quality-soundtrack $renderer "$@" ${TEST_OPTIONS:-} --no-walk-camera --game-folder "$game" > "$log" 2>&1
+    # The player's picture (--full-picture): the light one of other background runs is not what is tested.
+    "$P" --background --full-picture --no-high-quality-soundtrack $renderer "$@" ${TEST_OPTIONS:-} --no-walk-camera --game-folder "$game" > "$log" 2>&1
     code=$?
     set -e
     # An input script whose wait never ended (input.rs, `wait`): the run went on to --quit-after-frames.
@@ -165,7 +166,7 @@ group_smoke() {
         "${unit_tests[@]}" --no-run && exec bash -c 'taskpolicy -B -p $$; exec "$@"' _ "${unit_tests[@]}"
     ) > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "503 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "511 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e

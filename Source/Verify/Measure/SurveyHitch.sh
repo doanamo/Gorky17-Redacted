@@ -11,7 +11,7 @@ for spec in "$@"; do
     w="${spec%%:*}"; ammo=""; [ "$w" != "$spec" ] && ammo="${spec#*:}"
     actions="1000;equip cw_$w.s Sullivan"
     [ -n "$ammo" ] && actions+=";ammo $ammo Sullivan 5"
-    INPUT=Source/Verify/Inputs/BattleFire.txt Source/Verify/Repro/ReproBattle.sh --background --deterministic --quit-after-frames 2000 \
+    INPUT=Source/Verify/Inputs/BattleFire.txt Source/Verify/Repro/ReproBattle.sh --background --full-picture --deterministic --quit-after-frames 2000 \
         --repair-items "$actions" --log-frame-timing > "Build/Logs/Hitch/$w.txt" 2>&1 || true
     echo "== $w"
     awk -v start="${START:-1000}" '/bridge: timing/{n++; if (n>=start && $4>30) print "  slow frame", n, $4, "ms"} /a font, distance/{print "  font made at frame", n+1, $3, $4, $5}' "Build/Logs/Hitch/$w.txt"

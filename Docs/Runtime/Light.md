@@ -424,7 +424,7 @@ effect: `Features.md`; cost: `Performance.md`, "Cost of the options".
 - **When:** after the scene, its fires and the depth of field, before the texts, the brackets and the interface, which
   must not glow. **Known gap:** the effects the game draws after the shadows (its muzzle flashes and sprites) come later
   too and have no glow.
-- **Check:** with and without `--no-bloom`, the monitors in the museum's hall glow and so does burning ground
+- **Check:** with `--bloom` and with `--no-bloom`, the monitors in the museum's hall glow and so does burning ground
   (`Fire.md`); the party and the enemies in `03__museum_monitor`, `04_city`'s ground and the walkway in `05_laboratory` do not.
 
 ## Colour grade, vignette and film grain
@@ -450,7 +450,7 @@ Direct3D (Metal) only, not in F1's original look; the last step over the scene (
   what counts as a bright place (`used_to_light`). It changes 24 times a second, whatever the frame rate, or at 120 it blurs to nothing; the
   bodies have less of it, and a grain keeps its size on the screen at any resolution.
 - **Nothing gets bluer:** the light has a trace of warmth. Cool shadows made the mist look blue.
-- **Check:** `--save-screens` with `--start-look hardware`, with and without `--no-colour-grade`: the darkest quarter
+- **Check:** `--full-picture --save-screens` with `--start-look hardware`, with and without `--no-colour-grade`: the darkest quarter
   lies between the ungraded picture's and the original's, and the chroma over the brightness lies between the ungraded
   picture's and about the original's. With `--deterministic`, two runs with and without `--no-film-grain` differ in the
   grain alone: the mean stays, and pixels above about 60 of 256 levels are nearly the same.

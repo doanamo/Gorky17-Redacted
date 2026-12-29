@@ -22,7 +22,7 @@ LOGS=Build/Logs/LockStudy
 mkdir -p "$LOGS"
 rm -rf "$LOGS"/dump-*
 for fill in 0821 f7de; do
-    Source/Verify/Repro/ReproBattle.sh --background --deterministic --skip-intro-videos --quit-after-frames "$FRAMES" \
+    Source/Verify/Repro/ReproBattle.sh --background --full-picture --deterministic --skip-intro-videos --quit-after-frames "$FRAMES" \
         --study-lock-fill "$fill" --study-lock-dump "$LOGS/dump-$fill" "$@" > "$LOGS/fill-$fill.txt" 2>&1 || true
     echo "fill $fill: $(grep -c 'gorky17: study:' "$LOGS/fill-$fill.txt") studied locks"
 done

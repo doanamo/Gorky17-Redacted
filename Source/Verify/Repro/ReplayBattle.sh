@@ -16,9 +16,12 @@
 #   --resync  restore each recorded snapshot as its point is reached (after code changes)
 #   e.g. "I had a problem in the last enemies' turn":
 #        Source/Verify/Repro/ReplayBattle.sh latest --from "last enemies" > Build/Logs/Replay.txt 2>&1
-# Runs in the background with the replay's own Settings.ini unless --then play or --settings is
-# given; --deterministic is optional (the seed is set at every turn and action). Videos are
-# always skipped (--skip-videos; a battle may open with one, as the Incubus's does). Other game options go to the program (main.rs).
+# Runs headless (no window, no models drawn: the log tells what happened) with the replay's own
+# Settings.ini unless --then play or --settings is given. --background draws a light picture, and
+# so does an option that may need one (--save-screens, --log-..., the list below; --headless keeps
+# it headless). --deterministic is optional (the seed is set at every turn and action), but plays
+# as fast as the Mac can. Videos are always skipped (--skip-videos; a battle may open with one, as
+# the Incubus's does). Other game options go to the program (main.rs).
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
@@ -41,6 +44,7 @@ test -f "$replay/replay.txt" || { echo "ReplayBattle: $replay is not a replay (n
 
 options=()
 then_play=no
+mode=--headless headless=no
 settings_given=no
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -49,6 +53,9 @@ while [ $# -gt 0 ]; do
         --then) options+=(--replay-then "$2"); [ "$2" = play ] && then_play=yes; shift 2 ;;
         --resync) options+=(--replay-resync); shift ;;
         --settings) settings_given=yes; options+=("$1" "$2"); shift 2 ;;
+        --headless) headless=yes; shift ;;
+        --background|--full-picture|--metal|--metal-scale|--render-scale|--save-screens|--start-look|--log-*|--dump-*|--study-*|--*-debug)
+            mode=--background; options+=("$1"); shift ;;
         *) options+=("$1"); shift ;;
     esac
 done
@@ -70,6 +77,7 @@ if grep -q '^entered new-game' "$work/Replay/replay.txt"; then
     start=(--level "$level")
 fi
 [ $settings_given = no ] && options+=(--settings "$work/Replay/Settings.ini")
-[ $then_play = no ] && options+=(--background)
+[ $headless = yes ] && mode=--headless
+[ $then_play = no ] && options+=($mode)
 
 exec "$P" --skip-videos --saves "$work/Saves" --replay "$work/Replay" ${start[@]+"${start[@]}"} "${options[@]}" --game-folder "$game"

@@ -270,10 +270,12 @@ pub fn run(game: impl FnOnce() + Send + 'static) -> ! {
         .name("game".into())
         .stack_size(GAME_STACK)
         .spawn(move || {
+            crate::testing::light_picture::lower_priority();
             game();
             std::process::exit(0);
         })
         .expect("cannot start the game thread");
+    crate::testing::light_picture::lower_priority();
     let mut app = App { window: None, display: None, modifiers: ModifiersState::empty(), cursor: None, ns_cursor: None, saved_width: None, saved_position: None, saved_fullscreen: None, mouse: None };
     if let Err(e) = event_loop.run_app(&mut app) {
         eprintln!("gorky17: the window's event loop failed: {e}");

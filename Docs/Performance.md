@@ -2,7 +2,7 @@
 
 What the port costs on the CPU and GPU now, where the time goes, and how to measure it: a starting point for performance work. **Keep it current:** a change that moves a number replaces that number here. No history: how a change was made and verified goes in its commit and in `Docs/Runtime/`; ideas still open are in `Todo.md`, Optimisation.
 
-Numbers are from an Apple M-series Mac with `--background` and the defaults, but 4× MSAA (`--no-smaa`): a 3.5× window scale and MetalFX. **The GPU's clock varies from run to run** (the same work can be 3–6× slower in some runs), so compare runs from one session, two rounds each, and trust only differences of about a millisecond or more.
+Numbers are from an Apple M-series Mac with `--background --full-picture` and the defaults, but 4× MSAA (`--no-smaa`): a 3.5× window scale and MetalFX. **The GPU's clock varies from run to run** (the same work can be 3–6× slower in some runs), so compare runs from one session, two rounds each, and trust only differences of about a millisecond or more.
 
 ## How to measure
 
@@ -116,6 +116,18 @@ The GPU's work a frame is the frame time where it is GPU-bound (`ProfileTrabant.
 **Battle recording** (`record-battles`, on by default) costs a snapshot at each turn boundary: in the hotel entrance (9 units, 64 items) capturing the state and writing what differs from the base takes 1.0 ms on the game thread (a turn file of about 1 KB), and 2.2 ms at the start, which also writes the base (60 KB, three quarters of it items), well inside one refresh, so it stays there. Between boundaries the `rand` hook and the per-tick turn check cost nothing measurable: the hotel entrance with `BattleSqueaker.txt` (11000 deterministic frames) ran 39.5–39.7 s recording and 40.0–40.8 s with `--no-record-battles`. Measure: each `replay: turn` line gives its turn file's size and the time; time the same deterministic run with and without `--no-record-battles`.
 
 Hook dispatch (`rt_replaced`: a binary search over the hooks, a boxed call and two thread-locals per hooked call; `draw_sprite_frame`, `draw_menu_char` and the mesh hooks run thousands of times a frame) stays under the 0.5% self-time cut of the Trabant sample (`ProfileTrabant.sh sample`).
+
+## Background runs
+
+What a run of the Trabant battle uses (`--level 01__port_trabant`, 1500 frames with `--deterministic`, 12 s in real time), start included:
+
+| Run | Deterministic: CPU, GPU time | Real time: CPU of one core, GPU busy |
+|---|---|---|
+| `--background --full-picture` (at 2×) | 4.7–7 s, 3.5 s | 25%, 35% |
+| `--background` | 3–4 s, 0.6 s | 12%, 1% |
+| `--headless` | 1 s, 0 | 6%, 0 |
+
+The resolution is the largest part of the light picture's gain, then the effects over the whole picture; a longer run gains more, as the start (textures, about 0.5–1 s) is the same. Turning everything off gains nothing more: `--no-real-shadows` costs about 1 s more of the CPU, for the game's own shadows. In a headless run what is left is the scenery and the interface. Memory is 0.8 GB headless and 1.1 GB otherwise.
 
 ## The original hardware look
 

@@ -24,7 +24,7 @@ battle() {
     local frames=420
     case "$1" in 03__museum_guard|03__museum_fatman) frames=1500 ;; esac
     mkdir -p "$OUT/Saves/$1"
-    Build/Game --background --deterministic --skip-videos --skip-dialogues --level "$1" --quit-after-frames $frames \
+    Build/Game --background --full-picture --deterministic --skip-videos --skip-dialogues --level "$1" --quit-after-frames $frames \
         --dump-enemy-pictures "$OUT" --saves "$OUT/Saves/$1" --game-folder "$GAME" > "$LOGS/$1.txt" 2>&1 || true
     grep -q 'enemy picture' "$LOGS/$1.txt" || echo "EnemyPictures: none in $1"
 }

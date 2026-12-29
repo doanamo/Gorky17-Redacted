@@ -23,7 +23,7 @@ status=0
 run() { # battle side program options...
     local d="$S/$1/$2" program="$3"; shift 3
     mkdir -p "$d/Saves" "$d/Replays"
-    "$program" --background --deterministic --skip-intro-videos --skip-dialogues --saves "$d/Saves" --replays "$d/Replays" \
+    "$program" --background --full-picture --deterministic --skip-intro-videos --skip-dialogues --saves "$d/Saves" --replays "$d/Replays" \
         "$@" --game-folder "$game" > "$d/Log.txt" 2>&1
 }
 

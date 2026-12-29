@@ -29,7 +29,7 @@ run() { # logfile frames options...
     rm -rf Build/Repro/TrabantSaves; mkdir -p Build/Repro/TrabantSaves
     local place=(--level 01__port_trabant --input Source/Verify/Inputs/TrabantFacing.txt)
     [ -n "${TRAB_LEVEL:-}" ] && place=(--level "$TRAB_LEVEL" --skip-dialogues)
-    Build/Game --background --deterministic --skip-intro-videos --saves Build/Repro/TrabantSaves \
+    Build/Game --background --full-picture --deterministic --skip-intro-videos --saves Build/Repro/TrabantSaves \
         "${place[@]}" --metal-scale "${TRAB_SCALE:-3.5}" \
         --quit-after-frames "$frames" "$@" --game-folder "$game" > "$log" 2>&1
 }

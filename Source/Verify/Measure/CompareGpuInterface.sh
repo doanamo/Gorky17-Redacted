@@ -35,7 +35,7 @@ for c in "${cases[@]}"; do
     n=${c%.txt}
     extra=(--check-interface-lock --log-frame-timing)
     shots="$out/$n/new"; mkdir -p "$shots"
-    common=(--background --deterministic --metal --metal-scale 3 --save-screens "$shots" --screens-every 50 "${extra[@]}")
+    common=(--background --full-picture --deterministic --metal --metal-scale 3 --save-screens "$shots" --screens-every 50 "${extra[@]}")
     case "$c" in
         attack-cards) INPUT=Source/Verify/Inputs/BattleAttackCards.txt Source/Verify/Repro/ReproBattle.sh "${common[@]}" \
             --screens-from 850 --quit-after-frames 1650 --repair-items "$rockets" ;;

@@ -20,7 +20,7 @@ for filter in sharp metalfx interface; do
         interface) options=(--filter metalfx --upscale-interface) ;;
     esac
     mkdir -p "$D/$filter"
-    Source/Verify/Repro/ReproBattle.sh --background --deterministic --metal-scale "$scale" "${options[@]}" \
+    Source/Verify/Repro/ReproBattle.sh --background --full-picture --deterministic --metal-scale "$scale" "${options[@]}" \
         --quit-after-frames "$frame" --save-screens "$D/$filter" --screens-every "$frame" > "$D/$filter.txt" 2>&1 || true
     full="$D/$filter/frame_${f6}_full.png"
     test -f "$full" || { echo "CompareFilters: no $full (log $D/$filter.txt)" >&2; exit 1; }

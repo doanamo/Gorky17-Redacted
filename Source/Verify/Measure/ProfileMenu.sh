@@ -24,7 +24,7 @@ mkdir -p Build/Repro/MenuSaves
 [ ! -d Saves ] || cp -R Saves/. Build/Repro/MenuSaves/
 log=(--log-frame-timing)
 [ "${BRIDGE:-1}" = 1 ] || log=()
-Build/Game --background --skip-intro-videos ${log[@]+"${log[@]}"} --saves Build/Repro/MenuSaves "$@" \
+Build/Game --background --full-picture --skip-intro-videos ${log[@]+"${log[@]}"} --saves Build/Repro/MenuSaves "$@" \
     --game-folder "$game" > "$L/Menu-$name.txt" 2>&1 &
 trap 'pkill -f "$pattern" || true' EXIT
 sleep 6

@@ -230,3 +230,18 @@
 ## Background runs
 - **`window.rs`:** never activated, window never shown, no sound device, Mac input ignored, game treated as active. All
   `TestRuntime.sh` and repro runs use it.
+- **The light picture** (`light_picture.rs`, off with `--full-picture`): its switches stand between the command line's and
+  the settings file's, so what a run names wins over them and they win over a replay's own settings. A replay recorded
+  in such a run keeps the settings without them. The real shadows, the smooth models, the whole-map scenery and the
+  interface pass stay on: without them the game's own slower ways do the work on the CPU. Nothing is drawn into the
+  hidden window. Its threads have macOS's utility priority, which leaves the fast cores to other programs and costs no
+  measurable time; the lower background priority (`taskpolicy -b`) makes a run about three times as long.
+- **Headless** asks `object_draw` for none of a model's parts instead of leaving out more, because the game relies on
+  the rest of its drawing in three ways: `object_draw` says whether the object is in view, without which a click finds no
+  chest; each animated sprite in view reads the clock, which moves the deterministic clock on (without them a location's
+  frames take one refresh instead of two, and the battle after it another random seed); and the main menu's drawing
+  needs what its model's leaves behind (a null pointer otherwise). Checked against `--full-picture --no-metal`: scripts with
+  clicks, menus, the inventory, saves and battles have the same refresh at every frame and the same turn files, and
+  battle replays the same turns as with Metal too.
+- **Metal and the Software Renderer differ in random numbers** where the original draws an effect with `rand` that the
+  port draws its own way on Metal. Within a replay the seed is set at every turn and action, so its turns are the same.

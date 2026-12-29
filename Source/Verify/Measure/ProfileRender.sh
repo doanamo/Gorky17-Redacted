@@ -28,7 +28,7 @@ run() { # name frames options... → seconds
     local name=$1 frames=$2; shift 2
     local start end
     start=$(python3 -I -c 'import time; print(time.time())')
-    Source/Verify/Repro/ReproBattle.sh --background --deterministic --skip-videos-after 3 \
+    Source/Verify/Repro/ReproBattle.sh --background --full-picture --deterministic --skip-videos-after 3 \
         --quit-after-frames "$frames" "$@" > "$LOGS/$name-$frames.txt" 2>&1 &
     local pid=$!
     if [ "${PROFILE_SAMPLE:-}" = 1 ] && [ "$frames" = "$B" ]; then

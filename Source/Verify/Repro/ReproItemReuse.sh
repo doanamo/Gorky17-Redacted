@@ -14,7 +14,7 @@ mkdir -p Build/Repro
 for mode in fixed original; do
     opt=""; [ $mode = original ] && opt="--no-keep-item-picked"
     log="Build/Repro/ItemReuse-$mode.txt"
-    INPUT=Source/Verify/Inputs/ItemReuse.txt Source/Verify/Repro/ReproBattle.sh --background --no-metal --deterministic \
+    INPUT=Source/Verify/Inputs/ItemReuse.txt Source/Verify/Repro/ReproBattle.sh --headless --deterministic \
         --quit-after-frames 1600 --dump-items 1590 $opt > "$log" 2>&1 || true
     # The first hero's (Sullivan's) bandages (id 0x47) at frame 1590, by place (0x1 bag, 0xb hand).
     places="$(grep -a 'id58=0x47' "$log" | grep -a 'owner=Sullivan ' | grep -a -o 'place=0x[0-9a-f]*' | sort | uniq -c | sed 's/^ *//' | paste -sd, -)"

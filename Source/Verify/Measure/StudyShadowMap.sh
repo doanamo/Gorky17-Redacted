@@ -13,7 +13,7 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 mkdir -p Build/Logs/ShadowMap
 LOG=Build/Logs/ShadowMap/study.txt
-Source/Verify/Repro/ReproBattle.sh --background --deterministic --skip-intro-videos --metal --metal-scale 2 --quit-after-frames 1200 --log-shadow > "$LOG" 2>&1 || true
+Source/Verify/Repro/ReproBattle.sh --background --full-picture --deterministic --skip-intro-videos --metal --metal-scale 2 --quit-after-frames 1200 --log-shadow > "$LOG" 2>&1 || true
 python3 -I Tools/Analysis/Scripts/FitShadowDepth.py "$LOG"
 grep "shadow: inside" "$LOG" | awk '$9 > 8 {v += $9; a += $11; b += $13; n++} END {printf "meshes (more than 8 vertices): %d draws, %d vertices; inside with h1 %d (%.3f%%), with h2 %d (%.3f%%)\n", n, v, a, 100 * a / v, b, 100 * b / v}'
 grep "shadow: inside-ortho" "$LOG" | awk '$9 > 8 {v += $9; a += $11; b += $13; n++} END {printf "orthographic meshes: %d draws, %d vertices; inside with -z %d (%.3f%%), with the feet fit %d (%.3f%%)\n", n, v, a, 100 * a / v, b, 100 * b / v}'

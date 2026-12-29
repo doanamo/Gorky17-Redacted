@@ -68,8 +68,17 @@
 //!                      (the smoothed triangles; with --no-smooth-models, the game's own)
 //!   --dump-textures <folder>  Metal (a study): every Direct3D texture as drawn, saved with
 //!                      nearest, bilinear and MetalFX 2x and 4x side by side (texture_study.rs)
+//!   --headless         a --background run that leaves the 3D models out of the picture, by far the
+//!                      most of its work (the Software Renderer draws the rest): for what the log
+//!                      answers. The game plays the same, frame for frame (testing/light_picture.rs)
 //!   --background       never take focus or show the window, no sound, the Mac's input ignored;
-//!                      the game runs as if active (repros and tests while the user works on)
+//!                      the game runs as if active (repros and tests while the user works on).
+//!                      Draws a light picture: 640×480, without the effects over the whole picture,
+//!                      30 frames a second in real time, at a low priority; a feature named on the
+//!                      command line is drawn all the same (testing/light_picture.rs)
+//!   --full-picture     with --background: the picture, frame rate and priority of the player's game
+//!   --refresh-rate <n>  the screen's refreshes a second in real time where no display paces the
+//!                      game, 1-60 (default 60, a light background run's 30)
 //!   --save-screens <folder>  save every 500th picture drawn onto the screen (the videos
 //!                      draw there) and every 500th flipped frame as PNG, for looking
 //!                      without a screen (a wide frame with the scaled panel also as
@@ -77,7 +86,8 @@
 //!   --screens-every <n>  with --save-screens: every n-th instead of every 500th
 //!   --screens-from <n>  with --save-screens: none before the n-th (a close look at one moment)
 //!   --quit-after <seconds>  end the program (exit code 4) if it still runs then: for
-//!                      unattended runs, e.g. a game paused because its window has no focus
+//!                      unattended runs, e.g. a game paused because its window has no focus; 600 by
+//!                      default for --headless and --background (without --full-picture)
 //!   --quit-after-frames <n>  end the program (exit code 4) at the n-th flipped frame: an
 //!                      exact end for deterministic runs
 //!   --quit-after-script <n>  end the program (exit code 4) n flipped frames after the input
@@ -874,7 +884,7 @@ fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::Pat
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--vignette-strength", "--film-grain-strength", "--effect-light-strength", "--bloom-strength", "--colour-grade-strength", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--walk-speed", "--stun-gun-recharge", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--quit-after-script", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-detail-strength", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--cloud-shadow-debug", "--ground-mist-debug", "--rim-light-strength", "--cloud-shadow-strength", "--god-ray-strength", "--ground-mist-strength", "--fire-quality", "--floating-dust-strength", "--object-motion-blur-strength", "--object-motion-blur-debug", "--depth-of-field-strength", "--depth-of-field-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--original-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--vignette-strength", "--film-grain-strength", "--effect-light-strength", "--bloom-strength", "--colour-grade-strength", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--walk-speed", "--stun-gun-recharge", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--refresh-rate", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--quit-after-script", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-detail-strength", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--cloud-shadow-debug", "--ground-mist-debug", "--rim-light-strength", "--cloud-shadow-strength", "--god-ray-strength", "--ground-mist-strength", "--fire-quality", "--floating-dust-strength", "--object-motion-blur-strength", "--object-motion-blur-debug", "--depth-of-field-strength", "--depth-of-field-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--original-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !option_values.contains(i)).map(|(_, a)| a.clone());
     let root = match &exe {
         Some(exe) => {
@@ -924,6 +934,8 @@ fn game_folder() -> (String, std::path::PathBuf) {
 /// What main() works out before anything else (`args`, `paths`).
 struct Startup {
     args: Vec<String>,
+    /// Which of `args` are the light picture's (testing/light_picture.rs; empty without it).
+    light: std::ops::Range<usize>,
     /// The exe given on the command line, if any (`game_folder`).
     exe: Option<String>,
     root: std::path::PathBuf,
@@ -951,9 +963,11 @@ pub fn port_folder() -> std::path::PathBuf {
 }
 
 /// Every setting with the value in force (the command line, the settings file, the defaults),
-/// as a settings file: a battle replay's `Settings.ini` (testing/battle_replay).
+/// as a settings file: a battle replay's `Settings.ini` (testing/battle_replay). Without the light
+/// picture's, so that a replay recorded in the background looks as it should in a window.
 pub fn effective_settings() -> String {
-    settings::effective(startup_args())
+    let Startup { args, light, .. } = STARTUP.get().expect("started in main");
+    settings::effective(&[&args[..light.start], &args[light.end..]].concat())
 }
 
 /// Whether the switch `name` is given (a test or study switch; settings are read with `on`).
@@ -988,6 +1002,16 @@ fn main() {
     // A video dump (a study without the game) reads only the command line.
     let mut given: Vec<String> = std::env::args().skip(1).collect();
     let (exe, root, saves, settings) = paths(&given);
+    let (mut light, mut light_args) = (Vec::new(), 0..0);
+    // --headless is a background run without the models (testing/light_picture.rs).
+    if given.iter().any(|a| a == "--headless") {
+        if let Some(a) = given.iter().find(|a| ["--metal", "--full-picture", "--save-screens"].contains(&a.as_str())) {
+            eprintln!("gorky17: fatal: {a} needs the whole picture, which --headless doesn't draw: use --background instead");
+            std::process::exit(1);
+        }
+        testing::light_picture::HEADLESS.store(true, Relaxed);
+        given.push("--background".into());
+    }
     // First: whatever goes wrong from here on is reported (its output kept from here).
     platform::mac::crash_report::start(&saves);
     platform::registry::start(saves.join("Registry.ini"), platform::files::INSTALL_FOLDER);
@@ -1010,9 +1034,22 @@ fn main() {
             let source = if has("--no-settings") { "--no-settings".to_string() } else { settings.display().to_string() };
             eprintln!("gorky17: from {source}: {}", from_file.join(" "));
         }
+        // A background run's light picture: the command line wins over it, and it over the file.
+        if has("--background") && !has("--full-picture") {
+            testing::light_picture::ON.store(true, Relaxed);
+            light = testing::light_picture::switches(&given);
+            if testing::light_picture::headless() {
+                eprintln!("gorky17: headless: no models drawn (--background draws a light picture)");
+            } else {
+                eprintln!("gorky17: light picture (--background; --full-picture for the player's): {}", light.join(" "));
+            }
+        }
+        let end = given.len();
+        given.extend(light.iter().cloned());
+        light_args = end..given.len();
         given.extend(from_file);
     }
-    STARTUP.set(Startup { args: given, exe, root, saves }).ok();
+    STARTUP.set(Startup { args: given, light: light_args, exe, root, saves }).ok();
     // The main thread belongs to the window system; the game gets its own (window.rs).
     if flag("--fullscreen") {
         platform::mac::window::START_FULLSCREEN.store(true, Relaxed);
@@ -1126,7 +1163,9 @@ fn main() {
 
 /// The game thread: loads the exe and runs it, as Windows would start it.
 fn game() {
-    if let Some(seconds) = value("--quit-after").and_then(|v| v.parse::<u64>().ok()) {
+    // A light background run nobody ends would go on using a core unseen: it gets a limit of its own.
+    let limit = testing::light_picture::on().then_some(testing::light_picture::LONGEST_RUN);
+    if let Some(seconds) = value("--quit-after").and_then(|v| v.parse::<u64>().ok()).or(limit) {
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(seconds));
             eprintln!("gorky17: quitting after {seconds} s (--quit-after)");
@@ -1444,7 +1483,14 @@ fn game() {
             }
             files
         },
-        clock: platform::clock::Clock::new(flag("--deterministic")),
+        clock: platform::clock::Clock::new(
+            flag("--deterministic"),
+            number_after("--refresh-rate").map(u64::from).filter(|n| (1..=platform::clock::REFRESH_HZ).contains(n)).unwrap_or(if testing::light_picture::on() {
+                testing::light_picture::REFRESH_HZ
+            } else {
+                platform::clock::REFRESH_HZ
+            }),
+        ),
         frame_at: None,
         user32: platform::user32::User32::with_script(script),
         ddraw: platform::ddraw::DirectDraw::default(),

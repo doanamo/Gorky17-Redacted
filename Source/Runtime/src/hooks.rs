@@ -668,6 +668,10 @@ pub fn install() {
         }),
         shadows::shadow_texture_upload::replace(render::shadows::penumbra::upload),
         models::object_draw::replace(|model, player, pose_box, flag, first, last| {
+            if crate::testing::light_picture::skips_models() {
+                models::object_draw::original(model, player, pose_box, flag, 1, 0); // from its second part to its first: none
+                return Flow::Done(());
+            }
             render::models::note_model(model, player);
             if render::enemy_pictures::recording() {
                 return Flow::RunOriginal;

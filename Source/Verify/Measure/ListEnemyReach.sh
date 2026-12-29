@@ -22,7 +22,7 @@ bosses=$(grep -E '^Boss fights' Docs/Datamine.md | grep -oE '`[0-9]{2}__[^`]+`' 
 run() { # battle
     local d="$S/$1"
     mkdir -p "$d/Saves" "$d/Replays"
-    Build/Game --background --deterministic --skip-intro-videos --skip-dialogues --saves "$d/Saves" --replays "$d/Replays" \
+    Build/Game --headless --deterministic --skip-intro-videos --skip-dialogues --saves "$d/Saves" --replays "$d/Replays" \
         --level "$1" --dump-reach 900 --quit-after-frames 950 --game-folder "$game" > "$d/Log.txt" 2>&1
 }
 

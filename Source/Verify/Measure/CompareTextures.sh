@@ -22,7 +22,7 @@ for run in "${runs[@]}"; do
     name=${run%%:*}; options=${run#*:}
     mkdir -p "$D/$name"
     # shellcheck disable=SC2086
-    Source/Verify/Repro/ReproBattle.sh --background --deterministic --metal-scale "$scale" $options --log-bridge \
+    Source/Verify/Repro/ReproBattle.sh --background --full-picture --deterministic --metal-scale "$scale" $options --log-bridge \
         --quit-after-frames "$frame" --save-screens "$D/$name" --screens-every "$frame" > "$D/$name.txt" 2>&1 || true
     full="$D/$name/frame_${f6}_full.png"
     test -f "$full" || { echo "CompareTextures: no $full (log $D/$name.txt)" >&2; exit 1; }

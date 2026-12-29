@@ -18,7 +18,7 @@ for mode in fixed original; do
     opt=(); [ $mode = original ] && opt=(--no-keep-chest-ammo)
     log="Build/Repro/Chest-$mode.txt"
     set +e
-    Build/Game --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/ChestSaves \
+    Build/Game --headless --deterministic --skip-intro-videos --saves Build/Repro/ChestSaves \
         --no-dynamic-loot --level 01_port_store --input Source/Verify/Inputs/StoreChest.txt --quit-after-frames 3300 \
         --repair-items "1900;delete su_am_rifle;delete su_am_chaingun" --dump-items 2900,3250 ${opt[@]+"${opt[@]}"} \
         --game-folder "$game" > "$log" 2>&1

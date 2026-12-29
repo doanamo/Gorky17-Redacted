@@ -8,7 +8,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root"
 mkdir -p Build/Logs/Profile
-Source/Verify/Repro/ReproBattle.sh --background --deterministic --skip-videos-after 3 --quit-after-frames 1500 \
+Source/Verify/Repro/ReproBattle.sh --background --full-picture --deterministic --skip-videos-after 3 --quit-after-frames 1500 \
     --log-frame-timing "$@" > Build/Logs/Profile/Bridge.txt 2>&1 || true
 grep "bridge: timing" Build/Logs/Profile/Bridge.txt | tail -300 | python3 -I -c '
 import sys, re, statistics as st

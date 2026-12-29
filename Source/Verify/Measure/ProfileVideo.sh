@@ -20,7 +20,7 @@ if pgrep -f "Build/Game .*--saves Build/Repro/ProfileVideoSaves" > /dev/null; th
 fi
 rm -rf Build/Repro/ProfileVideoSaves
 mkdir -p Build/Repro/ProfileVideoSaves
-Build/Game --background --skip-intro-videos --saves Build/Repro/ProfileVideoSaves \
+Build/Game --background --full-picture --skip-intro-videos --saves Build/Repro/ProfileVideoSaves \
     --input Source/Verify/Inputs/NewGame.txt --skip-videos-after 40 --quit-after 55 --log-video-waits \
     "$@" --game-folder "$game" > "$L/Video-$name.txt" 2>&1 &
 game=$!

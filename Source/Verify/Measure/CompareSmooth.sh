@@ -26,14 +26,14 @@ for pair in "$@"; do
     opts=(${pair#*=})
     if compgen -G "$SAVES/31.sav" > /dev/null || compgen -G "$SAVES/31 - *.sav" > /dev/null; then
         mkdir -p "$OUT/$name-soldier"
-        Build/Game --background --deterministic --skip-intro-videos --skip-videos-after 3 --saves "$SAVES" \
+        Build/Game --background --full-picture --deterministic --skip-intro-videos --skip-videos-after 3 --saves "$SAVES" \
             --input Source/Verify/Inputs/LabWalkUp.txt --quit-after-frames 2000 --metal-scale 6 \
             --save-screens "$OUT/$name-soldier" --screens-every 2000 ${opts[@]+"${opts[@]}"} --game-folder "$game" > "$OUT/$name-soldier.txt" 2>&1 || true
         sips -c 260 600 --cropOffset 520 1260 "$OUT/$name-soldier/frame_002000_full.png" -s format png --out "$OUT/${name}_soldier.png" > /dev/null
         soldiers+=("$OUT/${name}_soldier.png")
     fi
     mkdir -p "$OUT/$name-hero"
-    Source/Verify/Repro/ReproBattle.sh --background --deterministic --skip-videos-after 3 --quit-after-frames 1500 --metal-scale 6 \
+    Source/Verify/Repro/ReproBattle.sh --background --full-picture --deterministic --skip-videos-after 3 --quit-after-frames 1500 --metal-scale 6 \
         --save-screens "$OUT/$name-hero" --screens-every 1499 ${opts[@]+"${opts[@]}"} > "$OUT/$name-hero.txt" 2>&1 || true
     sips -c 560 420 --cropOffset 1560 1360 "$OUT/$name-hero/frame_001499_full.png" -s format png --out "$OUT/${name}_hero.png" > /dev/null
     heroes+=("$OUT/${name}_hero.png")

@@ -18,7 +18,7 @@ for mode in table original; do
     opt=(); [ $mode = original ] && opt=(--no-stronger-weak-enemies)
     log="Build/Repro/EnemyDamage-$mode.txt"
     set +e
-    Build/Game --background --no-metal --deterministic --skip-intro-videos --saves Build/Repro/EnemyDamageSaves \
+    Build/Game --headless --deterministic --skip-intro-videos --saves Build/Repro/EnemyDamageSaves \
         --level 01__port_silos --input Source/Verify/Inputs/BattleSqueaker.txt --quit-after-frames 5100 \
         --dump-items 900,3500,5000 ${opt[@]+"${opt[@]}"} --game-folder "$game" > "$log" 2>&1
     code=$?

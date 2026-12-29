@@ -36,6 +36,8 @@ pub struct Clock {
     started: Instant,
     /// Deterministic: time since the start.
     now: Duration,
+    /// Real: the refreshes a second (`--refresh-rate`); deterministic, always REFRESH_HZ.
+    refresh_hz: u64,
 }
 
 /// A calendar date and time (Windows' SYSTEMTIME without the day of the week name).
@@ -52,8 +54,9 @@ pub struct Date {
 }
 
 impl Clock {
-    pub fn new(deterministic: bool) -> Clock {
-        Clock { deterministic, started: Instant::now(), now: Duration::ZERO }
+    pub fn new(deterministic: bool, refresh_hz: u64) -> Clock {
+        let refresh_hz = if deterministic { REFRESH_HZ } else { refresh_hz };
+        Clock { deterministic, started: Instant::now(), now: Duration::ZERO, refresh_hz }
     }
 
     pub fn is_deterministic(&self) -> bool {
@@ -119,7 +122,7 @@ impl Clock {
     /// the virtual clock to it. Returns the refresh's number and its time since the start.
     pub fn wait_for_refresh(&mut self) -> (u64, Duration) {
         let now = if self.deterministic { self.now } else { self.started.elapsed() };
-        let (number, at) = next_refresh(now);
+        let (number, at) = next_refresh(now, self.refresh_hz);
         if self.deterministic {
             self.now = at;
         } else if let Some(left) = at.checked_sub(self.started.elapsed()) {
@@ -158,10 +161,10 @@ impl Clock {
 }
 
 /// The first refresh after `t` (one exactly at `t` has passed): its number and time.
-fn next_refresh(t: Duration) -> (u64, Duration) {
-    let number = (t.as_nanos() * REFRESH_HZ as u128 / 1_000_000_000) as u64 + 1;
+fn next_refresh(t: Duration, hz: u64) -> (u64, Duration) {
+    let number = (t.as_nanos() * hz as u128 / 1_000_000_000) as u64 + 1;
     // Rounded up to whole nanoseconds, so that from a refresh's own time the next one is next.
-    (number, Duration::from_nanos((number as u128 * 1_000_000_000).div_ceil(REFRESH_HZ as u128) as u64))
+    (number, Duration::from_nanos((number as u128 * 1_000_000_000).div_ceil(hz as u128) as u64))
 }
 
 /// The Mac's offset from UTC in seconds at time `t` (seconds since 1970), from the C library.
@@ -277,12 +280,12 @@ mod tests {
     fn refreshes() {
         // 60 a second, on multiples of 1/60 s (rounded up to the nanosecond): from 0 the next is
         // 16.667 ms, from 20 ms the second, from exactly the second one the third.
-        assert_eq!(next_refresh(Duration::ZERO), (1, Duration::from_nanos(16_666_667)));
-        assert_eq!(next_refresh(Duration::from_millis(20)), (2, Duration::from_nanos(33_333_334)));
-        assert_eq!(next_refresh(Duration::from_nanos(33_333_334)), (3, Duration::from_millis(50)));
-        assert_eq!(next_refresh(Duration::from_secs(1)).0, 61);
+        assert_eq!(next_refresh(Duration::ZERO, 60), (1, Duration::from_nanos(16_666_667)));
+        assert_eq!(next_refresh(Duration::from_millis(20), 60), (2, Duration::from_nanos(33_333_334)));
+        assert_eq!(next_refresh(Duration::from_nanos(33_333_334), 60), (3, Duration::from_millis(50)));
+        assert_eq!(next_refresh(Duration::from_secs(1), 60).0, 61);
         // Deterministic: Flip moves the virtual clock to the refresh.
-        let mut c = Clock::new(true);
+        let mut c = Clock::new(true, REFRESH_HZ);
         c.sleep(5);
         assert_eq!(c.wait_for_refresh().0, 1);
         assert_eq!(c.counter(), 16_666); // microseconds
@@ -293,7 +296,7 @@ mod tests {
 
     #[test]
     fn deterministic_time_moves_only_when_read() {
-        let mut c = Clock::new(true);
+        let mut c = Clock::new(true, REFRESH_HZ);
         assert_eq!(c.filetime(), FILETIME_1970 + VIRTUAL_START_1970 * 10_000_000); // 2000-01-01
         assert_eq!(c.counter(), 1_000); // one reading later: 1 ms
         c.sleep(20);
@@ -301,7 +304,7 @@ mod tests {
         let d = c.local_time();
         assert_eq!((d.year, d.month, d.day, d.day_of_week, d.hour, d.minute, d.second, d.milliseconds), (2000, 1, 1, 6, 0, 0, 0, 23));
         // A second clock sees exactly the same.
-        let mut again = Clock::new(true);
+        let mut again = Clock::new(true, REFRESH_HZ);
         let first: Vec<u64> = (0..5).map(|_| c.counter()).collect();
         for _ in 0..4 {
             again.counter();
@@ -312,7 +315,7 @@ mod tests {
 
     #[test]
     fn real_time_moves_by_itself() {
-        let mut c = Clock::new(false);
+        let mut c = Clock::new(false, REFRESH_HZ);
         let a = c.counter();
         c.sleep(2);
         assert!(c.counter() >= a + 2_000);

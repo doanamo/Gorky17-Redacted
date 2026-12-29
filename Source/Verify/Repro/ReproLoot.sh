@@ -19,7 +19,7 @@ rm -rf "$out"; mkdir -p "$out"
 differ=0
 run() {  # name, saves folder, input, frames, frame to list the items at, options...
     local name="$1" saves="$2" input="$3" frames="$4" dump="$5"; shift 5
-    Build/Game --background --no-metal --deterministic --skip-intro-videos --saves "$out/$saves" \
+    Build/Game --headless --deterministic --skip-intro-videos --saves "$out/$saves" \
         --input "Source/Verify/Inputs/$input.txt" --quit-after-frames "$frames" --dump-items "$dump" \
         --game-folder "$game" "$@" > "$out/$name.txt" 2>&1 || true   # exit code 4: --quit-after-frames
 }

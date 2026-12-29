@@ -13,7 +13,7 @@ game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the settin
 option=${1:?OPTION}; shift
 run() {  # saves folder, frames, game options: instructions, user and system seconds
     mkdir -p "$1"
-    { /usr/bin/time -l Build/Game --background --skip-videos --skip-dialogues --metal-scale 3.5 --saves "$1" \
+    { /usr/bin/time -l Build/Game --background --full-picture --skip-videos --skip-dialogues --metal-scale 3.5 --saves "$1" \
         --quit-after-frames "$2" "${@:3}" --game-folder "$game" 2>&1 || true; } |
         awk '/instructions retired/ {i = $1} / real / {u = $3 + $5} END {print i, u}'
 }

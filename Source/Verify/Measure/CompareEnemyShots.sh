@@ -21,7 +21,7 @@ rm -rf "$S"
 run() { # battle side level options...
     local d="$S/$1/$2" level="$3"; shift 3
     mkdir -p "$d/Saves" "$d/Replays"
-    Build/Game --background --deterministic --skip-intro-videos --skip-dialogues --saves "$d/Saves" --replays "$d/Replays" \
+    Build/Game --headless --deterministic --skip-intro-videos --skip-dialogues --saves "$d/Saves" --replays "$d/Replays" \
         --level "$level" --input Source/Verify/Inputs/BattleSqueaker.txt --quit-after-frames 11500 "$@" \
         --game-folder "$game" > "$d/Log.txt" 2>&1
 }

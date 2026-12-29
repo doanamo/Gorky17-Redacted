@@ -18,10 +18,10 @@ save)
     D=${1:?DIR}; shift
     rm -rf "$D"; mkdir -p "$D/trabant" "$D/battle"
     rm -rf Build/Repro/TrabantSaves; mkdir -p Build/Repro/TrabantSaves
-    Build/Game --background --deterministic --skip-intro-videos --saves Build/Repro/TrabantSaves \
+    Build/Game --background --full-picture --deterministic --skip-intro-videos --saves Build/Repro/TrabantSaves \
         --level 01__port_trabant --input Source/Verify/Inputs/TrabantFacing.txt --metal-scale 3.5 \
         --quit-after-frames 2000 --save-screens "$D/trabant" --screens-every 100 "$@" --game-folder "$game" > "$D/trabant.txt" 2>&1 || true
-    Source/Verify/Repro/ReproBattle.sh --background --deterministic --metal-scale 3 --quit-after-frames 1000 \
+    Source/Verify/Repro/ReproBattle.sh --background --full-picture --deterministic --metal-scale 3 --quit-after-frames 1000 \
         --save-screens "$D/battle" --screens-every 20 "$@" > "$D/battle.txt" 2>&1 || true
     echo "saved $(ls "$D/trabant" | wc -l | tr -d ' ') trabant and $(ls "$D/battle" | wc -l | tr -d ' ') battle pictures in $D"
     ;;

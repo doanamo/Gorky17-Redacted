@@ -16,7 +16,7 @@ rm -rf "$D"
 run() { # name program options...
     local name=$1 program=$2; shift 2
     mkdir -p "$D/$name" "$D/$name-saves"
-    "$program" --background --deterministic --skip-videos --skip-dialogues --saves "$D/$name-saves" --level 03_museum \
+    "$program" --background --full-picture --deterministic --skip-videos --skip-dialogues --saves "$D/$name-saves" --level 03_museum \
         --input Source/Verify/Inputs/LocationChange.txt --metal-scale 2 --quit-after-frames 6000 --quit-after-script 600 \
         --save-screens "$D/$name" --screens-every 100 --game-folder "$game" "$@" > "$D/$name.txt" 2>&1 || true
 }

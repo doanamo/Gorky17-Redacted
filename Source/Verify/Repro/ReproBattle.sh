@@ -5,8 +5,10 @@
 # background, with the cutscene skipped (Source/Verify/Inputs/NewGameSave.txt, a few seconds).
 #
 # Usage (from anywhere): Source/Verify/Repro/ReproBattle.sh [--new-save] [game options]
-#   e.g. Source/Verify/Repro/ReproBattle.sh --background --deterministic --quit-after-frames 1200 --save-screens Build/Repro/Screens
-#   (--background: no window, focus or sound, for unattended repros while the user works on)
+#   e.g. Source/Verify/Repro/ReproBattle.sh --headless --deterministic --quit-after-frames 1200
+#   or, to see it, --background --deterministic --quit-after-frames 1200 --save-screens Build/Repro/Screens
+#   (both: no window, focus or sound, for unattended repros while the user works on; --headless
+#   draws no models: Docs/Testing.md, "Game runs")
 # Game options go to the program (main.rs). Input frames are deterministic-run frames; without
 # --deterministic the game runs in real time in its window, where you can play on.
 # INPUT=file: another input script that starts the same way (default Battle.txt; WideBattleStep.txt).
@@ -47,5 +49,5 @@ Tools/CopySave.sh "$KEPT" 1 Build/Repro/Saves
 # An unattended run's script clicks at fixed places of the picture, also after a hero's walk: no
 # walk camera unless asked for (the first of two switches counts).
 fixed=()
-case " $* " in *" --background "*) fixed=(--no-walk-camera) ;; esac
+case " $* " in *" --background "*|*" --headless "*) fixed=(--no-walk-camera) ;; esac
 exec "$P" --skip-videos --saves Build/Repro/Saves --input "${INPUT:-Source/Verify/Inputs/Battle.txt}" "$@" ${fixed[@]+"${fixed[@]}"} --game-folder "$game"
