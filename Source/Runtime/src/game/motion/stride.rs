@@ -81,6 +81,8 @@ pub struct Places<'a> {
     pub to_turn: f32,
     /// Where it is drawn from the last tick on, while it is known.
     pub way: Option<&'a Way>,
+    /// It comes round a corner.
+    pub corner: bool,
 }
 
 thread_local! {
@@ -269,7 +271,7 @@ impl Stride {
                     });
                     let pose = pose.get_or_insert_with(|| part.standing.clone());
                     let before = feet.clone();
-                    feet.pose(gait, pose, &Moment { drawn, game, frame, step: moved / quicker, ended, time, standing: &part.standing, arrival: self.arrival, left: places.way.map_or(0.0, |way| (way.ticks() - f).max(0.0)) });
+                    feet.pose(gait, pose, &Moment { drawn, game, frame, step: moved / quicker, ended, time, standing: &part.standing, arrival: self.arrival, corner: places.corner, left: places.way.map_or(0.0, |way| (way.ticks() - f).max(0.0)) });
                     if crate::state().log_camera && let Some(x) = character.x().get_checked() {
                         eprintln!("gorky17: feet: tick {tick} obj {:#x} {}", x.place(), feet.moved(&before, gait, drawn, pose));
                     }

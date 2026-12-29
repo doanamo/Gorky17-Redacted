@@ -38,7 +38,7 @@
 
 use super::stride::{self, Stride};
 use super::walk_ease::{self, Places, Way};
-use crate::game::battle::turn_speed::{self, Behind};
+use crate::game::battle::turn_speed::{self, Behind, Does};
 use crate::game::battle::walk_speed;
 use bridge::Var;
 use bridge::battle::BATTLE_RUNNING;
@@ -57,6 +57,9 @@ pub fn walker() -> Option<WorldObject> {
 const JUMP: f32 = 64.0;
 /// A larger turn in one tick is not blended (turning moves about 0.1 radians a tick).
 const TURN: f32 = 1.5;
+
+/// From this share of its full speed on a walking character is on its way: a turn is a corner then.
+const UNDER_WAY: f32 = 0.7;
 
 /// Most ticks between two drawings that are still taken as one slow stretch of walking.
 pub const MAX_GAP: u32 = 8;
@@ -163,15 +166,27 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
                 let mut now = game;
                 now[3] += turn_speed::still_to_turn(character, tick);
                 let walker = blend_now && crate::state().smooth_walking && here.is_fighter();
+                let mut corner = false;
                 if walker && crate::state().planted_feet {
                     // One placed elsewhere faces there at once.
                     if tracks.get(&here).is_some_and(|t| (0..3).any(|i| (now[i] - t.current[i]).abs() > JUMP)) {
                         BEHIND.with(|behind| behind.borrow_mut().remove(&here));
                     }
-                    let on_the_spot = !walk_ease::walks(character) && character.walk_playing().get() == 0;
-                    now[3] -= BEHIND.with(|behind| {
-                        behind.borrow_mut().entry(here).or_insert_with(|| Behind::new(tick, now[3])).follow(tick, now[3], on_the_spot, MAX_GAP)
+                    let step = character.walk_speed().get() * WALK_SCALE.get() * walk_speed::share();
+                    let on_its_way = tracks.get(&here).is_some_and(|t| (t.current[0] - t.previous[0]).hypot(t.current[1] - t.previous[1]) > UNDER_WAY * step);
+                    let does = match walk_ease::walks(character) || character.walk_playing().get() != 0 {
+                        false => Does::Stands,
+                        true if on_its_way => Does::Walks,
+                        true => Does::SetsOff,
+                    };
+                    let left = BEHIND.with(|behind| {
+                        let mut behind = behind.borrow_mut();
+                        let behind = behind.entry(here).or_insert_with(|| Behind::new(tick, now[3]));
+                        let left = behind.follow(tick, now[3], does, MAX_GAP);
+                        corner = behind.corner();
+                        left
                     });
+                    now[3] -= left;
                 }
                 let mut ahead = None;
                 if walker {
@@ -209,7 +224,7 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
                     let to_turn = turn(shown[3], game[3]) + turn_speed::turn_under_way(character);
                     let goes = ahead.map(|(places, ends)| Way::new([&[t.previous, t.current].map(|at| [at[0], at[1]]), &places[..]].concat(), 0.0, ends));
                     STRIDES.with(|strides| {
-                        strides.borrow_mut().entry(here).or_insert_with(|| Stride::new(tick)).before_draw(character, tick, fraction, way, &stride::Places { drawn: shown, game, to_turn, way: goes.as_ref() })
+                        strides.borrow_mut().entry(here).or_insert_with(|| Stride::new(tick)).before_draw(character, tick, fraction, way, &stride::Places { drawn: shown, game, to_turn, way: goes.as_ref(), corner })
                     });
                 }
                 if crate::state().log_camera {

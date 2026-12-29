@@ -208,6 +208,15 @@ own pose blending already is. Player view and switches: `Features.md`.
   turns with the body and stays on its own side of it, so the legs don't cross. Toward the outside it may be much
   farther off: characters stand up to three times as wide as they walk, and lifting such a foot as the walk starts
   leaves both in the air.
+- **Corners:** the game turns a hero by an eighth of a turn within a tick or two, an enemy by its rotSpeed. The body is
+  drawn turning evenly over some 9 ticks (`Behind`, `turn_speed.rs`), little more than the 6 ticks the eased way takes
+  to bend, and the feet on the ground slide round with it: held there, they need twisted legs and extra steps that
+  look worse. A turn while the walk sets off is not held back. Out of a battle the angle wobbles by a degree or two a
+  tick on a straight way, which is no corner.
+- **No leg is stretched:** orders given faster than the character can follow turn the walk back over a foot that stands
+  ahead or to the side. So no foot is held farther from its place in the animation than half a leg's length (`PULLED`),
+  nor much farther than the leg reaches (`DRAGS`): past that it slides. On a straight way a human's standing foot stays
+  within 0.4. The Medusa takes steps as long as its short legs, so for it the limit follows from its walk.
 - **The game's own values that jump** and must not lead the feet: the walk's speed (`walk_velocity`) is cut to what is
   left for the last step of each straight, and stays so while the character turns at a corner, so the longest step of
   the walk counts (`stride.rs`); and the angle, which the end of a unit's turn sets at once, so the feet step to where
@@ -242,7 +251,8 @@ own pose blending already is. Player view and switches: `Features.md`.
   tick, by the game and as drawn; the log's `stride:` lines have the walk's frame, the game's own, the share and how the walk ends once that is known, and its
   `feet:` lines what was found of each model's legs and how far each foot moved over the ground (0 while it `stands`, but for
   the drawing it lands in); `apart` is the way between them to the side, 1 as in the walk, below 0 crossed; `ahead` is
-  how far each is before its hip, in lengths of the leg (both under -0.25: the body has left them behind). Those of a
+  how far each is before its hip, in lengths of the leg (both under -0.25: the body has left them behind); `pulled` is how
+  far each is from its place in the animation, and `long` how long its leg is, both in lengths of the leg. Those of a
   turn on the spot say what is left `to turn`, and for each foot whether it is `held` (moving 0), `steps` or `follows` the
   pose again, how far it is `away` from under the hip, the leg's `twist` and how high the sole is.
 

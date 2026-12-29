@@ -23,7 +23,9 @@
 //!   would turn away from its target and back.
 //!
 //! **On the spot** a turn is drawn no faster than the feet can step round with it (`Behind`,
-//! `DRAWN_SPEED`; feet/turning.rs), a few ticks behind the game. Off with `--no-planted-feet`.
+//! `DRAWN_SPEED`; feet/turning.rs), a few ticks behind the game. At a corner on the way, which the
+//! game takes within a tick or two, it is drawn turning over about a step (`CORNER`), in a battle
+//! and out of it. Off with `--no-planted-feet`.
 //!
 //! The model's turning animation is the game's. Each turn on the spot logs `turn speed: …`,
 //! each unit put straight `turn end: …`.
@@ -207,37 +209,70 @@ fn straighten(turn: f32) -> Vec<f32> {
 /// The full speed a turn on the spot is drawn at (radians a tick): as fast as the feet can step
 /// round with it, a quarter turn in 9 ticks. The heroes' own takes 3.
 const DRAWN_SPEED: f32 = 0.25;
+/// The full speed at a corner on the way (radians a tick), an eighth of a turn in 9 ticks, about a
+/// step; larger ones go quicker, by all of what is left in so many ticks.
+const CORNER: (f32, f32) = (0.12, 7.0);
+/// Out of a battle the game wobbles by up to so much a tick on a straight way (radians).
+const WOBBLE: f32 = 0.04;
 
-/// How far a character's drawing is behind its turn on the spot, for its feet to step round
-/// (motion/feet/turning.rs). The game's angle is the original's.
+/// What a character does as it turns.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Does {
+    Stands,
+    SetsOff,
+    /// It is on its way.
+    Walks,
+}
+
+/// How far a character's drawing is behind its turn on the spot or at a corner, so that its feet
+/// keep up with it (motion/feet/turning.rs, motion/feet.rs). The game's angle is the original's.
 pub struct Behind {
     tick: u32,
     angle: f32,
     /// What it has still to turn as drawn, and how far it turned in the last tick (radians, signed).
     left: f32,
     step: f32,
+    /// The game turned it on the last tick, and what is left is of a corner on its way.
+    turned: bool,
+    corner: bool,
 }
 
 impl Behind {
     pub fn new(tick: u32, angle: f32) -> Self {
-        Behind { tick, angle, left: 0.0, step: 0.0 }
+        Behind { tick, angle, left: 0.0, step: 0.0, turned: false, corner: false }
     }
 
-    /// What is left to turn on `tick`, the game having it at `angle`. Of a turn that isn't
-    /// `on_the_spot` nothing is held back.
-    pub fn follow(&mut self, tick: u32, angle: f32, on_the_spot: bool, most_ticks: u32) -> f32 {
+    /// It comes round a corner, up to the last drawing of the tick it is round.
+    pub fn corner(&self) -> bool {
+        self.corner
+    }
+
+    /// What is left to turn on `tick`, the game having it at `angle`. Nothing is held back of a turn
+    /// that a walk sets off in.
+    pub fn follow(&mut self, tick: u32, angle: f32, does: Does, most_ticks: u32) -> f32 {
         let (gap, turn) = (tick.wrapping_sub(self.tick), signed(self.angle, angle));
         if gap > most_ticks {
             *self = Behind::new(tick, angle);
             return 0.0;
         }
         (self.tick, self.angle) = (tick, angle);
-        if on_the_spot {
+        if gap > 0 {
+            self.corner &= self.left != 0.0 || self.turned;
+        }
+        let turns = turn.abs() > WOBBLE;
+        if turns && !self.turned {
+            self.corner = does == Does::Walks;
+        }
+        if gap > 0 {
+            self.turned = turns;
+        }
+        if does == Does::Stands || self.corner {
             self.left += turn;
         }
         for _ in 0..gap {
             let last = if self.step * self.left > 0.0 { self.step.abs() } else { 0.0 };
-            self.step = eased(last, self.left.abs(), DRAWN_SPEED).min(self.left.abs()).copysign(self.left);
+            let full = if self.corner { (self.left.abs() / CORNER.1).clamp(CORNER.0, DRAWN_SPEED) } else { DRAWN_SPEED };
+            self.step = eased(last, self.left.abs(), full).min(self.left.abs()).copysign(self.left);
             self.left -= self.step;
         }
         self.left
@@ -278,7 +313,7 @@ fn eased(last: f32, left: f32, full: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Behind, DRAWN_SPEED, RAMP, distance, eased, signed, straighten};
+    use super::{Behind, DRAWN_SPEED, Does, RAMP, distance, eased, signed, straighten};
 
     /// The steps of a turn of `angle` from rest.
     fn turn(angle: f32, full: f32) -> Vec<f32> {
@@ -318,7 +353,7 @@ mod tests {
             for tick in 1..30u32 {
                 let step = steps.get(tick as usize - 1).copied().unwrap_or(0.0);
                 angle = (angle + step).rem_euclid(std::f32::consts::TAU);
-                let left = behind.follow(tick, angle, true, 8);
+                let left = behind.follow(tick, angle, Does::Stands, 8);
                 let drawn = last + step - left;
                 assert!(drawn.abs() <= DRAWN_SPEED * 1.02 && drawn * steps[0] >= 0.0, "{drawn} at {tick}");
                 ticks += u32::from(drawn != 0.0);
@@ -327,7 +362,23 @@ mod tests {
             assert!(last == 0.0 && ticks <= 10, "{last} left after {ticks} ticks");
         }
         // A walk's turn isn't held back.
-        assert_eq!(Behind::new(0, 0.0).follow(1, 0.8, false, 8), 0.0);
+        assert_eq!(Behind::new(0, 0.0).follow(1, 0.8, Does::SetsOff, 8), 0.0);
+    }
+
+    #[test]
+    fn a_corner_is_turned_evenly() {
+        // The game takes it in two ticks.
+        for corner in [0.785f32, -0.785, 1.571] {
+            let (mut behind, mut last, mut done) = (Behind::new(0, 0.0), 0.0f32, 0);
+            for tick in 1..40u32 {
+                let game = corner * (tick as f32 / 2.0).min(1.0);
+                let drawn = game - behind.follow(tick, game, Does::Walks, 8);
+                assert!((drawn - last) * corner >= -1e-4 && (drawn - last).abs() < 0.24, "from {last} to {drawn}");
+                done += u32::from((drawn - last).abs() > 1e-4);
+                last = drawn;
+            }
+            assert!((last - corner).abs() < 1e-3 && (8..=15).contains(&done) && !behind.corner(), "{last} after {done} ticks");
+        }
     }
 
     #[test]
