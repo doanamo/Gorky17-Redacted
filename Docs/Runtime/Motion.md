@@ -203,6 +203,10 @@ own pose blending already is. Player view and switches: `Features.md`.
   the other steps into the standing pose as the body stops: the one in the air first, at the speed it has, and the
   other as that lands (at once when it has far to go and the first only glides the last bit). The body glides on for the easing's ticks after the game has stopped, so a longer wait leaves
   both feet behind it.
+- **A stance wider than the walk** (people stand with their feet up to three times as far apart as they walk) waits for the
+  end: the last landing keeps to the walk's own line. The foot that closes up goes out to its place in the second half of
+  that step, when the body hardly moves any more, and the other one takes a small step out once the body has stopped. Put
+  straight where they stand, the feet spread over the last two steps, and the character waddles in with its legs apart.
 - **Turning on the way:** a walk starts before its turn is done, so the body turns over a held foot, by up to half a
   turn. A foot that gets too far to the side of its place lifts early and steps back in a few frames; in the air it
   turns with the body and stays on its own side of it, so the legs don't cross. Toward the outside it may be much

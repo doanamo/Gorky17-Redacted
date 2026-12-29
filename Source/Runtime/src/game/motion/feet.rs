@@ -20,7 +20,7 @@
 //! time, it slides rather than stretch the leg.
 //!
 //! **Arriving:** the walk's end is known some steps before (walk_ease.rs). The last foot to land
-//! ahead does so where it stands afterwards, and the other closes up to it as the body stops
+//! ahead does so as far on as it stands afterwards, and the other closes up to it as the body stops
 //! (`Arrival`); the steps before go a little quicker for that, by a few percent mostly. Where no
 //! landing fits, or a walk ends some other way, one foot after the other steps to its place in the
 //! standing pose once the body stops, the second as the first lands, so that the body doesn't leave
@@ -90,6 +90,9 @@ const SLOWER: f32 = 2.0;
 const CLOSING: f32 = 2.0;
 /// How far ahead that foot lands at least, of the farthest it can.
 const NEAREST: f32 = 0.5;
+/// How much of the closing step is done as its foot starts to go out to where it stands, wider than
+/// it walks: by then the body hardly moves.
+const SPREADS: f32 = 0.5;
 /// The fewest ticks the closing step takes.
 const CLOSES: f32 = 6.0;
 
@@ -536,8 +539,14 @@ impl Arrival {
         self.first == k && (lands - self.lands).abs() < 0.5
     }
 
-    fn stand(&self, now: &Moment) -> Stand {
-        Stand { at: self.end, angle: self.faces, ..now.drawn }
+    /// Where foot `k` comes down at the walk's end: as far ahead as it stands afterwards, but no wider
+    /// than it walks, `spread` of the way from there to its place in the standing pose.
+    fn place(&self, gait: &Gait, k: usize, now: &Moment, spread: f32) -> Flat {
+        let mut at = gait.legs[k].contact.at(now.standing);
+        let [own, other] = [gait.legs[k].side, gait.legs[1 - k].side];
+        let wider = ((at[0] - own) * (own - other).signum()).max(0.0) * (own - other).signum();
+        at[0] -= wider * (1.0 - spread);
+        Stand { at: self.end, angle: self.faces, ..now.drawn }.place(at)
     }
 }
 
@@ -851,7 +860,8 @@ impl Feet {
                 self.step[k] = Step::Closes(Settling { from: self.at[k], high: self.high[k], flying, since: Some((now.time, takes)), done: 0.0 });
             }
             if let Step::Closes(mut step) = self.step[k] {
-                let to = a.stand(now).place(leg.contact.at(now.standing));
+                let done = step.since.map_or(0.0, |(since, takes)| (now.time - since) / takes);
+                let to = a.place(gait, k, now, smooth((done - SPREADS) / (1.0 - SPREADS)));
                 let (at, up) = step.at(now.time, to, leg.ankle.at(now.standing)[1], now.drawn.scale * gait.height, gait.height);
                 self.step[k] = Step::Closes(step);
                 *lift = up - ankle[1] / gait.height;
@@ -864,7 +874,7 @@ impl Feet {
         // Half of the way it is held back over is before its place, half behind.
         let ahead = (now.slip(gait) * stands_on / 2.0).min((reach + hip[2] - ankle[2]).max(0.0));
         let to = [0.0, ahead];
-        let last = now.arrival.filter(|a| a.lands_with(k, lands)).map(|a| a.stand(now).place(leg.contact.at(now.standing)));
+        let last = now.arrival.filter(|a| a.lands_with(k, lands)).map(|a| a.place(gait, k, now, 0.0));
         // On the walk's last step it comes down as it gets there.
         let (gone, gone_last) = (smooth(share), (share + smooth(share)) / 2.0);
         // An order given meanwhile changes where it lands: it goes on from where it is.
@@ -1109,6 +1119,27 @@ mod tests {
             }
             // Where the animation steps as far as the body moves, nothing changes.
             assert_eq!(sank > 0.1, sinks, "{sank} for a step of {step}");
+        }
+    }
+
+    #[test]
+    fn a_wide_stance_waits_for_the_end_of_the_walk() {
+        let gait = Gait::new(&figure(), &walk(), &mut String::new()).unwrap();
+        // Stands three farther out with each foot than it walks.
+        let mut standing = pose([(0.0, -2.0), (0.0, 2.0)]);
+        for (k, leg) in gait.legs.iter().enumerate() {
+            for bone in &leg.foot {
+                standing[bone * 12 + 9] += 3.0 * (leg.side - gait.legs[1 - k].side).signum();
+            }
+        }
+        let drawn = Stand { at: [0.0; 2], angle: 0.0, scale: 1.0, offset: [0.0; 2] };
+        let now = Moment { drawn, game: drawn, frame: 0.0, step: 1.0, ended: None, time: 0.0, standing: &standing, arrival: None, left: 0.0, corner: false };
+        let arrival = Arrival { first: 0, lands: 0.0, rest: 0.0, end: [0.0; 2], faces: 0.0, pace: 1.0 };
+        for (k, leg) in gait.legs.iter().enumerate() {
+            let (narrow, wide) = (arrival.place(&gait, k, &now, 0.0), arrival.place(&gait, k, &now, 1.0));
+            assert!((drawn.side(narrow) - leg.side).abs() < 1e-3, "as it walks");
+            assert!((drawn.side(wide) - leg.contact.at(&standing)[0]).abs() < 1e-3, "as it stands");
+            assert!((narrow[0] - wide[0]).abs() < 1e-3, "as far ahead");
         }
     }
 
