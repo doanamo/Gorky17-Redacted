@@ -9,7 +9,8 @@
 //!
 //! **Here** (Runtime/Light.md, "Animated scenery"):
 //! - **While it moves** a pixel has the nearer of the two depths where the picture shows what moves
-//!   there: where its colour isn't that of the end picture without it (`present`).
+//!   there: where its colour isn't that of the end picture without it (`present`); of a bridge, whose halves
+//!   slide out from its ends, what lies before the gap between them (`Ramp::slid_out`).
 //! - **A bridge**, what moves along a walk link (the characters go straight from one end to the
 //!   other), is made the ground they walk on (`Ramp`): its grating's holes, through which the depths are
 //!   the floor's far below, are closed, and it is moved in depth so that its ends meet the ground they
@@ -35,6 +36,13 @@ const DIFFERENT: i32 = 40;
 const VOTES: i32 = 2;
 /// A bridge's depths lie on a plane but for this much (Z units).
 const FLAT: f32 = 0.01;
+/// The gap between a bridge's halves is this wide (pixels) or closed: so little is as likely some part of the
+/// plate that is like the floor.
+const GAP: usize = 6;
+/// The slants its edges are tried at: how far along the bridge they go for each pixel across it, up to
+/// `SLANTS` steps of this either way.
+const SLANT: f32 = 0.1;
+const SLANTS: i32 = 20;
 /// The share of a sprite's moving pixels that must lie on it, for a bridge.
 const MOSTLY: f32 = 0.7;
 /// Its ends lie no farther in depth from the ground they join than this (Z units).
@@ -157,6 +165,8 @@ fn at_picture(ends: &[Arc<Frame>; 2], pictures: &[Arc<Frame>; 2], shown: &Frame,
         }
         2 * there >= of
     };
+    let moving = !end[0] && !end[1];
+    let out = ramp.filter(|_| moving).map(|r| r.slid_out(&shows));
     let pixels = (0..h)
         .flat_map(|y| (0..w).map(move |x| (x, y)))
         .map(|(x, y)| {
@@ -173,6 +183,7 @@ fn at_picture(ends: &[Arc<Frame>; 2], pictures: &[Arc<Frame>; 2], shown: &Frame,
                 ([_, true], Some((_, with))) => with == 1,
                 ([true, _], None) => return a,
                 ([_, true], None) => return b,
+                (_, Some(_)) => out.as_ref().is_some_and(|out| out[i]),
                 _ => present(x, y),
             };
             match (there, on_ramp) {
@@ -202,9 +213,47 @@ struct Ramp {
     depths: Vec<Option<u16>>,
     /// Which of the two ends has it: 0 the first picture, 1 the last.
     with: usize,
+    /// Each pixel's place along it from its first end and across it (pixels).
+    places: Vec<[f32; 2]>,
 }
 
 impl Ramp {
+    /// Where it is while its halves slide out from its ends, given where the picture `shows` something there
+    /// that the end picture without it hasn't. Pixel by pixel that says little: its plate is here and there like
+    /// the floor behind it, and its painted shadow runs ahead of it as unlike the floor as itself. But both
+    /// halves end in straight lines across it, at one slant: so the gap is the band across it, at any slant,
+    /// with the most pixels like the floor against those unlike it.
+    fn slid_out(&self, shows: &[Option<bool>]) -> Vec<bool> {
+        let seen: Vec<([f32; 2], i32)> = self
+            .places
+            .iter()
+            .zip(&self.depths)
+            .zip(shows)
+            .filter_map(|((place, z), shown)| Some((*place, if (*shown)? { -1 } else { 1 })).filter(|_| z.is_some()))
+            .collect();
+        let (mut most, mut found) = (0, None);
+        for step in -SLANTS..=SLANTS {
+            let slant = step as f32 * SLANT;
+            let along = |p: &[f32; 2]| (p[0] - slant * p[1]).floor() as i32;
+            let Some((first, last)) = seen.iter().map(|(p, _)| along(p)).fold(None, |r, a| Some(r.map_or((a, a), |(b, c): (i32, i32)| (b.min(a), c.max(a))))) else { break };
+            let mut rows = vec![0; (last - first + 1) as usize];
+            for (p, like) in &seen {
+                rows[(along(p) - first) as usize] += like;
+            }
+            let (sum, from, to) = most_in_a_row(&rows);
+            if sum > most {
+                (most, found) = (sum, Some((slant, first + from as i32, first + to as i32)).filter(|_| to - from >= GAP));
+            }
+        }
+        let there = |p: &[f32; 2]| {
+            found.is_none_or(|(slant, from, to)| {
+                let at = (p[0] - slant * p[1]).floor() as i32;
+                at < from || at >= to
+            })
+        };
+        self.places.iter().zip(&self.depths).map(|(p, z)| z.is_some() && there(p)).collect()
+    }
+
     /// The bridge of a sprite (`ends`: its first and last pictures' depths) at map point `at`, if it is one.
     fn find(ends: &[Arc<Frame>; 2], at: [i32; 2]) -> Option<Ramp> {
         let square = WALK_SQUARE.get();
@@ -272,8 +321,29 @@ impl Ramp {
                 whole[i].then_some((z.clamp(level[0], level[1]) * 65535.0) as u16)
             })
             .collect();
-        Some(Ramp { depths, with })
+        let places = (0..w * h)
+            .map(|i| {
+                let p = [place(i)[0] - link[0][0], place(i)[1] - link[0][1]];
+                [(p[0] * way[0] + p[1] * way[1]) / length, (p[0] * way[1] - p[1] * way[0]) / length]
+            })
+            .collect();
+        Some(Ramp { depths, with, places })
     }
+}
+
+/// The stretch of `values` with the largest sum: that, its start and its end (exclusive).
+fn most_in_a_row(values: &[i32]) -> (i32, usize, usize) {
+    let (mut best, mut sum, mut from) = ((0, 0, 0), 0, 0);
+    for (i, v) in values.iter().enumerate() {
+        if sum <= 0 {
+            (sum, from) = (0, i);
+        }
+        sum += v;
+        if sum > best.0 {
+            best = (sum, from, i + 1);
+        }
+    }
+    best
 }
 
 /// The map's Z (0..1) at a map point: the ground's where a link ends.
@@ -344,7 +414,7 @@ fn closed(shape: &[bool], w: i32, h: i32) -> Vec<bool> {
 mod tests {
     use super::*;
 
-    const W: usize = 60;
+    const W: usize = 120;
     const H: usize = 30;
 
     fn frame(f: impl Fn(usize, usize) -> u16) -> Arc<Frame> {
@@ -353,17 +423,19 @@ mod tests {
 
     /// A bridge across the middle rows, every fourth pixel a hole, over a floor at Z 60000.
     fn bridge() -> ([Arc<Frame>; 2], [Arc<Frame>; 2]) {
-        let there = |x: usize, y: usize| (10..20).contains(&y) && (x + 2 * y) % 4 != 0;
-        let depths = [frame(|_, _| 60000), frame(move |x, y| if there(x, y) { 50000 + 50 * x as u16 } else { 60000 })];
+        let there = |x: usize, y: usize| (9..21).contains(&y) && (x + 2 * y) % 4 != 0;
+        let depths = [frame(|_, _| 60000), frame(move |x, y| if there(x, y) { 50000 + 25 * x as u16 } else { 60000 })];
         let pictures = [frame(|_, _| 0xffff), frame(move |x, y| if there(x, y) { 0 } else { 0xffff })];
         (depths, pictures)
     }
+
+    const LINK: [[f32; 2]; 2] = [[0.0, 15.0], [W as f32, 15.0]];
 
     #[test]
     fn a_bridge_meets_the_ground_at_both_ends_without_holes() {
         let (depths, pictures) = bridge();
         let ground = [49000.0 / 65535.0, 52000.0 / 65535.0];
-        let ramp = Ramp::along(&depths, [[0.0, 15.0], [60.0, 15.0]], ground).unwrap();
+        let ramp = Ramp::along(&depths, LINK, ground).unwrap();
         assert_eq!(ramp.with, 1);
         let last = at_picture(&depths, &pictures, &pictures[1], Some(&ramp));
         for x in 2..W - 2 {
@@ -377,18 +449,28 @@ mod tests {
     }
 
     #[test]
-    fn a_moving_bridge_is_only_where_its_picture_shows_it() {
+    fn a_moving_bridges_halves_end_where_their_picture_does() {
         let (depths, pictures) = bridge();
-        let ramp = Ramp::along(&depths, [[0.0, 15.0], [60.0, 15.0]], [0.75, 0.8]).unwrap();
-        let half = frame(|x, y| if x < 30 { pictures[1].pixels[y * W + x].unwrap() } else { 0xffff });
-        let z = at_picture(&depths, &pictures, &half, Some(&ramp));
-        assert!((2..27).all(|x| z.pixels[15 * W + x].unwrap() < 60000));
-        assert!((33..W).all(|x| z.pixels[15 * W + x] == Some(60000)));
+        let ramp = Ramp::along(&depths, LINK, [0.75, 0.8]).unwrap();
+        // One half up to 40, with a patch like the floor in it; the other from 90; a shadow at 60 to 66 on
+        // one side of the bridge.
+        let shown = frame(|x, y| match x {
+            20..26 if y < 14 => 0xffff,
+            0..40 | 90.. => pictures[1].pixels[y * W + x].unwrap(),
+            60..66 if y > 16 => 0x8410,
+            _ => 0xffff,
+        });
+        let z = at_picture(&depths, &pictures, &shown, Some(&ramp));
+        for y in 10..20 {
+            let there: Vec<usize> = (2..W - 2).filter(|x| z.pixels[y * W + x].unwrap() < 60000).collect();
+            assert!((2..38).chain(92..W - 2).all(|x| there.contains(&x)), "{y}: {there:?}");
+            assert!((42..88).all(|x| !there.contains(&x)), "{y}: {there:?}");
+        }
     }
 
     #[test]
     fn what_is_no_plane_along_the_link_is_no_bridge() {
         let depths = [frame(|_, _| 60000), frame(|x, y| if (5..25).contains(&y) { 30000 + ((x * 7919 + y * 104729) % 20000) as u16 } else { 60000 })];
-        assert!(Ramp::along(&depths, [[0.0, 15.0], [60.0, 15.0]], [0.75, 0.8]).is_none());
+        assert!(Ramp::along(&depths, LINK, [0.75, 0.8]).is_none());
     }
 }

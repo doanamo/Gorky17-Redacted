@@ -149,6 +149,10 @@ background".
 - **While it moves** a pixel has the nearer of the two depths where its colour isn't that of the end picture without the
   moving thing, by the majority of the 5 × 5 pixels around. What moves where neither end picture has it (the train
   farther along its track) has no depths of its own.
+- **The bridge has a painted shadow** in its pictures, soft, on the disc and the floor to its lower left. It runs ahead
+  of the halves as they slide out, and its darkest part passed for a piece of bridge, while the plate is in places like
+  the disc behind it. But the halves end in straight lines across the bridge, at one slant: so the gap between them is
+  the band across it, at any slant, with the most pixels like the bare floor against those unlike it.
 - **The bridge is a ramp:** its ends lie at different heights, and a walk link joins them, along which the characters go in a
   straight line of depth from one end to the other. Its painted plate lies 0.008 to 0.026 (Z) deeper than their feet, as
   much as a lower floor, and through its grating's holes the depths are the floor's far below: the shadows on it came and
