@@ -17,7 +17,7 @@
 //! The slider's handle is the scroll bars' turned sideways (`handle`); the arrows look as the
 //! sprite's own - and + (`arrow`). The dialog is in the middle of the screen, also of a wide frame.
 //!
-//! `--no-give-slider` turns it off; the original's looks keep the original dialog.
+//! `--no-new-item-transfer` turns it off; the original's looks keep the original dialog.
 
 use crate::game::items::{item_badges, item_list};
 use crate::platform::mac::cursor::{Frame, guest_frame};
@@ -131,7 +131,7 @@ static GRAB: AtomicI32 = AtomicI32::new(0);
 
 /// Hook on `count_dialog_update`: the original's, with the buttons here.
 pub fn update(this: CountDialog) -> Flow<u32> {
-    if !state().give_slider || crate::render::original_look::live() {
+    if !state().new_item_transfer || crate::render::original_look::live() {
         return Flow::RunOriginal;
     }
     let play = |sound| sound_slot_play(sound, INTERFACE_SOUND_PLACE, 1.0);
@@ -195,7 +195,7 @@ pub fn update(this: CountDialog) -> Flow<u32> {
 
 /// Hook on `count_dialog_draw`: the original's, on the panel here.
 pub fn draw(this: CountDialog) -> Flow {
-    if !state().give_slider || crate::render::original_look::drawing() {
+    if !state().new_item_transfer || crate::render::original_look::drawing() {
         return Flow::RunOriginal;
     }
     let Some(art) = this.sprites().get().and_then(art) else { return Flow::RunOriginal };

@@ -10,7 +10,7 @@
 //! and before the held item; on the panel with the strip under each portrait (`portrait.rs`,
 //! `strip_place`). The count dialog (count_dialog.rs) has its own numbers on its portraits.
 //!
-//! `--no-give-counts` turns it off; the original's looks don't have it.
+//! `--no-new-item-transfer` turns it off, with the count dialog's new look; the original's looks don't have it.
 
 use crate::game::items::item_badges;
 use crate::state;
@@ -27,7 +27,7 @@ use std::sync::Mutex;
 static DRAWN: Mutex<[i32; 8]> = Mutex::new([0; 8]);
 
 fn enabled() -> bool {
-    state().give_counts && !crate::render::original_look::drawing()
+    state().new_item_transfer && !crate::render::original_look::drawing()
 }
 
 /// The item being given from the battle panel.

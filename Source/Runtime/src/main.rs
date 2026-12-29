@@ -515,10 +515,9 @@ pub struct State {
     pub trackpad_scrolling: bool,
     /// The inventory's bag laid out and scrolled by rows (bag_rows.rs).
     pub bag_rows: bool,
-    /// The dialog asking how many to give with a slider and both heroes (count_dialog.rs).
-    pub give_slider: bool,
-    /// How many of a held or given item each hero has, on the portraits (give_counts.rs).
-    pub give_counts: bool,
+    /// Giving items: the dialog asking how many with a slider and both heroes (count_dialog.rs), and
+    /// how many of a held or given item each hero has on the portraits (give_counts.rs).
+    pub new_item_transfer: bool,
     /// --no-span-patch: the Software Renderer's call (`software::SPAN_PATCH_SLIP`) applies
     /// the wrong patcher to a copied span routine, as in the original; the copy check then stops
     /// the program (span_patch.rs).
@@ -1383,8 +1382,7 @@ fn game() {
         continue_entry: on("--continue-entry"),
         trackpad_scrolling: on("--trackpad-scrolling"),
         bag_rows: on("--bag-rows"),
-        give_slider: on("--give-slider"),
-        give_counts: on("--give-counts"),
+        new_item_transfer: on("--new-item-transfer"),
         original_span_patch: flag("--no-span-patch"),
         original_inventory: !on("--return-held-item"),
         original_console: !on("--easy-console"),
