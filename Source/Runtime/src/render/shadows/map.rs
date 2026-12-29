@@ -1098,10 +1098,11 @@ fn vertex_facing_into(model: &[[f32; 3]], faces: impl Iterator<Item = [u32; 3]> 
 
 /// How dark a fully shadowed pixel gets (the twin times 1 − this), and how far nearer the light
 /// than a receiver the map must be to shade it (camera units: against each surface shading
-/// itself). First guesses, to be tuned against the game's own shadows.
-/// One for the walk and battles: 0.35 is too faint for the walk, 0.55 too dark, and 0.45 suits
-/// both.
-const STRENGTH: f32 = 0.45;
+/// itself). One strength for the walk and battles, chosen by eye with the ground mist, which pales
+/// the shadows under it (mist.metal darkens the mist in them by the same strength).
+const STRENGTH: f32 = 0.67;
+/// The most `--shadow-strength` makes of it: a shadow is never quite black.
+const MOST: f32 = 0.9;
 const BIAS: f32 = 0.003;
 /// The light's radius by its distance, times `--shadow-penumbra` (0.075): what casts a shadow
 /// from a distance d along the light softens its edge by this times d each way.
@@ -1235,7 +1236,7 @@ fn shadow_pass(own: bool) -> bool {
             perspective: PERSPECTIVE.get() as u32,
             slope: line.slope,
             offset: line.offset,
-            strength: s.shadow_strength * STRENGTH,
+            strength: (s.shadow_strength * STRENGTH).min(MOST),
             bias: BIAS / view.depth_range,
             feet: feet.len() as u32,
             light_size,

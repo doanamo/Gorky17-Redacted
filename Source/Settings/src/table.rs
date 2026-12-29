@@ -514,7 +514,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         section: "Shadows",
         name: "shadow-body",
-        default: "0.75",
+        default: "0.5",
         kind: Kind::Number { min: 0.0, max: 1.0 },
         description: "How dark characters' real shadows on their own bodies are, 0-1.",
     },

@@ -150,17 +150,22 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   they take the mist itself. Each cell needs its own bend of the wisps: eased between a column's foot and its top, the
   banks' shadows fell elsewhere. The light stands to the upper right, as the clouds' moon, in every
   location (the painting tells no direction), but lower (`MIST_LEAN`): on the moon's own steep way the mist is too thin a layer for its shadows to show.
-- **The casters' shadows fall into it:** where the shadow pass ran, each cell is looked up in its shadow map and keeps
-  0.2 of its light in shadow, so who stands in the mist throws a soft shadow through it. Without this the mist hid the
-  shadows on the ground and the characters floated: the game's own flat shadows, drawn after the mist with
+- **The casters' shadows fall into it:** where the shadow pass ran, each cell is looked up in its shadow map and loses
+  light in shadow, most of the moon's and the lamps' and less of the sky's, so who stands in the mist throws a soft shadow
+  through it. How much goes by the shadows' strength (`MIST_SHADE`): the mist lies over the ground's shadow, so with only
+  the ground darkened a stronger shadow stays washed out. Under a cloud it keeps more of them than the ground does
+  (`MIST_SHADE_KEPT`; `Light.md`, "Shadow maps"), or who stands in thick mist there has none (the city crossing).
+  Without shadows in it the mist hid the shadows on the ground and the characters floated: the game's own flat shadows, drawn after the mist with
   `--no-real-shadows`, anchored them better than no shadow at all. A cell's place in the shadows' camera space comes
   from the scenery depth the ground's fit gives it, through the location's line bent to each caster's feet as the
   shadow pass bends it (`Light.md`, "Shadow maps"), or the shadows start a dozen pixels off.
-- **The clouds stop the moon's light only,** by the sky's share of the light on the ground below (`Light.md`, "Cloud
-  shadows"), each level asking for the cloud at its own height. What the sky gives from all around stays, cooler and
-  dimmer, so a cloud's shadow lies on the mist as shade, and the ground's darkness shows only in the mist's gaps. The
-  mist must not stay as pale there as elsewhere: it hides most of the ground, so it hid the cloud too, and only the characters went dark,
-  nearly black in pale mist (`01_port`, by the helicopter, as the old man leaves).
+- **The moon's light gives the mist its form, a cloud takes it:** by the sky's share of the light on the ground below
+  (`Light.md`, "Cloud shadows"), each level asking for the cloud at its own height, the mist goes over to the colour of
+  the shaded ground under it (`MIST_MUTED`). Its waves are seen by how much paler than the ground it is: with the sky's
+  light left to it they stood out more under a cloud than in the moonlight, and darkened only as much as the ground they
+  stay as clear against it. Pale mist also hides the cloud's shadow, as it covers most of the ground, and the
+  characters stand nearly black in it (`01_port`, by the helicopter, as the old man leaves). Check: the city crossing with
+  `--ground-mist-debug 3 --no-god-rays`, the mist's light flat under the clouds.
 - **Colour:** the sky's and the moon's light are only as strong as the painted light there, and take most of their hue
   from it (`MIST_TINT`), never bluer than the moon's own. In fixed cool colours the mist lay over warm ground as a grey
   film and took a third of the picture's saturation in `04_city`. Where nearly nothing is painted (the sea) they stay

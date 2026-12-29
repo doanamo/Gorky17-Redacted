@@ -52,10 +52,15 @@
 #define MIST_LEE_LOW 0.22
 #define MIST_BOW 0.3
 // The mist's height where it is thinnest, as a share of the crests'; how much the lumps add to it
-// and take from it, and how much light is left in a character's or an object's shadow.
+// and take from it. In a character's or an object's shadow the mist keeps 1 - the shadow pass's
+// strength (render/shadows/map.rs) to these powers of the moon's and the lamps' light and of the sky's.
 #define MIST_LOW 0.14
 #define MIST_EAT 1.3
-#define MIST_SHADE 0.2
+#define MIST_SHADE 2.47
+#define MIST_SHADE_SKY 1.47
+// How much of the shadows the mist keeps under a full cloud. More than the ground does (`SHADOW_KEPT`):
+// its moonlight has the cloud taken off already, and it lies over the ground's shadow and would hide it.
+#define MIST_SHADE_KEPT 0.75
 struct Mist {
     float4 view; float4 map; float4 ground; float4 pitch; float4 drift; float4 warp; float4 body; float4 flow; float4 tone; float4 more;
     float4 light_at[MIST_LIGHTS]; float4 light_colour[MIST_LIGHTS];
@@ -139,6 +144,9 @@ struct MistVolume { float4 first; float4 size; };
 #define MIST_SKY 0.20
 #define MIST_SKY_COLOUR float3(0.76, 1.04, 1.24)
 #define MIST_SKY_LOW 0.45
+// How fast the mist goes over to the colour of the shaded ground below it as a cloud takes the light
+// (at `cloud-shadow-strength` 1 wholly under a full one).
+#define MIST_MUTED 1.1
 // All of it but the light of attacks and fire: how bright the mist is on the whole.
 #define MIST_LEVEL 0.58
 // The moon's colour on the mist (paler than the sky's), and how much of its light the mist gives.
@@ -253,7 +261,9 @@ kernel void mist_light(texture3d<float, access::write> out [[texture(0)]], textu
         }
         float through = exp(-MIST_TAKES * passed);
         float open = 1.0;
+        float2 shade = 1.0;
         if (m.standing.y != 0.0) {
+            shade = pow(1.0 - sp.strength, float2(MIST_SHADE, MIST_SHADE_SKY));
             float seen = m.map.w == 2.0 ? z0 - z * m.pitch.y / m.ground.w : m.ground.x + (m.ground.y - z) / max(across_y, 1e-3);
             float4 clip = light_clip(sp, camera_point(g, (seen - sp.offset - bent) / sp.slope, sp));
             float2 uv = map_uv(clip);
@@ -262,8 +272,7 @@ kernel void mist_light(texture3d<float, access::write> out [[texture(0)]], textu
         float4 cell = glow.sample(near_edge, below / (m.pitch.w * float2(glow.get_width(), glow.get_height())));
         float3 painted = m.tone.w * cell.rgb * cell.rgb;
         float bright = dot(painted, float3(0.2126, 0.7152, 0.0722));
-        // The clouds stand in the moon's way only: what the sky and the lamps give stays, so the mist is
-        // seen in their shadows too, dimmer and cooler.
+        // The clouds stand in the moon's way only; what the sky gives is muted under them below.
         float share = 0.0, cloud = 0.0, dimmed = 1.0;
         if (clouds.kind != 0.0) {
             share = cloud_share(below, clouds, sky).x;
@@ -278,8 +287,14 @@ kernel void mist_light(texture3d<float, access::write> out [[texture(0)]], textu
         float3 moon = share * bright * MIST_MOON_GAIN * mix(MIST_MOON_COLOUR, hue, tint) * (1.0 - clouds.strength * cloud);
         float3 lamps = (1.0 - share) * MIST_LAMP_GAIN * mix(painted, float3(bright), MIST_LAMP_PALE);
         float3 around = (m.tone.rgb + MIST_SKY * mix(painted, bright * mix(MIST_SKY_COLOUR, hue, tint), 0.5 + 0.45 * share)) * mix(MIST_SKY_LOW, 1.0, saturate(z / (0.6 * top)));
-        float3 c = (moon + lamps) * through * mix(MIST_SHADE, 1.0, open) + around * mix(0.6, 1.0, open);
+        float taken = clouds.strength * cloud * share;
+        shade = mix(shade, 1.0, (1.0 - MIST_SHADE_KEPT) * taken);
+        float3 c = (moon + lamps) * through * mix(shade.x, 1.0, open) + around * mix(shade.y, 1.0, open);
         c *= MIST_LEVEL * dimmed;
+        // Under a cloud the mist goes over to the colour of the shaded ground below it: its waves are seen by
+        // how much they differ from that, and only the moon's light is to give it form.
+        float3 ground = cell.rgb * cell.rgb * (1.0 - taken) * mix(shade.y, 1.0, open);
+        c = mix(c, ground, saturate(MIST_MUTED * taken));
         float3 here = float3(place, z);
         for (int i = 0; i < int(m.more.x); i++) {
             float3 to = m.light_at[i].xyz - here;

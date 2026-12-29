@@ -1259,6 +1259,17 @@ static float cloud_light(float2 pixel, float d, const device float *scenery, tex
     if (c.debug == 3.0) return 0.0;
     return pow(1.0 - c.strength * cloud * share, 1.0 / 2.2);
 }
+// The light left at a pixel by the clouds and by the shadows together (factors on its gamma-encoded
+// colour). On the ground both stop the same moonlight, so the one takes only what the other leaves
+// of it, down to the darker of the two; but `SHADOW_KEPT` of their product, or who stands under a
+// cloud would have no shadow at the feet and float. A body has the product: its shading is its shape.
+#define SHADOW_KEPT 0.5
+static float clouds_and_shadow(float cloud, float shadow, bool character, constant ShadowParams &s) {
+    if (character) return cloud * shadow;
+    float darkest = pow(1.0 - s.strength, 2.2), c = pow(cloud, 2.2);
+    float both = c <= darkest ? c : darkest + (c - darkest) * saturate((pow(shadow, 2.2) - darkest) / (1.0 - darkest));
+    return mix(pow(both, 1.0 / 2.2), cloud * shadow, SHADOW_KEPT);
+}
 // Where the point at height `up` on the way from the camera to game position `g` stands over the
 // ground (`location_place`'s `place`, for a height instead of a depth).
 static float2 ray_place(float2 g, float up, constant Clouds &c) {
@@ -1342,7 +1353,9 @@ fragment float2 fragment_shadow_light(Plain in [[stage_in]], SHADOW_INPUTS) {
     float d = depth.read(uint2(in.position.xy));
     float under = cloud_light(in.position.xy, d, scenery, fine, low, plane, s, clouds, f, sky, pattern, smooth);
     float rays = cloud_rays(in.position.xy, d, clouds, f, pattern);
-    return float2(s.only_clouds != 0 ? under : under * shadow_light(in.position.xy, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, 0).x, rays);
+    if (s.only_clouds != 0) return float2(under, rays);
+    bool body = before_scenery(game_position(in.position.xy, f), d, scenery, fine, low, plane, s.fine_scenery != 0);
+    return float2(clouds_and_shadow(under, shadow_light(in.position.xy, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, 0).x, body, s), rays);
 }
 
 // `--shadow-light-scale N`: the light at every Nth twin pixel (texel i: twin pixel N i + N / 2),
@@ -1354,7 +1367,7 @@ fragment float4 fragment_shadow_light_low(Plain in [[stage_in]], SHADOW_INPUTS, 
     float rays = cloud_rays(pixel + 0.5, d, clouds, f, pattern);
     float body = before_scenery(game_position(pixel + 0.5, f), d, scenery, fine, low, plane, s.fine_scenery != 0) ? 1.0 : 0.0;
     if (s.only_clouds != 0) return float4(under, d, rays, body);
-    return float4(under * shadow_light(pixel + 0.5, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, 0).x, d, rays, body);
+    return float4(clouds_and_shadow(under, shadow_light(pixel + 0.5, depth, map, scenery, fine, low, plane, s, feet, f, smooth, facing, owners, min_map, 0).x, body > 0.5, s), d, rays, body);
 }
 
 // Light worked out for some of the pixels, scaled up to every one: the 2 x 2 nearest texels, bilinear, each only

@@ -698,11 +698,11 @@ pub struct State {
     /// `--profile-shadows`: the shadow maps' stages timed, averages per frame every 600 frames
     /// (render/shadows/map.rs, `Profile`); the GPU work of the map and facing passes waited for.
     pub profile_shadows: bool,
-    /// `--shadow-strength F`: the shadows' darkness times F (default 1: 0.45; render/shadows/map.rs).
+    /// `--shadow-strength F`: the shadows' darkness times F (default 1: 0.67, at most 0.9; render/shadows/map.rs).
     pub shadow_strength: f32,
     /// `--shadow-body F`: the share of that darkness on the characters, their own lighting and
-    /// shadows cast on them (default 0.75, about the battle's earlier 0.35; 1 as dark as on the
-    /// ground).
+    /// shadows cast on them (default 0.5; 1 as dark as on the ground, where a body turned from
+    /// the light goes nearly black).
     pub shadow_body: f32,
     /// `--shadow-debug N`: the shadow pass shows what it decided (1: character red, scenery green;
     /// 2: shadowed red, in front of the map's caster green, no caster (on the scenery: lit) blue; 3: no shadows at all;

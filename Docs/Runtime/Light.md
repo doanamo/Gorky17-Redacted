@@ -121,6 +121,10 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
   way to the light says nothing: there it crossed the floor's height out over the water. Its depths put a walkway's
   floor within 1.5 units of its characters' ground and the water beside it 2 to 4 lower. `--shadow-debug 11` shows the
   height against the nearest caster's ground (within 1.5 green, below red, above blue).
+- **Under a cloud's shadow they fade** (`clouds_and_shadow`): both stop the same moonlight, so the ground is to be no
+  darker than the darker of the two leaves it. Multiplied, a hero's shadow under a cloud was a black streak (the city
+  highway). Half of the product stays (`SHADOW_KEPT`): without it characters under a thick cloud have no shadow at the
+  feet and float. Bodies keep the product, as their shading gives them their shape.
 - **Characters' own lighting:** the original lights bodies evenly. The walk's matrices share no space with true angles
   (a plain scale times an isometric projection), so n · L is computed in model space, with each corner's normal summed
   over the faces at its position. The light is the previous frame's.
@@ -379,8 +383,7 @@ location: `render/ground.rs` (every background's kind and numbers), the shader's
   the sky alone, past that the share falls slowly, and the brightest keep half. So dimly lit scenery goes nearly as dark
   as unlit ground and only a lamp's bright pool stands out of a shadow. **Known gap:** a pool of bright white moonlight passes for a lamp's.
 - **A cloud takes less from who stands there than from the ground** (`BODY`), a second share in the same texture. The
-  ground mist lies over the ground and keeps it pale, never over a body, and the characters' clothes are darker than
-  most ground: with the ground's share they stood black on ground that could still be seen. It is only a little less, as
+  characters' clothes are darker than most ground: with the ground's share they stood black on ground that could still be seen. It is only a little less, as
   a cloud must be seen to darken who it passes over: at 0.6 the characters looked lit all the time. Where the painting
   is dark it takes less again (`BODY_DARK`): the scenery's light has darkened the body for that darkness already, and
   there is no moonlight for a cloud to stop. The shadow's edge is narrower on a body: the ground's is about as wide as
