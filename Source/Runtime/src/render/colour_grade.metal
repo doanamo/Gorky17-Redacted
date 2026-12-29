@@ -50,10 +50,14 @@ fragment float4 fragment_colour_grade(Plain in [[stage_in]], float4 under [[colo
     // spots of a bright place, and little in those of a half-lit one; the darker, the more. Hardly ever more than the pixel's own light, or it would lift the blacks to grey.
     if (film.x > 0.0) {
         y = dot(c, float3(0.2126, 0.7152, 0.0722));
-        float most_grain = min(0.0532 * (1.0 - smoothstep(0.02, 0.17, y)), 1.26 * y);
+        // A strong red or blue is far darker by `y` than it looks, and the grain, a share of the colour, as much too
+        // strong on it: there its brightest channel tells how dark it is. Wood, skin and stone keep `y`.
+        most = max(c.r, max(c.g, c.b));
+        float dark = mix(most, y, smoothstep(0.30 * most, 0.45 * most + 0.0001, y));
+        float most_grain = min(0.0532 * (1.0 - smoothstep(0.02, 0.17, dark)), 1.26 * dark);
         float3 round = place.sample(blend, in.position.xy / values.yz).rgb;
         most_grain *= 1.0 - 0.75 * smoothstep(0.03, 0.08, max(round.r, max(round.g, round.b)));
-        c *= 1.0 + film.x * (1.0 - used) * mix(1.0, 0.6, body) * most_grain * film_grain(in.position.xy / film.z, uint(film.y)) / max(y, 0.001);
+        c *= 1.0 + film.x * (1.0 - used) * mix(1.0, 0.6, body) * most_grain * film_grain(in.position.xy / film.z, uint(film.y)) / max(dark, 0.001);
     }
     // A grain of under one of the picture's 256 levels, against bands in the dark.
     float grain = fract(52.9829189 * fract(dot(floor(in.position.xy), float2(0.06711056, 0.00583715)))) - 0.5;

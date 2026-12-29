@@ -449,6 +449,11 @@ Direct3D (Metal) only, not in F1's original look; the last step over the scene (
   half-lit ground, in its cracks and dark texture, so it gives way where the place around is lit too, already well below
   what counts as a bright place (`used_to_light`). It changes 24 times a second, whatever the frame rate, or at 120 it blurs to nothing; the
   bodies have less of it, and a grain keeps its size on the screen at any resolution.
+- **How dark a strong red or blue is, its brightest channel tells the grain,** not its luminance: the weights are for linear light,
+  and on the picture's gamma-encoded values they make pure red a fifth as bright as a grey of the same level, where about half is
+  right. So lit red cloth counted as deep shadow, and as the grain is a share of the colour, it was also several times too
+  strong there. Only colours whose luminance is under 0.45 of their brightest channel are treated so: wood, skin and
+  stone lie above. Check: the red cloth on the wall in the museum's hall is as clean as with `--no-film-grain`.
 - **Nothing gets bluer:** the light has a trace of warmth. Cool shadows made the mist look blue.
 - **Check:** `--full-picture --save-screens` with `--start-look hardware`, with and without `--no-colour-grade`: the darkest quarter
   lies between the ungraded picture's and the original's, and the chroma over the brightness lies between the ungraded
