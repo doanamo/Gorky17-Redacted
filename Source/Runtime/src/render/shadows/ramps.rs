@@ -35,6 +35,8 @@ const STEPS: f32 = 0.3;
 const HOLES: usize = 3;
 const HOLE: usize = 2;
 const OPEN: f32 = 0.7;
+/// A row with a hole this much longer than those by the link is partly the floor beside the stairs.
+const LONGER: f32 = 1.3;
 /// The share of a ramp over which the shadows on lower floors fade out toward an upper floor.
 const FADES: f32 = 0.3;
 /// How far feet may lie off a ramp's depth to walk on it (Z units).
@@ -221,29 +223,34 @@ fn find_in(depths: &[u16], rect: [usize; 4], link: [[f32; 2]; 2]) -> Option<Ramp
         }
     }
     let middle = ASIDE as usize;
+    let mut by_link: Vec<usize> = rows[middle - 8..middle + 8].iter().map(|r| holes(r).1).collect();
+    by_link.sort_unstable();
+    let longest = LONGER * by_link[by_link.len() / 2] as f32;
     let steps = |r: &Vec<Option<bool>>| {
         let (all, steps) = (r.iter().flatten().count(), r.iter().flatten().filter(|&&hole| !hole).count());
-        steps > 0 && steps as f32 >= STEPS * all as f32
+        steps > 0 && steps as f32 >= STEPS * all as f32 && holes(r).1 as f32 <= longest
     };
     let up = rows[middle..].iter().take_while(|r| steps(r)).count();
     let down = rows[..middle].iter().rev().take_while(|r| steps(r)).count();
-    let open = rows[middle - down..middle + up].iter().filter(|r| holes(r) >= HOLES).count();
+    let open = rows[middle - down..middle + up].iter().filter(|r| holes(r).0 >= HOLES).count();
     ramp.sides = [-(down as f32), up as f32];
     (up + down >= 8 && open as f32 >= OPEN * (up + down) as f32).then_some(ramp)
 }
 
-/// The holes between steps in a row along stairs (each pixel: whether it is a hole's, none unknown).
-fn holes(row: &[Option<bool>]) -> usize {
-    let (mut count, mut long, mut step) = (0, 0, false);
+/// The holes between steps in a row along stairs (each pixel: whether it is a hole's, none unknown): how many,
+/// and the longest one's pixels.
+fn holes(row: &[Option<bool>]) -> (usize, usize) {
+    let (mut count, mut longest, mut long, mut step) = (0, 0, 0, false);
     for hole in row.iter().flatten() {
         if *hole {
             long += 1;
         } else {
             count += (step && long >= HOLE) as usize;
+            longest = if step { longest.max(long) } else { longest };
             (long, step) = (0, true);
         }
     }
-    count
+    (count, longest)
 }
 
 /// A plane moved in depth so that it meets a ramp's ends.
@@ -269,6 +276,14 @@ const PIECES: usize = 24;
 const OUTSIDE: f32 = 160.0;
 
 impl Bridge {
+    /// From and to along the link, as `reach`, of its longer piece while there is a gap in it.
+    pub fn longer(&self) -> [f32; 2] {
+        let ([first, last], Some([from, to, slant])) = (self.reach, self.gap) else { return self.reach };
+        let aside = 0.5 * slant * (self.ramp.sides[0] + self.ramp.sides[1]);
+        let (from, to) = ((from + aside).clamp(first, last), (to + aside).clamp(first, last));
+        if from - first > last - to { [first, from] } else { [to, last] }
+    }
+
     /// The triangles that cast its shadow, wound both ways (the map keeps the faces turned from the
     /// light): `camera` gives a map point's place in camera space for a Z, `outside` how far off the frame it lies.
     pub fn triangles(&self, camera: impl Fn([f32; 2], f32) -> [f32; 3], outside: impl Fn([f32; 2]) -> f32) -> Vec<[f32; 3]> {
@@ -329,7 +344,13 @@ mod tests {
             let walked = 0.55 + (p[1] - 40.0) * 0.05 / 120.0;
             assert!((z - walked).abs() < 0.002, "{y}: {z} {walked}");
         }
-        // Beside them, and what stands before them, stays.
+        // Beside them, and what stands before them, stays. Also where they are narrower toward one end.
+        let mut narrow = depths.clone();
+        for y in 85..160 {
+            narrow[y * 200 + 110..y * 200 + 121].fill((0.6 * 65535.0) as u16);
+        }
+        let narrow = find_in(&narrow, RECT, LINK).unwrap();
+        assert!((narrow.sides[1] - narrow.sides[0] - 30.0).abs() <= 3.0, "{:?}", narrow.sides);
         assert_eq!(laid(&ramps, [140.5, 100.5], 0.6), 0.6);
         assert_eq!(laid(&ramps, [100.5, 100.5], 0.5), 0.5);
     }

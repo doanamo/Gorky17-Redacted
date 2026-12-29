@@ -129,6 +129,9 @@ pub fn depths(pictures: Option<SpriteSet>, depths: SpriteSet, index: u32, at: [i
                 eprintln!("gorky17: sprite depths: picture {index} of {} at {at:?}, bridge {}, made in {:.1} ms", last + 1, ramp.is_some(), started.elapsed().as_secs_f32() * 1000.0);
             }
             let (frame, gap) = at_picture(&ends, &pictures, &shown, ramp.as_ref());
+            if crate::state().log_shadow && let Some(gap) = gap {
+                eprintln!("gorky17: sprite depths: picture {index}: the bridge's gap (from, to, slant) {gap:?}");
+            }
             (Some(Arc::new(frame)), ramp.zip(gap).map(|(r, gap)| r.bridge(at, gap)))
         }
         None => (game(), None),
@@ -164,7 +167,7 @@ fn depth(p: Option<u16>) -> u16 {
 type Gap = Option<[f32; 3]>;
 
 /// The depths of the picture `shown` between a sprite's first and last (`pictures`, their depths `ends`),
-/// and of a bridge (`ramp`), where any of it shows, the gap in it.
+/// and of a bridge (`ramp`), the gap in it.
 fn at_picture(ends: &[Arc<Frame>; 2], pictures: &[Arc<Frame>; 2], shown: &Frame, ramp: Option<&Ramp>) -> (Frame, Option<Gap>) {
     let (w, h) = (shown.width as i32, shown.height as i32);
     // For each pixel whose two depths differ, whether what moves shows there.
@@ -188,8 +191,12 @@ fn at_picture(ends: &[Arc<Frame>; 2], pictures: &[Arc<Frame>; 2], shown: &Frame,
         2 * there >= of
     };
     let moving = !end[0] && !end[1];
-    let gap = ramp.filter(|_| moving).map(|r| r.gap(&shows));
-    let out = ramp.zip(gap).map(|(r, gap)| r.slid_out(gap));
+    // Folded away it has a gap, too: the ends of its halves still stick out.
+    let gap = ramp.map(|r| {
+        let bare = |i: usize| shows[i] == Some(false) && different(pictures[0].pixels[i], pictures[1].pixels[i]);
+        if end[r.with] { None } else { r.gap(bare) }
+    });
+    let out = ramp.zip(gap).filter(|_| moving).map(|(r, gap)| r.slid_out(gap));
     let pixels = (0..h)
         .flat_map(|y| (0..w).map(move |x| (x, y)))
         .map(|(x, y)| {
@@ -216,8 +223,7 @@ fn at_picture(ends: &[Arc<Frame>; 2], pictures: &[Arc<Frame>; 2], shown: &Frame,
             }
         })
         .collect();
-    let bridge = ramp.and_then(|r| gap.or((!moving && end[r.with]).then_some(None)));
-    (Frame { width: shown.width, height: shown.height, pixels }, bridge)
+    (Frame { width: shown.width, height: shown.height, pixels }, gap)
 }
 
 /// Whether two of a sprite's pixels (565, or none) show different things.
@@ -261,19 +267,14 @@ impl Ramp {
         Bridge { ramp: slope, reach: range(0), gap }
     }
 
-    /// Where the gap is while its halves slide out from its ends, given where the picture `shows` something there
-    /// that the end picture without it hasn't. Pixel by pixel that says little: its plate is here and there like
-    /// the floor behind it, and its painted shadow runs ahead of it as unlike the floor as itself. But both
-    /// halves end in straight lines across it, at one slant: so the gap is the band across it, at any slant,
-    /// with the most pixels like the floor against those unlike it.
-    fn gap(&self, shows: &[Option<bool>]) -> Gap {
-        let seen: Vec<([f32; 2], i32)> = self
-            .places
-            .iter()
-            .zip(&self.depths)
-            .zip(shows)
-            .filter_map(|((place, z), shown)| Some((*place, if (*shown)? { -1 } else { 1 })).filter(|_| z.is_some()))
-            .collect();
+    /// Where the gap is until its halves have slid out from its ends, given which pixels are `bare`: like the end
+    /// picture without it, and unlike the one with it (the ends of its halves that always stick out look alike in
+    /// both). Pixel by pixel that says little: its plate is here and there like the floor behind it, and its
+    /// painted shadow runs ahead of it as unlike the floor as itself. But both halves end in straight lines across
+    /// it, at one slant: so the gap is the band across it, at any slant, with the most bare pixels against the others.
+    fn gap(&self, bare: impl Fn(usize) -> bool) -> Gap {
+        let seen: Vec<([f32; 2], i32)> =
+            (0..self.places.len()).filter(|&i| self.depths[i].is_some()).map(|i| (self.places[i], if bare(i) { 1 } else { -1 })).collect();
         let (mut most, mut found) = (0, None);
         for step in -SLANTS..=SLANTS {
             let slant = step as f32 * SLANT;
@@ -501,9 +502,11 @@ mod tests {
             assert!((z - ground - UNDER_SOLES).abs() < 0.002, "{x}: {z} {ground}");
         }
         assert_eq!(last.pixels[2 * W + 30], Some(60000));
-        // Folded away, nothing of it.
+        // Folded away, nothing of it: all of it is the gap.
         let (away, gap) = at_picture(&depths, &pictures, &pictures[0], Some(&ramp));
-        assert!(away.pixels.iter().all(|&z| z == Some(60000)) && gap.is_none());
+        assert!(away.pixels.iter().all(|&z| z == Some(60000)));
+        let [from, to, _] = gap.unwrap().unwrap();
+        assert!(from < 3.0 && to > W as f32 - 3.0, "{from} {to}");
         // As a caster it lies where its pixels do.
         let cast = ramp.bridge([1000, 500], None);
         for x in 2..W - 2 {
@@ -532,6 +535,25 @@ mod tests {
             assert!((2..38).chain(92..W - 2).all(|x| there.contains(&x)), "{y}: {there:?}");
             assert!((42..88).all(|x| !there.contains(&x)), "{y}: {there:?}");
         }
+    }
+
+    #[test]
+    fn a_folded_bridges_halves_reach_as_far_as_they_stick_out() {
+        // The half at its far end sticks out to 100, also in the picture without the bridge.
+        let (depths, [_, whole]) = bridge();
+        let folded = frame(|x, y| if x >= 100 { whole.pixels[y * W + x].unwrap() } else { 0xffff });
+        let pictures = [folded.clone(), whole.clone()];
+        let ramp = Ramp::along(&depths, LINK, [0.75, 0.8]).unwrap();
+        let gap = |out: usize| {
+            let shown = frame(|x, y| if x < out { whole.pixels[y * W + x] } else { folded.pixels[y * W + x] }.unwrap());
+            at_picture(&depths, &pictures, &shown, Some(&ramp)).1.unwrap()
+        };
+        for out in [0, 10, 40, 85] {
+            let [from, to, _] = gap(out).unwrap();
+            assert!((from - out as f32).abs() < 3.0 && (to - 100.0).abs() < 3.0, "{out}: {from} {to}");
+        }
+        // Closed but for less than can be told: whole, not open where its end sticks out.
+        assert_eq!(gap(97), None);
     }
 
     #[test]

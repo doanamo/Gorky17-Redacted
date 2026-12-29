@@ -1218,7 +1218,7 @@ fn bridge_casters(bridges: &[ramps::Bridge], line: Line, light: Light) -> (Vec<[
                 let p = bridge.ramp.point(along, side);
                 camera(p, bridge.ramp.at(p))
             };
-            let ([from, to], [left, right]) = (bridge.reach, bridge.ramp.sides);
+            let ([from, to], [left, right]) = (bridge.longer(), bridge.ramp.sides);
             let from_corner = corner(from, left);
             let (along, across) = (sub(corner(to, left), from_corner), sub(corner(from, right), from_corner));
             // p + s · toward = the corner + a · along + b · across, for (a, b, s).

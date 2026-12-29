@@ -164,12 +164,14 @@ Module: `render/shadows/ramps.rs`.
   ends, takes the place of steps and holes before the depths are smoothed (`lay_stairs`), and where the feet are
   measured, for the mist, too. The game's Z-buffer keeps the painted depths, or legs behind the stairs would no longer show through them.
 - **How they are told:** at least three holes between steps along most rows of the link. The other links lie on solid stairs
-  (the museum), driveways (the city) and ladders (the port), whose own depths do.
+  (the museum), driveways (the city) and ladders (the port), whose own depths do. They end at the side where a row has a
+  longer hole than those by the link: it is partly the floor beside them, on which a shadow's edge would jump.
 - **A bridge casts a shadow** (with `scenery-animation-depths`, which finds it): its pictures have hardly any, and the
   mist hides that. The walkers' shadows fell into the mist below, but not on the floor ("Not through floors"), and hung
   in the air. Its plate goes into the shadow map as two faces 0.006 (Z) below the ground walked on, so it doesn't shade
   itself; the ground, the mist and who passes under it take it as any caster's, with the same light, softness and
-  strength. While it slides out each half casts up to the gap. It casts with nobody in view, too, by the last light.
+  strength. While it slides out or in each half casts up to the gap, and folded away the ends that stick out do, or the
+  shadow would come all at once. It casts with nobody in view, too, by the last light.
 - **It stands still while people walk.** The lamp has one place on the map, but the light is the mean of the ways to it
   from everyone's feet, which turns as they walk, and the measured line's slope drifts: together they slid the shadow by
   some 9 pixels during a crossing. With a bridge in the location the light is the way from the bridge's middle, its depth
@@ -201,7 +203,9 @@ background".
 - **The bridge has a painted shadow** in its pictures, soft, on the disc and the floor to its lower left. It runs ahead
   of the halves as they slide out, and its darkest part passed for a piece of bridge, while the plate is in places like
   the disc behind it. But the halves end in straight lines across the bridge, at one slant: so the gap between them is
-  the band across it, at any slant, with the most pixels like the bare floor against those unlike it.
+  the band across it, at any slant, with the most pixels like the bare floor against the others. What looks the same in
+  the first and the last picture counts as bridge: the ends of the halves always stick out from the platforms, and passed
+  for the gap when it was small or the halves had hardly moved.
 - **The bridge is a ramp:** its ends lie at different heights, and a walk link joins them, along which the characters go in a
   straight line of depth from one end to the other. Its painted plate lies 0.008 to 0.026 (Z) deeper than their feet, as
   much as a lower floor, and through its grating's holes the depths are the floor's far below: the shadows on it came and
@@ -213,7 +217,8 @@ background".
 - **Check:** a save at the bridge with `--log-shadow`: the walkers' `ground` lines keep `off the line` under 0.006 and `scenery
   line` stays near slope 1. The extending bridge and the train: `--level 03_museum_observator --repair-items
   "400;scriptlet 03m_kladka"` and `--level 05_laboratory --repair-items "400;scriptlet 05l_ciuchcia"`; `sprite depths`
-  lines tell each picture made, and whether it is a bridge.
+  lines tell each picture made, whether it is a bridge, and its gap, which gets narrower with every picture. With the
+  bridge out the scriptlet draws it in.
 
 ## Light from the scenery
 Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.rs`; effect: `Features.md`.
