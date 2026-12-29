@@ -2,7 +2,7 @@
 # landing changes must go on from where it is). "continue" loads the newest save, which needs
 # McFadden in the party and open ground below the middle of the picture; she becomes the active
 # hero, then a click every 8 frames sends her on. With --log-camera her `feet:` lines tell: no
-# foot of hers moves more than some 12 in a drawing, and `stretched` stays under 1.3.
+# foot of hers moves more than some 12 in a drawing, and her `bones` stay at 1.00.
 # Run with: --background --deterministic --skip-videos --skip-dialogues --log-camera
 #   --saves <a copy of a save> --game-folder "$(Tools/GameFolder.sh)" --quit-after-script 100
 100 move 320 207         # onto "continue"

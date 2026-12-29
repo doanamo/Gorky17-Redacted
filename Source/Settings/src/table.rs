@@ -726,7 +726,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "planted-feet",
         default: "true",
         kind: Kind::Switch,
-        description: "Walking characters' feet stay where they step on the ground, with longer and quicker steps, and step round as a character turns on the spot. Off: as the original, they slide. Needs smooth-walking.",
+        description: "Walking characters' feet stay where they step on the ground, with longer and quicker steps over which the body dips a little, and step round as a character turns on the spot. Off: as the original, they slide. Needs smooth-walking.",
     },
     Setting {
         section: "Motion",

@@ -16,7 +16,7 @@
 //! Part of `--smooth-walking`. With `--log-camera` a line per character and drawing.
 
 use super::feet::turning::{self, Instant, Turning};
-use super::feet::{Arrival, Feet, Gait, Moment, Stand};
+use super::feet::{self, Arrival, Feet, Gait, Moment, Stand};
 use super::walk_ease::Way;
 use bridge::characters::Character;
 use bridge::models::{Animation, AnimationPlayer, BLEND_INTO_NEW, Pose};
@@ -30,6 +30,11 @@ const SETTLE: f32 = 9.0;
 fn start(rate: f32) -> f32 {
     2.5 * rate - 10.0
 }
+
+/// How quickly the body follows what its legs need out of the ordinary step (a tick).
+const EASED: f32 = 1.5;
+/// A dip this small is none (model units).
+const GONE: f32 = 0.005;
 
 /// A model's (the body's or an attachment's) part in the stride.
 #[derive(Clone, Default)]
@@ -71,6 +76,51 @@ pub struct Stride {
     ended: [f32; 2],
     /// How the walk ends, once its last steps are near.
     arrival: Option<Arrival>,
+    /// How far the body comes down over its feet.
+    dip: Dip,
+}
+
+/// How far the body is lowered for the legs to keep their length (model units).
+#[derive(Clone, Default)]
+struct Dip {
+    /// At each frame of a walk straight ahead (`Gait::dips`), by the step (model units a frame) it was
+    /// worked out for.
+    steady: Option<(f32, Rc<Vec<f32>>)>,
+    /// What the legs need past that as the walk sets off, ends or changes its way, eased: how far, how
+    /// fast it changes (a tick), and when that was (`Moment::time`).
+    more: f32,
+    speed: f32,
+    time: f32,
+    /// In all.
+    down: f32,
+    /// It was a walk's at the last drawing, not a turn's on the spot.
+    walks: bool,
+}
+
+impl Dip {
+    /// Goes on to `time`, the legs needing `needed`, at the walk's frame and share of the pose; none
+    /// without a walk.
+    fn go_on(&mut self, walk: Option<(f32, f32)>, needed: f32, time: f32) {
+        let steady = self.steady.as_ref().zip(walk).map_or(0.0, |((_, dips), (frame, share))| {
+            let (a, b, way) = around(frame, dips.len() as i32);
+            (dips[a as usize] + (dips[b as usize] - dips[a as usize]) * way) * share
+        });
+        // From a walk into a turn and back it goes on from where it is.
+        if self.walks != walk.is_some() {
+            (self.walks, self.more) = (walk.is_some(), self.down - steady);
+        }
+        let ticks = (time - self.time).clamp(0.0, 2.0);
+        // A spring that doesn't swing past.
+        let (off, left) = (self.more - (needed - steady).max(0.0), (-EASED * ticks).exp());
+        let turned = (self.speed + EASED * off) * ticks;
+        self.more += (off + turned) * left - off;
+        self.speed = (self.speed - EASED * turned) * left;
+        self.time = time;
+        self.down = steady + self.more;
+        if needed == 0.0 && self.down < GONE {
+            (self.more, self.speed, self.down) = (0.0, 0.0, 0.0);
+        }
+    }
 }
 
 /// Where a character is for a drawing: x, y, z and the angle.
@@ -139,7 +189,7 @@ fn smooth(share: f32) -> f32 {
 
 impl Stride {
     pub fn new(tick: u32) -> Self {
-        Stride { tick, frame: [0.0; 2], share: [0.0; 2], full: 0.0, walking: false, leaving: false, blending: false, parts: Default::default(), gait: None, feet: None, turning: None, stopped: false, ended: [0.0; 2], arrival: None }
+        Stride { tick, frame: [0.0; 2], share: [0.0; 2], full: 0.0, walking: false, leaving: false, blending: false, parts: Default::default(), gait: None, feet: None, turning: None, stopped: false, ended: [0.0; 2], arrival: None, dip: Dip::default() }
     }
 
     /// Before the location's drawing: goes on to `tick`, the body drawn moving `way` world units
@@ -167,10 +217,11 @@ impl Stride {
         } else if walking {
             self.leaving = false;
         } else if changed {
-            // Out of a blend, the game blends on from the pose last drawn, stride and all; else
-            // from the last animation's own pose, so the stride goes on falling.
+            // Out of a blend, the game blends on from the pose last drawn, stride, lowered body and
+            // all; else from the last animation's own pose, so the stride goes on falling.
             if self.blending && blending {
                 self.share = [0.0; 2];
+                (self.dip.more, self.dip.speed, self.dip.down) = (0.0, 0.0, 0.0);
             }
             self.leaving = false;
         }
@@ -182,7 +233,7 @@ impl Stride {
         if walking && self.gait.as_ref().map(|g| Some(g.0)) != Some(playing) {
             let gait = playing.zip(body.set().get_checked()).filter(|_| crate::state().planted_feet);
             self.gait = gait.map(|(walk, set)| (walk, Gait::of(character, set, walk).map(Rc::new)));
-            self.feet = None;
+            (self.feet, self.dip.steady) = (None, None);
         }
         // One that hasn't walked yet turns on the spot.
         let turns = !walking && turning::turns(places.to_turn);
@@ -243,6 +294,7 @@ impl Stride {
                 let (drawn, game) = (Stand::new(character, places.drawn), Stand::new(character, places.game));
                 // Exact for days of play.
                 let time = (tick & 0xf_ffff) as f32 + f;
+                let (mut sinks, mut walked, mut bones) = (0.0, None, [None; 2]);
                 if part.standing.is_empty() {
                     (self.feet, self.turning) = (None, None);
                 } else if !walking && (turns || self.turning.is_some()) {
@@ -271,11 +323,30 @@ impl Stride {
                     });
                     let pose = pose.get_or_insert_with(|| part.standing.clone());
                     let before = feet.clone();
+                    bones = gait.bones(pose);
                     feet.pose(gait, pose, &Moment { drawn, game, frame, step: moved / quicker, ended, time, standing: &part.standing, arrival: self.arrival, corner: places.corner, left: places.way.map_or(0.0, |way| (way.ticks() - f).max(0.0)) });
-                    if crate::state().log_camera && let Some(x) = character.x().get_checked() {
-                        eprintln!("gorky17: feet: tick {tick} obj {:#x} {}", x.place(), feet.moved(&before, gait, drawn, pose));
-                    }
+                    (sinks, walked) = (feet.sinks, Some(before));
                 }
+                let step = moved / quicker / drawn.scale;
+                if walking && step > 0.0 && self.dip.steady.as_ref().is_none_or(|(of, _)| (step / of - 1.0).abs() > 0.02) {
+                    self.dip.steady = Some((step, Rc::new(gait.dips(step))));
+                }
+                self.dip.go_on(walked.is_some().then_some((frame, share)), sinks, time);
+                if (self.dip.down > 0.0 || walked.is_some()) && !part.standing.is_empty() {
+                    let pose = pose.get_or_insert_with(|| part.standing.clone());
+                    if walked.is_none() {
+                        bones = gait.bones(pose);
+                    }
+                    feet::lower(pose, gait, self.dip.down, bones);
+                }
+                if crate::state().log_camera
+                    && let (Some(before), Some(feet), Some(pose), Some(x)) = (walked, &self.feet, &pose, character.x().get_checked())
+                {
+                    eprintln!("gorky17: feet: tick {tick} obj {:#x} {}, sunk {:.3} of {:.3}", x.place(), feet.moved(&before, gait, drawn, pose, bones), self.dip.down, sinks);
+                }
+            } else if self.dip.down > 0.0 && !part.standing.is_empty() {
+                // An attachment comes along with the body.
+                feet::sink(pose.get_or_insert_with(|| part.standing.clone()), self.dip.down);
             }
             if let Some(pose) = pose {
                 give(player, &pose);
@@ -339,7 +410,7 @@ pub fn after_draw() {
 
 #[cfg(test)]
 mod tests {
-    use super::{SETTLE, around, next_share, smooth};
+    use super::{Dip, SETTLE, around, next_share, smooth};
 
     #[test]
     fn frames_go_round() {
@@ -354,5 +425,30 @@ mod tests {
         assert_eq!(next_share(1.0, 0.0, 1.0), 1.0 - 1.0 / SETTLE);
         assert_eq!(next_share(0.05, 0.0, 1.0), 0.0);
         assert_eq!((smooth(0.0), smooth(0.5), smooth(1.0)), (0.0, 0.5, 1.0));
+    }
+
+    #[test]
+    fn the_body_follows_a_sudden_need_evenly() {
+        let mut dip = Dip::default();
+        let mut last = 0.0;
+        for i in 1..=40 {
+            let needed = if i <= 20 { 1.0 } else { 0.0 };
+            dip.go_on(None, needed, i as f32 / 2.0);
+            assert!((dip.down - last).abs() < 0.35 && (0.0..=1.0).contains(&dip.down), "{last} to {} at {i}", dip.down);
+            last = dip.down;
+            if i == 20 {
+                assert!(last > 0.99);
+            }
+        }
+        assert_eq!(last, 0.0);
+        // A walk that goes over into a turn on the spot, and back.
+        let mut dip = Dip { steady: Some((1.0, vec![1.0; 20].into())), ..Dip::default() };
+        for i in 1..=60 {
+            let walk = (!(21..=22).contains(&i) && i <= 40).then_some((i as f32, (i as f32 / 10.0).min(1.0)));
+            let last = dip.down;
+            dip.go_on(walk, 0.0, i as f32 / 2.0);
+            assert!((dip.down - last).abs() < 0.35, "{last} to {} at {i}", dip.down);
+        }
+        assert_eq!(dip.down, 0.0);
     }
 }

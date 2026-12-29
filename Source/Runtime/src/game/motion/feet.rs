@@ -11,6 +11,9 @@
 //! up by quicker steps (`Gait::cadence`). A foot the turning body has left on the wrong side lifts
 //! early too, and in the air stays on its own side. Setting off, the feet leave from where they stood.
 //!
+//! **The body** comes down as far as the legs need to keep their length over the longer steps, and
+//! the knees bend (`lower`): evenly, by what each step of the walk needs (`Gait::dips`; stride.rs, `Dip`).
+//!
 //! **Where they slide:** round a corner the feet turn with the body, which is drawn coming round over
 //! about a step (turn_speed.rs, `Behind`). And no foot is held farther from its place in the
 //! animation than a straight walk needs (`PULLED`): when a walk turns back or changes its way all the
@@ -90,6 +93,14 @@ const NEAREST: f32 = 0.5;
 /// The fewest ticks the closing step takes.
 const CLOSES: f32 = 6.0;
 
+/// How many times their length a thigh and a shin may be before the body comes down for them: not to
+/// be seen, and it would come down much farther for the last bit.
+const GIVES: f32 = 1.04;
+/// How far ahead a straight knee counts as bent, in lengths of the thigh: so it bends no other way.
+const AHEAD: f32 = 0.03;
+/// How far to each side a dip of the body is rounded, in shares of the walk's frames.
+const ROUNDED: f32 = 0.08;
+
 type Vector = [f32; 3];
 /// A direction or a place on the ground, in the world.
 type Flat = [f32; 2];
@@ -150,6 +161,15 @@ impl Joint {
     }
 }
 
+/// The lengths of a thigh and a shin.
+type Bones = [f32; 2];
+
+struct Knee {
+    joint: Joint,
+    thigh: usize,
+    shin: usize,
+}
+
 struct Leg {
     foot: BTreeSet<usize>,
     /// The shin's and the thigh's bones.
@@ -163,6 +183,8 @@ struct Leg {
     contact: Joint,
     ankle: Joint,
     hip: Joint,
+    /// Between a thigh and a shin: none for a leg of other bones.
+    knee: Option<Knee>,
     /// How far to the side (x) it touches the ground, on average.
     side: f32,
     /// How far ahead (z) it can touch the ground as it lands.
@@ -179,9 +201,18 @@ impl Leg {
     fn reach(&self, ankle: Vector, hip: Vector) -> f32 {
         ((self.longest * STRETCH).powi(2) - (hip[1] - ankle[1]).powi(2)).max(0.0).sqrt()
     }
-    /// How many times its length the thigh or the shin is drawn at, whichever more (modelled upright).
-    fn stretched(&self, pose: &[f32]) -> f32 {
-        self.upper.iter().map(|bone| length(std::array::from_fn(|i| pose[bone * 12 + 3 + i]))).fold(0.0, f32::max)
+    /// How far the hip has to come down for the leg to be no longer with its foot moved by `off` than
+    /// it was, or than its thigh and shin (`bones`; else its longest in the animation) reach.
+    fn sinks(&self, ankle: Vector, hip: Vector, off: Vector, bones: Option<Bones>) -> f32 {
+        let own: Vector = std::array::from_fn(|i| hip[i] - ankle[i]);
+        let long = length(own).max(bones.map_or(self.longest, |b| ((b[0] + b[1]) * GIVES).min(self.longest)));
+        let [x, up, z] = std::array::from_fn(|i| own[i] - off[i]);
+        (up - (long * long - x * x - z * z).max(0.0).sqrt()).max(0.0)
+    }
+    /// How long the thigh and the shin are in a pose, for a leg with a knee.
+    fn bones(&self, pose: &[f32]) -> Option<Bones> {
+        let at = self.knee.as_ref()?.joint.at(pose);
+        Some([distance(self.hip.at(pose), at), distance(self.ankle.at(pose), at)])
     }
 }
 
@@ -193,6 +224,8 @@ pub struct Gait {
     height: f32,
     /// How far the standing foot goes back in a frame (model units).
     pace: f32,
+    /// The walk's poses, a frame each.
+    poses: Vec<Vec<f32>>,
 }
 
 /// The bones' groups that hang together, `near` telling a bone's neighbours.
@@ -340,13 +373,19 @@ impl Gait {
             let middles = upper.iter().filter_map(|b| Some((*b, own.get(b)?))).map(|(b, own)| {
                 (b, std::array::from_fn(|i| own.iter().map(|&p| points[p].rest[i]).sum::<f32>() / own.len() as f32))
             });
-            let middles = middles.collect();
+            let middles: Vec<(usize, Vector)> = middles.collect();
+            let knee = if let [a, b] = middles[..] && upper.len() == 2 {
+                let (thigh, shin) = if a.1[1] > b.1[1] { (a.0, b.0) } else { (b.0, a.0) };
+                Joint::between(points, &BTreeSet::from([thigh]), &|b| b == shin).map(|joint| Knee { joint, thigh, shin })
+            } else {
+                None
+            };
             let farthest = {
                 let (ankle, hip) = ways[lands as usize];
                 let down = hip[1] - ankle[1];
                 hip[2] + ((longest * STRETCH).powi(2) - down * down).max(0.0).sqrt() - ankle[2] + ahead[lands as usize]
             };
-            Some(Leg { farthest, foot, upper, middles, sole, contact, ankle, hip, side, lands, lifts, longest })
+            Some(Leg { farthest, foot, upper, middles, sole, contact, ankle, hip, knee, side, lands, lifts, longest })
         };
         let legs = [leg(0)?, leg(1)?];
         let frames = poses.len() as f32;
@@ -366,7 +405,7 @@ impl Gait {
             }
             pace += back / stands / 2.0;
         }
-        Some(Gait { legs, frames, ground, height, pace })
+        Some(Gait { legs, frames, ground, height, pace, poses: poses.to_vec() })
     }
 
     /// How far the feet are apart to the side.
@@ -390,6 +429,33 @@ impl Gait {
         out < -ASIDE * self.apart() || out > WIDE * self.apart()
     }
 
+    /// How far the body comes down at each frame of a walk straight ahead by `step` model units a
+    /// frame: evenly, and at each at least as far as the legs need to keep their length.
+    pub fn dips(&self, step: f32) -> Vec<f32> {
+        let count = self.poses.len();
+        let stand = |i: usize| Stand { at: [step * i as f32, 0.0], angle: 0.0, scale: 1.0, offset: [0.0; 2] };
+        let mut feet = Feet::new(self, &self.poses[0], stand(0));
+        // From the third time round it repeats.
+        let needed: Vec<f32> = (0..3 * count).map(|i| {
+            let mut pose = self.poses[i % count].clone();
+            feet.pose(self, &mut pose, &Moment { drawn: stand(i), game: stand(i), frame: i as f32, step, ended: None, time: 0.0, standing: &self.poses[0], arrival: None, left: 0.0, corner: false });
+            feet.sinks
+        }).skip(2 * count).collect();
+        // The most around each frame, then the mean of that over as many.
+        let wide = (count as f32 * ROUNDED).round() as usize;
+        let around = |values: &[f32], i: usize| (0..=2 * wide).map(|k| values[(i + count + k - wide) % count]).collect::<Vec<_>>();
+        let most: Vec<f32> = (0..count).map(|i| around(&needed, i).into_iter().fold(0.0, f32::max)).collect();
+        (0..count).map(|i| {
+            let shares = (0..=2 * wide).map(|k| (wide + 1 - k.abs_diff(wide)) as f32);
+            around(&most, i).into_iter().zip(shares).map(|(v, share)| v * share).sum::<f32>() / ((wide + 1) * (wide + 1)) as f32
+        }).collect()
+    }
+
+    /// How long each leg's thigh and shin are in a pose.
+    pub fn bones(&self, pose: &[f32]) -> [Option<Bones>; 2] {
+        self.legs.each_ref().map(|leg| leg.bones(pose))
+    }
+
     /// How much quicker the walk's animation goes for a character that moves `step` world units
     /// for each of its frames; `scale` as in `Stand`.
     pub fn cadence(&self, step: f32, scale: f32) -> f32 {
@@ -400,6 +466,10 @@ impl Gait {
 
 fn length(v: Vector) -> f32 {
     v.iter().map(|v| v * v).sum::<f32>().sqrt()
+}
+
+fn distance(a: Vector, b: Vector) -> f32 {
+    length(std::array::from_fn(|i| b[i] - a[i]))
 }
 
 /// Gentle at both ends.
@@ -592,6 +662,8 @@ pub struct Feet {
     arrival: Option<Arrival>,
     /// How far each is from its place in the animation, in lengths of the leg (for the log).
     pulled: [f32; 2],
+    /// How far the body has to come down for the legs to keep their length (model units).
+    pub sinks: f32,
 }
 
 /// What the feet need of a drawing.
@@ -642,7 +714,7 @@ impl Feet {
     /// The feet as they stand in `pose`.
     pub fn new(gait: &Gait, pose: &[f32], stand: Stand) -> Self {
         let legs = gait.legs.each_ref();
-        Feet { at: legs.map(|l| stand.place(l.contact.at(pose))), high: legs.map(|l| l.ankle.at(pose)[1]), step: [Step::Stands; 2], first: None, twist: None, angle: stand.angle, frame: None, arrival: None, pulled: [0.0; 2] }
+        Feet { at: legs.map(|l| stand.place(l.contact.at(pose))), high: legs.map(|l| l.ankle.at(pose)[1]), step: [Step::Stands; 2], first: None, twist: None, angle: stand.angle, frame: None, arrival: None, pulled: [0.0; 2], sinks: 0.0 }
     }
 
     /// The feet of a character that sets off while it turns on the spot.
@@ -653,13 +725,14 @@ impl Feet {
             let settling = Settling { from: at[k], high: high[k], flying: 0.0, since: None, done: 0.5 };
             if in_the_air[k] { Step::Settles(settling) } else { Step::Stands }
         });
-        Feet { at, high, step, first: None, twist: Some((twist, time)), angle: stand.angle, frame: None, arrival: None, pulled: [0.0; 2] }
+        Feet { at, high, step, first: None, twist: Some((twist, time)), angle: stand.angle, frame: None, arrival: None, pulled: [0.0; 2], sinks: 0.0 }
     }
 
     /// For the log: how far each foot has moved over the ground since `before`, what it does, how
     /// far apart they are to the side (1: as in the walk on average, below 0: crossed), how far each
-    /// is ahead of its hip in `pose`, in lengths of the leg, and how far its bones are stretched.
-    pub fn moved(&self, before: &Feet, gait: &Gait, stand: Stand, pose: &[f32]) -> String {
+    /// is ahead of its hip in `pose`, in lengths of the leg, and how many times as long as `bones` its
+    /// thigh and shin are.
+    pub fn moved(&self, before: &Feet, gait: &Gait, stand: Stand, pose: &[f32], bones: [Option<Bones>; 2]) -> String {
         let foot = |k: usize| {
             let moved = (self.at[k][0] - before.at[k][0]).hypot(self.at[k][1] - before.at[k][1]);
             let step = match self.step[k] {
@@ -673,8 +746,11 @@ impl Feet {
         let apart = (stand.side(self.at[1]) - stand.side(self.at[0])) / (gait.legs[1].side - gait.legs[0].side);
         let long = gait.legs.each_ref().map(|leg| length(std::array::from_fn(|i| leg.ankle.at(pose)[i] - leg.hip.at(pose)[i])) / leg.longest);
         let ahead = gait.legs.each_ref().map(|leg| (leg.ankle.at(pose)[2] - leg.hip.at(pose)[2]) / leg.longest);
-        let drawn = gait.legs.each_ref().map(|leg| leg.stretched(pose));
-        format!("{}, {}, apart {apart:.2}, ahead {:.2} {:.2}, pulled {:.2} {:.2}, long {:.2} {:.2}, stretched {:.2} {:.2}", foot(0), foot(1), ahead[0], ahead[1], self.pulled[0], self.pulled[1], long[0], long[1], drawn[0], drawn[1])
+        let drawn = [0, 1].map(|k| match (gait.legs[k].bones(pose), bones[k]) {
+            (Some(drawn), Some(own)) => format!("{:.2} {:.2}", drawn[0] / own[0], drawn[1] / own[1]),
+            _ => "- -".into(),
+        });
+        format!("{}, {}, apart {apart:.2}, ahead {:.2} {:.2}, pulled {:.2} {:.2}, long {:.2} {:.2}, bones {} {}", foot(0), foot(1), ahead[0], ahead[1], self.pulled[0], self.pulled[1], long[0], long[1], drawn[0], drawn[1])
     }
 
     /// True once both feet stand as in the standing pose.
@@ -724,6 +800,7 @@ impl Feet {
                 [middle[0] + x * cos - y * sin, middle[1] + y * cos + x * sin]
             });
         }
+        self.sinks = 0.0;
         for (k, leg) in gait.legs.iter().enumerate() {
             let (ankle, hip) = (leg.ankle.at(pose), leg.hip.at(pose));
             let own = now.drawn.place(leg.contact.at(pose));
@@ -784,7 +861,9 @@ impl Feet {
             self.high[k] = ankle[1] + lift * gait.height;
             let off = now.drawn.back([at[0] - own[0], at[1] - own[1]]);
             self.pulled[k] = off[0].hypot(off[1]) / leg.longest;
-            shift(pose, leg, [off[0], lift * gait.height, off[1]], ankle[1], hip[1]);
+            let off = [off[0], lift * gait.height, off[1]];
+            self.sinks = self.sinks.max(leg.sinks(ankle, hip, off, leg.bones(pose)));
+            shift(pose, leg, off, ankle[1], hip[1]);
             if let Some((twist, since)) = self.twist {
                 let left = 1.0 - smooth((now.time - since) / STRAIGHTEN);
                 if left > 0.0 {
@@ -890,6 +969,61 @@ fn shift(pose: &mut [f32], leg: &Leg, off: Vector, ankle: f32, hip: f32) {
         }
     }
     shear(pose, leg, off, ankle, hip);
+}
+
+/// Lowers the body in a pose by `by` (model units), its feet staying where they are: the knees
+/// bend so that the thighs and shins are as long as `bones` (`Gait::bones`).
+pub fn lower(pose: &mut [f32], gait: &Gait, by: f32, bones: [Option<Bones>; 2]) {
+    let legs = gait.legs.each_ref().map(|leg| (leg, leg.ankle.at(pose), leg.hip.at(pose)));
+    sink(pose, by);
+    for ((leg, ankle, hip), long) in legs.into_iter().zip(bones) {
+        shift(pose, leg, [0.0, by, 0.0], ankle[1] - by, hip[1] - by);
+        if let Some((knee, long)) = leg.knee.as_ref().zip(long) {
+            bend(pose, knee, long, [hip[0], hip[1] - by, hip[2]], ankle);
+        }
+    }
+}
+
+/// Puts a leg's knee where its thigh and shin are `long`, on the side it is on; on the straight way
+/// from hip to ankle when that is longer.
+fn bend(pose: &mut [f32], knee: &Knee, long: Bones, hip: Vector, ankle: Vector) {
+    let at = knee.joint.at(pose);
+    let whole = distance(hip, ankle);
+    let (above, below) = (hip[1] - at[1], at[1] - ankle[1]);
+    if whole <= 0.0 || above <= 0.0 || below <= 0.0 {
+        return;
+    }
+    let down: Vector = std::array::from_fn(|i| (ankle[i] - hip[i]) / whole);
+    let (along, out) = if whole >= long[0] + long[1] {
+        (whole * long[0] / (long[0] + long[1]), 0.0)
+    } else {
+        let along = (long[0].powi(2) - long[1].powi(2) + whole * whole) / (2.0 * whole);
+        (along, (long[0].powi(2) - along * along).max(0.0).sqrt())
+    };
+    // Where it is bent to; a straight one bends ahead.
+    let mut side: Vector = std::array::from_fn(|i| at[i] - hip[i]);
+    side[2] += AHEAD * long[0];
+    let over: f32 = (0..3).map(|i| side[i] * down[i]).sum();
+    let side: Vector = std::array::from_fn(|i| side[i] - over * down[i]);
+    let wide = length(side).max(1e-6);
+    let off: Vector = std::array::from_fn(|i| hip[i] + down[i] * along + side[i] / wide * out - at[i]);
+    // All of the way at the knee, none at the hip and the ankle.
+    for (bone, from, over) in [(knee.thigh, hip[1], -above), (knee.shin, ankle[1], below)] {
+        let m = &mut pose[bone * 12..bone * 12 + 12];
+        for row in 0..4 {
+            let share = (m[row * 3 + 1] - if row == 3 { from } else { 0.0 }) / over;
+            for i in 0..3 {
+                m[row * 3 + i] += off[i] * share;
+            }
+        }
+    }
+}
+
+/// Lowers all of a pose.
+pub fn sink(pose: &mut [f32], by: f32) {
+    for bone in pose.chunks_exact_mut(12) {
+        bone[10] -= by;
+    }
 }
 
 /// The part of `shift` above the foot.
@@ -1047,6 +1181,38 @@ mod tests {
             feet.pose(&gait, &mut now, &moment);
         }
         assert!(feet.at.iter().all(|at| (at[0] - x).abs() < 1e-3), "{:?} at {x}", feet.at);
+    }
+
+    #[test]
+    fn the_body_comes_down_for_the_legs() {
+        let (gait, poses) = (Gait::new(&figure(), &walk(), &mut String::new()).unwrap(), walk());
+        let dips = gait.dips(1.5);
+        let stand = |i: usize| Stand { at: [1.5 * i as f32, 0.0], angle: 0.0, scale: 1.0, offset: [0.0; 2] };
+        let mut feet = Feet::new(&gait, &poses[0], stand(0));
+        let mut sank = 0.0f32;
+        for i in 0..4 * FRAMES {
+            let mut now = poses[i % FRAMES].clone();
+            let bones = gait.bones(&now);
+            feet.pose(&gait, &mut now, &Moment { drawn: stand(i), game: stand(i), frame: i as f32, step: 1.5, ended: None, time: 0.0, standing: &poses[0], arrival: None, left: 0.0, corner: false });
+            if i < 2 * FRAMES {
+                continue;
+            }
+            let dip = dips[i % FRAMES];
+            assert!(dip >= feet.sinks - 1e-3, "{dip} of {} at {i}", feet.sinks);
+            sank = sank.max(feet.sinks);
+            let (hips, before) = (gait.legs.each_ref().map(|l| l.hip.at(&now)), gait.legs.each_ref().map(|l| l.ankle.at(&now)));
+            lower(&mut now, &gait, dip, bones);
+            for (k, leg) in gait.legs.iter().enumerate() {
+                assert!(distance(leg.ankle.at(&now), before[k]) < 1e-3, "the foot stays");
+                assert!((hips[k][1] - leg.hip.at(&now)[1] - dip).abs() < 1e-3, "the hip comes down");
+                for (drawn, own) in leg.bones(&now).unwrap().into_iter().zip(bones[k].unwrap()) {
+                    assert!((0.99..GIVES + 0.01).contains(&(drawn / own)), "a bone of {own} is {drawn} at {i}");
+                }
+            }
+        }
+        assert!(sank > 0.1, "the legs need it: {sank}");
+        // Where the animation steps as far as the body moves, nothing changes.
+        assert!(gait.dips(1.0).iter().all(|&dip| dip < 1e-3));
     }
 
     #[test]
