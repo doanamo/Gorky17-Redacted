@@ -304,7 +304,7 @@ pub struct State {
     /// stun_gun_recharge.rs); 4 is the original.
     pub stun_gun_recharge: i32,
     /// --no-balanced-melee-damage: the Axe, the Baseball Bat and the Crowbar keep the original's
-    /// damage, the Axe's more than the Pistol's (melee_damage.rs; by default less).
+    /// damage (melee_damage.rs; by default a little less).
     pub balanced_melee_damage: bool,
     /// --no-stun-resistance: an enemy can be frozen and tranquilized again and again, as the
     /// original (stun_resistance.rs; by default once each a battle).

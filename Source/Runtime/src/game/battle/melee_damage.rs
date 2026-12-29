@@ -1,7 +1,7 @@
-//! melee_damage.rs: no melee weapon has more damage than the Pistol (15), so that a weapon that
-//! never misses and needs no ammo doesn't outdo the guns, and the Axe stays the strongest of
-//! them: Axe 15, Baseball Bat and Crowbar 12, Bayonet 10. `--no-balanced-melee-damage` brings the
-//! original's damage back.
+//! melee_damage.rs: the melee weapons deal a little less damage, as they never miss and need no
+//! ammo: Axe 18, Baseball Bat 14, Crowbar 12 (the Bayonet keeps its 10). The Axe stays well ahead
+//! of the others and above the Pistol (15), a weapon a hero can specialize in.
+//! `--no-balanced-melee-damage` brings the original's damage back.
 //!
 //! **The original** (`Runtime/Attacks.md`, "Melee weapons and the Pistol"): of the melee weapons
 //! the game gives, only the Axe (20) has more than the Pistol; the Baseball Bat and the Crowbar
@@ -20,7 +20,7 @@ use bridge::items::{AXE, BASEBALL_BAT, CROWBAR, Item};
 use bridge::world::objects;
 
 /// The melee weapons whose damage changes: item id, the original's damage, the port's.
-const CHANGED: [(u32, i32, i32); 3] = [(AXE, 20, 15), (BASEBALL_BAT, 15, 12), (CROWBAR, 15, 12)];
+const CHANGED: [(u32, i32, i32); 3] = [(AXE, 20, 18), (BASEBALL_BAT, 15, 14), (CROWBAR, 15, 12)];
 
 /// Sets the damage of every weapon among the location's objects that [`CHANGED`] names.
 pub fn set_all() {
@@ -55,11 +55,11 @@ mod tests {
     const PISTOL: i32 = 15;
 
     #[test]
-    fn no_melee_weapon_beats_the_pistol_and_the_axe_beats_the_rest() {
-        assert!(CHANGED.iter().all(|&(_, original, port)| port < original && port <= PISTOL));
-        assert!(damage_for(AXE, true) > damage_for(BASEBALL_BAT, true));
-        assert!(damage_for(AXE, true) > damage_for(CROWBAR, true));
-        assert_eq!(damage_for(AXE, true), Some(15));
+    fn only_the_axe_beats_the_pistol() {
+        assert!(CHANGED.iter().all(|&(_, original, port)| port < original));
+        assert!(CHANGED.iter().all(|&(id, _, port)| (port > PISTOL) == (id == AXE)));
+        assert!(damage_for(BASEBALL_BAT, true) > damage_for(CROWBAR, true));
+        assert_eq!(damage_for(AXE, true), Some(18));
         assert_eq!(damage_for(AXE, false), Some(20));
         assert_eq!(damage_for(STUN_GUN, true), None);
     }
