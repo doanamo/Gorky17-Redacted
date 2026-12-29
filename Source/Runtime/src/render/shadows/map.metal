@@ -29,6 +29,30 @@ kernel void min_next(texture2d<float, access::read> from [[texture(0)]], texture
     to.write(float4(m), at);
 }
 
+// The scenery's depths with open stairs as the ramp that is walked on them (render/shadows/ramps.rs): through the
+// holes between their steps lies the floor far below. A pixel of the ramp is marked by `ON_STAIRS` added.
+// The CPU's twin: `ramps::laid`.
+// Each of the stairs (`ramps::Laid`): from, way; sides, ends; plane, how far before it something else stands.
+constant float ON_STAIRS = 2.0;
+struct LaidView { float2 camera, centre; float pull; uint width, count; float unused; };
+kernel void lay_stairs(const device float *raw [[buffer(0)]], device float *to [[buffer(1)]], constant LaidView &v [[buffer(2)]],
+                       const device float4 *stairs [[buffer(3)]], uint2 at [[thread_position_in_grid]]) {
+    if (at.x >= v.width) return;
+    uint i = at.y * v.width + at.x;
+    float z = raw[i];
+    float2 g = float2(at) + 0.5, p = v.camera + g + (g - v.centre) * v.pull;
+    for (uint k = 0; k < v.count; k++) {
+        float4 link = stairs[3 * k], ends = stairs[3 * k + 1], plane = stairs[3 * k + 2];
+        float2 off = p - link.xy;
+        float across = off.x * link.w - off.y * link.z, on = dot(plane.xy, p) + plane.z;
+        if (across >= ends.x && across <= ends.y && on > ends.z && on < ends.w && z > on - plane.w) {
+            z = on + ON_STAIRS;
+            break;
+        }
+    }
+    to[i] = z;
+}
+
 // The scenery's depths without their terraces (`Gpu::smooth`): the locations' depth pictures
 // have about 8 bits, so the ground rebuilt from them is a staircase and a shadow's edge jumps from
 // step to step: in broad steps where the ground is far off (20 game pixels tall in the port chief's
@@ -38,7 +62,7 @@ kernel void min_next(texture2d<float, access::read> from [[texture(0)]], texture
 // (`smooth_scenery`). A line runs up to REACH pixels each way, as far as the depths go on without a
 // jump (a step from pixel to pixel unlike both the one before and the one after); where it
 // misses the pixel's own depth by more than the steps can explain (a crease, as a wall's foot), a
-// shorter one. Each pixel becomes (depth, slope across, slope down, 0). 1.0 (nothing) stays.
+// shorter one. Each pixel becomes (depth, slope across, slope down, 1 on open stairs). 1.0 (nothing) stays.
 // The CPU's twin for one point: `smoothed_depth` in map.rs.
 constant int REACH = 12;             // SMOOTH_REACH in map.rs
 constant float STEP = 256.0 / 65535.0;  // DEPTH_STEP in map.rs
@@ -55,7 +79,7 @@ kernel void smooth_depths(const device float *raw [[buffer(0)]], device float4 *
         int x = int(at.x) + (first ? k : 0), y = int(at.y) + (first ? 0 : k);
         bool in = x >= 0 && y >= 0 && x < int(s.x) && y < int(s.y);
         uint j = in ? uint(y) * s.x + uint(x) : i;
-        float4 v = first ? float4(raw[j], 0.0, 0.0, 0.0) : across[j];
+        float4 v = first ? float4(raw[j] >= ON_STAIRS ? raw[j] - ON_STAIRS : raw[j], 0.0, 0.0, 0.0) : across[j];
         z[k + M] = in && v.x < 1.0 ? v.x : -1.0;
         other[k + M] = v.y;
     }
@@ -90,6 +114,7 @@ kernel void smooth_depths(const device float *raw [[buffer(0)]], device float4 *
         best = first ? float4(own + off, slope, 0.0, 0.0) : float4(own + off, so / n, slope, 0.0);
         break;
     }
+    best.w = !first && raw[i] >= ON_STAIRS ? 1.0 : 0.0;
     to[i] = best;
 }
 

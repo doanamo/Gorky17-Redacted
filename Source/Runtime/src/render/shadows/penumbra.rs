@@ -454,12 +454,12 @@ fn blur(
     });
 }
 
-/// This frame's casters' feet on screen, their shadows' lengths and how far the scenery under
-/// the feet lies off the location's depth line, as (x, y, length, offset) (the shadow maps' pass,
+/// This frame's casters' feet on screen, their depth from the camera and how far the scenery under
+/// the feet lies off the location's depth line, as (x, y, depth, offset) (the shadow maps' pass,
 /// render/shadows/map.rs; offset `NO_FEET_OFFSET` where unknown).
 pub fn feet() -> Vec<[f32; 4]> {
     let feet: Vec<Foot> = STATE.lock().unwrap().feet.iter().filter(|f| f.length.is_finite()).copied().collect();
-    feet.iter().map(|f| [f.x, f.y, f.length, crate::render::shadows::map::feet_offset(f.object).unwrap_or(crate::render::shadows::map::NO_FEET_OFFSET)]).collect()
+    feet.iter().map(|f| [f.x, f.y, f.depth, crate::render::shadows::map::feet_offset(f.object).unwrap_or(crate::render::shadows::map::NO_FEET_OFFSET)]).collect()
 }
 
 /// The ground each caster stands on (`Foot::ground`), in the order of `feet`.

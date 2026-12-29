@@ -2641,7 +2641,7 @@ impl Renderer {
     /// The shadow maps' pass (render/shadows/map.rs): `target`'s twin multiplied by the light at each
     /// pixel (`fragment_shadow`), from the depth twin, the shadow `map`, the scenery's depths
     /// (`scenery`: the Z-buffer in guest memory, 0..1, `cols()` × 480, from `scenery_values`), the parameters (the
-    /// shader's `ShadowParams`), the casters' feet (x, y, length, offset from the scenery's line)
+    /// shader's `ShadowParams`), the casters' feet (x, y, how much they shadow lower floors, offset from the scenery's line)
     /// and the map's minimum-depth pyramid (`min_map`); `clouds`: the clouds' shadows with it
     /// (render/clouds.rs), none indoors. `own`: only where the body fading out was just drawn, for
     /// its own draws (`Own`); the twin has its light already.

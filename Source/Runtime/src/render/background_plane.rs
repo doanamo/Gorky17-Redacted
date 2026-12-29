@@ -109,7 +109,7 @@ fn target() -> Option<(Mem, Mem)> {
 }
 
 /// The background sprites (.ba, .aba) that draw this frame, in the game's order.
-fn sprites() -> impl Iterator<Item = BackgroundSprite> {
+pub fn sprites() -> impl Iterator<Item = BackgroundSprite> {
     bridge::world::objects(4096).filter(|o| o.enabled().get() != 0).filter_map(|o| o.as_background_sprite())
 }
 
@@ -323,6 +323,7 @@ pub fn load(this: Camera, name: Option<GameStr>, a: u32) -> Flow<u32> {
     let loaded = name.map(|n| n.to_bytes()).unwrap_or_default();
     crate::render::ground::background_loaded(&loaded);
     crate::render::sprite_depths::background_loaded();
+    crate::render::shadows::ramps::background_loaded();
     crate::render::clouds::background_loaded(&loaded);
     crate::render::mist::background_loaded(&loaded);
     crate::render::dust::background_loaded(&loaded);

@@ -21,6 +21,8 @@
 //! the camera), so there only the offset is measured (`note_feet`).
 
 use bridge::location::DRAWING_OBJECT;
+use super::ramps;
+use crate::render::zoom::View;
 use crate::render::clouds;
 use bridge::models::{MESH_EYE, MESH_EYE_IS_POINT, MESH_TRANSFORM, MeshFaces, PERSPECTIVE, PERSPECTIVE_SCALE, SHADOW_PASS, Transform, VIEW_TRANSFORM};
 use bridge::program::CURRENT_SCREEN;
@@ -203,6 +205,8 @@ struct State {
     /// The line the shadows use, on its way to the calibration's, and when it was last asked for
     /// (seconds; `follow_line`).
     shown: Option<(Line, f64)>,
+    /// The ground under the last caster in view, for a bridge's shadow with nobody there.
+    floor: Option<crate::render::shadows::penumbra::Floor>,
     /// Feet waiting for their caster's first draw: (object, screen x, y, camera depth).
     pending: Vec<(Object, f32, f32, f32)>,
     /// Draws since the last log line (`--log-shadow`).
@@ -213,7 +217,7 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 
 fn with<R>(f: impl FnOnce(&mut State) -> R) -> R {
     let mut s = STATE.lock().unwrap();
-    f(s.get_or_insert_with(|| State { calibration: Calibration::default(), feet_offsets: HashMap::new(), shown: None, pending: Vec::new(), logged: 0 }))
+    f(s.get_or_insert_with(|| State { calibration: Calibration::default(), feet_offsets: HashMap::new(), shown: None, floor: None, pending: Vec::new(), logged: 0 }))
 }
 
 /// A location is loading (`measure_zbuffer_depths`): its depth picture is a new one.
@@ -222,6 +226,7 @@ pub fn new_location() {
         s.calibration = Calibration::default();
         s.feet_offsets.clear();
         s.shown = None;
+        s.floor = None;
         s.pending.clear();
     });
 }
@@ -254,7 +259,8 @@ pub fn before_draw(zbuffer: &crate::render::renderer::Mem) {
             return;
         }
         let (px, py) = (x.round().min(w - 1.0) as u32, y.round().min(h - 1.0) as u32);
-        let z = crate::render::background_plane::scenery_depth(zbuffer, px, py) as f32 / 65535.0;
+        let (stairs, _) = ramps::stairs();
+        let z = depth_for_shadows(zbuffer, &stairs, &View::now(), px, py);
         s.calibration.add(x, y, depth, z);
         // The caster's own offset from the line, only where its feet stand on visible ground
         // (feet behind scenery lie far off), against the smoothed ground the shadow pass rebuilds:
@@ -263,7 +269,7 @@ pub fn before_draw(zbuffer: &crate::render::renderer::Mem) {
         // what is left of the steps while walking. Kept as the depths themselves, so that the
         // offset follows a refitted line at once (`feet_offset`).
         let line = s.calibration.current();
-        let ground = smoothed_depth(zbuffer, x, y, w as i32, h as i32);
+        let ground = smoothed_depth(zbuffer, &stairs, x, y, w as i32, h as i32);
         let off = ground - (line.slope * depth + line.offset);
         if off.abs() < FEET_KEEP && !hidden(depth, ground) {
             s.feet_offsets
@@ -286,15 +292,22 @@ pub fn before_draw(zbuffer: &crate::render::renderer::Mem) {
     });
 }
 
+/// The scenery's depth (0..1) at a game pixel as the shadows take it: the ramp of open stairs there (`ramps`).
+fn depth_for_shadows(zbuffer: &crate::render::renderer::Mem, stairs: &[ramps::Ramp], view: &View, x: u32, y: u32) -> f32 {
+    let z = crate::render::background_plane::scenery_depth(zbuffer, x, y) as f32 / 65535.0;
+    if stairs.is_empty() { z } else { ramps::laid(stairs, view.map_point([x as f32 + 0.5, y as f32 + 0.5]), z) }
+}
+
 /// The scenery's depth at screen point (`x`, `y`) of `zbuffer` (`w` × `h` game pixels) as the
 /// shadow pass sees it: the nearest pixel's as the `smooth_depths` kernel makes it (the line through the
 /// depths around, across, then down), carried on to the point along its slopes (`smooth_scenery`).
-fn smoothed_depth(zbuffer: &crate::render::renderer::Mem, x: f32, y: f32, w: i32, h: i32) -> f32 {
+fn smoothed_depth(zbuffer: &crate::render::renderer::Mem, stairs: &[ramps::Ramp], x: f32, y: f32, w: i32, h: i32) -> f32 {
     let (qx, qy) = (x.clamp(0.0, (w - 1) as f32), y.clamp(0.0, (h - 1) as f32));
     let (ax, ay) = (qx.round() as i32, qy.round() as i32);
+    let view = View::now();
     let raw = |px: i32, py: i32| {
         let there = (0..w).contains(&px) && (0..h).contains(&py);
-        there.then(|| crate::render::background_plane::scenery_depth(zbuffer, px as u32, py as u32) as f32 / 65535.0).filter(|&z| z < 1.0)
+        there.then(|| depth_for_shadows(zbuffer, stairs, &view, px as u32, py as u32)).filter(|&z| z < 1.0)
     };
     let across = std::array::from_fn(|j| {
         let py = ay + j as i32 - ROW_MIDDLE as i32;
@@ -1141,6 +1154,56 @@ struct ShadowParams {
     along: [f32; 4],
     beside: [f32; 4],
     up: [f32; 4],
+    /// A bridge's shadow (`under_bridge`): of a point in camera space, the places along and across it (0 to 1 under
+    /// it) of what hides the light, and how far off that is.
+    bridge: [[f32; 4]; 3],
+}
+
+/// `ShadowParams::bridge` without one: nothing lies under it.
+const NO_BRIDGE: [[f32; 4]; 3] = [[0.0, 0.0, 0.0, -1.0]; 3];
+
+/// How much deeper than its ground a bridge casts its shadow from (Z units), so that it throws none on itself: the
+/// ground is bent to the feet on it by up to this.
+const BRIDGE_BELOW: f32 = 0.006;
+
+/// The bridges in view as casters (render/shadows/ramps.rs): their triangles in camera space, and `ShadowParams::bridge`
+/// for the first. Only in the walk, whose light is a direction.
+fn bridge_casters(bridges: &[ramps::Bridge], line: Line, light: Light) -> (Vec<[f32; 3]>, [[f32; 4]; 3]) {
+    let Light::Direction(toward) = light else { return (Vec::new(), NO_BRIDGE) };
+    let view = View::now();
+    let (w, h) = (PROJECTION_WIDTH.get() as f32, PROJECTION_HEIGHT.get() as f32);
+    let camera = |p: [f32; 2], z: f32| {
+        let at = view.screen_point(p);
+        // Direct3D's pixel centres lie at whole coordinates.
+        screen_to_camera(at[0] - 0.5, at[1] - 0.5, line.depth(z + BRIDGE_BELOW) * SCREEN_DEPTH, w, h, None)
+    };
+    let outside = |p: [f32; 2]| {
+        let at = view.screen_point(p);
+        (-at[0]).max(at[0] - w).max(-at[1]).max(at[1] - h)
+    };
+    let (mut triangles, mut under) = (Vec::new(), NO_BRIDGE);
+    for bridge in bridges {
+        let cast = bridge.triangles(camera, outside);
+        if under == NO_BRIDGE && !cast.is_empty() {
+            let corner = |along: f32, side: f32| {
+                let p = bridge.ramp.point(along, side);
+                camera(p, bridge.ramp.at(p))
+            };
+            let ([from, to], [left, right]) = (bridge.reach, bridge.ramp.sides);
+            let from_corner = corner(from, left);
+            let (along, across) = (sub(corner(to, left), from_corner), sub(corner(from, right), from_corner));
+            // p + s · toward = the corner + a · along + b · across, for (a, b, s).
+            let rows = [0, 1, 2].map(|k| [along[k], across[k], -toward[k]]);
+            if let Some((m, _)) = inverse3(&std::array::from_fn(|i| rows[i / 3][i % 3])) {
+                under = std::array::from_fn(|k| {
+                    let row = [m[3 * k], m[3 * k + 1], m[3 * k + 2]];
+                    [row[0], row[1], row[2], -dot(row, from_corner)]
+                });
+            }
+        }
+        triangles.extend(cast);
+    }
+    (triangles, under)
 }
 
 /// Replace hook on `shadow_fill_casters` (`f_0041a8c0`, thiscall, `ret 8`): after each object's
@@ -1178,14 +1241,32 @@ pub fn shadow_pass_instead() -> Flow {
 /// The map, the bodies' own lighting and the light worked out from both: over the whole frame, or `own`
 /// where the body fading out is, with its faces among the casters'. False without a caster in view.
 fn shadow_pass(own: bool) -> bool {
+    // The walk's bridges cast as the characters do, also with nobody in view.
+    let bridges = if PERSPECTIVE.get() { Vec::new() } else { crate::render::sprite_depths::bridges() };
+    let seen_floor = crate::render::shadows::penumbra::floor();
+    let floor = with(|s| {
+        s.floor = seen_floor.or(s.floor);
+        s.floor
+    });
+    let now = crate::state().frame_time().as_secs_f64();
+    let line = scenery_line(now);
+    let mut under_bridge = NO_BRIDGE;
     let view = FRAME.with_borrow(|frame| {
         // A body fading out alone in view has the light of the last frame with a caster.
-        let light = frame_light(frame).or(LAST_LIGHT.get().filter(|_| own))?;
+        let light = frame_light(frame).or(LAST_LIGHT.get().filter(|_| own || !bridges.is_empty() && floor.is_some()))?;
         LAST_LIGHT.set(Some(light));
-        let view = timed("map triangles (CPU)", || light_view(light, &frame.triangles))?;
+        let (cast, under) = bridge_casters(&bridges, line, light);
+        under_bridge = under;
+        // Beside the characters' (`frame.triangles`): the bridge has no lighting of its own.
+        let with_bridges = (!cast.is_empty()).then(|| {
+            let owners: Vec<Object> = frame.owners.iter().copied().chain(cast.iter().map(|_| None)).collect();
+            ([&frame.triangles[..], &cast[..]].concat(), owners)
+        });
+        let (triangles, owners) = with_bridges.as_ref().map_or((&frame.triangles, &frame.owners), |(t, o)| (t, o));
+        let view = timed("map triangles (CPU)", || light_view(light, triangles))?;
         GPU.with_borrow_mut(|gpu| {
             let g = gpu_or_new(gpu)?;
-            let commands = timed("map and closing (GPU, waited)", || g.draw(&frame.triangles, &frame.owners, light, &view));
+            let commands = timed("map and closing (GPU, waited)", || g.draw(triangles, owners, light, &view));
             if !own {
                 g.maps += 1;
                 dump(g, frame, light);
@@ -1198,14 +1279,20 @@ fn shadow_pass(own: bool) -> bool {
     }
     let s = crate::state();
     if let (Some((view, light, map_commands)), Some((target, Some(z)))) = (view, s.ddraw.target_and_depth()) {
-        let now = s.frame_time().as_secs_f64();
         let cols = crate::game::widescreen::width() as usize;
         let Some(m) = s.ddraw.metal.as_mut() else {
             return true;
         };
         let (scenery, version) = timed("Z-buffer values (CPU)", || m.scenery_values(z));
-        let line = scenery_line(now);
-        let feet = crate::render::shadows::penumbra::feet();
+        // How much of their shadows who walk on stairs and bridges throw on lower floors, in place of their depths.
+        let mut feet = crate::render::shadows::penumbra::feet();
+        let (stairs, _) = ramps::stairs();
+        let at = View::now();
+        for f in &mut feet {
+            let (p, z) = (at.map_point([f[0] + 0.5, f[1] + 0.5]), line.slope * f[2] + line.offset);
+            let ramps = stairs.iter().chain(bridges.iter().map(|b| &b.ramp));
+            f[2] = if !PERSPECTIVE.get() { ramps.map(|r| r.share(p, z)).fold(0.0, f32::max) } else { 0.0 };
+        }
         // The shader's feet buffer: the feet, then each one's ground (`penumbra::grounds`).
         let feet_and_grounds: Vec<[f32; 4]> = feet.iter().copied().chain(crate::render::shadows::penumbra::grounds()).collect();
         if s.log_shadow {
@@ -1226,7 +1313,7 @@ fn shadow_pass(own: bool) -> bool {
                 eprintln!("gorky17: shadow: scenery column x 200 y 250..300: {}", column.join(" "));
             }
         }
-        let floor = crate::render::shadows::penumbra::floor().unwrap_or_default();
+        let floor = floor.unwrap_or_default();
         let light_size = s.shadow_penumbra * LIGHT_SIZE;
         let params = ShadowParams {
             light: view.rows,
@@ -1256,6 +1343,7 @@ fn shadow_pass(own: bool) -> bool {
             along: [floor.along[0], floor.along[1], floor.along[2], 1.0 / floor.light_height],
             beside: [floor.beside[0], floor.beside[1], floor.beside[2], 0.0],
             up: floor.up,
+            bridge: under_bridge,
         };
         // SAFETY: a plain #[repr(C)] struct of 4-byte fields, read as its bytes.
         let bytes = unsafe { std::slice::from_raw_parts((&params as *const ShadowParams).cast::<u8>(), std::mem::size_of::<ShadowParams>()) };
@@ -1461,9 +1549,12 @@ struct Gpu {
     /// (made for the frame's width).
     smooth_pipeline: objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLComputePipelineState>>,
     smoothed: Option<[Buffer; 2]>,
-    /// The version of the input `smoothed`'s result was made from (`Renderer::scenery_values`):
+    /// The version of the input `smoothed`'s result was made from (`Renderer::scenery_values`), and of the stairs':
     /// the same depths again need no new work. Not the buffer itself: its buffers are reused.
-    smoothed_from: Option<u64>,
+    smoothed_from: Option<(u64, u64)>,
+    /// The scenery's depths with open stairs as ramps (`lay_stairs`; ramps.rs), smoothed in their place.
+    lay_stairs: objc2::rc::Retained<objc2::runtime::ProtocolObject<dyn objc2_metal::MTLComputePipelineState>>,
+    laid: Option<Buffer>,
     /// Vertex buffers for the map's triangles and the facing points, given out again once the
     /// GPU has finished the command buffer that used them (`vertex_buffer`).
     vertices: crate::render::renderer::Reuse<Buffer>,
@@ -1561,7 +1652,7 @@ impl Gpu {
                 .newComputePipelineStateWithFunction_error(&*library.newFunctionWithName(&NSString::from_str(name)).ok_or_else(|| format!("no {name}"))?)
                 .map_err(|e| format!("no {name} pipeline: {e}"))
         };
-        let (min_first, min_next) = (kernel("min_first")?, kernel("min_next")?);
+        let (min_first, min_next, lay_stairs) = (kernel("min_first")?, kernel("min_next")?, kernel("lay_stairs")?);
         // SAFETY: plain descriptor setters; views of single levels of the texture just made.
         let (min_map, min_levels) = unsafe {
             let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(MTLPixelFormat::R32Float, MAP_SIZE / 2, MAP_SIZE / 2, true);
@@ -1576,7 +1667,7 @@ impl Gpu {
                 .collect::<Result<Vec<_>, _>>()?;
             (t, levels)
         };
-        Ok(Gpu { queue, device, pipeline, depth_state, map, between, closed, close_nearest, close_farthest, always, smooth_pipeline, smoothed: None, smoothed_from: None, vertices: crate::render::renderer::Reuse::new(), owner, min_map, min_levels, min_first, min_next, maps: 0, facing_pipeline, facing: None, facing_depth: None })
+        Ok(Gpu { queue, device, pipeline, depth_state, map, between, closed, close_nearest, close_farthest, always, smooth_pipeline, smoothed: None, smoothed_from: None, lay_stairs, laid: None, vertices: crate::render::renderer::Reuse::new(), owner, min_map, min_levels, min_first, min_next, maps: 0, facing_pipeline, facing: None, facing_depth: None })
     }
 
     /// A shared buffer of at least `bytes` bytes the GPU is not using: a finished one, or a new
@@ -1645,7 +1736,9 @@ impl Gpu {
         if w * h == 0 || from.length() != w * h * 4 {
             return None;
         }
-        // (depth, slope across, slope down, unused) a pixel.
+        let (stairs, stairs_version) = ramps::stairs();
+        let version = (version, stairs_version);
+        // (depth, slope across, slope down, 1 on open stairs) a pixel.
         let bytes = w * h * 16;
         if let (Some(previous), Some([_, result])) = (&self.smoothed_from, &self.smoothed) {
             if *previous == version && result.length() == bytes {
@@ -1656,10 +1749,33 @@ impl Gpu {
             let make = || self.device.newBufferWithLength_options(bytes, MTLResourceOptions::MTLResourceStorageModePrivate);
             self.smoothed = Some([make()?, make()?]);
         }
+        if !stairs.is_empty() && self.laid.as_ref().is_none_or(|b| b.length() != from.length()) {
+            self.laid = Some(self.device.newBufferWithLength_options(from.length(), MTLResourceOptions::MTLResourceStorageModePrivate)?);
+        }
         let [between, result] = self.smoothed.as_ref()?;
-        // SAFETY: the kernel reads w × h floats (across) or float4s (down) and a uint3, and writes w × h float4s.
+        // SAFETY: the kernel reads w × h floats (across) or float4s (down) and a uint3, and writes w × h float4s;
+        // `lay_stairs` reads and writes w × h floats, and reads eight 4-byte values and the stairs.
         unsafe {
             let commands = crate::render::renderer::command_buffer(&self.queue)?;
+            let size_of = MTLSize { width: w, height: h, depth: 1 };
+            let from = match self.laid.as_ref().filter(|_| !stairs.is_empty()) {
+                Some(laid) => {
+                    let ramps = ramps::for_kernel(&stairs);
+                    let view = View::now();
+                    // `LaidView`: the camera, the frame's middle, the pull, the frame's width and how many stairs.
+                    let place = [view.camera[0] as f32, view.camera[1] as f32, view.centre[0], view.centre[1], view.pull(), f32::from_bits(w as u32), f32::from_bits(ramps.len() as u32), 0.0];
+                    let encoder = commands.computeCommandEncoder()?;
+                    encoder.setComputePipelineState(&self.lay_stairs);
+                    encoder.setBuffer_offset_atIndex(Some(&**from), 0, 0);
+                    encoder.setBuffer_offset_atIndex(Some(&**laid), 0, 1);
+                    encoder.setBytes_length_atIndex(NonNull::from(&place).cast(), std::mem::size_of_val(&place), 2);
+                    encoder.setBytes_length_atIndex(NonNull::from(&ramps[..]).cast(), std::mem::size_of_val(&ramps[..]), 3);
+                    encoder.dispatchThreads_threadsPerThreadgroup(size_of, MTLSize { width: 16, height: 16, depth: 1 });
+                    encoder.endEncoding();
+                    laid
+                }
+                None => from,
+            };
             for (output, across) in [(&**between, 1u32), (&**result, 0u32)] {
                 let encoder = commands.computeCommandEncoder()?;
                 encoder.setComputePipelineState(&self.smooth_pipeline);
@@ -1669,7 +1785,7 @@ impl Gpu {
                 encoder.setBuffer_offset_atIndex(Some(if across == 1 { &**result } else { &**between }), 0, 3);
                 encoder.setBuffer_offset_atIndex(Some(output), 0, 1);
                 encoder.setBytes_length_atIndex(NonNull::from(&size).cast(), 16, 2);
-                encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: w, height: h, depth: 1 }, MTLSize { width: 16, height: 16, depth: 1 });
+                encoder.dispatchThreads_threadsPerThreadgroup(size_of, MTLSize { width: 16, height: 16, depth: 1 });
                 encoder.endEncoding();
             }
             commands.commit();

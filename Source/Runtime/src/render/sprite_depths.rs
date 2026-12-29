@@ -27,6 +27,7 @@ use bridge::location::BackgroundSprite;
 use bridge::sprites::SpriteSet;
 
 use crate::platform::mac::cursor::{Frame, guest_frame};
+use crate::render::shadows::ramps::{self, Bridge};
 
 /// Two colours this far apart (the sum of the three 8-bit channels' differences) are different: the
 /// pictures are compressed, so what stands still differs a little from one to the next.
@@ -56,7 +57,9 @@ const OUTSIDE: f32 = 48.0;
 
 /// A sprite's depths for one of its pictures at one place.
 type Key = (Option<SpriteSet>, SpriteSet, u32, [i32; 2]);
-static MADE: LazyLock<Mutex<HashMap<Key, Option<Arc<Frame>>>>> = LazyLock::new(Default::default);
+/// What was made for it: its depths, and the bridge it shows.
+type Made = (Option<Arc<Frame>>, Option<Bridge>);
+static MADE: LazyLock<Mutex<HashMap<Key, Made>>> = LazyLock::new(Default::default);
 /// More than the pictures of a location's sprites with depths.
 const MOST: usize = 256;
 
@@ -107,7 +110,7 @@ pub fn depths(pictures: Option<SpriteSet>, depths: SpriteSet, index: u32, at: [i
     let Some(set) = pictures.filter(|p| crate::state().scenery_animation_depths && count > 1 && count < p.frame_count().get()) else { return game() };
     let key = (pictures, depths, index, at);
     if let Some(made) = MADE.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-        return made.clone();
+        return made.0.clone();
     }
     let started = std::time::Instant::now();
     let last = set.frame_count().get() - 1;
@@ -125,16 +128,31 @@ pub fn depths(pictures: Option<SpriteSet>, depths: SpriteSet, index: u32, at: [i
             if crate::state().log_shadow {
                 eprintln!("gorky17: sprite depths: picture {index} of {} at {at:?}, bridge {}, made in {:.1} ms", last + 1, ramp.is_some(), started.elapsed().as_secs_f32() * 1000.0);
             }
-            Some(Arc::new(at_picture(&ends, &pictures, &shown, ramp.as_ref())))
+            let (frame, gap) = at_picture(&ends, &pictures, &shown, ramp.as_ref());
+            (Some(Arc::new(frame)), ramp.zip(gap).map(|(r, gap)| r.bridge(at, gap)))
         }
-        None => game(),
+        None => (game(), None),
     };
     let mut all = MADE.lock().unwrap_or_else(|e| e.into_inner());
     if all.len() >= MOST {
         all.clear();
     }
     all.insert(key, made.clone());
-    made
+    made.0
+}
+
+/// The bridges the background sprites show now (`scenery-animation-depths`), for their shadows.
+pub fn bridges() -> Vec<Bridge> {
+    if !crate::state().scenery_animation_depths {
+        return Vec::new();
+    }
+    let shown = crate::render::background_plane::sprites().filter(|s| s.hidden().get() == 0).filter_map(|s| {
+        let at = [s.x().get()?.get(), s.y().get()?.get()];
+        let key = (s.sprites().get(), s.depth_sprites().get()?, s.frame().get()?.get(), at);
+        depths(key.0, key.1, key.2, key.3);
+        MADE.lock().unwrap_or_else(|e| e.into_inner()).get(&key)?.1.clone()
+    });
+    shown.collect()
 }
 
 /// A pixel's depth, the farthest where the frame has none (the map's then).
@@ -142,8 +160,12 @@ fn depth(p: Option<u16>) -> u16 {
     p.unwrap_or(u16::MAX)
 }
 
-/// The depths of the picture `shown` between a sprite's first and last (`pictures`, their depths `ends`).
-fn at_picture(ends: &[Arc<Frame>; 2], pictures: &[Arc<Frame>; 2], shown: &Frame, ramp: Option<&Ramp>) -> Frame {
+/// The gap between a bridge's halves (`Bridge::gap`), none when it is whole.
+type Gap = Option<[f32; 3]>;
+
+/// The depths of the picture `shown` between a sprite's first and last (`pictures`, their depths `ends`),
+/// and of a bridge (`ramp`), where any of it shows, the gap in it.
+fn at_picture(ends: &[Arc<Frame>; 2], pictures: &[Arc<Frame>; 2], shown: &Frame, ramp: Option<&Ramp>) -> (Frame, Option<Gap>) {
     let (w, h) = (shown.width as i32, shown.height as i32);
     // For each pixel whose two depths differ, whether what moves shows there.
     let shows: Vec<Option<bool>> = (0..shown.pixels.len())
@@ -166,7 +188,8 @@ fn at_picture(ends: &[Arc<Frame>; 2], pictures: &[Arc<Frame>; 2], shown: &Frame,
         2 * there >= of
     };
     let moving = !end[0] && !end[1];
-    let out = ramp.filter(|_| moving).map(|r| r.slid_out(&shows));
+    let gap = ramp.filter(|_| moving).map(|r| r.gap(&shows));
+    let out = ramp.zip(gap).map(|(r, gap)| r.slid_out(gap));
     let pixels = (0..h)
         .flat_map(|y| (0..w).map(move |x| (x, y)))
         .map(|(x, y)| {
@@ -193,7 +216,8 @@ fn at_picture(ends: &[Arc<Frame>; 2], pictures: &[Arc<Frame>; 2], shown: &Frame,
             }
         })
         .collect();
-    Frame { width: shown.width, height: shown.height, pixels }
+    let bridge = ramp.and_then(|r| gap.or((!moving && end[r.with]).then_some(None)));
+    (Frame { width: shown.width, height: shown.height, pixels }, bridge)
 }
 
 /// Whether two of a sprite's pixels (565, or none) show different things.
@@ -215,15 +239,34 @@ struct Ramp {
     with: usize,
     /// Each pixel's place along it from its first end and across it (pixels).
     places: Vec<[f32; 2]>,
+    /// The same as a slope along the link, in the sprite's pixels.
+    slope: ramps::Ramp,
 }
 
 impl Ramp {
-    /// Where it is while its halves slide out from its ends, given where the picture `shows` something there
+    /// It as a caster of shadows, with its sprite at map point `at` and that gap in it.
+    fn bridge(&self, at: [i32; 2], gap: Gap) -> Bridge {
+        let at = at.map(|v| v as f32);
+        let mut slope = self.slope.clone();
+        slope.from = [slope.from[0] + at[0], slope.from[1] + at[1]];
+        slope.plane.z -= slope.plane.x * at[0] + slope.plane.y * at[1];
+        // Its middle nine tenths and more: a few pixels past its edges are other scenery's.
+        let range = |k: usize| {
+            let mut all: Vec<f32> = self.places.iter().zip(&self.depths).filter(|(_, z)| z.is_some()).map(|(p, _)| p[k]).collect();
+            all.sort_by(f32::total_cmp);
+            let last = all.len().saturating_sub(1);
+            [all.get(last / 200), all.get(last - last / 200)].map(|v| v.copied().unwrap_or_default())
+        };
+        slope.sides = range(1);
+        Bridge { ramp: slope, reach: range(0), gap }
+    }
+
+    /// Where the gap is while its halves slide out from its ends, given where the picture `shows` something there
     /// that the end picture without it hasn't. Pixel by pixel that says little: its plate is here and there like
     /// the floor behind it, and its painted shadow runs ahead of it as unlike the floor as itself. But both
     /// halves end in straight lines across it, at one slant: so the gap is the band across it, at any slant,
     /// with the most pixels like the floor against those unlike it.
-    fn slid_out(&self, shows: &[Option<bool>]) -> Vec<bool> {
+    fn gap(&self, shows: &[Option<bool>]) -> Gap {
         let seen: Vec<([f32; 2], i32)> = self
             .places
             .iter()
@@ -245,9 +288,14 @@ impl Ramp {
                 (most, found) = (sum, Some((slant, first + from as i32, first + to as i32)).filter(|_| to - from >= GAP));
             }
         }
+        found.map(|(slant, from, to)| [from as f32, to as f32, slant])
+    }
+
+    /// Which of its pixels are there with that gap.
+    fn slid_out(&self, gap: Gap) -> Vec<bool> {
         let there = |p: &[f32; 2]| {
-            found.is_none_or(|(slant, from, to)| {
-                let at = (p[0] - slant * p[1]).floor() as i32;
+            gap.is_none_or(|[from, to, slant]| {
+                let at = (p[0] - slant * p[1]).floor();
                 at < from || at >= to
             })
         };
@@ -327,7 +375,9 @@ impl Ramp {
                 [(p[0] * way[0] + p[1] * way[1]) / length, (p[0] * way[1] - p[1] * way[0]) / length]
             })
             .collect();
-        Some(Ramp { depths, with, places })
+        let way = way.map(|v| v / length);
+        let slope = ramps::Ramp { from: link[0], way, length, sides: [-wide, wide], plane: plane.moved(link[0], way, length, shift), ends: ground.map(|z| z + UNDER_SOLES), bridge: true };
+        Some(Ramp { depths, with, places, slope })
     }
 }
 
@@ -359,20 +409,26 @@ fn ground_at(p: [f32; 2]) -> Option<f32> {
 
 /// Z = `x` · x + `y` · y + `z`.
 #[derive(Clone, Copy, Debug)]
-struct Plane {
-    x: f32,
-    y: f32,
-    z: f32,
+pub struct Plane {
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
 }
 
 impl Plane {
-    fn at(&self, p: [f32; 2]) -> f32 {
+    /// Moved in depth by `by[0]` at `from`, by `by[1]` `length` farther in direction `way`, and evenly between.
+    pub fn moved(self, from: [f32; 2], way: [f32; 2], length: f32, by: [f32; 2]) -> Plane {
+        let more = (by[1] - by[0]) / length;
+        Plane { x: self.x + more * way[0], y: self.y + more * way[1], z: self.z + by[0] - more * (from[0] * way[0] + from[1] * way[1]) }
+    }
+
+    pub fn at(&self, p: [f32; 2]) -> f32 {
         self.x * p[0] + self.y * p[1] + self.z
     }
 }
 
 /// The plane through points (least squares).
-fn fit(points: &[([f32; 2], f32)]) -> Option<Plane> {
+pub fn fit(points: &[([f32; 2], f32)]) -> Option<Plane> {
     let n = points.len() as f64;
     if n < 100.0 {
         return None;
@@ -437,7 +493,8 @@ mod tests {
         let ground = [49000.0 / 65535.0, 52000.0 / 65535.0];
         let ramp = Ramp::along(&depths, LINK, ground).unwrap();
         assert_eq!(ramp.with, 1);
-        let last = at_picture(&depths, &pictures, &pictures[1], Some(&ramp));
+        let (last, gap) = at_picture(&depths, &pictures, &pictures[1], Some(&ramp));
+        assert_eq!(gap, Some(None));
         for x in 2..W - 2 {
             let z = last.pixels[15 * W + x].unwrap() as f32 / 65535.0;
             let ground = ground[0] + (ground[1] - ground[0]) * x as f32 / W as f32;
@@ -445,7 +502,14 @@ mod tests {
         }
         assert_eq!(last.pixels[2 * W + 30], Some(60000));
         // Folded away, nothing of it.
-        assert!(at_picture(&depths, &pictures, &pictures[0], Some(&ramp)).pixels.iter().all(|&z| z == Some(60000)));
+        let (away, gap) = at_picture(&depths, &pictures, &pictures[0], Some(&ramp));
+        assert!(away.pixels.iter().all(|&z| z == Some(60000)) && gap.is_none());
+        // As a caster it lies where its pixels do.
+        let cast = ramp.bridge([1000, 500], None);
+        for x in 2..W - 2 {
+            let z = last.pixels[15 * W + x].unwrap() as f32 / 65535.0;
+            assert!((cast.ramp.at([x as f32 + 1000.5, 515.5]) - z).abs() < 0.001, "{x}");
+        }
     }
 
     #[test]
@@ -460,7 +524,9 @@ mod tests {
             60..66 if y > 16 => 0x8410,
             _ => 0xffff,
         });
-        let z = at_picture(&depths, &pictures, &shown, Some(&ramp));
+        let (z, gap) = at_picture(&depths, &pictures, &shown, Some(&ramp));
+        let [from, to, _] = gap.unwrap().unwrap();
+        assert!((from - 40.0).abs() < 3.0 && (to - 90.0).abs() < 3.0, "{from} {to}");
         for y in 10..20 {
             let there: Vec<usize> = (2..W - 2).filter(|x| z.pixels[y * W + x].unwrap() < 60000).collect();
             assert!((2..38).chain(92..W - 2).all(|x| there.contains(&x)), "{y}: {there:?}");

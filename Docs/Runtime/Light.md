@@ -92,6 +92,9 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
   a step or so. Where they lie within 1 unit of it (fading out to 2.5), the shadow falls on the characters' ground itself;
   walls, crates and lower floors keep their painted depth.
 - **On animated scenery** the shadows need its depths right: "Animated scenery" below.
+- **Scenery or character?** The twin's depth against the scenery's says it (`before_scenery`). Where a background sprite's
+  depths are the map's own (the floor around the observatory's bridge), the twin has the map's coarse depth and not the
+  upscaled one: either is scenery, or the steps in the floor get a body's lighter shadow, as rows of light dots.
 - **Second-depth mapping:** only faces turned away from the light go into the map, so bodies don't shade themselves from
   their own far side while heads, shoulders and other characters still cast.
 - **Casters out of the view:** the game draws a model only while its pose's box is in the view (`box_in_view`), but
@@ -123,8 +126,12 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
   or where it crosses the ground the scenery seen lies on it or higher: the floor, a railing or pipe on it). Beyond a
   ledge, the way in the open, the shadow stays. The walk's world is flattened and its light a made-up direction, so its
   way to the light says nothing: there it crossed the floor's height out over the water. Its depths put a walkway's
-  floor within 1.5 units of its characters' ground and the water beside it 2 to 4 lower. `--shadow-debug 11` shows the
-  height against the nearest caster's ground (within 1.5 green, below red, above blue).
+  floor within 1.5 units of its characters' ground and the water beside it 2 to 4 lower, so between 1.5 and 2 the shadow
+  fades instead of switching: a floor one or two of the depth picture's steps down (the observatory's disc and floor)
+  lies at the limit. For the same reason the point's height there also counts by the caster's own offset alone: next to
+  another caster the ground is bent to that one's feet. Who walks on open stairs or a bridge does shadow the floors
+  below ("Stairs and bridges"). `--shadow-debug 11` shows the height against the nearest caster's ground (within 1.5
+  green, below red, above blue).
 - **Under a cloud's shadow they fade** (`clouds_and_shadow`): both stop the same moonlight, so the ground is to be no
   darker than the darker of the two leaves it. Multiplied, a hero's shadow under a cloud was a black streak (the city
   highway). Half of the product stays (`SHADOW_KEPT`): without it characters under a thick cloud have no shadow at the
@@ -144,6 +151,31 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
 - **Boots over their shadow:** a hero running through `01_port_castle` is drawn a little above the ground height the game
   projects shadows onto; the original's own shadow has the same gap.
 - **Known gap:** silhouette pixels with no match in the facing buffer (1–2 px) miss the characters' own lighting.
+
+### Stairs and bridges
+Module: `render/shadows/ramps.rs`.
+
+- **Open stairs** (the observatory's; no other location has any at a walk link) show the floor through the gaps between
+  their steps, 0.03 to 0.05 (Z) behind them. The characters walk them in a straight line of depth along the link. In the
+  painted depths a shadow on them broke into pieces, on the steps and on "a lower floor", which came and went as the walker
+  moved, and the feet measured step and floor in turn, which shifted the location's line and with it every shadow.
+- **So for the shadows they are the ramp that is walked on:** the plane through the steps, meeting the ground at the link's
+  ends, takes the place of steps and holes before the depths are smoothed (`lay_stairs`), and where the feet are
+  measured. The game's Z-buffer keeps the painted depths, or legs behind the stairs would no longer show through them.
+- **How they are told:** at least three holes between steps along most rows of the link. The other links lie on solid stairs
+  (the museum), driveways (the city) and ladders (the port), whose own depths do.
+- **A bridge casts a shadow** (with `scenery-animation-depths`, which finds it): its pictures have hardly any, and the
+  mist hides that. The walkers' shadows fell into the mist below, but not on the floor ("Not through floors"), and hung
+  in the air. Its plate goes into the shadow map as two faces 0.006 (Z) below the ground walked on, so it doesn't shade
+  itself; the ground, the mist and who passes under it take it as any caster's, with the same light, softness and
+  strength. While it slides out each half casts up to the gap. It casts with nobody in view, too, by the last light.
+- **Where a walker's shadow and the bridge's meet** the map knows only the nearest, the walker: a point under the bridge
+  (`under_bridge`) keeps its shadow whoever cast it, or the walkers cut holes into the bridge's shadow.
+- **Who walks on either shadows the floors below,** fading out toward the ends that meet an upper floor: who stands there
+  doesn't, and the shadow would go out at one step.
+- **Check:** a save in the observatory with the bridge out, `--log-shadow` (`link` lines: the stairs found; the walkers'
+  `ground` lines keep `off the line` under 0.004 on the stairs), and the picture divided by the same with `--shadow-debug
+  3`: the shadows alone.
 
 ## Animated scenery
 Depths of background sprites, which the shadows, the mist and the light fall on. Module: `render/sprite_depths.rs`

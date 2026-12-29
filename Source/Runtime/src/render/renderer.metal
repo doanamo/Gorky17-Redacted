@@ -770,6 +770,7 @@ struct ShadowParams {
     uint fine_scenery; uint only_clouds; uint unused[2];   // the scenery's depths upscaled (background_plane.rs); no shadows (`cloud_light` alone)
     float4 along; float4 beside;           // two directions on the ground at right angles, as long as each other in the world; w: 1 / the sine of the light's height, unused
     float4 up;                             // height over the ground in those lengths: up . p + w
+    float4 bridge[3];                      // of what hides the light from a point: its place along and across a bridge (0 to 1 on it), how far off
 };
 float4 light_clip(constant ShadowParams &s, float3 p) {
     return float4(dot(s.light[0].xyz, p) + s.light[0].w, dot(s.light[1].xyz, p) + s.light[1].w,
@@ -829,10 +830,11 @@ static float2 game_of(float3 p, constant ShadowParams &s) {
 }
 // How far a floor may lie off a caster's ground and still count as it, and how far the scenery
 // seen must lie above a step of the way to the light to hide it (model units: a character is
-// about 25 tall). A point lies under the ground from `BELOW` down: the walk's depths put a
-// walkway's floor within 1.5 of its characters' ground, the water beside it 2 to 4 lower.
+// about 25 tall). A point lies under the ground from `BELOW` down, wholly (in the walk) from `LOWER`: the
+// walk's depths put a walkway's floor within 1.5 of its characters' ground, the water beside it 2 to 4 lower.
 constant float FLOOR_GAP = 3.0;
 constant float BELOW = 1.5;
+constant float LOWER = 2.0;
 // Whether what is seen at game position `g` with depth `d` stands before the scenery: a character or
 // an object (its depth is the camera depth).
 static bool before_scenery(float2 g, float d, const device float *scenery, texture2d<float> fine, texture2d<float> low,
@@ -845,11 +847,18 @@ static bool before_scenery(float2 g, float d, const device float *scenery, textu
         // scenery's game-pixel depth is then not the map's).
         float2 at = map_point(plane, g);
         if (all(g >= plane.clip_from) && all(g < plane.clip_to) && on_map(plane, at) && abs(zs - low_depth(low, plane, gp)) < 1e-6) {
+            // A sprite whose depths are the map's there (the floor around the observatory's bridge) wrote them as they are.
+            if (abs(d - zs) < 1e-6) return false;
             float2 scale = float2(fine.get_width(), fine.get_height()) / plane.map_size;
             zs = fine.read(min(uint2(max(at, 0.0) * scale), uint2(fine.get_width() - 1, fine.get_height() - 1))).r;
         }
     }
     return d < zs - 0.0002;
+}
+// Whether a bridge stands between the light and camera point `p`.
+static bool under_bridge(float3 p, constant ShadowParams &s) {
+    float3 at = float3(dot(s.bridge[0].xyz, p) + s.bridge[0].w, dot(s.bridge[1].xyz, p) + s.bridge[1].w, dot(s.bridge[2].xyz, p) + s.bridge[2].w);
+    return all(at.xy >= 0.0) && all(at.xy <= 1.0) && at.z > 0.0;
 }
 // Points spread evenly over a disc of radius 1 (a sunflower's seeds), turned by `turn` (cosine, sine).
 static float2 on_disc(int i, int of, float2 turn) {
@@ -1043,12 +1052,19 @@ static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> ma
             float h = dot(ground.xyz, p) + ground.w;
             float3 way = s.light_at.w != 0.0 ? s.light_at.xyz - p : s.light_at.xyz;
             float rise = dot(ground.xyz, way);
-            if (h < -BELOW && s.perspective == 0) {
+            // The ground is bent to the feet of all around (`scenery_depth`): close to another caster's a floor a
+            // step below this one's passed for a lower one, and lost its shadow for some frames.
+            if (h < -BELOW && s.perspective == 0 && abs(feet[whose - 1].w) < 1.0)
+                h = max(h, dot(ground.xyz, camera_point(g, (smooth_scenery(g, smooth) - s.offset - feet[whose - 1].w) / s.slope, s)) + ground.w);
+            // A bridge's shadow stays whole where another one falls into it (the map knows the nearest caster only).
+            if (h < -BELOW && s.perspective == 0 && !under_bridge(p, s)) {
+                float whole = shadowed;
                 // Unless the ground goes down to it from the caster's feet in a slope (a bridge between
                 // two floors), without a ledge: a drop of half the way or more at once. Only up the
-                // screen: what gets lower down the screen may be a wall's front.
+                // screen, or on stairs: what gets lower down the screen may be a wall's front.
                 float2 from = feet[whose - 1].xy + 0.5;
-                if (g.y > from.y) shadowed = 0.0;
+                uint2 gp = game_pixel(g);
+                if (g.y > from.y && smooth[gp.y * GAME_COLS + gp.x].w == 0.0) shadowed = 0.0;
                 float last = 0.0;
                 for (int i = 1; i <= 8 && shadowed > 0.0; i++) {
                     float2 gs = mix(from, g, float(i) / 8.0);
@@ -1056,7 +1072,10 @@ static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> ma
                     if (last - seen > -0.5 * h) shadowed = 0.0;
                     last = seen;
                 }
-            } else if (h < -BELOW && rise > 0.0) {
+                // Who walks on stairs or a bridge has nothing under them to stop it (render/shadows/ramps.rs, `share`).
+                // And at the limit it is no switch, or a floor's rim lost and got its shadow with each step.
+                shadowed = mix(shadowed, whole, max(feet[whose - 1].z, 1.0 - smoothstep(BELOW, LOWER, -h)));
+            } else if (h < -BELOW && s.perspective != 0 && rise > 0.0) {
                 float3 crossing = p + way * (-h / rise);
                 for (int i = 1; i <= 8 && shadowed > 0.0; i++) {
                     float k = float(i) / 8.0;
