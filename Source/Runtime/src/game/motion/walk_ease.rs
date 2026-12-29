@@ -83,6 +83,10 @@ impl Way {
     pub fn new(places: Vec<[f32; 2]>, now: f32, ends: bool) -> Self {
         Way { places, now, ends }
     }
+    /// The way as it is `ticks` later.
+    pub fn later(&self, ticks: f32) -> Self {
+        Way { now: self.now + ticks, ..self.clone() }
+    }
     pub fn ends(&self) -> bool {
         self.ends
     }

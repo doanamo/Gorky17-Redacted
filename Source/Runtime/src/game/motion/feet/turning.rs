@@ -13,7 +13,7 @@
 //!
 //! For the models whose legs feet.rs finds, by their usual walk when they haven't walked yet.
 
-use super::{Flat, Gait, LIFT, OVERLAP, Stand, Step, Vector, mix, place_leg, smooth};
+use super::{Flat, Gait, LIFT, OVERLAP, Stand, Step, Vector, distance, mix, place_leg, smooth};
 use crate::game::battle::turn_speed::signed;
 
 /// How many ticks the step of a foot takes that turns by `LARGE` radians or more, and the least.
@@ -60,6 +60,8 @@ pub struct Turning {
     /// How high each sole's lowest point is (model units).
     low: [f32; 2],
     foot: [Foot; 2],
+    /// How far the body has to come down for the legs to keep their length (`Feet::sinks`).
+    pub sinks: f32,
 }
 
 /// What a drawing of the turn needs.
@@ -83,6 +85,7 @@ impl Turning {
             heading: [stand.angle; 2],
             low: legs.map(|l| l.sole.lowest(pose)),
             foot: [Foot::Held { placed: false }; 2],
+            sinks: 0.0,
         }
     }
 
@@ -170,6 +173,7 @@ impl Turning {
             }
         }
         self.next(gait, now);
+        self.sinks = 0.0;
         for (k, leg) in gait.legs.iter().enumerate() {
             let own = leg.contact.at(pose);
             let own_low = leg.sole.lowest(pose);
@@ -214,7 +218,9 @@ impl Turning {
                     ([x, self.low[k] - own_low, z], twist.clamp(-TWIST, TWIST))
                 }
             };
+            let (long, bones) = (distance(leg.ankle.at(pose), leg.hip.at(pose)), leg.bones(pose));
             let off = place_leg(pose, leg, off, twist);
+            self.sinks = self.sinks.max(leg.sinks(pose, long, bones));
             self.at[k] = now.drawn.place([own[0] + off[0], 0.0, own[2] + off[2]]);
             self.low[k] = own_low + off[1];
             self.heading[k] = now.drawn.angle + twist;

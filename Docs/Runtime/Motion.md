@@ -224,12 +224,16 @@ own pose blending already is. Player view and switches: `Features.md`.
   apart), the feet stay, and the knees are put where thigh and shin have the length they have in the animation. The feet,
   the timing and all that is decided by the legs' reach go by the pose before that.
 - **How the body comes down evenly:** followed as it arises, the need comes within some 4 drawings, which jolts; eased, it
-  comes too late. But it is the same at each step of a walk straight ahead, so one is walked through beforehand for the
-  model and its speed, and the dip rounded to both sides so that it always covers the need. Only what the legs need past
-  that (setting off, arriving, orders on the way) is eased, and is late by a tick or so.
+  comes too late. So each drawing walks the feet on over the next ticks of the known way (`Stride::needs_ahead`), as they
+  will go, and the body comes down gently for what they will need. What can't be foreseen (an order on the way) is late by
+  a tick or so. A dip worked out once for a steady walk doesn't do: in a walk of a step or two it comes for steps that are
+  never taken, and the character squats at each short walk. Check: `WalkShort.txt`;
+  the `sunk` of a hero shouldn't be more than what it is `of` some ticks before or after.
+- **Turns on the spot** lower the body by the same rule, as a short walk mostly ends in one with the feet still apart.
 - **Some legs still give a little:** in the poses of Owicz and Trantin thigh and shin are together shorter than the leg's
   longest reach; without the 4% they may give (`GIVES`), these two would sink nearly twice as far. The Medusa's legs have
-  no knee (one bone above the foot), so they are only squeezed or drawn out.
+  no knee (one bone above the foot), so they are only squeezed or drawn out. A soldier's have a third bone at the hip,
+  which stays as it is: the knee is between the lower two.
 - **The game takes over the lowered pose** when an animation starts in the middle of a blend (it blends on from the pose
   last drawn): the dip starts from nothing there, or the body would come down twice.
 - **An order given while a foot is in the air** changes where that foot lands: clicks ahead in quick succession each make
@@ -275,7 +279,7 @@ own pose blending already is. Player view and switches: `Features.md`.
   how far each is before its hip, in lengths of the leg (both under -0.25: the body has left them behind); `pulled` is how
   far each is from its place in the animation, and `long` how long its leg is, both in lengths of the leg; `bones` is
   how many times as long as in the animation the thigh and the shin of each leg are drawn (MacFadden's 1.00, the others'
-  up to 1.1 for moments); `sunk` is how far the body is lowered `of` what the legs need (model units; a person is 26 to 28 high). Those of a
+  up to 1.1 for moments); `sunk` is how far the body is lowered `of` what the legs need at that moment (model units; a person is 26 to 28 high). Those of a
   turn on the spot say what is left `to turn`, and for each foot whether it is `held` (moving 0), `steps` or `follows` the
   pose again, how far it is `away` from under the hip, the leg's `twist` and how high the sole is.
 

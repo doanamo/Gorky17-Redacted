@@ -1,0 +1,37 @@
+# Short walks back and forth, a new one as the last has ended (stride.rs, `Dip`: the body comes down for
+# the steps a walk will really take). "continue" loads the newest save, which needs Sullivan in the
+# party and open ground right of and below the middle of the picture; he becomes the active hero. With
+# --log-camera his `feet:` lines tell: he isn't `sunk` while his legs need nothing (`of` 0) for some
+# ticks before and after. Clicks closer together (every 10 frames on) cut the walks short.
+# Run with the options in WalkClicks.txt.
+100 move 320 207
+200 click left
+400 key backquote
+410 type control sul
+420 key enter
+430 key backquote
+470 move 490 350
+472 click left
+700 move 468 280
+702 click left
+780 move 440 315
+782 click left
+860 move 468 280
+862 click left
+940 move 440 315
+942 click left
+1020 move 468 280
+1022 click left
+1100 move 440 315
+1102 click left
+1180 move 468 280
+1182 click left
+1260 move 440 315
+1262 click left
+1340 move 468 280
+1342 click left
+1420 move 440 315
+1422 click left
+1500 move 468 280
+1502 click left
+1680 move 400 300
