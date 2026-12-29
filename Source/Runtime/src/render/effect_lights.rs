@@ -22,7 +22,7 @@ use bridge::world::{WorldObject, objects};
 use crate::render::fire::{METRES_TALL, Vector, Ways, length, sub};
 use crate::render::fire_burst::{tall, world_of};
 use crate::render::lights::{self, Flash, Light, MOST};
-use crate::render::shadows::map::{Receivers, screen_to_camera, with_casters};
+use crate::render::shadows::map::{Receivers, corners_of, inverse3, screen_to_camera, with_casters};
 use crate::render::zoom::View;
 
 /// The lights that throw shadows, each with a cube of its own (effect_lights.metal, `EFFECT_CUBES`).
@@ -43,6 +43,10 @@ const BARREL_SHARE: f32 = 0.45;
 const HANDS: f32 = 1.2;
 /// How far a light reaches: metres, and as many more for each 1 of its strength.
 const REACH: [f32; 2] = [3.0, 2.2];
+/// How far the light of a stun gun's current reaches, in metres: who stands beside the shocked one, not the battle.
+const SHOCK_REACH: f32 = 3.4;
+/// How far a shocked body, which takes none of its own light, goes from its middle: as many times its mean spread each way.
+const BODY: f32 = 2.6;
 /// How large what glows is, its radius in metres: a shot's flash, and anything else: this much, as much more for each 1 of its
 /// strength, and no more than the last. The larger, the softer the shadows behind a body.
 const SHOT_SIZE: f32 = 0.05;
@@ -81,7 +85,12 @@ struct Placed {
     colour: [f32; 3],
     reach: f32,
     shot: bool,
+    body: Option<Body>,
 }
+
+/// A body as a ball stretched to its shape: what takes a way from its middle (metres) to one of length 1 at its
+/// edge, squared: xx, yy, zz, xy, xz, yz.
+type Body = [f32; 6];
 
 impl Placed {
     fn strength(&self) -> f32 {
@@ -147,8 +156,9 @@ thread_local! {
 
 /// effect_lights.metal's `EffectLights`: the camera space's metres and how many lights there are; the way up and how
 /// strong the light is; what the cubes see and how much of their shadows shows; how large their lights are; the lights' places and 1 over
-/// their reach; their colours and their cubes (less than 0 for none).
-pub type Params = [f32; 80];
+/// their reach; their colours and their cubes (less than 0 for none); the bodies that take none of them (`Body`, all 0 for none), two
+/// rows each.
+pub type Params = [f32; 144];
 
 /// What the pass draws.
 pub struct Frame<'a> {
@@ -246,7 +256,7 @@ pub fn muzzles() {
                 m.at = None;
             }
             if let Some([x, y, z]) = ways.screen(at) {
-                lights::flash(Flash { at: [x, y], z, colour: POWDER.map(|c| c * m.strength * share), reach: m.reach });
+                lights::flash(Flash { at: [x, y], z, colour: POWDER.map(|c| c * m.strength * share), reach: m.reach, shot: true, shocked: None });
             }
         }
     });
@@ -276,6 +286,20 @@ fn left_out(triangles: &[[f32; 3]], owners: &[Option<WorldObject>], metres: Vect
     out
 }
 
+/// The shape of a body around `middle` by its `corners` (camera space).
+fn body(corners: &[[f32; 3]], middle: Vector, metres: Vector) -> Option<Body> {
+    let n = corners.len() as f32;
+    let mut spread = [0.0f32; 9];
+    for p in corners {
+        let v: Vector = std::array::from_fn(|k| p[k] / metres[k] - middle[k]);
+        (0..9).for_each(|i| spread[i] += v[i / 3] * v[i % 3] / n);
+    }
+    // (No thinner than a few centimetres, or it has no inverse.)
+    (0..3).for_each(|k| spread[4 * k] += 0.002);
+    let m = inverse3(&spread)?.0.map(|v| v / (BODY * BODY));
+    m.iter().all(|v| v.is_finite()).then_some([m[0], m[4], m[8], m[1], m[2], m[5]])
+}
+
 /// Where a light of lights.rs is in the camera's space, in metres.
 fn place(l: &Light, view: View, metres: Vector, size: [f32; 2]) -> Option<Placed> {
     use bridge::models::{PERSPECTIVE, PERSPECTIVE_SCALE};
@@ -284,7 +308,9 @@ fn place(l: &Light, view: View, metres: Vector, size: [f32; 2]) -> Option<Placed
     let [x, y] = view.screen_point(map);
     let p = screen_to_camera(x, y, z, size[0], size[1], PERSPECTIVE.get().then(|| PERSPECTIVE_SCALE.get()));
     let strength = l.colour.iter().copied().fold(0.0, f32::max);
-    let placed = Placed { at: std::array::from_fn(|k| p[k] / metres[k]), colour: l.colour, reach: REACH[0] + REACH[1] * strength, shot: l.shot };
+    let at = std::array::from_fn(|k| p[k] / metres[k]);
+    let reach = if l.shocked.is_some() { SHOCK_REACH } else { REACH[0] + REACH[1] * strength };
+    let placed = Placed { at, colour: l.colour, reach, shot: l.shot, body: l.shocked.and_then(|who| body(&corners_of(who), at, metres)) };
     placed.at.iter().all(|v| v.is_finite()).then_some(placed)
 }
 
@@ -324,7 +350,7 @@ pub fn pass() {
         let long = length(v).max(1e-9);
         v.map(|c| c / long)
     };
-    let mut params: Params = [0.0; 80];
+    let mut params: Params = [0.0; 144];
     params[..4].copy_from_slice(&[metres[0], metres[1], metres[2], placed.len() as f32]);
     params[4..8].copy_from_slice(&[up[0], up[1], up[2], strength]);
     params[8..12].copy_from_slice(&[SEES[0], SEES[1], given[0].map_or(0.0, |g| g.1), given[1].map_or(0.0, |g| g.1)]);
@@ -335,6 +361,7 @@ pub fn pass() {
         let cube = given.iter().position(|g| g.is_some_and(|g| g.0 == i)).map_or(-1.0, |c| c as f32);
         params[16 + 4 * i..20 + 4 * i].copy_from_slice(&[l.at[0], l.at[1], l.at[2], 1.0 / l.reach]);
         params[48 + 4 * i..52 + 4 * i].copy_from_slice(&[l.colour[0], l.colour[1], l.colour[2], cube]);
+        params[80 + 8 * i..86 + 8 * i].copy_from_slice(&l.body.unwrap_or_default());
     }
     let cubes = given.map(|g| g.map(|g| placed[g.0].at));
     with_casters(|triangles, owners, receivers| {
@@ -356,7 +383,7 @@ mod tests {
     use super::*;
 
     fn light(x: f32, strength: f32) -> Placed {
-        Placed { at: [x, 0.0, -5.0], colour: [strength, 0.0, 0.0], reach: 5.0, shot: false }
+        Placed { at: [x, 0.0, -5.0], colour: [strength, 0.0, 0.0], reach: 5.0, shot: false, body: None }
     }
 
     #[test]
@@ -392,6 +419,16 @@ mod tests {
         assert_eq!(slots.next(&[fires[0], fires[1], shot(0.1)], &before, 0.01), [Some((0, 1.0)), Some((2, 1.0))]);
         // Then the fire has it back, its shadows eased in.
         assert_eq!(slots.next(&fires, &before, 0.01), [Some((0, 1.0)), Some((1, 0.0))]);
+    }
+
+    #[test]
+    fn a_shocked_body_ends_before_who_stands_beside_it() {
+        // Two metres long, half a metre wide and high, in a space three times as deep as wide.
+        let corners: Vec<[f32; 3]> = (0..44).map(|i| [0.2 * (i / 4) as f32 - 1.0, 0.25 * (2 * (i & 1)) as f32 - 0.25, 3.0 * (0.25 * (i & 2) as f32 - 0.25)]).collect();
+        let m = body(&corners, [0.0; 3], [1.0, 1.0, 3.0]).unwrap();
+        let far = |v: Vector| m[0] * v[0] * v[0] + m[1] * v[1] * v[1] + m[2] * v[2] * v[2] + 2.0 * (m[3] * v[0] * v[1] + m[4] * v[0] * v[2] + m[5] * v[1] * v[2]);
+        assert!(far([1.0, 0.0, 0.0]) < 1.0 && far([0.0, 0.25, 0.25]) < 1.0);
+        assert!(far([2.0, 0.0, 0.0]) > 1.0 && far([0.0, 0.0, 0.9]) > 1.0);
     }
 
     #[test]

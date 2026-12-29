@@ -243,7 +243,7 @@ pub fn light() {
             let strength = BRIGHT * j.power() * flicker;
             let at = std::array::from_fn(|k| j.mouth[k] + metre * (LIGHT_ALONG * j.toward[k] + if k == 1 { LIGHT_OVER } else { 0.0 }));
             if strength > 0.01 && let Some([x, y, z]) = ways.screen(at) {
-                lights::flash(Flash { at: [x, y], z, colour: LIGHT.map(|c| c * strength), reach: LIGHT_REACH });
+                lights::flash(Flash { at: [x, y], z, colour: LIGHT.map(|c| c * strength), reach: LIGHT_REACH, shot: true, shocked: None });
             }
         }
     });

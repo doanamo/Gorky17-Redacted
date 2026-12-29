@@ -32,20 +32,28 @@ static BRIGHTNESS: AtomicU32 = AtomicU32::new(0x3f80_0000);
 
 /// `character_draw`'s hook.
 pub fn draw(this: Character) -> Flow<()> {
-    let st = crate::state();
-    if st.original_shock_end || !st.direct3d || this.draw_state().get() != DRAW_ELECTRIFIED {
+    if !crate::state().direct3d || this.draw_state().get() != DRAW_ELECTRIFIED {
         return Flow::RunOriginal;
     }
-    let Some(left) = time_left(this) else { return Flow::RunOriginal };
-    if left >= FADE_MS {
+    let brightness = brightness(this);
+    if brightness >= 1.0 {
         return Flow::RunOriginal;
     }
-    // Eased: leaves gently and ends gently (smoothstep of the share of the fade left).
-    let share = (left / FADE_MS).clamp(0.0, 1.0);
-    BRIGHTNESS.store((share * share * (3.0 - 2.0 * share)).to_bits(), Ordering::Relaxed);
+    BRIGHTNESS.store(brightness.to_bits(), Ordering::Relaxed);
     character_draw::original(this);
     BRIGHTNESS.store(1.0f32.to_bits(), Ordering::Relaxed);
     Flow::Done(())
+}
+
+/// How bright an electrified character's current is, 0 to 1: below 1 as it fades out (and the light it
+/// gives with it: render/shock_light.rs).
+pub fn brightness(this: Character) -> f32 {
+    if crate::state().original_shock_end {
+        return 1.0;
+    }
+    // Eased: leaves gently and ends gently (smoothstep of the share of the fade left).
+    let share = time_left(this).map_or(1.0, |left| (left / FADE_MS).clamp(0.0, 1.0));
+    share * share * (3.0 - 2.0 * share)
 }
 
 /// The time until the game ends `this`'s electrified state (ms), when its current step is the

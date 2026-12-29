@@ -237,7 +237,7 @@ pub struct State {
     /// --no-vignette; render/colour_grade.rs), `--vignette-strength` times.
     pub vignette: bool,
     pub vignette_strength: f32,
-    /// `--effect-lights`: shots, blasts, beams, fire and the Medusa's plasma light the scenery and the bodies, which throw shadows
+    /// `--effect-lights`: shots, blasts, beams, fire, the Medusa's plasma and a stun gun's current light the scenery and the bodies, which throw shadows
     /// (the default; off with --no-effect-lights; render/effect_lights.rs), `--effect-light-strength` times.
     pub effect_lights: bool,
     pub effect_light_strength: f32,

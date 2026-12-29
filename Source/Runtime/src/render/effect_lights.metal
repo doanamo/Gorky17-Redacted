@@ -11,6 +11,7 @@ struct EffectLights {
     float size[EFFECT_CUBES]; float unused[2];          // how large what glows is: its radius
     float4 place[EFFECT_MOST];                          // w: 1 / its reach
     float4 colour[EFFECT_MOST];                         // w: its cube, below 0 none
+    float4 own[2 * EFFECT_MOST];                        // the body that takes none of it (`Body`), all 0 for none
 };
 
 // The casters around each light that has a cube, one instance for each side of each cube: only their faces
@@ -130,6 +131,12 @@ fragment float4 fragment_effect_lights(Plain in [[stage_in]], depth2d<float> dep
         int cube = int(e.colour[i].w);
         if (light > 0.002 && cube >= 0) light *= mix(1.0, effect_shadow(cubes, uint(cube), way + n * (body ? 0.04 : 0.0), turn, e), e.shows[cube]);
         if (light > 0.002 && cube >= 0) light *= mix(1.0, effect_scenery(p, to, away, jitter, smooth, s, e), e.shows[cube]);
+        // The shocked body itself takes none of its light.
+        float3 own = e.own[2 * i].xyz;
+        if (body && own.x > 0.0) {
+            float3 aside = float3(e.own[2 * i].w, e.own[2 * i + 1].xy);
+            light *= smoothstep(1.0, 1.4, dot(own, way * way) + 2.0 * dot(aside, way.xxy * way.yzz));
+        }
         sum += light * e.colour[i].rgb;
     }
     return float4(sum * e.strength, body ? -d : d);

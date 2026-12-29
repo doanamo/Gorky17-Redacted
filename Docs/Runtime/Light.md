@@ -278,6 +278,13 @@ Direct3D (Metal) only, in battles, with the shadow maps. Modules: `render/lights
   flash, or its shadows are hardly seen; it stays where the shot was, as the gun moves on. Between a burst's shots it goes quickly, so the burst flickers.
 - **So does the Medusa's jet of plasma** (`Fire.md`), which the port draws itself: it lights as long as she shoots it, from a little along the jet and over it, clear of her
   head. On a nearly black floor it shows little, as all these lights add to what is painted.
+- **And a stun gun's current** (`render/shock_light.rs`): the game draws it with the body (`Models.md`, "Effect passes over a
+  model"), before the glowing draws are gathered, so it makes no light by itself. Each shocked character has one small blue light
+  in the middle of its triangles, which reaches who stands beside it, not the battle, flickers a little and goes with the
+  current's fade. It is no shot: it lasts for seconds and would take a fire's cube. The shocked body takes none of it, or its limbs
+  are lit from within, over a current that is bright already: it is left out by its shape, a ball stretched to the spread of its
+  triangles (`Body`), as a plain distance would leave out the one on the next square too. Check: `ReproShock.sh`, with and without
+  `--no-effect-lights` (the mist keeps its part of the light).
 - **Counted in metres:** a battle's camera space is stretched unlike along its three axes (some six times in depth), so
   places are divided by what a metre is along each (`Ways::sides`); undivided, a light's reach is a flat disc.
 - **Two cubes of depths,** for the two strongest lights; a shot has one as long as it lasts, however strong

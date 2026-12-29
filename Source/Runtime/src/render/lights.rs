@@ -61,6 +61,8 @@ pub struct Light {
     pub reach: f32,
     /// A gun's shot (`flash`), whose shadows go before a fire's (effect_lights.rs).
     pub shot: bool,
+    /// Whose body the light is of, which takes none of it (shock_light.rs).
+    pub shocked: Option<WorldObject>,
 }
 
 /// A texture's texels in guest memory, for its mean colour under a draw.
@@ -224,7 +226,7 @@ fn mean_colour(t: Texels, [x0, y0, x1, y1]: [u32; 4], alpha: bool) -> [f32; 3] {
     sum.map(|v| v / count.max(1.0))
 }
 
-/// A light of the port's own where the game draws none (a gun's muzzle: effect_lights.rs; the Medusa's plasma: plasma_jet.rs): where on
+/// A light of the port's own where the game draws none (a gun's muzzle: effect_lights.rs; the Medusa's plasma: plasma_jet.rs; a stun gun's current: shock_light.rs): where on
 /// screen (game pixels) and at what depth, its colour (linear, with its strength, as `Light`'s) and how
 /// far it reaches in the mist (game pixels at the ground).
 #[derive(Clone, Copy, Debug)]
@@ -233,6 +235,9 @@ pub struct Flash {
     pub z: f32,
     pub colour: [f32; 3],
     pub reach: f32,
+    /// As `Light`'s.
+    pub shot: bool,
+    pub shocked: Option<WorldObject>,
 }
 
 /// A light of this frame, before `pass`.
@@ -247,6 +252,7 @@ pub fn pass() {
         Some(found) if crate::render::mist::here() || crate::render::effect_lights::here() => {
             crate::render::effect_lights::muzzles();
             crate::render::plasma_jet::light();
+            crate::render::shock_light::light();
             let state = crate::state();
             frame(found, crate::render::ground::floors().as_deref(), View::now(), state.frame_time().as_secs_f64(), state.ground_mist_debug == 9)
         }
@@ -282,16 +288,16 @@ fn frame(found: Found, floors: Option<&crate::render::ground::Floors>, view: Vie
             let strength = (most / GLOW).min(FULL);
             let colour = g.colour.map(|c| (c / most).powf(DEEP) * strength);
             let reach = if square == CURRENT { CURRENT_REACH } else { REACH + g.area.sqrt() } / 640.0 * unit;
-            (at, g.z / g.area, colour, strength, reach, g.area)
+            (at, g.z / g.area, colour, strength, reach, g.area, false, None)
         });
-        let flashes = std::mem::take(&mut s.flashes).into_iter().map(|f| (f.at, f.z, f.colour, f.colour.iter().copied().fold(0.0, f32::max), f.reach / 640.0 * unit, 0.0));
-        for (at, z, colour, strength, reach, area) in glows.chain(flashes) {
+        let flashes = std::mem::take(&mut s.flashes).into_iter().map(|f| (f.at, f.z, f.colour, f.colour.iter().copied().fold(0.0, f32::max), f.reach / 640.0 * unit, 0.0, f.shot, f.shocked));
+        for (at, z, colour, strength, reach, area, shot, shocked) in glows.chain(flashes) {
             // Over the floor it is seen above, on a map that has several (ground.rs, `Floors`).
             let place = floors.map_or(found.ground, |f| f.ground(found.ground, view.map_point(at))).place(view, found.size, at, z);
             if log {
                 eprintln!("gorky17: lights: glow at {:.0},{:.0} z {z:.3} area {area:.0} light {:.2} {:.2} {:.2} place {:.3} {:.3} up {:.3}", at[0], at[1], colour[0], colour[1], colour[2], place[0] / unit, place[1] / unit, place[2] / unit);
             }
-            let mut light = Light { place: [place[0], place[1], place[2].max(0.0)], colour, reach, shot: area == 0.0 };
+            let mut light = Light { place: [place[0], place[1], place[2].max(0.0)], colour, reach, shot, shocked };
             // The stronger of the new one and one fading out near it, where the new one is.
             let mut was = 0.0;
             let near = |l: &Light| (l.place[0] - light.place[0]).hypot(l.place[1] - light.place[1]) < SAME * unit;

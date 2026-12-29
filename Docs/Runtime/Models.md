@@ -146,7 +146,8 @@ Performance.md; open work: Todo.md.
   runs out. The time left is therefore known while the wait is the current step (+0x24568) and the step at the queue's
   read index (+0x30cc) ends the state: the count less the tick fraction. Over its last 0.4 s the port scales that pass's
   vertex colours down (additive: black adds nothing), so the fade ends when the original's cut happens and the effect
-  lasts no longer. Not with the Software Renderer (a fixed 0.6 alpha there). Repro: `ReproShock.sh`, the fade in frames
+  lasts no longer. Not with the Software Renderer (a fixed 0.6 alpha there). The light it gives off fades with it (`Light.md`,
+  "Light from attacks and fire"). Repro: `ReproShock.sh`, the fade in frames
   1782-1800, the cut at 1804.
 
 ### Finding the part's draw
