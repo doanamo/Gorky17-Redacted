@@ -21,6 +21,7 @@ pub mod fire_combo;
 pub mod flammable_fire;
 pub mod grandma_turn;
 pub mod group_camera;
+pub mod guard_stance;
 pub mod gun_falloff;
 pub mod gun_height;
 pub mod hero_weapon_damage;

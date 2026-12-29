@@ -16,7 +16,8 @@ use bridge::canvas::get_string;
 use bridge::heroes::{ACTIVE_HERO, PARTY, hero_add_experience, hero_level_experience};
 use bridge::items::{AREA_SHAPE_TILES, Item};
 use bridge::location::{DRAWING_OBJECT, PANORAMA_HEIGHT, PANORAMA_ON};
-use bridge::models::{MeshFaces, PERSPECTIVE, PERSPECTIVE_SCALE};
+use bridge::characters::Character;
+use bridge::models::{Animation, MeshFaces, PERSPECTIVE, PERSPECTIVE_SCALE};
 use bridge::program::CURRENT_SCREEN;
 use bridge::renderer::{PROJECTION_FAR, PROJECTION_HEIGHT, PROJECTION_NEAR, PROJECTION_WIDTH, RENDER_DEVICE, VIEW_CENTRE_X, VIEW_SCALE_X};
 use bridge::shadows::{SHADOW_CASTERS, SHADOW_SETTING};
@@ -540,4 +541,38 @@ pub fn log_mesh(faces: Option<MeshFaces>, count: i32, function: &str) {
     for line in lines {
         eprintln!("{line}");
     }
+}
+
+thread_local! {
+    /// What `log_animation` last saw of each character: its animation and frame.
+    static ANIMATIONS: std::cell::RefCell<std::collections::HashMap<Character, (Option<Animation>, i32)>> = Default::default();
+}
+
+/// `--log-animations`: after a character's tick, a line when its body has changed to another
+/// animation or started it again: its animation set, the old one and the frame it was at, the new
+/// one's frames and whether it blends in (`blend`).
+pub fn log_animation(this: Character) {
+    if !crate::state().log_animations {
+        return;
+    }
+    let player = this.animation();
+    let now = (player.animation().get(), player.frame().get());
+    let Some((before, frame)) = ANIMATIONS.with(|seen| seen.borrow_mut().insert(this, now)) else { return };
+    let last = before.map_or(-1, |a| a.last_frame().get());
+    if before == now.0 && (now.1 >= frame || frame >= last) {
+        return;
+    }
+    let text = |a: Option<Animation>| a.map_or("none".into(), |a| String::from_utf8_lossy(&a.name().to_bytes()).into_owned());
+    let frames = now.0.map_or((0, 0), |a| (a.first_frame().get(), a.last_frame().get()));
+    let blend = if player.blending().get() == bridge::models::BLEND_INTO_NEW { "blend" } else { "at once" };
+    eprintln!(
+        "gorky17: animation: tick {} {} set {}: {} at {frame} of {last} -> {} {}-{} {blend}",
+        bridge::program::TICKS.get(),
+        this.object().name_text(),
+        this.animation_names().get(),
+        text(before),
+        text(now.0),
+        frames.0,
+        frames.1
+    );
 }

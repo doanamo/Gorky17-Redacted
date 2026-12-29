@@ -256,6 +256,25 @@ own pose blending already is. Player view and switches: `Features.md`.
   turn on the spot say what is left `to turn`, and for each foot whether it is `held` (moving 0), `steps` or `follows` the
   pose again, how far it is `away` from under the hip, the leg's `twist` and how high the sole is.
 
+## The guard's crouch
+`guard_stance.rs`; off with `--no-guard-transitions`.
+- **The clips are there:** each hero's `.ani` has a way down, a crouched loop and a way up: "def_start", "def_loop",
+  "def_end" (the Medusa's: "def_down", "def_up"; MacFadden's loop is "crouch_still", the last frame of his way down).
+  Cutscenes play them by name.
+- **The original never plays the ways in battle:** guarding and its end queue "defend_start" and "defend_end", which are
+  looked up among the names the hero's script registers. No script registers them (only the loop and the hit, in
+  animation set 4), so the step is over at once.
+- **Why it snaps down but not up:** guarding picks the loop as the set changes, and again when the empty step ends a tick
+  later. An animation asked for while it still blends in starts at once ("Walking"). The end of the guard picks the
+  standing animation once, so that blends over 9 ticks. A hit is started with "at once" set, from the crouch to standing.
+- **Port:** the ways are played where the game picks an idle animation (`character_pick_animation`), not registered as
+  the missing names: the queue would then wait for them, 54 frames up at the start of each turn, before the hero obeys.
+  So the battle's timing stays, and an order given on the way up takes over from the pose of the moment. A hit blends in
+  over 5 ticks, its sound at once. It ends that much later, which changes no turn of a replay.
+- **Death on guard** needs nothing: the game goes back to the usual animation set first.
+- **Checking:** a replay with a `defend` line and `--guard-transitions --log-animations`: a line per change of a
+  character's animation, with its set, its frames and whether it blends.
+
 ## The motion blur
 `render/motion_blur.rs`, `render/renderer/motion_blur.rs`, `motion_blur.metal`; off with `--no-object-motion-blur`.
 

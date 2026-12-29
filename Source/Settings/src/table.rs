@@ -723,6 +723,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Motion",
+        name: "guard-transitions",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Heroes crouch down when they guard and stand up again with the game's own animations, also after a hit. Off: as the original, they change pose at once.",
+    },
+    Setting {
+        section: "Motion",
         name: "object-motion-blur",
         default: "true",
         kind: Kind::Switch,

@@ -355,6 +355,9 @@ pub struct AnimationPlayer {
     /// The animation it plays (set by `animation_player_set`).
     #[at(0x2c)]
     animation: Option<Animation>,
+    /// Non-zero: `animation_player_tick` plays none of the animation's sounds.
+    #[at(0x30)]
+    silent: u32,
     /// Non-zero: held, `animation_player_tick` keeps the pose and moves no frame (no sound
     /// plays). `fighter_update` sets a fighter body's to whether it is frozen before each
     /// `character_update`.

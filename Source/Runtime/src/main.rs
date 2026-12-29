@@ -60,6 +60,8 @@
 //!   --log-slivers      Metal (a study): every Direct3D draw reaching the picture's edges
 //!   --log-meshes       a study: every mesh part the game draws, whole, once per shape (testing/studies.rs)
 //!   --study-draw-twice  a study: every frame drawn twice (ui_mouse.rs): drawing must decide nothing
+//!   --log-animations   a study: a line when a character's body changes to another animation
+//!                      (testing/studies.rs)
 //!   --log-smooth       a study: what the smoothing of models does (render/models)
 //!   --smooth-on-cpu    the smooth models worked out on the CPU, as before the GPU did it (render/models)
 //!   --study-skeleton   a study: the smooth models posed by the game's own bones, compared with
@@ -204,6 +206,9 @@ pub struct State {
     /// --no-planted-feet: a walking or turning character's feet slide over the ground, as in the original
     /// (feet.rs; by default each stays where it stands; part of the smooth walking).
     pub planted_feet: bool,
+    /// --no-guard-transitions: a hero on guard is crouched at once, as in the original
+    /// (guard_stance.rs).
+    pub guard_transitions: bool,
     /// `--object-motion-blur`: what moves in 3D is blurred along its motion (the default; off with
     /// --no-object-motion-blur; render/motion_blur.rs), `--object-motion-blur-strength` times a
     /// film camera's.
@@ -425,6 +430,8 @@ pub struct State {
     pub log_shadow: bool,
     /// --log-meshes: a study, every mesh part the game draws, whole, once per shape (testing/studies.rs).
     pub log_meshes: bool,
+    /// --log-animations: a study, a line per change of a character's animation (testing/studies.rs).
+    pub log_animations: bool,
     /// --log-smooth: counts of the smooth models' parts and triangles (render/models/mod.rs).
     pub log_smooth: bool,
     /// --smooth-on-cpu: the smooth models' points worked out here, not on the GPU, to compare the two
@@ -1279,6 +1286,7 @@ fn game() {
         tick_characters: !on("--smooth-characters"),
         smooth_walking: on("--smooth-walking"),
         planted_feet: on("--planted-feet"),
+        guard_transitions: on("--guard-transitions"),
         object_motion_blur: on("--object-motion-blur"),
         object_motion_blur_strength: setting("--object-motion-blur-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=2.0).contains(v))),
         object_motion_blur_debug: value("--object-motion-blur-debug").and_then(|v| v.parse().ok()).unwrap_or(0),
@@ -1357,6 +1365,7 @@ fn game() {
         trace_sprites: flag("--trace-sprites"),
         log_shadow: flag("--log-shadow"),
         log_meshes: flag("--log-meshes"),
+        log_animations: flag("--log-animations"),
         log_smooth: flag("--log-smooth"),
         smooth_on_cpu: flag("--smooth-on-cpu"),
         study_skeleton: flag("--study-skeleton"),

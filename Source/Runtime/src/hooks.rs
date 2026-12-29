@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, fonts, screen_copies, screen_copies::Tint, text_edges};
-use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, critical_hit_camera, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, flammable_fire, grandma_turn, gun_falloff, gun_height, hero_weapon_damage, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_gun_recharge, stun_resistance, stun_turns, turn_speed, unit_cards, uzi_burst, weapon_levels};
+use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, critical_hit_camera, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, flammable_fire, grandma_turn, guard_stance, gun_falloff, gun_height, hero_weapon_damage, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_gun_recharge, stun_resistance, stun_turns, turn_speed, unit_cards, uzi_burst, weapon_levels};
 use crate::game::items::{bag_rows, bomb_damage, chest_take, count_dialog, dynamic_loot, empty_chests, gas_antidote, give_counts, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, spare_ammo, stun_guns, walk_heal};
 use crate::game::menus::{battle_return, console, continue_game, loading, loading_fade, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
 use crate::game::motion::{area_markers, blood, camera, camera_return, claw_lift, effects, facing_arrows, popup_slide, screen_rects, shock_fade, square_marks, ui_mouse};
@@ -142,8 +142,16 @@ pub fn install() {
         bridge::characters::character_update::replace(|this| {
             party_level::character_tick(this);
             crate::render::mist::falls::character_tick(this);
-            crate::game::battle::walk_speed::character_update(this, aim_ahead::character_update)
+            guard_stance::character_tick(this);
+            if let Flow::RunOriginal = crate::game::battle::walk_speed::character_update(this, aim_ahead::character_update) {
+                bridge::characters::character_update::original(this);
+            }
+            crate::testing::studies::log_animation(this);
+            Flow::Done(())
         }),
+        // A hero on guard crouches down and stands up (guard_stance.rs).
+        bridge::characters::character_pick_animation::replace(guard_stance::pick),
+        bridge::characters::character_play_animation::replace(guard_stance::play),
         bridge::characters::walk_to_point::replace(|x, y, angle| Flow::Done(party_level::party_walk(x, y, angle))),
         bridge::script::test_actor_map_change::replace(|args| {
             party_level::change_tested(args);

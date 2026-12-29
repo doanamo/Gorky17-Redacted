@@ -42,10 +42,20 @@ pub struct Character {
     /// animation started clears it).
     #[at(0x30dc)]
     walk_playing: u8,
+    /// Non-zero while an `ACTION_PLAY` animation plays: `character_pick_animation` leaves it alone.
+    #[at(0x30de)]
+    action_playing: u8,
     /// Its walk's speed (world units a tick, but for a scale that is 1), set as its walking
     /// animation starts.
     #[at(0x30e0)]
     walk_speed: f32,
+    /// Non-zero: `character_pick_animation` chooses nothing.
+    #[at(0x30ec)]
+    no_picking: u8,
+    /// The idle animation a scriptlet gave it (IDLE_ANIMATION; its name's first letter, 0 for
+    /// none), which `character_pick_animation` plays instead of its set's.
+    #[at(0x30ed)]
+    script_idle: u8,
     /// Non-zero while a cutscene hides it ("away"), and for good once it has died
     /// (`character_die`).
     #[at(0x3114)]
@@ -88,6 +98,9 @@ pub struct Character {
     /// its script's rotSpeed, set with turn_target; `character_turn_step` reads it.
     #[at(0x31d8)]
     turn_speed: f32,
+    /// Non-zero: the next animation `character_play_animation` plays starts at once, not blended in.
+    #[at(0x31e8)]
+    at_once: u8,
     /// What its drawing adds to x, y, z and the angle (`character_draw_model`): 0 but while
     /// another character holds it, whose drawing sets x, y and z to
     /// (the holder's attachment − its place) × the holder's `hold_weight`, z lifted by the
@@ -234,7 +247,26 @@ impl Attachment {
     }
 }
 
+/// The animation set (`Character::animation_names`) of a hero on guard.
+pub const GUARD_ANIMATIONS: u32 = 4;
+
 impl Character {
+    /// `character_pick_animation` would leave its animation alone or play a scriptlet's.
+    pub fn keeps_animation(self) -> bool {
+        self.action_playing().get() != 0 || self.no_picking().get() != 0 || self.script_idle().get() != 0
+    }
+    /// Plays its model's animation `name` once, blended in (`character_play_animation`); false when
+    /// the model has none of that name.
+    pub fn play_once(self, name: &[u8]) -> bool {
+        crate::value::with_game_str(name, |name| {
+            let known = self.animation().set().get_checked().is_some_and(|set| set.named(name).is_some());
+            if known {
+                self.at_once().set(0);
+                character_play_animation(self, name, 0, 1, 0);
+            }
+            known
+        })
+    }
     /// The animation of its usual walk, as `character_play_walk` picks it with none queued.
     pub fn usual_walk(self) -> Option<crate::models::Animation> {
         let kind = self.walk_kind().get().unsigned_abs();
@@ -372,18 +404,22 @@ pub fn actor_create();
 #[game_function(0x0042_2ea0, untyped, sure)]
 pub fn character_play_walk();
 
-/// Thiscall on a character: when its animation has ended, picks the next from its current animation set's weighted list (the idle and stand variants) with rand (`ANIMATION_PICK_RAND`).
-#[game_function(0x0042_2f90, untyped, guess)]
-pub fn character_pick_animation();
+/// Thiscall on a character: plays an idle animation from its current animation set's weighted list,
+/// chosen with rand (`ANIMATION_PICK_RAND`), or the scriptlet's (`script_idle`); nothing while
+/// `action_playing` or `no_picking`. Called when an animation or the last queued step has ended and
+/// when the guard's set is chosen; hooked (guard_stance.rs).
+#[game_function(0x0042_2f90, thiscall, sure, hook = replace)]
+pub fn character_pick_animation(this: Character);
 
 /// rand's call in character_pick_animation: cosmetic, made as often as animations end, so how
 /// long units stand idle decides how many there are (battle_replay gives it numbers of its own).
 pub const ANIMATION_PICK_RAND: crate::Caller = crate::Caller(0x0042_301e);
 
-/// Thiscall on a character (name, loop, ...): plays an animation of its model by name on the
-/// body and the animated attachments (`animation_player_set`); `ACTION_PLAY` calls it.
-#[game_function(0x0042_30c0, untyped, sure)]
-pub fn character_play_animation();
+/// Thiscall on a character (name, backwards, how many times, silent): plays an animation of its
+/// model by name on the body and the animated attachments (`animation_player_set`), blended in
+/// over 9 ticks unless `at_once`; `ACTION_PLAY` calls it; hooked (guard_stance.rs).
+#[game_function(0x0042_30c0, thiscall, sure, hook = replace)]
+pub fn character_play_animation(this: Character, name: GameStr, backwards: u32, times: u32, silent: u32);
 
 /// Thiscall on a character (kind, unused, loop, 0): plays its current animation set's animation
 /// of a kind (0: `character_pick_animation`); the start of `ACTION_TURN` calls it with
