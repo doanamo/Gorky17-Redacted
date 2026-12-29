@@ -6,10 +6,11 @@
 //! way from the first of these steps the attacker takes until its hit: the end of the first `ACTION_WAIT` among
 //! them. The steps after it (the rest of the animation, the camera's zoom out) take up to some seconds more. What it
 //! fired may still fly then, but the focus leaves so slowly (render/depth_of_field.rs, `EASES`) that it is seen in it.
-//! An enemy's is queued long before it plays, with its walk; until then it does not count.
+//! An enemy's is queued long before it plays, with its walk; until then it does not count, nor while the enemy
+//! already aims but waits for others' attacks to be over (enemy_moves.rs).
 
 use super::attack_cards::{covered, hit_wait, steps};
-use super::enemy_moves::pending;
+use super::enemy_moves::{attack_held, pending};
 use bridge::battle::{ACTION_WAIT_BEFORE_ATTACK, ACTION_WAIT_SHOWING_TARGET, GRID, Unit};
 use bridge::characters::{ACTION_QUEUE_LENGTH, Character};
 use bridge::items::Item;
@@ -71,8 +72,9 @@ pub fn under_way() -> Vec<Fight> {
         }
         attacks.retain_mut(|attack| {
             let character = attack.attacker.character();
-            attack.begun |= on_a_step(character, attack);
-            pending(character, attack.end + ACTION_QUEUE_LENGTH - 1)
+            let hit = (attack.end + ACTION_QUEUE_LENGTH - 1) % ACTION_QUEUE_LENGTH;
+            attack.begun |= on_a_step(character, attack) && !attack_held(attack.attacker, hit);
+            pending(character, hit)
         });
         let fights = attacks.iter().filter(|a| a.begun);
         fights.map(|a| Fight { who: std::iter::once(a.attacker).chain(a.targets.iter().copied()).map(|u| u.object()).collect(), square: a.square }).collect()

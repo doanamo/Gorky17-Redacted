@@ -11,8 +11,10 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
   game pixel of blur there was plain to see in the middle of the picture.
 - **An attack** closes the zone in on the attacker, those it hits and the square aimed at (all there is with an attack
   on empty ground), and opens the lens further. An enemy's attack is queued with its plan, long before it plays: it
-  counts from the first of its two waits (0x32 and 0x33), when the game's camera goes there too. One killed is no
-  longer among the shadow casters the places come from, so its last place is kept.
+  counts from the first of its two waits (0x32 and 0x33), when the game's camera goes there too. A soldier who aims
+  ahead while others attack (`EnemyTurns.md`, "Aiming ahead") takes some of its steps long before its turn: it counts
+  only once that has come, or the focus would lie on it with the view on others. One killed is no longer among the
+  shadow casters the places come from, so its last place is kept.
 - **The mouse** takes the place of that middle, only while the player is in control: in the enemies' turn it lies where
   it was left. What is pointed at gets sharp however far it is. A character pointed at is sharp whole, also near the
   frame's edges; the scenery painted behind it would take the focus past it.
@@ -27,7 +29,9 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
   ends gently; at the usual speed for what gets sharp, the whole picture would snap into focus. The hit is the end of
   the first wait (0x16) among the attacker's steps. The steps after it take up to some three seconds more, and in Lucky's
   critical hits the camera zooms out and goes on during them. A rocket still in flight and a target's hit or death stay
-  sharp, as the zone only widens.
+  sharp, as the zone only widens. The enemies' next attack often begins within a tenth of a second: whom it needs gets
+  sharp as fast as ever, and only what it does not need goes along the curve, or the one before would blur in its own
+  muzzle flash.
 - **It leaves with the view:** when that scrolls on or zooms out sooner, the focus goes as far as the view has, or all
   that comes into the picture would be blurred. An attack out of the picture does not count: the view has yet to come
   to it.
@@ -74,6 +78,10 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
 - **What is cheap matters:** tiles tell where nothing is out of focus, the samples' places are a table (their sines
   worked out for each pixel took several milliseconds), and the twin's depths are read again only beside an edge.
 - **Checking:** `--depth-of-field-debug 1` tints what is out of focus, blue behind the zone and red before it; `2` logs
-  the zone, the attacks, the place pointed at and the view each frame. An attack at the back with men in front: a replay of
+  the zone, the attacks, the place pointed at and the view each frame, and how many game pixels each character in the
+  picture is blurred by (`*`: in an attack). A light picture (`--background`) needs `--soft-shadows` too, as the
+  characters' places come with these. Enemies who attack one after the other from far apart: the enemies' turns of a
+  replay of `04__city_crossing`, where the one who fires and the one hit must stay near 0 for a quarter of a second after the
+  hit. An attack at the back with men in front: a replay of
   `03__museum_lumber`. The mouse: `03__museum_child`, pointing at the back wall, then near the camera. The scenery's
   line: `03__museum_corner`, where the ground under an attack must not be tinted.

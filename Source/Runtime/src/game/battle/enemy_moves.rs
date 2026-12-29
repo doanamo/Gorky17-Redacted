@@ -1090,6 +1090,12 @@ pub fn attacking() -> Option<Unit> {
     attacks_under_way(&plans.list).next().map(|(plan, _)| plan.unit)
 }
 
+/// Whether the queue step at `index` of `unit` belongs to a plan whose attack still waits for its turn
+/// (the enemy may aim meanwhile: aim_ahead.rs).
+pub(super) fn attack_held(unit: Unit, index: u32) -> bool {
+    plans().list.iter().any(|plan| plan.unit == unit && plan.attack.as_ref().is_some_and(|a| !a.started) && steps(plan.first, plan.end).any(|i| i == index))
+}
+
 /// The plans whose attack is under way (started, not over) and their attacks, the mine throws
 /// last: the camera and the overlays show one attack, and a throw plays alongside the others.
 fn attacks_under_way(list: &[Plan]) -> impl Iterator<Item = (&Plan, &Attack)> {

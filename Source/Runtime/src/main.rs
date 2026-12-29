@@ -223,7 +223,7 @@ pub struct State {
     pub depth_of_field: bool,
     pub depth_of_field_strength: f32,
     /// `--depth-of-field-debug N` (a study): 1 tints what is out of focus, blue behind and red before
-    /// what is sharp, 2 logs the sharp distances each frame, 3 both.
+    /// what is sharp, 2 logs the sharp distances and each character's blur each frame, 3 both.
     pub depth_of_field_debug: u32,
     /// `--bloom`: a soft glow around lamps, screens and fires (the default; off with --no-bloom;
     /// render/bloom.rs), `--bloom-strength` times.

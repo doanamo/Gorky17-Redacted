@@ -7,7 +7,8 @@
 //! (`Focus::lean`), blurring no one by more than `LEANS`. While an attack plays
 //! (game/battle/attack_focus.rs) it closes in on the attacker, those it hits and the square aimed at, and
 //! the lens opens further. What gets sharp does so quickly, what blurs does so slowly (`Focus::follow`), but
-//! an attack's focus leaves gradually as a whole (`EASES`), or along with the view when that moves on.
+//! an attack's focus leaves gradually as a whole (`EASES`), or along with the view when that moves on. Another
+//! attack under way gets sharp at once meanwhile, and only what it doesn't need blurs that gradually.
 //!
 //! **The mouse:** while the player is in control and no attack plays, the zone comes in toward the place
 //! pointed at instead, which gets sharp itself. It follows slowly, so it doesn't jump over each crate the
@@ -220,6 +221,20 @@ pub struct Params {
     pub edges: [f32; 3],
 }
 
+impl Params {
+    /// The most a character at `place` is blurred by (game pixels), as the shader works it out: for the log.
+    fn blur(&self, place: Place) -> f32 {
+        let off = |d: f32| if d > self.span[1] { 1.0 - self.span[1] / d } else { (1.0 - self.span[0] / d).min(0.0).abs() };
+        let up = (place.heights[1] - self.rise[3]).max(self.rise[2] - place.heights[0]).max(0.0);
+        let far = off(place.span[0]).max(off(place.span[1])).hypot(up) * self.gain;
+        // Its middle column: `frame` has room to its sides.
+        let x = 0.5 * (place.frame[0] + place.frame[2]);
+        let past = [(self.frame[0] - x).max(x - self.frame[2]).max(0.0) * self.edges[1], (self.frame[1] - place.frame[1]).max(place.frame[3] - self.frame[3]).max(0.0) * self.edges[2]];
+        let t = past[0].hypot(past[1]).min(1.0);
+        (far * far / (far + 0.4)).hypot(self.edges[0] * t * t * (3.0 - 2.0 * t)).min(self.most)
+    }
+}
+
 /// The depths of a map (its key) at every `CELL`th pixel each way, `cols` a row.
 struct Scenery {
     key: u64,
@@ -231,6 +246,8 @@ struct Focus<W = WorldObject> {
     zone: Option<Zone>,
     /// How long the focus has been leaving the last attack; None once it has left (`EASES`).
     leaving: Option<f32>,
+    /// The attacks under way a frame ago: the attacker and the square aimed at (`left`).
+    fights: Vec<(Option<W>, (i32, i32))>,
     /// The map point in the picture's middle and the zoom, a frame ago (`passed`).
     view: Option<([f32; 2], f32)>,
     at: f64,
@@ -247,7 +264,7 @@ struct Focus<W = WorldObject> {
 
 impl<W> Default for Focus<W> {
     fn default() -> Focus<W> {
-        Focus { zone: None, leaving: None, view: None, at: 0.0, scenery: None, look: None, reach: 0.0, corner: 0.0, seen: HashMap::new() }
+        Focus { zone: None, leaving: None, fights: Vec::new(), view: None, at: 0.0, scenery: None, look: None, reach: 0.0, corner: 0.0, seen: HashMap::new() }
     }
 }
 
@@ -305,28 +322,39 @@ fn eased(t: f32) -> f32 {
 }
 
 impl<W: Copy + Eq + std::hash::Hash> Focus<W> {
+    /// The attacks `fights` are under way now: when one of a frame ago is over, the focus begins to leave it.
+    fn left(&mut self, fights: &[(Fight<W>, Option<Place>)]) {
+        let now: Vec<_> = fights.iter().map(|(fight, _)| (fight.who.first().copied(), fight.square)).collect();
+        if self.fights.iter().any(|fight| !now.contains(fight)) {
+            self.leaving = Some(0.0);
+        }
+        self.fights = now;
+    }
+
     /// The zone goes on toward `goal`, an attack's or not, for `seconds`.
     fn follow(&mut self, goal: Zone, attack: bool, seconds: f32) -> Zone {
         let Some(was) = self.zone else {
             self.zone = Some(goal);
-            self.leaving = attack.then_some(0.0);
+            self.leaving = None;
             return goal;
         };
         // Leaving an attack: the share of the way left that keeps to the curve, also when the goal moves.
-        let leaves = if attack { None } else { self.leaving.map(|t| (eased(t), eased(t + seconds))).map(|(from, to)| (to - from) / (1.0 - from).max(1e-6)) };
-        self.leaving = if attack { Some(0.0) } else { self.leaving.map(|t| t + seconds).filter(|&t| t < EASES) };
-        let part = |rate: f32| {
+        let curve = self.leaving.map(|t| (eased(t), eased(t + seconds))).map(|(from, to)| (to - from) / (1.0 - from).max(1e-6));
+        self.leaving = self.leaving.map(|t| t + seconds).filter(|&t| t < EASES);
+        // Another attack gets sharp and opens the lens at once: only what blurs keeps to the curve then.
+        let part = |rate: f32, blurs: bool| {
+            let leaves = curve.filter(|_| blurs || !attack);
             let usual = |rate: f32| 1.0 - (-rate * seconds).exp();
             // No faster than anything gets sharp: near its end the curve would jump after a goal that moves.
             leaves.map_or(usual(rate), |share| share.min(usual(SHARPENS)))
         };
         // An end that moves outward takes something in.
-        let end = |was: f32, goal: f32, outward: bool| was + (goal - was) * part(if outward { SHARPENS } else { BLURS });
+        let end = |was: f32, goal: f32, outward: bool| was + (goal - was) * part(if outward { SHARPENS } else { BLURS }, !outward);
         let zone = Zone {
             frame: std::array::from_fn(|k| end(was.frame[k], goal.frame[k], (goal.frame[k] < was.frame[k]) == (k < 2))),
             heights: [end(was.heights[0], goal.heights[0], goal.heights[0] < was.heights[0]), end(was.heights[1], goal.heights[1], goal.heights[1] > was.heights[1])],
             span: [end(was.span[0], goal.span[0], goal.span[0] < was.span[0]), end(was.span[1], goal.span[1], goal.span[1] > was.span[1])],
-            open: was.open + (goal.open - was.open) * part(if goal.open > was.open { OPENS } else { CLOSES }),
+            open: was.open + (goal.open - was.open) * part(if goal.open > was.open { OPENS } else { CLOSES }, false),
         };
         self.zone = Some(zone);
         zone
@@ -579,6 +607,7 @@ pub fn pass() {
         }
         focus.reach = if focus.zone.is_none() { shown } else { focus.reach + (shown - focus.reach) * (1.0 - (-REFITS * seconds as f32).exp()) };
         focus.moved(way.at + way.down * view.screen_point([0.0, 0.0])[1]);
+        focus.left(&fights);
         focus.passed(view.map_point(view.centre), view.zoom, view.centre[0]);
         let floor = ground.map_or([0.0; 4], |found| floor(found, view));
         let jumped = focus.zone.is_none();
@@ -610,7 +639,13 @@ pub fn pass() {
         }
         // Zoomed in the picture is larger, and its blur with it.
         let size = s.depth_of_field_strength * view.zoom;
-        Some(Params { way: [way.at, way.down, way.deep], line: PERSPECTIVE.get().then_some(way.line), span, rise: [way.rise[0], way.rise[1], zone.heights[0], zone.heights[1]], floor, gain: gain * zone.open * size, most: MOST * size.max(0.1), frame: zone.frame, edges: [edges * zone.open * size, 1.0 / (FADES * view.centre[0]), 1.0 / (FADES * 0.5 * PANEL)] })
+        let params = Params { way: [way.at, way.down, way.deep], line: PERSPECTIVE.get().then_some(way.line), span, rise: [way.rise[0], way.rise[1], zone.heights[0], zone.heights[1]], floor, gain: gain * zone.open * size, most: MOST * size.max(0.1), frame: zone.frame, edges: [edges * zone.open * size, 1.0 / (FADES * view.centre[0]), 1.0 / (FADES * 0.5 * PANEL)] };
+        if s.depth_of_field_debug >= 2 {
+            let mut blurs: Vec<_> = bodies.iter().filter(|b| b.2).map(|b| format!("{}{} {:.1}", b.0.name_text(), if fights.iter().any(|(f, _)| f.who.contains(&b.0)) { "*" } else { "" }, params.blur(b.1))).collect();
+            blurs.sort();
+            eprintln!("gorky17: depth of field: blurs {now:.3} s: {}", blurs.join(", "));
+        }
+        Some(params)
     });
     let (Some(params), Some(m)) = (params, s.ddraw.metal.as_mut()) else { return };
     m.depth_of_field_pass(target, depths, &params);
@@ -662,6 +697,7 @@ mod tests {
         let (wide, narrow) = (Zone { span: [-1.5, -0.2], heights: [0.0; 2], frame: [0.0; 4], open: CALM }, Zone { span: [-1.0, -0.8], heights: [0.0; 2], frame: [0.0; 4], open: FIGHT });
         let mut focus = Focus::<u32>::default();
         focus.follow(narrow, true, 0.0);
+        focus.leaving = Some(0.0);
         let frames = (EASES * 60.0) as usize;
         let mut gone = vec![0.0];
         for _ in 0..frames + 30 {
@@ -674,12 +710,33 @@ mod tests {
     }
 
     #[test]
+    fn an_attack_over_leaves_gradually_while_another_plays() {
+        let zone = |span| Zone { span, heights: [0.0; 2], frame: [0.0; 4], open: FIGHT };
+        let mut focus = Focus::<u32>::default();
+        let place = |d: f32| Some(Place { span: [d, d], heights: [0.0; 2], frame: [0.0; 4] });
+        focus.left(&[(fight(&[1, 2]), place(0.8))]);
+        focus.follow(zone([-0.4, -0.2]), true, 0.0);
+        // The next one is nearer: it is soon sharp, the one who has just shot still.
+        let mut last = zone([0.0; 2]);
+        for _ in 0..18 {
+            focus.left(&[(fight(&[3, 2]), place(0.6))]);
+            last = focus.follow(zone([-0.6, -0.4]), true, 1.0 / 60.0);
+        }
+        assert!(last.span[0] < -0.59 && last.span[1] > -0.23, "{last:?}");
+        for _ in 0..90 {
+            last = focus.follow(zone([-0.6, -0.4]), true, 1.0 / 60.0);
+        }
+        assert!((last.span[1] + 0.4).abs() < 0.005 && focus.leaving.is_none(), "{last:?}");
+    }
+
+    #[test]
     fn the_focus_leaves_with_the_view() {
         let (wide, narrow) = (Zone { span: [-1.5, -0.2], heights: [0.0; 2], frame: [0.0; 4], open: CALM }, Zone { span: [-1.0, -0.8], heights: [0.0; 2], frame: [0.0; 4], open: FIGHT });
         // No faster than `SHARPENS`, so not all the way at once. How far it has gone after a third of a second in which the view goes so far and zooms out from `zoom`.
         let gone = |scrolls: f32, zoom: f32| {
             let mut focus = Focus::<u32>::default();
             focus.follow(narrow, true, 0.0);
+            focus.leaving = Some(0.0);
             for frame in 0..=20 {
                 let part = frame as f32 / 20.0;
                 focus.passed([scrolls * part, 0.0], zoom.powf(1.0 - part), 320.0);
