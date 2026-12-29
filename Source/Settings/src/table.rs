@@ -877,6 +877,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Difficulty",
+        name: "stronger-petrol-bottle",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Raises the damage of the Petrol Bottle from 5 to 10. Off: the original damage.",
+    },
+    Setting {
+        section: "Difficulty",
         name: "dynamic-loot",
         default: "true",
         kind: Kind::Switch,

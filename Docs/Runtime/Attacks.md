@@ -180,14 +180,21 @@
   needs none and reaches 1 square. Against medium and heavy armour each of them loses at least as much as the Pistol
   (15% and 25%; the Bayonet the same, the Axe 20% and 30%). They all gain levels alike ("Weapon levels"), and a weapon
   used every turn gains them faster than one kept for its ammo.
-- **Port** (`melee_damage.rs`): Axe 18, Baseball Bat 14, Crowbar 12; the Bayonet keeps 10. The Axe stays above the
+- **Port** (`hero_weapon_damage.rs`): Axe 18, Baseball Bat 14, Crowbar 12; the Bayonet keeps 10. The Axe stays above the
   Pistol on purpose, as a weapon a hero can specialize in: it still hits less hard than the Rifle (25) at the same
   level and only next to the enemy. `max_damage` is a script variable of the weapon's object and saves keep it, so it is
   set on the objects once `change_location` or `load_game` is through, and to the original's with
   `--no-balanced-melee-damage`, also in a save made without it. A replay recorded without the setting keeps the
   original's.
 - **Checking:** `--level 01_port --dump-items 300` (the three lie in the location) lists their damage;
-  `gorky17: melee damage: …` lines name each weapon changed.
+  `gorky17: weapon damage: …` lines name each weapon changed.
+
+## The bottles
+- **Original:** the Petrol and the Vodka Bottle are the same weapon (class 20, one use): 5 damage and a flammable target.
+  They differ only in what armour stops: petrol loses 20% to medium and 40% to heavy armour, vodka 30% and 60%.
+- **Port** (`hero_weapon_damage.rs`): the Petrol Bottle deals 10, set as the melee weapons' damage is (above), and the
+  original's 5 with `--no-stronger-petrol-bottle`.
+- **Checking:** `--level 03_museum_oldship --dump-items 300` (two lie in its chests) lists their damage.
 
 ## Weapon levels
 - **Original:** a hero's weapon list (up to 50 entries of item id, level, hits) gives its level with each weapon; a

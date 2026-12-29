@@ -307,8 +307,11 @@ pub struct State {
     /// (default 8; stun_gun_recharge.rs); 4 is the original.
     pub medusa_stun_recharge: i32,
     /// --no-balanced-melee-damage: the Axe, the Baseball Bat and the Crowbar keep the original's
-    /// damage (melee_damage.rs; by default a little less).
+    /// damage (hero_weapon_damage.rs; by default a little less).
     pub balanced_melee_damage: bool,
+    /// --no-stronger-petrol-bottle: the Petrol Bottle keeps the original's damage, 5
+    /// (hero_weapon_damage.rs; by default 10).
+    pub stronger_petrol_bottle: bool,
     /// --no-stun-resistance: an enemy can be frozen and tranquilized again and again, as the
     /// original (stun_resistance.rs; by default once each a battle).
     pub stun_resistance: bool,
@@ -1304,6 +1307,7 @@ fn game() {
         stun_gun_recharge: setting("--stun-gun-recharge", |v| v.parse().ok().filter(|v: &i32| (1..=99).contains(v))),
         medusa_stun_recharge: setting("--medusa-stun-recharge", |v| v.parse().ok().filter(|v: &i32| (1..=99).contains(v))),
         balanced_melee_damage: on("--balanced-melee-damage"),
+        stronger_petrol_bottle: on("--stronger-petrol-bottle"),
         stun_resistance: on("--stun-resistance"),
         gas_antidote: on("--working-gas-antidote"),
         fix_corner_walking: on("--fix-corner-walking"),

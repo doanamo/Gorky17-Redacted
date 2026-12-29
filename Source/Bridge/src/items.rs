@@ -287,6 +287,8 @@ pub const AXE: u32 = 42;
 pub const CROWBAR: u32 = 44;
 /// The item id of the Baseball Bat (`cw_baseball.s`, string.tab 76).
 pub const BASEBALL_BAT: u32 = 76;
+/// The item id of the Petrol Bottle (`cw_gasoline.s`, string.tab 1030).
+pub const PETROL_BOTTLE: u32 = 1030;
 /// The item id of the Stun Gun (`cw_shocker.s`, string.tab 52).
 pub const STUN_GUN: u32 = 52;
 /// The item id of the combat gas antidote (`ci_gas_antidotes.s`, string.tab 1044).
