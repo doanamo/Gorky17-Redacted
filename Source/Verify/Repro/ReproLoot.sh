@@ -1,9 +1,15 @@
 #!/bin/bash
-# Repro for dynamic_loot.rs. Checks, in two chests and a safe, that their amounts follow the difficulty, once:
+# Repro for dynamic_loot.rs. Checks, in three chests and a safe, that their amounts follow the difficulty, once:
 #   store   01_port_store's chest on easy, looked into, left full and quick-saved; then loaded on
 #           hard: the amounts stay easy's, nothing is printed again, and Sullivan can take them.
 #   shop    04_city_shop's chest on easy, whose party lacks everything there: more grenades than
 #           the original's 6, made as weapons, all taken by Sullivan.
+#   full    the shop's chest on easy left full and quick-saved, its 9 grenades in a list that fits a
+#           line of a save; then loaded, where Sullivan takes all 9.
+#   citadel 01_port_citadel's chest, whose 8 knives are too long a list in the original. On easy with
+#           3 grenades in the bag it keeps 8, a line of exactly the longest length: left full,
+#           quick-saved and loaded, it is not changed again and all are taken. Quick-saved
+#           unopened, which cuts the list, all 8 are there after loading, with --no-dynamic-loot too.
 #   safe    01_port_chief's safe opened with its code on hard, left full and quick-saved; then
 #           loaded on easy: nothing is printed again, and Sullivan takes hard's amounts.
 #   off     the store's chest with --no-dynamic-loot: the original's amounts.
@@ -36,16 +42,34 @@ run reload store LootReload 1500 1150 --load 31 --loot-difficulty hard &
 run taken store LootReload 1500 1450 --load 31 --loot-difficulty hard &
 wait
 run safe safe LootSafe 3950 3500 --level 01_port_chief --loot-difficulty hard &
+run full full LootShopSave 3400 3100 --level 04_city_shop --loot-difficulty easy &
+wait
+run full_taken full LootShopReload 1500 1450 --load 31 --loot-difficulty hard &
+grenade="weapon cw_grenade.s Sullivan"
+run citadel citadel LootCitadelSave 3300 3100 --level 01_port_citadel --loot-difficulty easy --repair-items "1500;$grenade;$grenade;$grenade" &
+wait
+run citadel_taken citadel LootCitadelReload 1500 1450 --load 31 --loot-difficulty hard &
+run unopened unopened LootUnopenedSave 2200 1900 --level 01_port_citadel &
+wait
+run unopened_taken unopened LootCitadelUnopened 1950 1900 --load 31 --no-dynamic-loot &
 run off off LootSave 3000 2940 --level 01_port_store --no-dynamic-loot &
 wait
 run safe_taken safe LootSafeReload 1500 1450 --load 31 --loot-difficulty easy
 
+# The chests' own items and those made with short names, by item id.
+tapes="(01st_atape.|m.....) id58=0x48" grenades="(04cs_gas_grenade.|m.....) id58=0x403" knives="(01cit_knife_throw..|m.....) id58=0x28"
 expect "store: changed once" "$(grep -c 'loot: box01_store_itm on easy' "$out/store.txt" || true)" 1
-expect "store: rifle rounds, tapes" "$(rounds store), $(count store '01st_atape.*owner= ')" "count=16, 7"
+expect "store: rifle rounds, tapes" "$(rounds store), $(count store "$tapes owner= ")" "count=16, 7"
 expect "loaded on hard: not changed again" "$(grep -c 'gorky17: loot' "$out/reload.txt" || true)" 0
-expect "loaded on hard: rifle rounds, tapes" "$(rounds reload), $(count reload '01st_atape.*owner= ')" "count=16, 7"
-expect "loaded, taken: tapes Sullivan has" "$(count taken '01st_atape.*owner=[Ss]ullivan')" 7
-expect "shop: gas grenades Sullivan has" "$(count shop '04cs_gas_grenade.*owner=[Ss]ullivan')" 9
+expect "loaded on hard: rifle rounds, tapes" "$(rounds reload), $(count reload "$tapes owner= ")" "count=16, 7"
+expect "loaded, taken: tapes Sullivan has" "$(count taken "$tapes owner=[Ss]ullivan")" 7
+expect "shop: gas grenades Sullivan has" "$(count shop "$grenades owner=[Ss]ullivan")" 9
+expect "shop, left full, loaded and taken: gas grenades Sullivan has" \
+    "$(count full_taken "$grenades owner=[Ss]ullivan")" 9
+expect "citadel: knives, too long a list" "$(count citadel "$knives owner= "), $(grep -c 'too long' "$out/citadel.txt" || true)" "8, 1"
+expect "citadel, loaded: not changed or mended again" "$(grep -c 'gorky17: loot' "$out/citadel_taken.txt" || true)" 0
+expect "citadel, loaded and taken: knives Sullivan has" "$(count citadel_taken "$knives owner=[Ss]ullivan")" 8
+expect "citadel, saved unopened, off, taken: knives Sullivan has" "$(count unopened_taken "$knives owner=[Ss]ullivan")" 8
 expect "safe: grenades, painkillers" "$(count safe '01pch_grenade.*owner= '), $(count safe '01pch_painkiller.*owner= ')" "1, 1"
 expect "safe, loaded on easy: not changed again" "$(grep -c 'gorky17: loot' "$out/safe_taken.txt" || true)" 0
 expect "safe, taken: stun gun, grenade, painkiller, and 8 shells in Sullivan's stack" \

@@ -170,6 +170,17 @@
   marks the chest as changed, and a save keeps it with the script's other variables. A row fits at most 12 items, a
   limit for throwables and healing items, an object each; ammo keeps its count in one object. Items made without an
   owner by `Item_New` and `Weapon_New` lie in the chest as its own do (place -1).
+- **A row's line in a save** is `itm_N=name,name,...`, at most 127 characters without the line end. A save writes a
+  script's variables as such lines (through a 256-byte buffer on the stack), and loading reads each into 128 bytes with
+  the terminator, dropping the rest: the last name is broken, looking into the chest finds no such item, and the
+  original shows a message box, which the port doesn't have (it stops). So items made for a chest get names of 6
+  characters, and a row still too long has its last items made anew under such names. The names come from the row's
+  first item, as heroes carry the items through the whole game.
+- **One chest of the original is too long itself:** `01_port_citadel`'s 8 throwing knives take 165 characters, so there any save
+  made before they are taken loses two of them and breaks a third. `mend` makes the list fit at every look, with the
+  loot switched off too, and finds the items a cut list has lost by their names, also those that earlier builds
+  added as `<first item>_more<i>`. `ChestLists.py` (checked in `RunReports.sh`) puts every row together for every
+  number of items a difficulty can give: none is over 127, and no made name is used twice.
 - **Other containers:** the chief's safe (`.are`) and the three battle boxes (`.obs_i`) have the same `itm_N`, `cnt_itm`
   and `funcID` and open the same window (`f_0045b350`, `f_00457340`), so they change too. The park battle's `01pr_box2`
   lists its first rifle ammo item twice and its second never: the original gives the first one's 6 rounds twice, and the
@@ -188,7 +199,8 @@
   finds) and most (what a party in need finds). The model knows no order of battles within a part, no missed chests and
   no single player's favourite weapon: play decides.
 - **Checking:** `ReproLoot.sh` (the port store's chest and the chief's safe changed, saved, loaded on another difficulty
-  and taken; the city shop's with grenades added; the switch); the unit tests hold the agreed amounts.
+  and taken; the city shop's with grenades added, also left full, saved and loaded; the citadel's with its long list;
+  the switch); the unit tests hold the agreed amounts.
 
 ## Items of heroes who leave or die
 - **The game drops a leaving hero's items**; the port gives them to the leader (`party.rs`). It does not repair saves

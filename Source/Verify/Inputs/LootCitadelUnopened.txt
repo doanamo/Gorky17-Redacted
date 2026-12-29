@@ -1,0 +1,8 @@
+# LootUnopenedSave.txt's quick save loaded, its closed chest opened and emptied (ReproLoot.sh).
+700 move 150 235    # the chest
+710 click left      # Sullivan walks to it
+1300 click right    # its menu
+1360 move 378 211   # "Open"
+1380 click left
+1650 move 314 326   # "Take All"
+1670 click left

@@ -33,6 +33,13 @@
 //! nothing of its own in a save. A chest the player opened before this existed, and left
 //! something in, has none and is changed at the next look.
 //!
+//! **A list must fit a line of a save** (`LONGEST_LINE`): what the game loads of a longer one ends in
+//! a broken name, and looking into the chest then stops the game. So items that are made get short
+//! names (`short_names`), and where the originals' names alone are too long, the last ones are
+//! replaced by the same items under short names. That is done at every look (`mend`), with
+//! `--no-dynamic-loot` too, as one chest of the original has such a list; it also finds the items
+//! that a save's list has already lost. `ChestLists.py` checks all this over the game's chests.
+//!
 //! The part of the game is the location's folder, noted when its data loads (`location_loading`).
 //! Prints `gorky17: loot: ...`: what the party has, and for each row what it held, what each
 //! difficulty gives and which one was used.
@@ -78,6 +85,12 @@ const MOST_ROWS: usize = 16;
 
 /// The items of a row at most: the window's row holds no more.
 const MOST_ITEMS: u32 = 12;
+
+/// The longest `itm_N=...` that a save gives back whole (Runtime/Items.md, "Dynamic loot").
+const LONGEST_LINE: usize = 127;
+
+/// The length of a made item's name (`short_names`).
+const SHORT_NAME: usize = 6;
 
 /// More items than one chest gets added.
 const MOST_NEW: usize = 64;
@@ -248,18 +261,24 @@ type New = (GameStr, GameStr, bool);
 /// Hook on `chest_window_open`: changes the chest's items the first time, then lets the original
 /// fill the window with them.
 pub fn opened(window: ChestWindow, chest: WorldObject, busy: u32) -> Flow {
+    make(mend(chest));
     if let Some(difficulty) = crate::state().loot {
-        // Made here, after everything `adjust` holds is dropped: a game exception in a call that
-        // runs a script can jump over this frame (Tools/Recompiler/Design.md, section 15).
-        for (name, script, weapon) in adjust(chest, difficulty).into_iter().flatten() {
-            let Some(args) = ScriptArgs::allocate(3) else { break };
-            args.arg(0).set_string(name);
-            args.arg(1).set_string(script);
-            if weapon { script_weapon_new(args) } else { script_item_new(args) };
-        }
+        make(adjust(chest, difficulty));
     }
     chest_window_open::original(window, chest, busy);
     Flow::Done(())
+}
+
+/// Makes the items `mend` and `adjust` ask for, after everything they hold is dropped: a game
+/// exception in a call that runs a script can jump over this frame (Tools/Recompiler/Design.md,
+/// section 15).
+fn make(new: [Option<New>; MOST_NEW]) {
+    for (name, script, weapon) in new.into_iter().flatten() {
+        let Some(args) = ScriptArgs::allocate(3) else { break };
+        args.arg(0).set_string(name);
+        args.arg(1).set_string(script);
+        if weapon { script_weapon_new(args) } else { script_item_new(args) };
+    }
 }
 
 /// Gives a chest not changed yet its amounts, all but the items to make, which it returns.
@@ -271,49 +290,145 @@ fn adjust(chest: WorldObject, difficulty: &Difficulty) -> [Option<New>; MOST_NEW
     let battle = battle_health(PART.load(Ordering::Relaxed));
     let given = amounts(&rows, &stock, difficulty, battle);
     print(chest, &listed, &rows, &stock, difficulty, battle);
-    let mut made = 0;
+    let mut made = Vec::new();
     for ((listed, row), &given) in listed.iter().zip(&rows).zip(&given) {
-        let mut items: Vec<Vec<u8>> = listed.items.iter().filter_map(|item| item.object().name()).map(GameStr::to_bytes).collect();
-        let mut added = Vec::new();
         match row.sort {
-            Sort::Fixed => {}
+            Sort::Fixed => set_list(listed, listed.items.len(), Vec::new(), true),
             Sort::Ammo(_) => {
                 if let Some(count) = listed.items[0].count().get_checked() {
                     count.set(given);
                 }
+                set_list(listed, 1, Vec::new(), true);
             }
-            Sort::Throwable | Sort::Healing => {
-                let script = listed.items.first().and_then(|item| TEMPLATES.iter().find(|(id, _)| *id == item.id().get()));
-                for i in row.amount..given {
-                    let (Some(&(_, script)), Some(first)) = (script, items.first()) else { break };
-                    let name = [&first[..], format!("_more{i}").as_bytes()].concat();
-                    let (Some(text), Some(file)) = (GameStr::lasting(&name), GameStr::lasting(script.as_bytes())) else { break };
-                    if made == MOST_NEW {
-                        break;
-                    }
-                    new[made] = Some((text, file, row.sort == Sort::Throwable));
-                    made += 1;
-                    added.push(name);
-                }
-            }
-        }
-        let kept = match row.sort {
-            Sort::Fixed => items.len(),
-            Sort::Ammo(_) => 1,
-            Sort::Throwable | Sort::Healing => items.len().min(given as usize),
-        };
-        items.truncate(kept);
-        items.extend(added);
-        // The list first: an item is only taken away once no list names it.
-        let Some(text) = GameStr::lasting(&marked(&items)) else { continue };
-        listed.entry.set_text(text);
-        let (left, gone) = listed.items.split_at(kept.min(listed.items.len()));
-        // A box of the park battle lists one ammo item twice (the original gives its rounds twice).
-        for item in gone.iter().filter(|item| left.iter().all(|other| place(*other) != place(**item))) {
-            item.deleted().set(1);
+            Sort::Throwable | Sort::Healing => made.extend(set_items(listed, given as usize, true)),
         }
     }
+    for (slot, item) in new.iter_mut().zip(made) {
+        *slot = Some(item);
+    }
     new
+}
+
+/// Shortens the lists of a chest that are too long for a save, with the items a save's list has
+/// lost already; returns the items to make.
+fn mend(chest: WorldObject) -> [Option<New>; MOST_NEW] {
+    let mut new = [None; MOST_NEW];
+    let Some(script) = chest.script().get() else { return new };
+    let mut made = Vec::new();
+    for entry in script.entries(1000).filter(|e| e.value_type().get() == SCRIPT_STRING) {
+        let Some(variable) = entry.name_text().filter(|name| name.starts_with("itm_")) else { continue };
+        let list = script_string(entry.value().get());
+        let length = variable.len() + 1 + list.len();
+        if length < LONGEST_LINE {
+            continue;
+        }
+        let mut items: Vec<Item> = Vec::new();
+        for item in found(&list) {
+            if items.iter().all(|other| place(*other) != place(item)) {
+                items.push(item);
+            }
+        }
+        let Some(first) = items.first().copied() else { continue };
+        let Some(first_name) = first.object().name().map(GameStr::to_bytes) else { continue };
+        let mut marked = list.ends_with(',');
+        for item in objects(100_000).filter_map(WorldObject::as_item) {
+            let Some(name) = item.object().name().map(GameStr::to_bytes) else { continue };
+            let Some(sibling) = sibling(&first_name, &name) else { continue };
+            let owned = item.owner().get_checked().is_some_and(|owner| !owner.to_bytes().is_empty());
+            if item.id().get() == first.id().get() && item.deleted().get() == 0 && !owned && items.iter().all(|other| place(*other) != place(item)) {
+                marked |= sibling == Sibling::Added;
+                items.push(item);
+            }
+        }
+        let count = items.len();
+        // A list that was cut is exactly as long as the longest one that fits.
+        if length == LONGEST_LINE && count == list.split(',').filter(|name| !name.is_empty()).count() {
+            continue;
+        }
+        eprintln!("gorky17: loot: {}: {variable} is too long for a save, its {count} items get a shorter list", chest.name_text());
+        made.extend(set_items(&Listed { entry, items }, count, marked));
+    }
+    for (slot, item) in new.iter_mut().zip(made) {
+        *slot = Some(item);
+    }
+    new
+}
+
+/// How an item that a cut list lost belongs to the row.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Sibling {
+    /// One of the chest's own: the first item's name with another number.
+    Own,
+    /// One added by an earlier version of the port: `<first item's name>_more<number>`.
+    Added,
+}
+
+fn sibling(first: &[u8], name: &[u8]) -> Option<Sibling> {
+    let (first, name) = (first.to_ascii_lowercase(), name.to_ascii_lowercase());
+    let number = |rest: &[u8]| !rest.is_empty() && rest.iter().all(u8::is_ascii_digit);
+    if name.strip_prefix(&first[..]).and_then(|rest| rest.strip_prefix(b"_more")).is_some_and(number) {
+        return Some(Sibling::Added);
+    }
+    let digits = first.iter().rev().take_while(|b| b.is_ascii_digit()).count();
+    let stem = &first[..first.len() - digits];
+    (digits > 0 && name.strip_prefix(stem).is_some_and(number)).then_some(Sibling::Own)
+}
+
+/// Makes a row of throwables or healing items hold `given` of them, in a list that fits a save;
+/// returns the items to make.
+fn set_items(row: &Listed, given: usize, mark: bool) -> Vec<New> {
+    let names = names(&row.items);
+    let id = row.items[0].id().get();
+    let Some(&(_, script)) = TEMPLATES.iter().find(|(template, _)| *template == id) else {
+        set_list(row, names.len().min(given), Vec::new(), mark);
+        return Vec::new();
+    };
+    let kept = kept(row.entry.name_text().map_or(0, |variable| variable.len()), &names, given);
+    let taken = |name: &[u8]| objects(100_000).any(|object| object.is_named(name));
+    let added: Vec<Vec<u8>> = short_names(&names[0]).filter(|name| !taken(name)).take(given - kept).collect();
+    let new = added
+        .iter()
+        .filter_map(|name| Some((GameStr::lasting(name)?, GameStr::lasting(script.as_bytes())?, THROWABLES.contains(&id))))
+        .collect();
+    set_list(row, kept, added, mark);
+    new
+}
+
+/// Lists the first `kept` items of a row and the `added` ones, and marks the row's other items
+/// deleted.
+fn set_list(row: &Listed, kept: usize, added: Vec<Vec<u8>>, mark: bool) {
+    let (left, gone) = row.items.split_at(kept);
+    let mut list = names(left);
+    list.extend(added);
+    let list = if mark { marked(&list) } else { list.join(&b',') };
+    // The list first: an item is only taken away once no list names it.
+    let Some(text) = GameStr::lasting(&list) else { return };
+    row.entry.set_text(text);
+    // A box of the park battle lists one ammo item twice (the original gives its rounds twice).
+    for item in gone.iter().filter(|item| left.iter().all(|other| place(*other) != place(**item))) {
+        item.deleted().set(1);
+    }
+}
+
+fn names(items: &[Item]) -> Vec<Vec<u8>> {
+    items.iter().filter_map(|item| item.object().name()).map(GameStr::to_bytes).collect()
+}
+
+/// How many of a row's items can keep their names when it is to hold `given`, so that its line
+/// fits a save, with a comma after each name and short names for the others.
+fn kept(variable: usize, names: &[Vec<u8>], given: usize) -> usize {
+    let line = |kept: usize| variable + 1 + names[..kept].iter().map(|name| name.len() + 1).sum::<usize>() + (given - kept) * (SHORT_NAME + 1);
+    (0..=names.len().min(given)).rev().find(|&kept| line(kept) <= LONGEST_LINE).unwrap_or(0)
+}
+
+/// Names for the items made for a row, by its first item: "m", four characters that stand for that
+/// item's name, and one that counts. The heroes carry items to other locations, so the names must
+/// be the row's own in the whole game (`ChestLists.py` checks it).
+fn short_names(first: &[u8]) -> impl Iterator<Item = Vec<u8>> {
+    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let hash = first.iter().fold(0x811c_9dc5u32, |hash, b| (hash ^ b.to_ascii_lowercase() as u32).wrapping_mul(0x0100_0193));
+    let digit = move |place: u32| DIGITS[(hash / 36u32.pow(place) % 36) as usize];
+    DIGITS.iter().map(move |&count| vec![b'm', digit(3), digit(2), digit(1), digit(0), count])
 }
 
 /// The list of a row's items that says the row has been changed: it ends in a comma.
@@ -336,17 +451,21 @@ fn listed(chest: WorldObject) -> Option<Vec<Listed>> {
         if list.ends_with(',') {
             return None;
         }
-        let items: Vec<Item> = list
-            .split(',')
-            .filter(|name| !name.is_empty())
-            .filter_map(|name| objects(100_000).find(|o| o.deleted().get() == 0 && o.is_named(name.as_bytes())))
-            .filter_map(WorldObject::as_item)
-            .collect();
+        let items = found(&list);
         if !items.is_empty() {
             rows.push(Listed { entry, items });
         }
     }
     (!rows.is_empty()).then_some(rows)
+}
+
+/// The items a list names.
+fn found(list: &str) -> Vec<Item> {
+    list.split(',')
+        .filter(|name| !name.is_empty())
+        .filter_map(|name| objects(100_000).find(|o| o.deleted().get() == 0 && o.is_named(name.as_bytes())))
+        .filter_map(WorldObject::as_item)
+        .collect()
 }
 
 /// Prints what the party has and what each difficulty gives, the used one last.
@@ -544,6 +663,38 @@ mod tests {
     #[test]
     fn a_changed_list_is_marked() {
         assert_eq!(marked(&[b"a1".to_vec(), b"a2".to_vec()]), b"a1,a2,");
+    }
+
+    fn knives(count: usize) -> Vec<Vec<u8>> {
+        (1..=count).map(|i| format!("01cit_knife_throw{i:02}").into_bytes()).collect()
+    }
+
+    #[test]
+    fn a_row_too_long_for_a_save_keeps_the_names_that_fit() {
+        // The citadel's chest, the longest row of the game; "itm_3" is 5 long.
+        for (given, expected) in [(1, 1), (6, 6), (8, 5), (12, 2)] {
+            let kept = kept(5, &knives(8), given);
+            assert_eq!(kept, expected);
+            let mut list = knives(kept);
+            list.extend(short_names(&list[0].clone()).take(given - kept));
+            assert_eq!(list.len(), given);
+            assert!("itm_3=".len() + marked(&list).len() <= LONGEST_LINE);
+        }
+    }
+
+    #[test]
+    fn short_names_differ_and_have_their_length() {
+        let names: std::collections::HashSet<_> = short_names(b"04cs_gas_grenade1").chain(short_names(b"01st_atape1")).collect();
+        assert_eq!(names.len(), 72);
+        assert!(names.iter().all(|name| name.len() == SHORT_NAME));
+    }
+
+    #[test]
+    fn the_items_a_cut_list_lost() {
+        assert_eq!(sibling(b"04cs_gas_grenade1", b"04cs_gas_grenade1_more6"), Some(Sibling::Added));
+        assert_eq!(sibling(b"01cit_knife_throw01", b"01cit_knife_throw08"), Some(Sibling::Own));
+        assert_eq!(sibling(b"01cit_knife_throw01", b"01cit_grenade01"), None);
+        assert_eq!(sibling(b"01cit_shocker", b"01cit_shocker2"), None);
     }
 
     #[test]

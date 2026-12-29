@@ -1,0 +1,2 @@
+# A quick save before the chest is touched (ReproLoot.sh: --level 01_port_citadel).
+2000 key f5
