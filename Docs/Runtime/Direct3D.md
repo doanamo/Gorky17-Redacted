@@ -124,7 +124,8 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
 - **Background sprites:** only the .ba and .aba classes (`background_sprite_draw`, `_draw_depths`; every other class's +0x3c
   and +0x40 are empty) draw on the CPU: animated scenery, a frame of their .spr over the colours and of their .spz over
   the depths, written unconditionally (key colour or runs left out), reading neither the picture nor the Z-buffer. Few
-  have a .spz (`01_port`, `03_museum_observator`, `05_laboratory` one each). Nothing else reads the Z-buffer during a
+  have a .spz (`01_port`, `03_museum_observator`, `05_laboratory` one each), whose frame is the picture's modulo their
+  count (`Light.md`, "Animated scenery": the port corrects them). Nothing else reads the Z-buffer during a
   frame.
 - **Port** (`background_plane.rs`, Direct3D on Metal with MetalFX): the renderer holds the whole map once per location
   and twin size: the colours upscaled by MetalFX (the next whole scale up, at most 8192 pixels a side; a fraction such
@@ -224,7 +225,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
 - **Limits:** a big map's upscale is held whole (`04_city` at 3×: about 180 MB, its fine depths 90 MB more). The
   sprites' depths are not upscaled. A sprite's frame is upscaled on its own, so where its opaque edge meets the scenery
   the two are blended along the frame's upscaled outline rather than upscaled together (the port's water: no seam seen
-  at 3×). A sprite's depth path (a .spz on screen) has not been seen in a run. A sprite depth of exactly the fill's
+  at 3×). A sprite depth of exactly the fill's
   value is not painted.
 
 ## Textures through MetalFX

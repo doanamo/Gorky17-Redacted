@@ -78,6 +78,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 ## Shadows
 - **Shadow maps** (default): characters shade themselves, each other and the scenery, sharp where they touch the ground and softer the higher above it what casts the shadow is. `render/shadows/map.rs`. Off: `--no-real-shadows` (`--shadow-strength`, `--shadow-body`, `--shadow-penumbra`).
 - **Better game shadows** (with `--no-real-shadows`): a 512² texture and a soft edge growing from the feet. `render/shadows/resolution.rs`, `render/shadows/penumbra.rs`. Off: `--no-soft-shadows` (`--shadow-texture`, `--shadow-penumbra`).
+- **Moving scenery's depths**: the observatory's bridge and the laboratory's train have their depths where their picture shows them while they move, not all or nothing in turns, and the bridge is solid ground at the height the characters walk: shadows, mist and light on it no longer flicker or show it before it comes; F1 keeps the game's. `render/sprite_depths.rs`. Off: `--no-scenery-animation-depths`.
 
 ## Lighting
 - **Light from the scenery**: characters, their weapons and items on the ground take the scenery's light and colour: darker in shadow (the legs most; hardly on ground only a little dim), brighter and tinted on lit ground, brighter in ground mist. `render/scenery_light.rs`. Off: `--no-scenery-light` (`--scenery-light-strength`).

@@ -23,6 +23,7 @@ pub mod models;
 pub mod whole_fade;
 pub mod original_look;
 pub mod background_plane;
+pub mod sprite_depths;
 pub mod full_colour;
 pub mod deblock;
 pub mod deband;

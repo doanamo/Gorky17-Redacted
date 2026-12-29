@@ -639,6 +639,10 @@ pub struct State {
     /// water) steps from frame to frame as the game does, not crossfaded
     /// (render/background_plane.rs).
     pub smooth_scenery_animation: bool,
+    /// --no-scenery-animation-depths: the depths of moving scenery (the observatory's bridge, the
+    /// laboratory's train) jump between its first and last picture's as the game draws them
+    /// (render/sprite_depths.rs).
+    pub scenery_animation_depths: bool,
     /// --no-frozen-label: no "frozen" in the label over a frozen character, as in the
     /// original (status_label.rs).
     pub original_status_label: bool,
@@ -1435,6 +1439,7 @@ fn game() {
         deblock_scenery: on("--deblock-scenery"),
         scenery_detail: if on("--scenery-detail") { setting("--scenery-detail-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=2.0).contains(v))) } else { 0.0 },
         smooth_scenery_animation: on("--smooth-scenery-animation"),
+        scenery_animation_depths: on("--scenery-animation-depths"),
         original_status_label: !on("--frozen-label"),
         original_unit_info: !on("--unit-cards"),
         original_empty_attacks: !on("--refuse-empty-attacks"),

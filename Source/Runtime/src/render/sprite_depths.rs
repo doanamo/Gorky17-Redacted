@@ -1,0 +1,394 @@
+//! sprite_depths.rs: the depths of the location's animated scenery (background sprites with a .spz)
+//! as the picture it shows has them (`scenery-animation-depths`).
+//!
+//! **The original** (`background_sprite_draw_depths`) draws depth frame `picture % depth frames`.
+//! The observatory's bridge has 30 pictures and the laboratory's train 68, each with two depth
+//! frames (the first and the last picture's), so while they move their depths jump between the two at
+//! every picture: the whole bridge is there, or nothing of it. The game only cuts the characters by
+//! them; the port's shadows, mist and light fall on them, and showed the bridge flicker before it came.
+//!
+//! **Here** (Runtime/Light.md, "Animated scenery"):
+//! - **While it moves** a pixel has the nearer of the two depths where the picture shows what moves
+//!   there: where its colour isn't that of the end picture without it (`present`).
+//! - **A bridge**, what moves along a walk link (the characters go straight from one end to the
+//!   other), is made the ground they walk on (`Ramp`): its grating's holes, through which the depths are
+//!   the floor's far below, are closed, and it is moved in depth so that its ends meet the ground they
+//!   join. It is painted up to 0.026 deeper than the feet on it, as far as a lower floor, which a
+//!   shadow does not reach.
+
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
+
+use bridge::Flow;
+use bridge::camera::CAMERA;
+use bridge::characters::{WALK_SQUARE, WalkLink, walk_links};
+use bridge::location::BackgroundSprite;
+use bridge::sprites::SpriteSet;
+
+use crate::platform::mac::cursor::{Frame, guest_frame};
+
+/// Two colours this far apart (the sum of the three 8-bit channels' differences) are different: the
+/// pictures are compressed, so what stands still differs a little from one to the next.
+const DIFFERENT: i32 = 40;
+/// How far around a pixel (each way) the others say whether what moves is there: the bridge's holes
+/// show the floor, and part of it is as dark as what it covers.
+const VOTES: i32 = 2;
+/// A bridge's depths lie on a plane but for this much (Z units).
+const FLAT: f32 = 0.01;
+/// The share of a sprite's moving pixels that must lie on it, for a bridge.
+const MOSTLY: f32 = 0.7;
+/// Its ends lie no farther in depth from the ground they join than this (Z units).
+const NEAR_GROUND: f32 = 0.05;
+/// Holes up to twice this wide are closed (pixels).
+const CLOSE: i32 = 2;
+/// How much deeper than the ground a bridge is left, so it does not cut into the soles (Z units).
+const UNDER_SOLES: f32 = 0.002;
+/// How far outside the sprite a link's end may lie (map pixels).
+const OUTSIDE: f32 = 48.0;
+
+/// A sprite's depths for one of its pictures at one place.
+type Key = (Option<SpriteSet>, SpriteSet, u32, [i32; 2]);
+static MADE: LazyLock<Mutex<HashMap<Key, Option<Arc<Frame>>>>> = LazyLock::new(Default::default);
+/// More than the pictures of a location's sprites with depths.
+const MOST: usize = 256;
+
+/// A location was loaded: its sprites, map and links are others.
+pub fn background_loaded() {
+    MADE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+/// Replace hook on `background_sprite_draw_depths`: the frame `depths` gives, written as the game does.
+pub fn draw(sprite: BackgroundSprite) -> Flow {
+    if !crate::state().scenery_animation_depths || crate::render::original_look::drawing() || CAMERA.row_spans().get() != 0 {
+        return Flow::RunOriginal;
+    }
+    if sprite.hidden().get() != 0 {
+        return Flow::Done(());
+    }
+    let (Some(set), Some(x), Some(y), Some(index)) = (sprite.depth_sprites().get(), sprite.x().get(), sprite.y().get(), sprite.frame().get()) else {
+        return Flow::RunOriginal;
+    };
+    let at = [x.get(), y.get()];
+    let (Some(frame), Some(target)) = (depths(sprite.sprites().get(), set, index.get(), at), CAMERA.target().get()) else { return Flow::RunOriginal };
+    let c = CAMERA;
+    let (dx, dy) = (at[0] - c.x().get(), at[1] - c.y().get());
+    let (left, right) = (dx.max(c.clip_left().get()), (dx + frame.width as i32 - 1).min(c.clip_right().get()));
+    let (top, bottom) = (dy.max(c.clip_top().get()), (dy + frame.height as i32 - 1).min(c.clip_bottom().get()));
+    if left > right {
+        return Flow::Done(());
+    }
+    for row in top..=bottom {
+        let from = (row - dy) as usize * frame.width + (left - dx) as usize;
+        let count = (right - left + 1) as usize;
+        target.bytes(row * c.pitch().get() as i32).offset(left).with_slice(count, |to| {
+            for (to, z) in to.iter_mut().zip(&frame.pixels[from..from + count]) {
+                if let Some(z) = z {
+                    *to = *z;
+                }
+            }
+        });
+    }
+    Flow::Done(())
+}
+
+/// The depths of picture `index` of a sprite with its corner at map point `at`: its depths' set's frame, or
+/// one made from its first and last (`scenery-animation-depths`) where it has fewer than pictures.
+pub fn depths(pictures: Option<SpriteSet>, depths: SpriteSet, index: u32, at: [i32; 2]) -> Option<Arc<Frame>> {
+    let count = depths.frame_count().get();
+    let game = || guest_frame(depths, index.checked_rem(count)?);
+    let Some(set) = pictures.filter(|p| crate::state().scenery_animation_depths && count > 1 && count < p.frame_count().get()) else { return game() };
+    let key = (pictures, depths, index, at);
+    if let Some(made) = MADE.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return made.clone();
+    }
+    let started = std::time::Instant::now();
+    let last = set.frame_count().get() - 1;
+    let ends = (|| {
+        let ends = [guest_frame(depths, 0)?, guest_frame(depths, count - 1)?];
+        let pictures = [guest_frame(set, 0)?, guest_frame(set, last)?];
+        let shown = guest_frame(set, index)?;
+        let size = |f: &Frame| (f.width, f.height);
+        let same = ends.iter().chain(&pictures).all(|f| size(f) == size(&shown));
+        same.then_some((ends, pictures, shown))
+    })();
+    let made = match ends {
+        Some((ends, pictures, shown)) => {
+            let ramp = Ramp::find(&ends, at);
+            if crate::state().log_shadow {
+                eprintln!("gorky17: sprite depths: picture {index} of {} at {at:?}, bridge {}, made in {:.1} ms", last + 1, ramp.is_some(), started.elapsed().as_secs_f32() * 1000.0);
+            }
+            Some(Arc::new(at_picture(&ends, &pictures, &shown, ramp.as_ref())))
+        }
+        None => game(),
+    };
+    let mut all = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    if all.len() >= MOST {
+        all.clear();
+    }
+    all.insert(key, made.clone());
+    made
+}
+
+/// A pixel's depth, the farthest where the frame has none (the map's then).
+fn depth(p: Option<u16>) -> u16 {
+    p.unwrap_or(u16::MAX)
+}
+
+/// The depths of the picture `shown` between a sprite's first and last (`pictures`, their depths `ends`).
+fn at_picture(ends: &[Arc<Frame>; 2], pictures: &[Arc<Frame>; 2], shown: &Frame, ramp: Option<&Ramp>) -> Frame {
+    let (w, h) = (shown.width as i32, shown.height as i32);
+    // For each pixel whose two depths differ, whether what moves shows there.
+    let shows: Vec<Option<bool>> = (0..shown.pixels.len())
+        .map(|i| {
+            let (a, b) = (depth(ends[0].pixels[i]), depth(ends[1].pixels[i]));
+            (a != b).then(|| different(shown.pixels[i], pictures[(a < b) as usize].pixels[i]))
+        })
+        .collect();
+    let end = [0, 1].map(|k| shown.pixels == pictures[k].pixels);
+    let present = |x: i32, y: i32| {
+        let (mut there, mut of) = (0, 0);
+        for v in (y - VOTES).max(0)..=(y + VOTES).min(h - 1) {
+            for u in (x - VOTES).max(0)..=(x + VOTES).min(w - 1) {
+                if let Some(s) = shows[(v * w + u) as usize] {
+                    there += s as i32;
+                    of += 1;
+                }
+            }
+        }
+        2 * there >= of
+    };
+    let pixels = (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let i = (y * w + x) as usize;
+            let (a, b) = (ends[0].pixels[i], ends[1].pixels[i]);
+            let on_ramp = ramp.and_then(|r| r.depths[i].map(|z| (z, r.with)));
+            if on_ramp.is_none() && a == b {
+                return a;
+            }
+            let (near, far) = if depth(a) <= depth(b) { (a, b) } else { (b, a) };
+            // The first and last pictures' depths are the game's own.
+            let there = match (end, on_ramp) {
+                ([true, _], Some((_, with))) => with == 0,
+                ([_, true], Some((_, with))) => with == 1,
+                ([true, _], None) => return a,
+                ([_, true], None) => return b,
+                _ => present(x, y),
+            };
+            match (there, on_ramp) {
+                (true, Some((z, _))) => Some(z),
+                (true, None) => near,
+                (false, _) => far,
+            }
+        })
+        .collect();
+    Frame { width: shown.width, height: shown.height, pixels }
+}
+
+/// Whether two of a sprite's pixels (565, or none) show different things.
+fn different(a: Option<u16>, b: Option<u16>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            let part = |p: u16| [(p >> 11 & 31) as i32 * 8, (p >> 5 & 63) as i32 * 4, (p & 31) as i32 * 8];
+            part(a).iter().zip(part(b)).map(|(a, b)| (a - b).abs()).sum::<i32>() > DIFFERENT
+        }
+        (a, b) => a.is_some() != b.is_some(),
+    }
+}
+
+/// A bridge: what moves in a sprite, where it lies along a walk link.
+struct Ramp {
+    /// Its depths as the ground the characters walk on it, none beside it.
+    depths: Vec<Option<u16>>,
+    /// Which of the two ends has it: 0 the first picture, 1 the last.
+    with: usize,
+}
+
+impl Ramp {
+    /// The bridge of a sprite (`ends`: its first and last pictures' depths) at map point `at`, if it is one.
+    fn find(ends: &[Arc<Frame>; 2], at: [i32; 2]) -> Option<Ramp> {
+        let square = WALK_SQUARE.get();
+        let links = walk_links().map(WalkLink::ends).map(|(a, b)| [a, b].map(|(x, y)| [(x * square + square / 2) as f32, (y * square + square / 2) as f32]));
+        for link in links {
+            let ground = link.map(ground_at);
+            let link = link.map(|p| [p[0] - at[0] as f32, p[1] - at[1] as f32]);
+            if let [Some(a), Some(b)] = ground
+                && let Some(ramp) = Ramp::along(ends, link, [a, b])
+            {
+                return Some(ramp);
+            }
+        }
+        None
+    }
+
+    /// The same for one link: its ends in the sprite's pixels and the ground's Z there (0..1).
+    fn along(ends: &[Arc<Frame>; 2], link: [[f32; 2]; 2], ground: [f32; 2]) -> Option<Ramp> {
+        let (w, h) = (ends[0].width, ends[0].height);
+        let way = [link[1][0] - link[0][0], link[1][1] - link[0][1]];
+        let length = way[0].hypot(way[1]);
+        let inside = |p: [f32; 2]| p[0] > -OUTSIDE && p[1] > -OUTSIDE && p[0] < w as f32 + OUTSIDE && p[1] < h as f32 + OUTSIDE;
+        if !link.into_iter().all(inside) || length < 1.0 {
+            return None;
+        }
+        let place = |i: usize| [(i % w) as f32 + 0.5, (i / w) as f32 + 0.5];
+        let aside = |p: [f32; 2]| ((p[0] - link[0][0]) * way[1] - (p[1] - link[0][1]) * way[0]).abs() / length;
+        let along = |p: [f32; 2]| (((p[0] - link[0][0]) * way[0] + (p[1] - link[0][1]) * way[1]) / (length * length)).clamp(0.0, 1.0);
+        // The end with more of its pixels nearer has it.
+        let nearer = |k: usize| move |i: &usize| depth(ends[k].pixels[*i]) < depth(ends[1 - k].pixels[*i]);
+        let counts = [0, 1].map(|k| (0..w * h).filter(nearer(k)).count());
+        let with = (counts[1] > counts[0]) as usize;
+        let z = |i: usize| depth(ends[with].pixels[i]) as f32 / 65535.0;
+        let moving: Vec<([f32; 2], f32)> = (0..w * h).filter(nearer(with)).map(|i| (place(i), z(i))).collect();
+        // It lies on a plane: found from all of it, then from what lies near.
+        let mut plane = fit(&moving)?;
+        let mut on: Vec<([f32; 2], f32)> = Vec::new();
+        for _ in 0..4 {
+            on = moving.iter().copied().filter(|&(p, z)| (z - plane.at(p)).abs() < FLAT).collect();
+            plane = fit(&on)?;
+        }
+        if (on.len() as f32) < MOSTLY * moving.len() as f32 {
+            return None;
+        }
+        let shift = [0, 1].map(|k| ground[k] - plane.at(link[k]) + UNDER_SOLES);
+        if shift.iter().any(|s| s.abs() > NEAR_GROUND) {
+            return None;
+        }
+        let mut wide: Vec<f32> = on.iter().map(|&(p, _)| aside(p)).collect();
+        wide.sort_by(f32::total_cmp);
+        // Its sides are straight but for a few pixels of other scenery.
+        let wide = wide[wide.len() * 98 / 100] + 1.0;
+        if wide > length / 2.0 {
+            return None;
+        }
+        let painted: Vec<bool> = (0..w * h).map(|i| aside(place(i)) <= wide && (z(i) - plane.at(place(i))).abs() < FLAT).collect();
+        let whole = closed(&painted, w as i32, h as i32);
+        let level = [ground[0].min(ground[1]), ground[0].max(ground[1])].map(|z| z + UNDER_SOLES);
+        let depths = (0..w * h)
+            .map(|i| {
+                let p = place(i);
+                let t = along(p);
+                let z = if painted[i] { z(i) } else { plane.at(p) } + shift[0] + (shift[1] - shift[0]) * t;
+                // Past the link's ends it goes on level: rising on, it would cut into who stands there.
+                whole[i].then_some((z.clamp(level[0], level[1]) * 65535.0) as u16)
+            })
+            .collect();
+        Some(Ramp { depths, with })
+    }
+}
+
+/// The map's Z (0..1) at a map point: the ground's where a link ends.
+fn ground_at(p: [f32; 2]) -> Option<f32> {
+    let (w, h) = (CAMERA.map_width().get(), CAMERA.map_height().get());
+    if p[0] < 0.0 || p[1] < 0.0 || p[0] >= w as f32 || p[1] >= h as f32 {
+        return None;
+    }
+    let (x, y) = (p[0] as usize, p[1] as usize);
+    let (_, depths) = crate::render::background_plane::map_part([x, y, x + 1, y + 1]);
+    depths.first().filter(|&&z| z != u16::MAX).map(|&z| z as f32 / 65535.0)
+}
+
+/// Z = `x` · x + `y` · y + `z`.
+#[derive(Clone, Copy, Debug)]
+struct Plane {
+    x: f32,
+    y: f32,
+    z: f32,
+}
+
+impl Plane {
+    fn at(&self, p: [f32; 2]) -> f32 {
+        self.x * p[0] + self.y * p[1] + self.z
+    }
+}
+
+/// The plane through points (least squares).
+fn fit(points: &[([f32; 2], f32)]) -> Option<Plane> {
+    let n = points.len() as f64;
+    if n < 100.0 {
+        return None;
+    }
+    let mean = |f: fn(&([f32; 2], f32)) -> f32| points.iter().map(|p| f(p) as f64).sum::<f64>() / n;
+    let (mx, my, mz) = (mean(|p| p.0[0]), mean(|p| p.0[1]), mean(|p| p.1));
+    let (mut xx, mut xy, mut yy, mut xz, mut yz) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    for &([x, y], z) in points {
+        let (x, y, z) = (x as f64 - mx, y as f64 - my, z as f64 - mz);
+        xx += x * x;
+        xy += x * y;
+        yy += y * y;
+        xz += x * z;
+        yz += y * z;
+    }
+    let det = xx * yy - xy * xy;
+    if det < 1.0 {
+        return None;
+    }
+    let (x, y) = ((xz * yy - yz * xy) / det, (yz * xx - xz * xy) / det);
+    Some(Plane { x: x as f32, y: y as f32, z: (mz - x * mx - y * my) as f32 })
+}
+
+/// A shape with its holes up to 2 × `CLOSE` pixels wide closed: grown by that, then shrunk by it.
+fn closed(shape: &[bool], w: i32, h: i32) -> Vec<bool> {
+    let around = |from: &[bool], want: bool| -> Vec<bool> {
+        (0..h)
+            .flat_map(|y| (0..w).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                ((y - CLOSE).max(0)..=(y + CLOSE).min(h - 1)).any(|v| ((x - CLOSE).max(0)..=(x + CLOSE).min(w - 1)).any(|u| from[(v * w + u) as usize] == want))
+            })
+            .collect()
+    };
+    let grown = around(shape, true);
+    around(&grown, false).into_iter().map(|out| !out).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const W: usize = 60;
+    const H: usize = 30;
+
+    fn frame(f: impl Fn(usize, usize) -> u16) -> Arc<Frame> {
+        Arc::new(Frame { width: W, height: H, pixels: (0..W * H).map(|i| Some(f(i % W, i / W))).collect() })
+    }
+
+    /// A bridge across the middle rows, every fourth pixel a hole, over a floor at Z 60000.
+    fn bridge() -> ([Arc<Frame>; 2], [Arc<Frame>; 2]) {
+        let there = |x: usize, y: usize| (10..20).contains(&y) && (x + 2 * y) % 4 != 0;
+        let depths = [frame(|_, _| 60000), frame(move |x, y| if there(x, y) { 50000 + 50 * x as u16 } else { 60000 })];
+        let pictures = [frame(|_, _| 0xffff), frame(move |x, y| if there(x, y) { 0 } else { 0xffff })];
+        (depths, pictures)
+    }
+
+    #[test]
+    fn a_bridge_meets_the_ground_at_both_ends_without_holes() {
+        let (depths, pictures) = bridge();
+        let ground = [49000.0 / 65535.0, 52000.0 / 65535.0];
+        let ramp = Ramp::along(&depths, [[0.0, 15.0], [60.0, 15.0]], ground).unwrap();
+        assert_eq!(ramp.with, 1);
+        let last = at_picture(&depths, &pictures, &pictures[1], Some(&ramp));
+        for x in 2..W - 2 {
+            let z = last.pixels[15 * W + x].unwrap() as f32 / 65535.0;
+            let ground = ground[0] + (ground[1] - ground[0]) * x as f32 / W as f32;
+            assert!((z - ground - UNDER_SOLES).abs() < 0.002, "{x}: {z} {ground}");
+        }
+        assert_eq!(last.pixels[2 * W + 30], Some(60000));
+        // Folded away, nothing of it.
+        assert!(at_picture(&depths, &pictures, &pictures[0], Some(&ramp)).pixels.iter().all(|&z| z == Some(60000)));
+    }
+
+    #[test]
+    fn a_moving_bridge_is_only_where_its_picture_shows_it() {
+        let (depths, pictures) = bridge();
+        let ramp = Ramp::along(&depths, [[0.0, 15.0], [60.0, 15.0]], [0.75, 0.8]).unwrap();
+        let half = frame(|x, y| if x < 30 { pictures[1].pixels[y * W + x].unwrap() } else { 0xffff });
+        let z = at_picture(&depths, &pictures, &half, Some(&ramp));
+        assert!((2..27).all(|x| z.pixels[15 * W + x].unwrap() < 60000));
+        assert!((33..W).all(|x| z.pixels[15 * W + x] == Some(60000)));
+    }
+
+    #[test]
+    fn what_is_no_plane_along_the_link_is_no_bridge() {
+        let depths = [frame(|_, _| 60000), frame(|x, y| if (5..25).contains(&y) { 30000 + ((x * 7919 + y * 104729) % 20000) as u16 } else { 60000 })];
+        assert!(Ramp::along(&depths, [[0.0, 15.0], [60.0, 15.0]], [0.75, 0.8]).is_none());
+    }
+}

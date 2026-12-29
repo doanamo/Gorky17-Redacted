@@ -87,6 +87,7 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
 - **On the ground, the characters' own:** the painted depths agree with the ground the characters stand on only to within
   a step or so. Where they lie within 1 unit of it (fading out to 2.5), the shadow falls on the characters' ground itself;
   walls, crates and lower floors keep their painted depth.
+- **On animated scenery** the shadows need its depths right: "Animated scenery" below.
 - **Second-depth mapping:** only faces turned away from the light go into the map, so bodies don't shade themselves from
   their own far side while heads, shoulders and other characters still cast.
 - **Casters out of the view:** the game draws a model only while its pose's box is in the view (`box_in_view`), but
@@ -111,13 +112,15 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
   onto any lower level seen beside it (the game's own shadows lie only around the feet): in a walk, a hero on a walkway
   over water shadowed the water beside the walkway (the user's quick save, `ReproSave.sh 31` [unverified: a local
   save]). Each caster's ground is kept as a plane in camera space giving height in model units (planes survive the
-  walk's squashed space); a scenery point more than 1.5 units below the ground of the caster whose shadow it is is lit in a walk; in a battle, when its way to the light runs under the scenery (some step of it lies
-  below the scenery seen there by over 3 units, or where it crosses the ground the scenery seen lies on it or higher:
-  the floor, a railing or pipe on it). Beyond a ledge, the way in the open, the shadow stays. The walk's world is
-  flattened and its light a made-up direction, so its way to the light says nothing: there it crossed the floor's height
-  out over the water. Its depths put a walkway's floor within 1.5 units of its characters' ground and the water beside
-  it 2 to 4 lower. `--shadow-debug 11` shows the height against the nearest caster's ground (within 1.5 green, below
-  red, above blue).
+  walk's squashed space); a scenery point more than 1.5 units below the ground of the caster whose shadow it is is lit
+  in a walk, unless the ground goes down to it from the caster's feet in a slope, without a ledge, up the screen (the
+  observatory's bridge; down the screen it may be a wall's front: a pipe under the laboratory's walkway); in a battle,
+  when its way to the light runs under the scenery (some step of it lies below the scenery seen there by over 3 units,
+  or where it crosses the ground the scenery seen lies on it or higher: the floor, a railing or pipe on it). Beyond a
+  ledge, the way in the open, the shadow stays. The walk's world is flattened and its light a made-up direction, so its
+  way to the light says nothing: there it crossed the floor's height out over the water. Its depths put a walkway's
+  floor within 1.5 units of its characters' ground and the water beside it 2 to 4 lower. `--shadow-debug 11` shows the
+  height against the nearest caster's ground (within 1.5 green, below red, above blue).
 - **Characters' own lighting:** the original lights bodies evenly. The walk's matrices share no space with true angles
   (a plain scale times an isometric projection), so n · L is computed in model space, with each corner's normal summed
   over the faces at its position. The light is the previous frame's.
@@ -133,6 +136,31 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
 - **Boots over their shadow:** a hero running through `01_port_castle` is drawn a little above the ground height the game
   projects shadows onto; the original's own shadow has the same gap.
 - **Known gap:** silhouette pixels with no match in the facing buffer (1–2 px) miss the characters' own lighting.
+
+## Animated scenery
+Depths of background sprites, which the shadows, the mist and the light fall on. Module: `render/sprite_depths.rs`
+(`scenery-animation-depths`; not in F1's original look); how the game draws them: `Direct3D.md`, "The location's
+background".
+
+- **The original's depths don't follow the picture:** it draws depth frame `picture % depth frames`. The observatory's
+  bridge (`18`, 30 pictures) and the laboratory's train (`ciuch`, 68) have two depth frames, the first and the last
+  picture's, so while they move the depths alternate between all of it and nothing of it. The original only cuts characters
+  by them; here the bridge's whole outline flashed in the mist before it came. (`01_port`'s gate, `furtka`, has enough.)
+- **While it moves** a pixel has the nearer of the two depths where its colour isn't that of the end picture without the
+  moving thing, by the majority of the 5 × 5 pixels around. What moves where neither end picture has it (the train
+  farther along its track) has no depths of its own.
+- **The bridge is a ramp:** its ends lie at different heights, and a walk link joins them, along which the characters go in a
+  straight line of depth from one end to the other. Its painted plate lies 0.008 to 0.026 (Z) deeper than their feet, as
+  much as a lower floor, and through its grating's holes the depths are the floor's far below: the shadows on it came and
+  went with every step, and the feet measured there bent the location's scenery line, which moved the shadows on the
+  platform too.
+- **So a bridge is made the ground they walk on:** what comes and goes in a sprite, lies on a plane and along a link is
+  moved in depth so that its ends meet the map's depths at the link's, and its holes are closed. Past the ends it stays level,
+  and all of it 0.002 deeper than the ground, not to cut into the soles.
+- **Check:** a save at the bridge with `--log-shadow`: the walkers' `ground` lines keep `off the line` under 0.006 and `scenery
+  line` stays near slope 1. The extending bridge and the train: `--level 03_museum_observator --repair-items
+  "400;scriptlet 03m_kladka"` and `--level 05_laboratory --repair-items "400;scriptlet 05l_ciuchcia"`; `sprite depths`
+  lines tell each picture made, and whether it is a bridge.
 
 ## Light from the scenery
 Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.rs`; effect: `Features.md`.

@@ -224,10 +224,11 @@ impl Patch {
     fn read(rect: [usize; 4], shown: &[Shown]) -> Patch {
         let (mut colours, mut depths) = crate::render::background_plane::map_part(rect);
         for &(colour_set, depth_set, frame, at) in shown {
-            for (set, to) in [(colour_set, &mut colours), (depth_set, &mut depths)] {
-                if let Some(f) = set.and_then(|s| guest_frame(s, frame)) {
-                    draw_over(to, rect, &f, at);
-                }
+            if let Some(f) = colour_set.and_then(|s| guest_frame(s, frame)) {
+                draw_over(&mut colours, rect, &f, at);
+            }
+            if let Some(f) = depth_set.and_then(|s| crate::render::sprite_depths::depths(colour_set, s, frame, at)) {
+                draw_over(&mut depths, rect, &f, at);
             }
         }
         Patch { rect, colours, depths }

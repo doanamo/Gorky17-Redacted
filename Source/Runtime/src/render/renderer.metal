@@ -1029,7 +1029,7 @@ static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> ma
         // the floor they stand on onto any lower level the camera sees beside it (the original's
         // shadows lie only on the ground around the feet). For a point below the ground of the
         // caster whose shadow it is:
-        // - In the walk, lit: its world is flattened (characters stand facing the camera, the light
+        // - In the walk, lit past a ledge: its world is flattened (characters stand facing the camera, the light
         //   is a made-up direction), so the way to the light says nothing about what lies on it; a
         //   hero on a walkway shadowed the water beside it, the way crossing the floor's height out
         //   over the water.
@@ -1044,7 +1044,18 @@ static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> ma
             float3 way = s.light_at.w != 0.0 ? s.light_at.xyz - p : s.light_at.xyz;
             float rise = dot(ground.xyz, way);
             if (h < -BELOW && s.perspective == 0) {
-                shadowed = 0.0;
+                // Unless the ground goes down to it from the caster's feet in a slope (a bridge between
+                // two floors), without a ledge: a drop of half the way or more at once. Only up the
+                // screen: what gets lower down the screen may be a wall's front.
+                float2 from = feet[whose - 1].xy + 0.5;
+                if (g.y > from.y) shadowed = 0.0;
+                float last = 0.0;
+                for (int i = 1; i <= 8 && shadowed > 0.0; i++) {
+                    float2 gs = mix(from, g, float(i) / 8.0);
+                    float seen = dot(ground.xyz, camera_point(gs, scenery_depth(gs, s, feet, smooth), s)) + ground.w;
+                    if (last - seen > -0.5 * h) shadowed = 0.0;
+                    last = seen;
+                }
             } else if (h < -BELOW && rise > 0.0) {
                 float3 crossing = p + way * (-h / rise);
                 for (int i = 1; i <= 8 && shadowed > 0.0; i++) {

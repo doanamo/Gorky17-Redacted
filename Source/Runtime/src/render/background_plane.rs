@@ -322,6 +322,7 @@ pub fn load(this: Camera, name: Option<GameStr>, a: u32) -> Flow<u32> {
     *KEY.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let loaded = name.map(|n| n.to_bytes()).unwrap_or_default();
     crate::render::ground::background_loaded(&loaded);
+    crate::render::sprite_depths::background_loaded();
     crate::render::clouds::background_loaded(&loaded);
     crate::render::mist::background_loaded(&loaded);
     crate::render::dust::background_loaded(&loaded);
