@@ -102,12 +102,15 @@ own pose blending already is. Player view and switches: `Features.md`.
   kept on the map; the turns compare as recorded.
 - **To a hero selected in battles** (`walk_camera.rs`, `select`; off: `--no-select-camera`): the original glides the
   camera for 15 ticks until the hero is in the picture's middle, on every selection (`unit_select`) and as the heroes'
-  turn starts (`player_turn_start`), nothing else makes such a glide. The port goes by the rule for a walk's end, with
-  the place the hero stands on or walks to, and keeps the game's glide with the nearer goal. Making a glide ends the one
-  under way, and one that starts where it should end is deleted at once: so for a hero that comes into view anyway the
-  new glide takes over the old one's line and time, or the camera would stop halfway. A hero selected in the enemies'
-  turn (a counter-attack) is centred as before. Check: the same run with `--select-camera` prints `camera: hero selected
-  …`, and where the original's glide would have gone (`centred`).
+  turn starts (`player_turn_start`), nothing else makes such a glide. The port leaves the camera where it is while the
+  hero, with the marks around the square the hero stands on or walks to, is wholly visible: a hero selected only has to
+  be seen, a walk's end needs room around it. The bottom limit is the top of the panel's tallest parts, the weapon's box
+  and the portraits (68 rows of its picture; the low bar between them, which the walk's middle part goes by, has 52).
+  Otherwise the camera goes by the rule for a walk's end, with the game's glide. Making a glide ends the one under way,
+  and one that starts where it should end is deleted at once: so for a hero that comes into view anyway the new glide
+  takes over the old one's line and time, or the camera would stop halfway. A hero selected in the enemies' turn (a
+  counter-attack) is centred as before. Check: the same run with `--select-camera` prints `camera: hero selected …` with
+  the hero's place in the picture, the panel's top row and where the original's glide would have gone (`centred`).
 - **Checking:** `--log-camera` prints each drawing's position between pixels, where the tick's came from (`dolly`,
   `glide`, `tracked`) and the refresh's time; the step from frame to frame over the refreshes' times should stay even.
   Real-time runs: the Trabant battle (`--level 01__port_trabant`) with the mouse held at each screen edge (edge

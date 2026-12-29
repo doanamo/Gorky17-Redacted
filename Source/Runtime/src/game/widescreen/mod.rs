@@ -533,6 +533,8 @@ fn set_projection(w: u32) {
 /// without opening a gap.
 const BELOW_MAP_ROWS: u32 = 50;
 const LOW_BAR_ROWS: u32 = HEIGHT - (412 + BOX_TOP as u32);
+/// The rows of the panel's tallest parts, the weapon's box and the portraits.
+const PANEL_ROWS: u32 = HEIGHT - 412;
 
 /// Height of the scaled panel's low small-button bar in game rows.
 fn low_bar_height(w: u32, panel: u32) -> f64 {
@@ -566,6 +568,12 @@ pub fn below_map_exact() -> f64 {
     } else {
         CAMERA_BELOW_MAP.get() as f64
     }
+}
+
+/// The first row of the frame the shown panel covers anywhere: the top of its tallest parts.
+pub fn panel_top() -> f64 {
+    let scale = if scaled_hud() { (NARROW + frame_extra()) as f64 / panel_width() as f64 } else { 1.0 };
+    HEIGHT as f64 - PANEL_ROWS as f64 * scale
 }
 
 fn set_below_map(w: u32) {

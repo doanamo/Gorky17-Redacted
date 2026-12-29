@@ -957,7 +957,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "select-camera",
         default: "true",
         kind: Kind::Switch,
-        description: "When a hero is selected in a battle, moves the camera only as far as needed to show the hero well, and not at all when the hero is well inside the picture already. Off: as the original, the camera always centres on the hero.",
+        description: "When a hero is selected in a battle, moves the camera only as far as needed to show the hero well, and not at all when the hero is fully visible already. Off: as the original, the camera always centres on the hero.",
     },
     Setting {
         section: "Battle pace",
