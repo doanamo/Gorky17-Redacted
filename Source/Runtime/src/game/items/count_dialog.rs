@@ -72,7 +72,7 @@ const PICTURE: (i32, i32) = (116, 40);
 const ARROWS: [(i32, i32); 2] = [(71, 40), (161, 40)];
 const NAME: (i32, i32) = (116, 57);
 /// The count's middle and last row.
-const COUNT: (i32, i32) = (116, 105);
+const COUNT: (i32, i32) = (116, 107);
 /// A wide button's text: its middle from the button's left, its top from the button's top.
 const LABEL: (i32, i32) = (51, 6);
 /// The slider: its picture's left and top, where its handle's middle is at 0 and at all, and where
