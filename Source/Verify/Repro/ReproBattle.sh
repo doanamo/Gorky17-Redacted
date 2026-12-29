@@ -46,8 +46,8 @@ fi
 
 rm -rf Build/Repro/Saves
 Tools/CopySave.sh "$KEPT" 1 Build/Repro/Saves
-# An unattended run's script clicks at fixed places of the picture, also after a hero's walk: no
-# walk camera unless asked for (the first of two switches counts).
+# An unattended run's script clicks at fixed places of the picture, also after a hero is selected or
+# walks: the original's camera unless asked for (the first of two switches counts).
 fixed=()
-case " $* " in *" --background "*|*" --headless "*) fixed=(--no-walk-camera) ;; esac
+case " $* " in *" --background "*|*" --headless "*) fixed=(--no-walk-camera --no-select-camera) ;; esac
 exec "$P" --skip-videos --saves Build/Repro/Saves --input "${INPUT:-Source/Verify/Inputs/Battle.txt}" "$@" ${fixed[@]+"${fixed[@]}"} --game-folder "$game"

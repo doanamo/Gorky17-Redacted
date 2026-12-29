@@ -954,6 +954,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Battle pace",
+        name: "select-camera",
+        default: "true",
+        kind: Kind::Switch,
+        description: "When a hero is selected in a battle, moves the camera only as far as needed to show the hero well, and not at all when the hero is well inside the picture already. Off: as the original, the camera always centres on the hero.",
+    },
+    Setting {
+        section: "Battle pace",
         name: "enemy-pauses",
         default: "33",
         kind: Kind::Integer { min: 1, max: 100 },

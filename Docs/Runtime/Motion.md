@@ -95,11 +95,19 @@ own pose blending already is. Player view and switches: `Features.md`.
   the square outside the middle part, the camera goes as far as brings it in. It goes by the last square, not after the
   hero, so it doesn't turn with the path, with the spring of the enemies' camera (`EnemyTurns.md`, "The camera on the
   group"); a glide would start at full speed. The picture judged is the one the camera is on its way to (for another
-  walk, or by the glide to a hero just selected), as a walk often starts while it still moves. That glide goes on when
+  walk, or by the glide to a hero selected), as a walk often starts while it still moves. That glide goes on when
   the camera needn't move for the walk; otherwise, as it sets the camera's place each tick, it runs out without moving
   it. Whatever else moves the camera ends the way there. Check: `ReplayBattle.sh … --deterministic --log-camera
   --walk-camera` prints `camera: walk to square …` with its map point, and `in view already` or where the camera goes,
   kept on the map; the turns compare as recorded.
+- **To a hero selected in battles** (`walk_camera.rs`, `select`; off: `--no-select-camera`): the original glides the
+  camera for 15 ticks until the hero is in the picture's middle, on every selection (`unit_select`) and as the heroes'
+  turn starts (`player_turn_start`), nothing else makes such a glide. The port goes by the rule for a walk's end, with
+  the place the hero stands on or walks to, and keeps the game's glide with the nearer goal. Making a glide ends the one
+  under way, and one that starts where it should end is deleted at once: so for a hero that comes into view anyway the
+  new glide takes over the old one's line and time, or the camera would stop halfway. A hero selected in the enemies'
+  turn (a counter-attack) is centred as before. Check: the same run with `--select-camera` prints `camera: hero selected
+  …`, and where the original's glide would have gone (`centred`).
 - **Checking:** `--log-camera` prints each drawing's position between pixels, where the tick's came from (`dolly`,
   `glide`, `tracked`) and the refresh's time; the step from frame to frame over the refreshes' times should stay even.
   Real-time runs: the Trabant battle (`--level 01__port_trabant`) with the mouse held at each screen edge (edge

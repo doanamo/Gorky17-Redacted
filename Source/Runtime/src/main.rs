@@ -285,6 +285,9 @@ pub struct State {
     /// --no-walk-camera: the camera stays where it is when the player sends a hero somewhere in a
     /// battle, as the original (walk_camera.rs; by default it glides to the walk's end).
     pub walk_camera: bool,
+    /// --no-select-camera: the camera centres on a hero selected in a battle, also one in plain
+    /// view, as the original (walk_camera.rs; by default it goes only as far as shows the hero well).
+    pub select_camera: bool,
     /// --no-immunity-messages: an enemy kind's immunity is named ("Osłona przed …") only
     /// the first time it holds, as the original (immunity_messages.rs; by default every time).
     pub immunity_messages: bool,
@@ -1307,6 +1310,7 @@ fn game() {
         simultaneous_enemies: on("--simultaneous-enemies"),
         group_camera: on("--group-camera"),
         walk_camera: on("--walk-camera"),
+        select_camera: on("--select-camera"),
         immunity_messages: on("--immunity-messages"),
         enemy_health: if tougher { setting("--enemy-health", health_scale) } else { 1.0 },
         boss_health: if tougher { setting("--boss-health", health_scale) } else { 1.0 },

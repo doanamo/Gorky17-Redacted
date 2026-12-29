@@ -606,7 +606,7 @@ pub fn glide_update(this: CameraGlide) -> Flow {
     let p = this.progress().get();
     let ends = p + this.step().get() > 1.0;
     let (gx, gy) = (this.goal_x().get() as f64, this.goal_y().get() as f64);
-    crate::game::battle::walk_camera::glides((!ends).then_some((gx, gy)));
+    crate::game::battle::walk_camera::glides(this, (!ends).then_some((gx, gy)));
     if crate::game::battle::walk_camera::goes() {
         let at = (CAMERA.x().get(), CAMERA.y().get());
         bridge::camera::camera_glide_update::original(this);

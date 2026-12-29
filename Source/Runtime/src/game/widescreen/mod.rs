@@ -734,16 +734,36 @@ fn script_move_x(x: i32, y: i32, what: &str) -> i32 {
 
 /// Replacement hook for `camera_glide_init`: in a wide frame the x argument moves left by half the
 /// extra width; the original then runs, its distance check included. Not with
-/// `--no-centred-camera`. The glide is noted for `glide_tick`, and takes the camera from
-/// walk_camera.rs.
+/// `--no-centred-camera`. For a hero selected, walk_camera.rs says where it goes (`Glide`). A new
+/// glide ends the one under way, so one that continues it takes over its line and its time; one not
+/// needed gets the camera's own place, and the game drops it at once. A glide that goes is noted
+/// for `glide_tick`, and takes the camera from walk_camera.rs.
 pub fn camera_glide(this: CameraGlide, x: i32, y: i32) -> Flow<u32> {
-    *GLIDE.lock().unwrap() = Some((this, LOOK_SHIFT.load(Ordering::Relaxed)));
+    use crate::game::battle::walk_camera::{self, Glide};
+    let glide_to = |(x, y): (i32, i32)| bridge::camera::camera_glide_init::original(this, x + 320, y + 240);
     let moved = script_move_x(x, y, "move");
-    crate::game::battle::walk_camera::glide_starts((moved as f64 - 320.0, y as f64 - 240.0));
-    if moved == x {
+    let to = match walk_camera::select((moved - 320, y - 240)) {
+        Glide::To(to) => to,
+        Glide::Stays => return Flow::Done(glide_to((CAMERA.x().get(), CAMERA.y().get()))),
+        Glide::Continues(old) => {
+            let goal = (old.goal_x().get(), old.goal_y().get());
+            let made = glide_to(goal);
+            this.start_x().set(old.start_x().get());
+            this.start_y().set(old.start_y().get());
+            this.progress().set(old.progress().get());
+            if let Some((noted, _)) = GLIDE.lock().unwrap().as_mut() {
+                *noted = this;
+            }
+            walk_camera::glide_starts(this, (goal.0 as f64, goal.1 as f64));
+            return Flow::Done(made);
+        }
+    };
+    *GLIDE.lock().unwrap() = Some((this, LOOK_SHIFT.load(Ordering::Relaxed)));
+    walk_camera::glide_starts(this, (to.0 as f64, to.1 as f64));
+    if to == (x - 320, y - 240) {
         return Flow::RunOriginal;
     }
-    Flow::Done(bridge::camera::camera_glide_init::original(this, moved, y))
+    Flow::Done(glide_to(to))
 }
 
 /// Replacement hook for `camera_move_to`: as `camera_glide`, only for the scriptlet runner's jump;

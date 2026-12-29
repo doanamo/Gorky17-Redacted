@@ -16,7 +16,7 @@ Tools/CopySave.sh Build/Repro/NewGameSave 1 "Build/Repro/ZoomSaves-$name"
 set +e
 Build/Game --background --trace --deterministic --skip-intro-videos --metal --metal-scale 2 --log-camera \
     --input Source/Verify/Inputs/Battle.txt --quit-after-frames 1200 --save-screens "Build/Repro/Zoom-$name" --screens-every 1200 \
-    --saves "Build/Repro/ZoomSaves-$name" "$@" --no-walk-camera --game-folder "$game" > "Build/Repro/Zoom-$name.txt" 2>&1
+    --saves "Build/Repro/ZoomSaves-$name" "$@" --no-walk-camera --no-select-camera --game-folder "$game" > "Build/Repro/Zoom-$name.txt" 2>&1
 echo "exit code $?"
 set -e
 log="Build/Repro/Zoom-$name.txt"

@@ -309,7 +309,7 @@ pub fn edge_scroll_jump();
 #[game_function(0x0045_c5f0, untyped, guess)]
 pub fn edge_scroll_smooth();
 
-/// Constructor of a camera glide (this, x, y: a map point): goal x - 320 (as -140h), y - 240, done at once if near; widescreen.rs moves x by half the extra width.
+/// Constructor of a camera glide (this, x, y: a map point): marks the glide under way as done, goal x - 320 (as -140h), y - 240, done at once if near (then deleted instead of listed); widescreen.rs moves x by half the extra width, walk_camera.rs brings the goal nearer for a hero selected.
 #[game_function(0x004c_8f40, thiscall, guess, hook = replace)]
 pub fn camera_glide_init(this: CameraGlide, x: i32, y: i32) -> u32;
 
