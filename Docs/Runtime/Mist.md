@@ -60,12 +60,13 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   taking a share of that, sank into the mist for as long as the camera stayed there (the big crate's lower corners in
   `01__port_park`, in the opening pan and when the camera goes to another hero). Check: `--log-shadow`, the `mist:
   stands` lines (`kept` stays within a few depth steps, `seen None` outside the frame). Only pixels within 40 game
-  pixels of some feet are moved in full, none beyond 70 (1.8 times that in a battle): a chest is nearer than the scenery
-  too but no caster, and moved by the feet nearest on screen, one of them behind a wall, its mist jumped as the
-  characters walked about. A character's pixel is nearer than the scenery in its own row and in those above and below:
-  where the ground goes from one depth step to the next, the upscaled depths' edge lies a little off the game's, and
-  those rows, a whole step nearer than the game's depth there, were moved as a character's, which striped the mist
-  around everyone.
+  pixels of some feet are moved in full, none beyond 70 (1.8 times that in a battle). Only a caster's own pixels are,
+  and stand on its feet's floor, told by the shadow pass's facing buffer (`of_caster`): a chest or a battle's tile
+  marker is nearer than the scenery too, and moved by the feet nearest on screen its mist jumped as the characters
+  walked past (the observatory's chest beside the stairs, whose floor depth under a climber changes in steps). A
+  character's pixel is nearer than the scenery in its own row and in those above and below: where the ground goes from
+  one depth step to the next, the upscaled depths' edge lies a little off the game's, and those rows, a whole step
+  nearer than the game's depth there, were moved as a character's, which striped the mist around everyone.
 - **The scenery's depths come in steps** (8 bits): in a battle a step is about a fourteenth of a character's height,
   a third of the mist's, and ground that is not quite level (a raised slab) showed bands 3 to 4 game pixels wide. The
   pass evens each depth out over the surface around it, up to 5 game pixels up and down the picture (the steps run
@@ -158,7 +159,9 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   Without shadows in it the mist hid the shadows on the ground and the characters floated: the game's own flat shadows, drawn after the mist with
   `--no-real-shadows`, anchored them better than no shadow at all. A cell's place in the shadows' camera space comes
   from the scenery depth the ground's fit gives it, through the location's line bent to each caster's feet as the
-  shadow pass bends it (`Light.md`, "Shadow maps"), or the shadows start a dozen pixels off.
+  shadow pass bends it (`Light.md`, "Shadow maps"), or the shadows start a dozen pixels off. In a walk its "Not
+  through floors" holds for the mist, too, by the ground the mist lies on (`mist_past_ledge`): or who stood on a
+  platform left dark blobs in the mist below that the ground didn't show.
 - **The moon's light gives the mist its form, a cloud takes it:** by the sky's share of the light on the ground below
   (`Light.md`, "Cloud shadows"), each level asking for the cloud at its own height, the mist goes over to the colour of
   the shaded ground under it (`MIST_MUTED`). Its waves are seen by how much paler than the ground it is: with the sky's

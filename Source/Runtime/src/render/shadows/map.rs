@@ -648,8 +648,8 @@ thread_local! {
     /// The last frame's light (camera space): `mesh_faces` lights the vertices with it, as the
     /// light of a frame is only known once its casters have drawn (it barely moves).
     static LAST_LIGHT: std::cell::Cell<Option<Light>> = const { std::cell::Cell::new(None) };
-    /// The frame's shadow pass, for the ground mist (`for_mist`): the closed map and the shader's parameters.
-    static FOR_MIST: std::cell::RefCell<Option<(Texture, Vec<u8>)>> = const { std::cell::RefCell::new(None) };
+    /// The frame's shadow pass, for the ground mist (`for_mist`).
+    static FOR_MIST: std::cell::RefCell<Option<ForMist>> = const { std::cell::RefCell::new(None) };
     /// The same for the lights of attacks and fire (`with_casters`).
     static FOR_LIGHTS: std::cell::RefCell<Option<Receivers>> = const { std::cell::RefCell::new(None) };
     /// The frame's light is laid over its picture (`light_laid`): what is drawn from then on doesn't get it.
@@ -692,9 +692,19 @@ pub fn fading_ends() {
     FADING.set(None);
 }
 
-/// The frame's shadow map and the shader's `ShadowParams` (their bytes), if the shadow pass ran:
-/// the casters shade the ground mist too (render/mist.rs). Given out once.
-pub fn for_mist() -> Option<(Texture, Vec<u8>)> {
+/// What the ground mist takes from the shadow pass: the closed map, whose shadow each of its texels is, the facing
+/// buffer (which pixels are the casters'), and the shader's `ShadowParams` (their bytes) and feet.
+#[derive(Clone)]
+pub struct ForMist {
+    pub map: Texture,
+    pub owners: Texture,
+    pub facing: Texture,
+    pub params: Vec<u8>,
+    pub feet: Vec<[f32; 4]>,
+}
+
+/// The frame's, if the shadow pass ran: the casters shade the ground mist too (render/mist.rs). Given out once.
+pub fn for_mist() -> Option<ForMist> {
     FOR_MIST.take()
 }
 
@@ -1396,7 +1406,7 @@ fn shadow_pass(own: bool) -> bool {
                     let _t = Timer::new("shadow pass encoded (CPU)");
                     clouds::with_clouds(|clouds| m.shadow_pass(target, &g.closed, &g.owner, facing, &scenery, &smooth, &g.min_map, bytes, &feet_and_grounds, clouds, own));
                     if !own {
-                        FOR_MIST.set(Some((g.closed.clone(), bytes.to_vec())));
+                        FOR_MIST.set(Some(ForMist { map: g.closed.clone(), owners: g.owner.clone(), facing: facing.clone(), params: bytes.to_vec(), feet: feet_and_grounds.clone() }));
                         FOR_LIGHTS.set(Some(Receivers { params: bytes.to_vec(), feet: feet_and_grounds.clone(), scenery: scenery.clone(), smooth: smooth.clone() }));
                     }
                 }

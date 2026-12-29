@@ -261,7 +261,7 @@ pub struct Flow {
 pub struct Frame<'a> {
     pub params: Params,
     /// The frame's shadow map and the shadow pass's parameters, where it ran.
-    pub shadows: Option<(crate::render::shadows::map::Texture, Vec<u8>)>,
+    pub shadows: Option<crate::render::shadows::map::ForMist>,
     /// The Z-buffer, for the scenery's depths.
     pub depths: Mem,
     pub glow: &'a Glow,

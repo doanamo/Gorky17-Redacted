@@ -130,7 +130,8 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
   fades instead of switching: a floor one or two of the depth picture's steps down (the observatory's disc and floor)
   lies at the limit. For the same reason the point's height there also counts by the caster's own offset alone: next to
   another caster the ground is bent to that one's feet. Who walks on open stairs or a bridge does shadow the floors
-  below ("Stairs and bridges"). `--shadow-debug 11` shows the height against the nearest caster's ground (within 1.5
+  below ("Stairs and bridges"). In a walk what is no caster (a chest) follows the rule like the scenery
+  (`past_ledge`), and the mist does. `--shadow-debug 11` shows the height against the nearest caster's ground (within 1.5
   green, below red, above blue).
 - **Under a cloud's shadow they fade** (`clouds_and_shadow`): both stop the same moonlight, so the ground is to be no
   darker than the darker of the two leaves it. Multiplied, a hero's shadow under a cloud was a black streak (the city

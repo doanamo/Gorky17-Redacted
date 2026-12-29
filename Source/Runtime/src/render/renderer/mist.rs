@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::render::mist::{Frame, Params};
+use crate::render::shadows::map::ForMist;
 
 /// The mist is worked out at every Nth twin pixel each way: it has no fine detail, and its edges
 /// at what stands in it come from the depths when it is scaled up. At every second where the twin
@@ -41,6 +42,7 @@ pub(super) struct Mist {
     /// The lumps' pattern, in space, and a stand-in for the shadow map where there is none.
     detail: Option<Texture>,
     no_shadows: Option<Texture>,
+    no_owners: Option<Texture>,
     /// The wake's pictures, each rewritten once the GPU is done with it, and the one that holds
     /// the latest (by its number).
     flows: Reuse<Texture>,
@@ -78,6 +80,7 @@ struct Sources {
     fine_depths: Texture,
     fine_edges: Texture,
     map_depths: Texture,
+    facing: Texture,
 }
 
 /// A draw kept to be drawn once more over the mist: as `Renderer::draw` took it.
@@ -99,7 +102,7 @@ const BLEND_BY_ALPHA: (u32, u32) = (5, 6);
 
 impl Mist {
     pub(super) fn new() -> Mist {
-        Mist { lighting: None, dense: None, lights: None, pipelines: None, low: None, full: None, glow: None, around: None, floors: None, pattern: None, wisps: None, detail: None, no_shadows: None, flows: Reuse::new(), flow: None, pending: None, rays: false, fresh: false, sources: None, through: Vec::new(), again: false }
+        Mist { lighting: None, dense: None, lights: None, pipelines: None, low: None, full: None, glow: None, around: None, floors: None, pattern: None, wisps: None, detail: None, no_shadows: None, no_owners: None, flows: Reuse::new(), flow: None, pending: None, rays: false, fresh: false, sources: None, through: Vec::new(), again: false }
     }
 
     /// The twins have another size: the mist's pictures are made anew.
@@ -273,13 +276,14 @@ impl Renderer {
         }
         if self.mist.no_shadows.is_none() {
             self.mist.no_shadows = texture(&device, MTLPixelFormat::Depth32Float, 1, 1, MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok();
+            self.mist.no_owners = texture(&device, MTLPixelFormat::R16Uint, 1, 1, MTLTextureUsage::ShaderRead, MTLStorageMode::Private).ok();
         }
-        let (Some((_, glow)), Some((_, around)), Some(pattern), Some(wisps), Some(detail), Some(no_shadows)) = (self.mist.glow.clone(), self.mist.around.clone(), self.mist.pattern.clone(), self.mist.wisps.clone(), self.mist.detail.clone(), self.mist.no_shadows.clone()) else { return };
-        // The shadow pass's map and parameters; without it stand-ins the shader doesn't read.
-        let (shadow_map, shadow_params) = match &frame.shadows {
-            Some((map, params)) => (map.clone(), params.clone()),
-            None => (no_shadows, vec![0u8; 256]),
-        };
+        let (Some((_, glow)), Some((_, around)), Some(pattern), Some(wisps), Some(detail), Some(no_shadows), Some(no_owners)) = (self.mist.glow.clone(), self.mist.around.clone(), self.mist.pattern.clone(), self.mist.wisps.clone(), self.mist.detail.clone(), self.mist.no_shadows.clone(), self.mist.no_owners.clone()) else { return };
+        // What the shadow pass found; without it stand-ins the shader doesn't read.
+        let shadows = frame.shadows.clone().unwrap_or_else(|| ForMist { map: no_shadows, owners: no_owners, facing: pattern.clone(), params: vec![0u8; 512], feet: Vec::new() });
+        let feet = if shadows.feet.is_empty() { vec![[0.0; 4]] } else { shadows.feet };
+        // Metal takes up to 4 KB as they are.
+        let feet_buffer = (std::mem::size_of_val(&feet[..]) > 4096).then(|| buffer(&device, &feet));
         // Without a wake a stand-in the shader doesn't read.
         let flow = self.mist.flow.as_ref().filter(|_| frame.flow.is_some()).map_or_else(|| pattern.clone(), |f| f.1.clone());
         let (scenery, _) = self.scenery_values(frame.depths);
@@ -324,13 +328,17 @@ impl Renderer {
         let Some(encoder) = commands.computeCommandEncoder() else { return };
         // SAFETY: textures and buffers as the kernels declare them, live until the commands are done.
         unsafe {
-            for (i, t) in [&dense, &wisps, &glow, &flow, &detail, &shadow_map, &around, &floors, &sky, &dense, &pattern].into_iter().enumerate() {
+            for (i, t) in [&dense, &wisps, &glow, &flow, &detail, &shadows.map, &around, &floors, &sky, &dense, &pattern, &shadows.owners].into_iter().enumerate() {
                 encoder.setTexture_atIndex(Some(t), i);
             }
             encoder.setBytes_length_atIndex(NonNull::from(&frame.params).cast(), std::mem::size_of_val(&frame.params), 0);
             encoder.setBytes_length_atIndex(NonNull::from(&volume).cast(), std::mem::size_of_val(&volume), 1);
             encoder.setBytes_length_atIndex(NonNull::from(&grid).cast(), std::mem::size_of_val(&grid), 2);
-            encoder.setBytes_length_atIndex(NonNull::new(shadow_params.as_ptr() as *mut std::ffi::c_void).unwrap(), shadow_params.len(), 4);
+            match &feet_buffer {
+                Some(b) => encoder.setBuffer_offset_atIndex(Some(b), 0, 3),
+                None => encoder.setBytes_length_atIndex(NonNull::new(feet.as_ptr() as *mut std::ffi::c_void).unwrap(), std::mem::size_of_val(&feet[..]), 3),
+            }
+            encoder.setBytes_length_atIndex(NonNull::new(shadows.params.as_ptr() as *mut std::ffi::c_void).unwrap(), shadows.params.len(), 4);
             encoder.setBytes_length_atIndex(NonNull::from(&cloud_params).cast(), std::mem::size_of_val(&cloud_params), 5);
         }
         // A thread a column. The light's go through what the first ones wrote: an encoder's dispatches
@@ -342,7 +350,7 @@ impl Renderer {
             encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: out.width(), height: out.height(), depth: 1 }, MTLSize { width: 8, height: 8, depth: 1 });
         }
         encoder.endEncoding();
-        let sources = Sources { params: frame.params, fit, grid, volume, plane, scenery, wisps, glow, flow, detail, lights, around, floors, fine_depths, fine_edges, map_depths };
+        let sources = Sources { params: frame.params, fit, grid, volume, plane, scenery, wisps, glow, flow, detail, lights, around, floors, fine_depths, fine_edges, map_depths, facing: shadows.facing };
         if self.mist_layers(&commands, &sources, &full, false).is_none() {
             return;
         }
@@ -413,6 +421,7 @@ impl Renderer {
             encoder.setFragmentTexture_atIndex(Some(&s.lights), 5);
             encoder.setFragmentTexture_atIndex(Some(&s.around), 6);
             encoder.setFragmentTexture_atIndex(Some(&s.floors), 7);
+            encoder.setFragmentTexture_atIndex(Some(&s.facing), 8);
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&s.volume).cast(), std::mem::size_of_val(&s.volume), 4);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
             encoder.endEncoding();

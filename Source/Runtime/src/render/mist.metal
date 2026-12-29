@@ -216,12 +216,47 @@ kernel void mist_fill(texture3d<float, access::write> out [[texture(0)]], textur
 // on the way to it leave), the painted lamps', the sky's from all around, and that of attacks and
 // fire. Its w: how much of it the casters leave. A column at a time, with what is the same all up it
 // worked out once. `dense`: how much mist each cell has (`mist_fill`).
+// The shadow pass's "not through floors" (`past_ledge`) for the mist over a walking map, by the ground it lies on
+// (Z `z0`, the line there off by `bent`): or it held the shadows of who stands on a platform above, which the
+// ground doesn't show.
+static float mist_past_ledge(float shadowed, float2 uv, float2 g, float z0, float bent, constant Mist &m, constant MistGrid &grid,
+                             constant ShadowParams &sp, constant float4 *casters, texture2d<ushort> owners, texture2d<float> floors) {
+    uint whose = shadow_of(owners, uv, sp);
+    float3 p = camera_point(g, (z0 - sp.offset - bent) / sp.slope, sp);
+    if (whose == 0 || under_bridge(p, sp)) return shadowed;
+    float4 ground = casters[sp.feet + whose - 1];
+    float h = dot(ground.xyz, p) + ground.w;
+    if (h >= -BELOW) return shadowed;
+    // Unless the floors go down to it in a slope.
+    float kept = grid.floors != 0.0 ? shadowed : 0.0, last = 0.0;
+    float2 from = casters[whose - 1].xy + 0.5;
+    for (int i = 1; i <= 8 && kept > 0.0; i++) {
+        float2 gs = mix(from, g, float(i) / 8.0);
+        float z = floors.read(uint2(clamp(m.view.xy + gs + (gs - m.view.zw) * m.map.z, float2(0.0), m.map.xy - 1.0))).r;
+        float seen = dot(ground.xyz, camera_point(gs, (z - sp.offset - bent) / sp.slope, sp)) + ground.w;
+        if (last - seen > -0.5 * h) kept = 0.0;
+        last = seen;
+    }
+    return mix(kept, shadowed, max(casters[whose - 1].z, 1.0 - smoothstep(BELOW, LOWER, -h)));
+}
+// Whether a depth at game position `g` is a shadow caster's: a character's or what it holds, by the facing buffer
+// (render/shadows/map.rs), a game pixel around, too, as a silhouette may miss it.
+static bool of_caster(float2 g, float d, texture2d<float> facing) {
+    float2 scale = float2(facing.get_width(), facing.get_height()) / float2(GAME_W, 480.0);
+    const float2 around[5] = { float2(0.0), float2(1.0, 0.0), float2(-1.0, 0.0), float2(0.0, 1.0), float2(0.0, -1.0) };
+    for (int i = 0; i < 5; i++) {
+        float z = facing.read(uint2(clamp((g + around[i]) * scale, float2(0.0), float2(facing.get_width(), facing.get_height()) - 1.0))).y;
+        if (z > 0.0 && abs(z - d / 0.998) < 0.01 * z) return true;
+    }
+    return false;
+}
 kernel void mist_light(texture3d<float, access::write> out [[texture(0)]], texture2d<float> wisps [[texture(1)]],
                        texture2d<float> glow [[texture(2)]], texture2d<float> flow [[texture(3)]], texture3d<float> detail [[texture(4)]],
                        depth2d<float> shadows [[texture(5)]], texture2d<float> held [[texture(6)]], texture2d<float> floors [[texture(7)]],
                        texture2d<float> sky [[texture(8)]], texture3d<float> dense [[texture(9)]],
-                       texture2d<float> pattern [[texture(10)]], constant Mist &m [[buffer(0)]], constant MistVolume &v [[buffer(1)]],
-                       constant MistGrid &grid [[buffer(2)]], constant ShadowParams &sp [[buffer(4)]], constant Clouds &clouds [[buffer(5)]],
+                       texture2d<float> pattern [[texture(10)]], texture2d<ushort> owners [[texture(11)]],
+                       constant Mist &m [[buffer(0)]], constant MistVolume &v [[buffer(1)]],
+                       constant MistGrid &grid [[buffer(2)]], constant float4 *casters [[buffer(3)]], constant ShadowParams &sp [[buffer(4)]], constant Clouds &clouds [[buffer(5)]],
                        uint2 id [[thread_position_in_grid]]) {
     constexpr sampler near_edge(coord::normalized, filter::linear, address::clamp_to_edge);
     constexpr sampler reached(coord::normalized, filter::linear, address::clamp_to_edge, compare_func::less_equal);
@@ -270,6 +305,7 @@ kernel void mist_light(texture3d<float, access::write> out [[texture(0)]], textu
             float4 clip = light_clip(sp, camera_point(g, (seen - sp.offset - bent) / sp.slope, sp));
             float2 uv = map_uv(clip);
             if (clip.w > 0.0 && all(uv > 0.0) && all(uv < 1.0)) open = shadows.sample_compare(reached, uv, min(clip.z - 6.0 * sp.bias, 1.0));
+            if (open < 1.0 && m.map.w == 2.0) open = 1.0 - mist_past_ledge(1.0 - open, uv, g, z0, bent, m, grid, sp, casters, owners, floors);
         }
         float4 cell = glow.sample(near_edge, below / (m.pitch.w * float2(glow.get_width(), glow.get_height())));
         float3 painted = m.tone.w * cell.rgb * cell.rgb;
@@ -437,7 +473,8 @@ fragment MistLow fragment_mist_low(Plain in [[stage_in]], depth2d<float> depth [
                                    constant Fit &f [[buffer(1)]], constant MistGrid &grid [[buffer(2)]],
                                    const device float *scenery [[buffer(3)]], texture3d<float> detail [[texture(4)]],
                                    texture3d<float> lights [[texture(5)]], constant MistVolume &volume [[buffer(4)]],
-                                   texture2d<float> held [[texture(6)]], texture2d<float> floors [[texture(7)]]) {
+                                   texture2d<float> held [[texture(6)]], texture2d<float> floors [[texture(7)]],
+                                   texture2d<float> facing [[texture(8)]]) {
     float scale = grid.scale;
     float2 pixel = clamp(floor(in.position.xy) * scale + floor(scale * 0.5) - grid.off, float2(0.0), f.size - 1.0);
     float d = depth.read(uint2(pixel));
@@ -464,7 +501,9 @@ fragment MistLow fragment_mist_low(Plain in [[stage_in]], depth2d<float> depth [
         float z = scenery[uint(clamp(int(gp.y) + i, 0, 479)) * GAME_COLS + gp.x];
         if (z >= 0.0) behind = min(behind, z);
     }
-    if (m.standing.x > 0.0 && d < behind - 0.0005) {
+    // What else stands before the scenery (a chest) stays on its own floor: by the characters' its mist jumped as they
+    // walked past.
+    if (m.standing.x > 0.0 && d < behind - 0.0005 && (m.standing.y == 0.0 || of_caster(g, d, facing))) {
         float all = 0.0, nearest = 1e9;
         float2 whose = float2(0.0);
         for (int i = 0; i < int(m.standing.x); i++) {
@@ -480,8 +519,7 @@ fragment MistLow fragment_mist_low(Plain in [[stage_in]], depth2d<float> depth [
         if (storeys && sqrt(nearest) < MIST_TALL * m.swell.z) {
             z0 = floors.read(uint2(clamp(m.view.xy + whose + (whose - m.view.zw) * m.map.z, float2(0.0), m.map.xy - 1.0))).r;
         }
-        // Only near the feet: what else stands before the scenery (a chest) is no character, and
-        // moved by the characters' depths its mist changed as they walked about.
+        // Only near the feet.
         stand *= (1.0 - smoothstep(MIST_LEGS.x, MIST_LEGS.y, sqrt(nearest) / m.swell.z)) / all;
     }
     if (mist_above(pixel + 0.5, d + stand, z0, m, f)) return o;

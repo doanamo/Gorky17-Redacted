@@ -982,6 +982,39 @@ static float grounded(float2 g, float depth, constant ShadowParams &s, constant 
 static float lit_ground(float2 g, constant ShadowParams &s, constant float4 *feet, const device float4 *smooth) {
     return grounded(g, scenery_depth(g, s, feet, smooth), s, feet);
 }
+// The walk's "not through floors" (`shadow_light`): how much of `shadowed`, the shadow of caster `whose` (from 1),
+// stays at a point at game position `g` that lies `h` under that caster's ground.
+static float past_ledge(float shadowed, float h, float2 g, uint whose, constant ShadowParams &s, constant float4 *feet, const device float4 *smooth) {
+    float4 ground = feet[s.feet + whose - 1];
+    float whole = shadowed;
+    // Unless the ground goes down to it from the caster's feet in a slope (a bridge between
+    // two floors), without a ledge: a drop of half the way or more at once. Only up the
+    // screen, or on stairs: what gets lower down the screen may be a wall's front.
+    float2 from = feet[whose - 1].xy + 0.5;
+    uint2 gp = game_pixel(g);
+    if (g.y > from.y && smooth[gp.y * GAME_COLS + gp.x].w == 0.0) shadowed = 0.0;
+    float last = 0.0;
+    for (int i = 1; i <= 8 && shadowed > 0.0; i++) {
+        float2 gs = mix(from, g, float(i) / 8.0);
+        float seen = dot(ground.xyz, camera_point(gs, scenery_depth(gs, s, feet, smooth), s)) + ground.w;
+        if (last - seen > -0.5 * h) shadowed = 0.0;
+        last = seen;
+    }
+    // Who walks on stairs or a bridge has nothing under them to stop it (render/shadows/ramps.rs, `share`).
+    // And at the limit it is no switch, or a floor's rim lost and got its shadow with each step.
+    return mix(shadowed, whole, max(feet[whose - 1].z, 1.0 - smoothstep(BELOW, LOWER, -h)));
+}
+// Whose shadow a place in the map holds (from 1), looked for a few texels around, too: the map's closed gaps
+// have no owner. 0 for none, and a bridge's.
+static uint shadow_of(texture2d<ushort> owners, float2 uv, constant ShadowParams &s) {
+    int2 at = int2(uv * s.map_size);
+    const int2 around[9] = { int2(0, 0), int2(-2, 0), int2(2, 0), int2(0, -2), int2(0, 2), int2(-5, 0), int2(5, 0), int2(0, -5), int2(0, 5) };
+    for (int i = 0; i < 9; i++) {
+        uint who = owners.read(uint2(clamp(at + around[i], int2(0), int2(int(s.map_size) - 1)))).r;
+        if (who > 0 && who <= s.feet) return who;
+    }
+    return 0;
+}
 // The light at a twin pixel (`fragment_shadow_light`), or with `--shadow-debug` a colour
 // (`fragment_shadow`): the twin is multiplied by it. `debug` is `--shadow-debug`: a constant 0 in
 // `fragment_shadow_light`, so the compiler drops the debug branches there (with them the shader
@@ -1064,23 +1097,7 @@ static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> ma
                 h = max(h, dot(ground.xyz, camera_point(g, (smooth_scenery(g, smooth) - s.offset - feet[whose - 1].w) / s.slope, s)) + ground.w);
             // A bridge's shadow stays whole where another one falls into it (the map knows the nearest caster only).
             if (h < -BELOW && s.perspective == 0 && !under_bridge(p, s)) {
-                float whole = shadowed;
-                // Unless the ground goes down to it from the caster's feet in a slope (a bridge between
-                // two floors), without a ledge: a drop of half the way or more at once. Only up the
-                // screen, or on stairs: what gets lower down the screen may be a wall's front.
-                float2 from = feet[whose - 1].xy + 0.5;
-                uint2 gp = game_pixel(g);
-                if (g.y > from.y && smooth[gp.y * GAME_COLS + gp.x].w == 0.0) shadowed = 0.0;
-                float last = 0.0;
-                for (int i = 1; i <= 8 && shadowed > 0.0; i++) {
-                    float2 gs = mix(from, g, float(i) / 8.0);
-                    float seen = dot(ground.xyz, camera_point(gs, scenery_depth(gs, s, feet, smooth), s)) + ground.w;
-                    if (last - seen > -0.5 * h) shadowed = 0.0;
-                    last = seen;
-                }
-                // Who walks on stairs or a bridge has nothing under them to stop it (render/shadows/ramps.rs, `share`).
-                // And at the limit it is no switch, or a floor's rim lost and got its shadow with each step.
-                shadowed = mix(shadowed, whole, max(feet[whose - 1].z, 1.0 - smoothstep(BELOW, LOWER, -h)));
+                shadowed = past_ledge(shadowed, h, g, whose, s, feet, smooth);
             } else if (h < -BELOW && s.perspective != 0 && rise > 0.0) {
                 float3 crossing = p + way * (-h / rise);
                 for (int i = 1; i <= 8 && shadowed > 0.0; i++) {
@@ -1171,7 +1188,14 @@ static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> ma
     for (int j = -2; j <= 2; j++)
         for (int i = -2; i <= 2; i++)
             shadowed += 1.0 - map.sample_compare(lit, uv + float2(i, j) * 0.5 * radius, min(c.z - bias, 1.0));
-    return float4(float3(1.0 - strength * (1.0 - min(1.0 - shadowed / 25.0, lit_by))), 1.0);
+    shadowed /= 25.0;
+    // What is no caster (a chest) takes shadows as the floor it stands on does: not from who stands on a platform above.
+    if (!found && shadowed > 0.0 && s.perspective == 0 && !under_bridge(p, s)) {
+        uint whose = shadow_of(owners, uv, s);
+        float h = whose > 0 ? dot(feet[s.feet + whose - 1].xyz, p) + feet[s.feet + whose - 1].w : 0.0;
+        if (h < -BELOW) shadowed = past_ledge(shadowed, h, g, whose, s, feet, smooth);
+    }
+    return float4(float3(1.0 - strength * (1.0 - min(1.0 - shadowed, lit_by))), 1.0);
 }
 
 // The clouds' shadows (render/clouds.rs): `kind` 0 none, 1 a battle's picture in perspective, 2 a
