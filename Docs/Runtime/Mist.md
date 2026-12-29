@@ -1,7 +1,7 @@
 # The ground mist
 
 Direct3D (Metal) only, not in F1's original look. Modules: `render/mist.rs` (the locations, the painted light, the
-drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift around the scenery), `render/mist/falls.rs` (falling bodies), `render/lights.rs`
+drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift around the scenery), `render/mist/girth.rs` (how wide a path each unit treads), `render/mist/falls.rs` (falling bodies), `render/lights.rs`
 (attacks and fire), `render/mist.metal` (`mist_light`, `mist_at`),
 `render/renderer/mist.rs` (the passes), `render/ground.rs` (a pixel's place in the location); effect: `Features.md`; cost: `Performance.md`, "Cost of the options".
 
@@ -241,10 +241,16 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
 - **Who moves it:** each shadow caster's feet (so only with soft shadows on), by where they stood a frame before, the
   more the nearer walking pace. A character put elsewhere (over 500 map pixels a second) moves nothing. The mist
   within 8 pixels of the feet takes 0.55 of their speed (legs are no wall) and is churned up.
-- **A larger unit moves more of it:** a battle's unit stands on 1, 4 or 9 squares (`Unit::exposed`, which is its
-  size too), and its path, the mist it takes along, its stride and its footfalls' puffs are 1.5 times as wide on 2 × 2
-  and twice on 3 × 3 (`TREADS_WIDER`): less than its squares' side, as its body does not fill them, and less than a
-  fallen body's push ("Falling bodies"). Outside a battle all are a man's.
+- **A larger unit moves more of it, by its body and not its squares** (`girth.rs`): the Stinger on 3 × 3 squares is no
+  wider than a Garcia on 2 × 2, the Cripple on as many twice as wide. So the lower half of the body, which goes through
+  the mist, is measured from the shadow map's triangles: how far it spreads around the upright, on average over its
+  first seconds in view, as steps change it. Its path, the mist it takes along, its stride and its footfalls' puffs are
+  a man's and a share of what its body has more, as most of a man's path is room around him that a larger body has no
+  more of: 1.2 times as wide for a Garcia and the Stinger, 1.5 for the Cripple. Who stands on one square, and all
+  outside a battle, move as much as a man.
+  - **Measured over the ground, not in camera space,** whose depths are squashed: there an Incubus seen from the side
+    was three times as wide as another in the same pose. `VIEW_TRANSFORM` and `WORLD_TRANSFORM` undone give true lengths.
+  - **Check:** `--ground-mist-debug 9` prints each unit's spread and path (`treads a path`).
 - **A walk sets in over a moment:** a walker moves the mist by the square of how far into its walk it is, which
   takes 0.7 s for a man and so much longer for a wider unit. At once in full, a unit on 3 × 3 squares blew a hole as
   wide as itself the moment it set off. A spot of thin mist under whoever stands was tried instead and looked wrong:
@@ -360,8 +366,8 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   little off the ground's. So a body off the screen, or without soft shadows, moves nothing, as with walkers.
 - **Three gusts along it,** the outer two blown on outward. They reach past the body's own width: the body hides what is
   cleared under it, and with a few pixels more nothing of it was seen.
-- **By the unit's size:** how far they reach and how hard they push goes by its squares, more than a walker's path
-  does (1 on one square, 1.7 on 2 × 2, 2.4 on 3 × 3: `FALLS_WIDER`). The body's own length only says where along it they lie.
+- **By the unit's size:** how far they reach and how hard they push goes by its squares, not by its body as a
+  walker's path (1 on one square, 1.7 on 2 × 2, 2.4 on 3 × 3). The body's own length only says where along it they lie.
 - **A push, not a blast:** it swells and dies down over 0.4 s, with few whirls. All at once and with a grenade's whirls it
   drew rings in the mist around the body and looked too strong.
 - **Check:** `--ground-mist-debug 9` prints each fall and its size (`falls to the ground`): `--level 01__port_castlegate --deterministic --input

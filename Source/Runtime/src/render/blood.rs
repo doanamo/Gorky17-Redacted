@@ -176,7 +176,7 @@ fn grid() -> Option<fire::Frame> {
 }
 
 /// A metre in the game's own units.
-fn metre() -> f32 {
+pub fn metre() -> f32 {
     fire::length(point_values(GRID_X_AXIS)) / TILE
 }
 

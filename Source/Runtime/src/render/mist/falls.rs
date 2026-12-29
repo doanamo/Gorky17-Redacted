@@ -30,7 +30,7 @@ const FALL_SOUNDS: [&str; 2] = ["upadek", "fall"];
 const SILENT: [(&[u8], i32); 4] = [(b"lucy", 66), (b"needle", 70), (b"sister", 17), (b"incubus", 48)];
 
 /// How much of the mist under it a landing body leaves there, on one of the battle's squares (a
-/// larger one's share is this to the power of its size: `super::wide`), and how much of what it
+/// larger one's share is this to the power of its size: `WIDER`), and how much of what it
 /// takes stays away as long as a trodden path.
 const LEAVES: f32 = 0.55;
 const LASTS: f32 = 0.5;
@@ -46,6 +46,9 @@ const TAKES: f32 = 0.4;
 /// How far a body on one square reaches, times its size (a walking map's pixels over the ground):
 /// past its own width, as it hides what is cleared under it.
 const REACH: f32 = 17.0;
+/// How much larger a body counts for each square more its unit's side is long: less than a square, as
+/// it does not fill them.
+const WIDER: f32 = 0.7;
 
 #[derive(Default)]
 struct State {
@@ -165,7 +168,7 @@ fn pushes(new: Vec<WorldObject>, found: Found, view: View, seconds: f64, larger:
             [at[0] / larger, at[1] / larger / flat]
         }).collect();
         let lying = Lying::of(&points)?;
-        let size = super::wide(object, super::FALLS_WIDER);
+        let size = 1.0 + WIDER * (super::side(object) - 1.0);
         if crate::state().ground_mist_debug == 9 {
             eprintln!("gorky17: mist: {} falls to the ground at map {:.0}, {:.0}, {:.0} long and {:.0} wide, of size {size:.1}", object.name_text(), lying.middle[0] * larger, lying.middle[1] * larger * flat, 2.0 * lying.half[0], 2.0 * lying.half[1]);
         }
@@ -201,7 +204,7 @@ impl Lying {
     }
 
     /// One gust under its middle and one under each end, each blown on outward along it.
-    /// `size`: how many times as wide as a man's its unit's place is (`super::wide`).
+    /// `size`: how many times as wide as a man's its unit's place is (`WIDER`).
     fn gusts(&self, size: f32, flat: f32) -> Vec<Gust> {
         let reach = REACH * size;
         let out = (self.half[0] - 0.5 * self.half[1]).clamp(0.0, 2.0 * reach);
