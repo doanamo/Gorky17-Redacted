@@ -37,11 +37,12 @@
 //! character and drawing: the tick's values and the ones shown, and one per hold.
 
 use super::stride::{self, Stride};
-use super::walk_ease::{self, Places};
+use super::walk_ease::{self, Places, Way};
 use crate::game::battle::turn_speed::{self, Behind};
+use crate::game::battle::walk_speed;
 use bridge::Var;
 use bridge::battle::BATTLE_RUNNING;
-use bridge::characters::{Character, DRAW_HOLDING, DRAW_RELEASING};
+use bridge::characters::{Character, DRAW_HOLDING, DRAW_RELEASING, WALK_SCALE};
 use bridge::heroes::{ACTIVE_HERO, Hero};
 use bridge::world::{Point, WorldObject, objects};
 use std::cell::RefCell;
@@ -172,14 +173,19 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
                         behind.borrow_mut().entry(here).or_insert_with(|| Behind::new(tick, now[3])).follow(tick, now[3], on_the_spot, MAX_GAP)
                     });
                 }
+                let mut ahead = None;
                 if walker {
                     let place = [game[0], game[1], game[2]];
-                    let eased = PLACES.with(|places| {
+                    let (eased, places) = PLACES.with(|places| {
                         let mut places = places.borrow_mut();
                         let places = places.entry(here).or_insert_with(|| Places::new(tick, place));
-                        places.eased(tick, place, walk_ease::walks(character), (JUMP, MAX_GAP))
+                        (places.eased(tick, place, walk_ease::walks(character), (JUMP, MAX_GAP)), *places)
                     });
                     now[..3].copy_from_slice(&eased);
+                    if crate::state().planted_feet {
+                        let step = character.walk_speed().get() * WALK_SCALE.get() * walk_speed::share();
+                        ahead = Some(places.ahead(&walk_ease::walk_ahead(character), step, turn_speed::Ahead::new(character, game[3])));
+                    }
                 }
                 let t = tracks.entry(here).or_insert(Track { tick, previous: now, current: now });
                 let gap = tick.wrapping_sub(t.tick);
@@ -201,8 +207,9 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
                 if walker {
                     let way = (0..3).map(|i| (t.current[i] - t.previous[i]).powi(2)).sum::<f32>().sqrt();
                     let to_turn = turn(shown[3], game[3]) + turn_speed::turn_under_way(character);
+                    let goes = ahead.map(|(places, ends)| Way::new([&[t.previous, t.current].map(|at| [at[0], at[1]]), &places[..]].concat(), 0.0, ends));
                     STRIDES.with(|strides| {
-                        strides.borrow_mut().entry(here).or_insert_with(|| Stride::new(tick)).before_draw(character, tick, fraction, way, &stride::Places { drawn: shown, game, to_turn })
+                        strides.borrow_mut().entry(here).or_insert_with(|| Stride::new(tick)).before_draw(character, tick, fraction, way, &stride::Places { drawn: shown, game, to_turn, way: goes.as_ref() })
                     });
                 }
                 if crate::state().log_camera {

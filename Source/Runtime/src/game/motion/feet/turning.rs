@@ -95,7 +95,7 @@ impl Turning {
             let in_the_air = match feet.step[k] {
                 Step::Stands => false,
                 Step::Swings { .. } => true,
-                Step::Settles(step) => step.done > 0.0 && step.done < 1.0,
+                Step::Closes(step) | Step::Settles(step) => step.done > 0.0 && step.done < 1.0,
             };
             if in_the_air {
                 turning.step(k, now, now.to_turn.clamp(-APART / 2.0, APART / 2.0));

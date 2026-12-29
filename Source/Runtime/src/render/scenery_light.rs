@@ -46,7 +46,7 @@ use std::time::Duration;
 
 use bridge::camera::CAMERA;
 use bridge::battle::{ACTION_TURN, ACTION_WALK};
-use bridge::characters::{ACTION_QUEUE_LENGTH, BODY_DRAW, Character, WEAPON_DRAW, body_owner};
+use bridge::characters::{BODY_DRAW, Character, WEAPON_DRAW, body_owner};
 use bridge::items::{ITEM_DRAW, ITEM_PULSE_DRAW};
 use bridge::location::DRAWING_OBJECT;
 use bridge::models::{MeshFaces, Model, is_mesh_index_list, is_mesh_part_draw};
@@ -55,6 +55,7 @@ use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION};
 use bridge::world::WorldObject;
 use bridge::caller;
 
+use crate::game::motion::walk_ease::steps_ahead;
 use crate::platform::mac::cursor::{Frame as SpriteFrame, guest_frame};
 use crate::render::renderer::Vertex;
 
@@ -972,10 +973,8 @@ fn swing(now: f32, speed: f32, wanted: f32, step: f32) -> (f32, f32) {
 /// step it does and those queued behind it with the turns between them, up to what else it is to
 /// do (an attack).
 fn way_left(character: Character) -> Option<f32> {
-    let now = character.action().get()?;
-    let (next, end) = (character.queue_read().get(), character.queue_write().get());
-    let queued = (0..ACTION_QUEUE_LENGTH).map(|i| (next + i) % ACTION_QUEUE_LENGTH).take_while(|&i| i != end);
-    let steps = std::iter::once(now).chain(queued.map(|i| character.queued(i))).map(|step| (step.kind().get(), step));
+    character.action().get()?;
+    let steps = steps_ahead(character).map(|step| (step.kind().get(), step));
     let mut points = steps.take_while(|&(kind, _)| kind == ACTION_WALK || kind == ACTION_TURN).filter(|&(kind, _)| kind == ACTION_WALK).map(|(_, step)| step.walk_point()).peekable();
     points.peek()?;
     let mut at = [character.x().get_checked()?.get(), character.y().get_checked()?.get()];

@@ -694,6 +694,10 @@ impl QueuedAction {
         let at = self.0.get();
         [4, 8, 0xc].map(|offset| f32::from_bits(crate::machine::rd32(at + offset)))
     }
+    /// `ACTION_TURN`: the angle it turns to (radians, the float at +4).
+    pub fn turn_angle(self) -> f32 {
+        f32::from_bits(crate::machine::rd32(self.0.get() + 4))
+    }
     /// True for an `ACTION_CALL` of `fighter_set_opacity` (the Invisible's attack: 255 before its
     /// fade-in, 0 at its end).
     pub fn sets_opacity(self) -> bool {

@@ -95,6 +95,46 @@ pub fn step(this: Character) -> Flow<u32> {
     Flow::Done(done)
 }
 
+/// A character's turns to come, stepped as the game will.
+#[derive(Clone, Copy)]
+pub struct Ahead {
+    pub angle: f32,
+    last: f32,
+    /// The full speed on the spot and on the way (radians a tick).
+    full: [f32; 2],
+    smooth: bool,
+}
+
+impl Ahead {
+    pub fn new(this: Character, angle: f32) -> Self {
+        let battle = battle::BATTLE_RUNNING.get() != 0;
+        let speed = this.turn_speed().get().abs() * if battle { crate::state().turn_speed as f32 / 100.0 } else { 1.0 };
+        let tick = program::TICKS.get();
+        let last = TURNS.lock().unwrap().iter().find(|turn| turn.character == this && tick.wrapping_sub(turn.tick) <= 1).map_or(0.0, |turn| turn.step);
+        Ahead { angle, last, full: [speed, speed * walk_speed::share()], smooth: battle && crate::state().smooth_turning }
+    }
+
+    /// One of whom only the way counts, turning at once.
+    #[cfg(test)]
+    pub fn at_once() -> Self {
+        Ahead { angle: 0.0, last: 0.0, full: [10.0; 2], smooth: false }
+    }
+
+    /// A tick's turn toward `to`: true once it is there.
+    pub fn step(&mut self, to: f32, on_the_way: bool) -> bool {
+        let (left, full) = (signed(self.angle, to), self.full[usize::from(on_the_way)]);
+        let last = if self.last * left > 0.0 { self.last.abs() } else { 0.0 };
+        let step = if self.smooth { eased(last, left.abs(), full) } else { full };
+        if left.abs() <= step || full <= 0.0 {
+            (self.angle, self.last) = (to, 0.0);
+            return true;
+        }
+        self.last = step.copysign(left);
+        self.angle += self.last;
+        false
+    }
+}
+
 /// The full speed a unit is drawn put straight at (radians a tick): an eighth of a turn, the most
 /// it can be, takes 9 ticks. The heroes' own rotSpeed (0.8) would do it in 3, still a jerk.
 const STRAIGHTEN_SPEED: f32 = 0.15;

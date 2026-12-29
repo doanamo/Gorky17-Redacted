@@ -189,10 +189,20 @@ own pose blending already is. Player view and switches: `Features.md`.
   a shear of its bones' matrices: all of the shift at the ankle, none at the hip, so nothing tears and a bent knee
   stays bent. A foot lands ahead of its place in the animation by half of what it will be held back, and lifts early
   when its leg can't reach farther (8% over its longest in the animation). A quarter power of the missing length is
-  made up by quicker steps (about 1.3 times), which the game's player gets too, for the sounds. As the body stops, one
-  foot after the other steps into the standing pose: the one in the air first, at the speed it has, and the other as
-  that lands. The body glides on for the easing's ticks after the game has stopped, so a longer wait leaves both feet
-  behind it.
+  made up by quicker steps (about 1.3 times), which the game's player gets too, for the sounds.
+- **The way ahead is known** (`walk_ease.rs`, `Places::ahead`): the character's queue holds the rest of its walk, a turn
+  step (0x12) before each square in a battle. Stepping the game's own rule and the easing on gives where it will be
+  drawn, to its end: exactly in a battle, about a tick early out of it. An enemy stands at a corner until its turn step
+  is done (some 3 ticks), a hero turns within the tick, so the turns must be stepped as well. An order given on the way
+  replaces the queue.
+- **Arriving** (`Arrival`, `feet.rs`): only from the end on back can a foot come down where it stands afterwards: a foot
+  in the air as the body stops is mostly far ahead of that place and would have to go back. So over the last three steps
+  the landing is chosen that needs the least change of their pace (mostly under 15%, at most 30% quicker or 10% slower)
+  for a foot to land ahead of the body in its place of the standing pose; the other foot closes up to it with the body's
+  last ticks. The body's own places don't change. Where no landing fits (mostly walks of one square), one foot after
+  the other steps into the standing pose as the body stops: the one in the air first, at the speed it has, and the
+  other as that lands. The body glides on for the easing's ticks after the game has stopped, so a longer wait leaves
+  both feet behind it.
 - **Turning on the way:** a walk starts before its turn is done, so the body turns over a held foot, by up to half a
   turn. A foot that gets too far to the side of its place lifts early and steps back in a few frames; in the air it
   turns with the body and stays on its own side of it, so the legs don't cross. Toward the outside it may be much
@@ -229,7 +239,7 @@ own pose blending already is. Player view and switches: `Features.md`.
 - **Limit:** there are no animations for setting off or stopping: the poses are mixed number by number, so the
   walk's end is a made-up step.
 - **Checking:** `Tools/Analysis/Scripts/WalkSteps.py` on a log with `--log-camera` prints how far each walk moves per
-  tick, by the game and as drawn; the log's `stride:` lines have the walk's frame, the game's own and the share, and its
+  tick, by the game and as drawn; the log's `stride:` lines have the walk's frame, the game's own, the share and how the walk ends once that is known, and its
   `feet:` lines what was found of each model's legs and how far each foot moved over the ground (0 while it `stands`, but for
   the drawing it lands in); `apart` is the way between them to the side, 1 as in the walk, below 0 crossed; `ahead` is
   how far each is before its hip, in lengths of the leg (both under -0.25: the body has left them behind). Those of a

@@ -16,7 +16,8 @@
 //! Part of `--smooth-walking`. With `--log-camera` a line per character and drawing.
 
 use super::feet::turning::{self, Instant, Turning};
-use super::feet::{Feet, Gait, Moment, Stand};
+use super::feet::{Arrival, Feet, Gait, Moment, Stand};
+use super::walk_ease::Way;
 use bridge::characters::Character;
 use bridge::models::{Animation, AnimationPlayer, BLEND_INTO_NEW, Pose};
 use std::cell::RefCell;
@@ -68,14 +69,18 @@ pub struct Stride {
     stopped: bool,
     /// Ticks since it stopped.
     ended: [f32; 2],
+    /// How the walk ends, once its last steps are near.
+    arrival: Option<Arrival>,
 }
 
 /// Where a character is for a drawing: x, y, z and the angle.
-pub struct Places {
+pub struct Places<'a> {
     pub drawn: [f32; 4],
     pub game: [f32; 4],
     /// What it has still to turn, by the turn it does now, as it is drawn (radians, signed).
     pub to_turn: f32,
+    /// Where it is drawn from the last tick on, while it is known.
+    pub way: Option<&'a Way>,
 }
 
 thread_local! {
@@ -132,7 +137,7 @@ fn smooth(share: f32) -> f32 {
 
 impl Stride {
     pub fn new(tick: u32) -> Self {
-        Stride { tick, frame: [0.0; 2], share: [0.0; 2], full: 0.0, walking: false, leaving: false, blending: false, parts: Default::default(), gait: None, feet: None, turning: None, stopped: false, ended: [0.0; 2] }
+        Stride { tick, frame: [0.0; 2], share: [0.0; 2], full: 0.0, walking: false, leaving: false, blending: false, parts: Default::default(), gait: None, feet: None, turning: None, stopped: false, ended: [0.0; 2], arrival: None }
     }
 
     /// Before the location's drawing: goes on to `tick`, the body drawn moving `way` world units
@@ -194,10 +199,22 @@ impl Stride {
             if walking && self.share[1] == 0.0 {
                 self.frame[1] = start(rate);
             }
+            let mut frames = speed * ticks * rate;
+            self.arrival = gait.as_ref().zip(places.way).filter(|_| walking || self.arrival.is_some()).and_then(|(gait, way)| {
+                let scale = Stand::new(character, places.game).scale;
+                Arrival::of(self.arrival, gait, &self.parts[0].standing, self.frame[1], way, moved / quicker, scale)
+            });
+            if let Some((arrival, way)) = self.arrival.zip(places.way) && frames > 0.0 {
+                frames = arrival.frames(self.frame[1], frames, way, ticks);
+            }
             self.share = [self.share[1], next_share(self.share[1], speed, ticks)];
-            self.frame = [self.frame[1], self.frame[1] + speed * ticks * rate];
+            self.frame = [self.frame[1], self.frame[1] + frames];
             // The game can play the walk on for a while where the character has arrived.
-            self.stopped = !walking || speed < 0.01;
+            // Its last step ends as the body stops, some ticks after the game's walk.
+            self.stopped = speed < 0.01 || !walking && self.arrival.is_none();
+            if self.stopped {
+                self.arrival = None;
+            }
             self.ended = if !self.stopped { [0.0; 2] } else { [self.ended[1], self.ended[1] + ticks] };
             self.tick = tick;
         }
@@ -212,7 +229,7 @@ impl Stride {
             && let Some(x) = character.x().get_checked()
         {
             let (name, own) = playing.map_or(Default::default(), |a| (a.name().to_string_lossy(), body.frame().get() - a.first_frame().get()));
-            eprintln!("gorky17: stride: tick {tick} obj {:#x} game frame {own} drawn {frame:.2} share {share:.3} walking {walking} {name} blending {}", x.place(), body.blending().get());
+            eprintln!("gorky17: stride: tick {tick} obj {:#x} game frame {own} drawn {frame:.2} share {share:.3} walking {walking} {name} blending {}{}", x.place(), body.blending().get(), self.arrival.map_or_else(String::new, |a| a.told(frame)));
         }
         for (i, player) in players(character) {
             let part = &mut self.parts[i];
@@ -252,7 +269,7 @@ impl Stride {
                     });
                     let pose = pose.get_or_insert_with(|| part.standing.clone());
                     let before = feet.clone();
-                    feet.pose(gait, pose, &Moment { drawn, game, frame, step: moved / quicker, ended, time, standing: &part.standing });
+                    feet.pose(gait, pose, &Moment { drawn, game, frame, step: moved / quicker, ended, time, standing: &part.standing, arrival: self.arrival, left: places.way.map_or(0.0, |way| (way.ticks() - f).max(0.0)) });
                     if crate::state().log_camera && let Some(x) = character.x().get_checked() {
                         eprintln!("gorky17: feet: tick {tick} obj {:#x} {}", x.place(), feet.moved(&before, gait, drawn, pose));
                     }
