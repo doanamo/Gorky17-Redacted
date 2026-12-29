@@ -136,6 +136,10 @@ Performance.md; open work: Todo.md.
   same way, its coordinates from the new set; else the coarse pass fails the depth test under the curved body. With
   `--smooth-method loop` the faces the game culled still take the first set. Repros: `ReproFreeze.sh`, `ReproShock.sh`
   (the stun gun).
+- **No part in the outlines** (`Light::over_body`; `Light.md`, "Light from the scenery"): the pass has the body's shape,
+  which is there already. Drawn into them as `NOBODY` for the smooth edges, it hid the body's number at the same depths,
+  so the body's inside counted as outside it and the rim light covered whole limbs. Check: `ReproShock.sh` and
+  `ReproFreeze.sh` with `--no-rim-light` differ from the picture with it only along the figure's edge.
 - **Electrified fade-out** (`shock_fade.rs`): a stun gun's hit (`f_00491920`, weapons 0x34, 0x37, 0x5c) queues on the
   target four steps: draw state 2, the hit animation, a wait of 0x6b6864 ticks (kind 0x16: `f_00424df0` takes one from
   its count each tick and is done at 0), then the end of the state (0x2e); the current vanishes on the tick the wait

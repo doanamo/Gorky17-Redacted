@@ -1422,7 +1422,12 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                         let wireframe = crate::render::models::wireframe_draw(kind, indices.as_deref(), c.arg(5));
                         let light = crate::render::scenery_light::light(kind, c.arg(5), &v);
                         let solid = dd.render_states.get(&D3DRENDERSTATE_ALPHABLENDENABLE).copied().unwrap_or(0) == 0;
-                        let light = light.map(|l| if solid { l } else { l.see_through() });
+                        let light = light.map(|l| match solid {
+                            true => l,
+                            // (Only an effect pass reads the second coordinates.)
+                            false if dd.texture_set == 1 => l.over_body(),
+                            false => l.see_through(),
+                        });
                         let mut sources = crate::render::motion_blur::wanted().then(Vec::new);
                         let smoothed = crate::render::models::refine(kind, &v, indices.as_deref(), c.arg(5), sources.as_mut(), dd.metal.as_ref().is_some_and(|m| m.smooths_models()));
                         if sources.is_some() {

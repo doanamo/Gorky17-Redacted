@@ -498,6 +498,8 @@ pub struct Light {
     pub rim: Option<Rim>,
     /// A body fading out, which joins the outlines of those drawn before it.
     pub fading: bool,
+    /// An effect pass over a body just drawn (`over_body`).
+    pub over_body: bool,
     /// What to show: 0 the picture, 1 the light alone, 2 the rim light alone.
     pub debug: u32,
 }
@@ -516,6 +518,14 @@ impl Light {
         }
         let outline = self.outline.filter(|&o| crate::render::flame::fading(o));
         Light { outline, rim: None, fading: outline.is_some(), ..self }
+    }
+
+    /// The same for an effect pass over a body (frozen, electrified; Runtime/Models.md, "Effect passes
+    /// over a model"): no rim light of its own, and no part in the outlines. Its shape is the body's,
+    /// there already: drawn over it as another's, it made the body's inside count as outside, and the
+    /// rim light covered whole limbs.
+    pub fn over_body(self) -> Light {
+        Light { outline: None, rim: None, over_body: true, ..self }
     }
 }
 
@@ -625,7 +635,7 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
     }) };
     let unlit = light.is_none();
     let light = light.unwrap_or(([1.0; 3], [[1.0; 3]; LEG_COLUMNS * LEG_ROWS], Rim::default()));
-    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0 * view.zoom, LEG_SPACING.1 * view.zoom], outline: object, rim: (s.rim_light && !unlit && object.is_some()).then_some(light.2.on(KIND.get())), fading: false, debug: match debug { _ if unlit => 0, 0 => 0, 3 => 2, _ => 1 } })
+    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0 * view.zoom, LEG_SPACING.1 * view.zoom], outline: object, rim: (s.rim_light && !unlit && object.is_some()).then_some(light.2.on(KIND.get())), fading: false, over_body: false, debug: match debug { _ if unlit => 0, 0 => 0, 3 => 2, _ => 1 } })
 }
 
 impl State {

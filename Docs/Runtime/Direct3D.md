@@ -37,7 +37,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   the areas worked out, without its lookup textures, and diagonals get no treatment of their own.
 - **Only where a model is seen:** an edge counts where a pixel on either side of it shows a model, by the objects'
   outlines (`draw_outlines`) and the depth twin, so the painted backgrounds stay sharp. What has no number of its own
-  there (a thrown thing) is drawn into them as `NOBODY`.
+  there (a thrown thing) is drawn into them as `NOBODY`, but not an effect pass over a body (`Models.md`).
 - **After the light and mist, not before:** those are laid on pixel by pixel by depth, so they leave steps of their own
   along a dark model before bright mist, which multisampling, done before them, can't smooth.
 - **With `--no-smaa` the scene is multisampled** (4× by default, `msaa`). In Low Power Mode there is neither.

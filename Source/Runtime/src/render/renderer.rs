@@ -3094,7 +3094,7 @@ impl Renderer {
         }
         // A model faded as a whole is drawn twice, the same: once is enough.
         let solid = !blend.enabled && write && matches!(primitive, MTLPrimitiveType::Triangle);
-        let number = if number == 0 && self.smaa_ahead() && (solid || light.is_some()) && crate::render::scenery_light::in_location() && self.outlines_ready(false) { NOBODY } else { number };
+        let number = if number == 0 && self.smaa_ahead() && (solid || light.is_some_and(|l| !l.over_body)) && crate::render::scenery_light::in_location() && self.outlines_ready(false) { NOBODY } else { number };
         if number > 0 && self.model_pass != ModelPass::Front {
             self.smaa.drawn(vertices, bounds);
             if let Some(body) = self.outline_objects.get_mut(number as usize / 2 - 1).filter(|b| number != NOBODY && crate::render::flame::burns(b.object)) {
