@@ -1,6 +1,7 @@
-//! count_dialog.rs: the dialog asking how many of a stack to give another hero gets buttons for
-//! half and all, on a wider panel in the middle of the screen, which also shows who gives (the
-//! portrait left of the item) and who gets it (right), each with how many they have now.
+//! count_dialog.rs: the dialog asking how many of a stack to give another hero gets a slider
+//! between - and + and buttons for half and all, on a wider panel in the middle of the screen,
+//! which also shows who gives (the portrait left of the item) and who gets it (right), each with
+//! how many they have now.
 //!
 //! **The original** (`count_dialog_update` `f_004b3110`, `count_dialog_draw` `f_004b3330`): the
 //! sprite set `giveman.spr` (frame 0: the 147x168 panel; frames 1 to 4: -, +, Accept and Cancel
@@ -10,7 +11,9 @@
 //! the battle panel. A button acts when the mouse is let go over the one it went down on.
 //!
 //! **Here** both functions are replaced, doing what the original does with six buttons: Half and
-//! Max in a row of their own under the count. Half is rounded down, but at least 1. The panel is
+//! Max in a row of their own under the count. Half is rounded down, but at least 1. The slider
+//! under the count (`slider`) runs from 0 to all: a press on its handle takes hold of it, one
+//! beside it brings it there, and it follows the mouse until the button is let go. The panel is
 //! made from frame 0's own pixels (`columns`, `panel`): the row of Accept and Cancel twice, and
 //! the areas without a pattern stretched back and forth (`stretch`), so nothing shows a seam. In a
 //! wide frame the mode's dialog is in its middle.
@@ -31,6 +34,7 @@ use bridge::panel::battle_panel_draw;
 use bridge::sound::{INTERFACE_SOUND_PLACE, INVENTORY_BUTTON_SOUND, INVENTORY_SELECT_SOUND, sound_slot_play};
 use bridge::sprites::{SpriteSet, draw_sprite_centred, draw_sprite_frame};
 use bridge::{Flow, with_game_str};
+use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 /// What `count_dialog_update` answers when the dialog has closed.
@@ -71,7 +75,7 @@ const BUTTONS: [(Button, [i32; 4], u32); 6] = [
 const PICTURE: (i32, i32) = (116, 42);
 const GIVER: (i32, i32) = (39, 42);
 const RECEIVER: (i32, i32) = (194, 42);
-const COUNT: (i32, i32) = (116, 109);
+const COUNT: (i32, i32) = (116, 104);
 const NAME: (i32, i32) = (116, 57);
 /// The heroes' numbers of the item, beside their portraits: the giver's left edge, the receiver's
 /// right edge, and their top.
@@ -80,6 +84,16 @@ const RECEIVER_NUMBER: i32 = 171;
 const NUMBER_TOP: i32 = 20;
 /// A wide button's text: its middle from the button's left, its top from the button's top.
 const LABEL: (i32, i32) = (51, 6);
+/// The slider: where its handle's middle is at 0 and at all, its top row, and where a press takes
+/// hold of it (left, top, right, bottom, inclusive).
+const SLIDER_LEFT: i32 = 62;
+const SLIDER_RIGHT: i32 = 172;
+const SLIDER_TOP: i32 = 108;
+const SLIDER_AREA: [i32; 4] = [55, 104, 180, 118];
+/// The slider's number among the buttons (`CountDialog::pressed`), after `BUTTONS`.
+const SLIDER: usize = BUTTONS.len();
+/// The handle's size.
+const HANDLE: (usize, usize) = (9, 9);
 /// The fonts of the name, of the labels and the number, and the sprite font of the count.
 const NAME_FONT: u32 = 2;
 const LABEL_FONT: u32 = 3;
@@ -108,10 +122,25 @@ fn place(this: CountDialog) -> (i32, i32) {
     ((640 + extra - WIDTH as i32) / 2, TOP)
 }
 
-/// The number of the button at x, y of the panel.
+/// The number of the button at x, y of the panel, or the slider's.
 fn button_at(x: i32, y: i32) -> Option<usize> {
-    BUTTONS.iter().position(|(_, r, _)| (r[0]..=r[2]).contains(&x) && (r[1]..=r[3]).contains(&y))
+    BUTTONS.iter().map(|b| b.1).chain([SLIDER_AREA]).position(|r| (r[0]..=r[2]).contains(&x) && (r[1]..=r[3]).contains(&y))
 }
+
+/// Where the slider's handle has its middle for `count` of `owned`.
+fn handle_x(count: i32, owned: i32) -> i32 {
+    let owned = owned.max(1);
+    SLIDER_LEFT + ((SLIDER_RIGHT - SLIDER_LEFT) * count.clamp(0, owned) + owned / 2) / owned
+}
+
+/// The count nearest to a handle with its middle at `x`.
+fn count_at(x: i32, owned: i32) -> i32 {
+    let length = SLIDER_RIGHT - SLIDER_LEFT;
+    ((x.clamp(SLIDER_LEFT, SLIDER_RIGHT) - SLIDER_LEFT) * owned.max(0) + length / 2) / length
+}
+
+/// How far right of the handle's middle the mouse took hold of it.
+static GRAB: AtomicI32 = AtomicI32::new(0);
 
 /// Hook on `count_dialog_update`: the original's, with the buttons here.
 pub fn update(this: CountDialog) -> Flow<u32> {
@@ -129,16 +158,31 @@ pub fn update(this: CountDialog) -> Flow<u32> {
     let hovered = button_at(MOUSE_X.get() - left, MOUSE_Y.get() - top);
     let number = hovered.map_or(-1, |i| i as i32);
     this.hovered().set(number);
+    let x = MOUSE_X.get() - left;
     if (mouse_button_pressed(LEFT_BUTTON) != 0 || mouse_button_clicked(LEFT_BUTTON) != 0) && this.pressed().get() < 0 {
         this.pressed().set(number);
+        if hovered == Some(SLIDER) {
+            let off = x - handle_x(this.count().get(), this.owned().get());
+            GRAB.store(if off.abs() <= HANDLE.0 as i32 / 2 { off } else { 0 }, Relaxed);
+            play(INVENTORY_SELECT_SOUND);
+        }
     }
     if mouse_button_held(LEFT_BUTTON) != 0 {
+        if this.pressed().get() == SLIDER as i32 {
+            let (from, owned) = (this.count().get(), this.owned().get());
+            let count = count_at(x - GRAB.load(Relaxed), owned);
+            if count != from {
+                this.count().set(count);
+                if state().trace_game {
+                    eprintln!("gorky17: count dialog: slider: {from} -> {count} of {owned}");
+                }
+            }
+        }
         return Flow::Done(0);
     }
     let pressed = this.pressed().get();
     this.pressed().set(-1);
-    let Some(i) = hovered.filter(|_| pressed == number) else { return Flow::Done(0) };
-    let button = BUTTONS[i].0;
+    let Some(&(button, ..)) = hovered.filter(|_| pressed == number).and_then(|i| BUTTONS.get(i)) else { return Flow::Done(0) };
     let (count, owned) = (this.count().get(), this.owned().get());
     if state().trace_game {
         eprintln!("gorky17: count dialog: {button:?}: {count} -> {} of {owned}", counted(button, count, owned));
@@ -197,6 +241,8 @@ pub fn draw(this: CountDialog) -> Flow {
     }
     let count = format!("{:02}", this.count().get());
     with_game_str(count.as_bytes(), |text| sprite_font_draw_centred(left + COUNT.0, top + COUNT.1, text, COUNT_FONT));
+    let handle = handle_x(this.count().get(), this.owned().get()) - SLIDER_LEFT;
+    crate::render::pictures::draw_made(&slider(handle as usize), left + SLIDER_LEFT - HANDLE.0 as i32 / 2, top + SLIDER_TOP);
     draw_text_centred(NAME_FONT, left + NAME.0, top + NAME.1, get_string(item.id().get()), item_list::screen_colour([0xff; 3]), true);
     for (button, r, _) in BUTTONS {
         let (x, y) = (left + r[0] + LABEL.0, top + r[1] + LABEL.1);
@@ -213,6 +259,45 @@ pub fn draw(this: CountDialog) -> Flow {
         draw_sprite_frame(mouse, MOUSE_X.get(), MOUSE_Y.get(), 0, None);
     }
     Flow::Done(())
+}
+
+/// The slider's colours (565): the handle's light edge, face and dark edge, as the sprite's - and +
+/// have them, the groove's dark and lit edge, and the part left of the handle, as the count's digits.
+const LIGHT: u16 = 0xffff;
+const METAL: u16 = 0x8410;
+const DARK: u16 = 0x0000;
+const GROOVE_EDGE: u16 = 0x5aca;
+const FILLED: [u16; 2] = [0x6d36, 0x3b8f];
+/// The groove's first row and its rows: the dark edge, two inside, the lit edge.
+const GROOVE_TOP: usize = 3;
+
+/// The slider drawn last and where its handle was.
+static SLIDER_MADE: Mutex<Option<(usize, Arc<Frame>)>> = Mutex::new(None);
+
+/// The slider's picture with the handle's middle `handle` pixels from its place at 0: the groove,
+/// filled up to the handle, and the handle.
+fn slider(handle: usize) -> Arc<Frame> {
+    let mut made = SLIDER_MADE.lock().unwrap();
+    if let Some((_, frame)) = made.as_ref().filter(|m| m.0 == handle) {
+        return frame.clone();
+    }
+    let (width, height) = ((SLIDER_RIGHT - SLIDER_LEFT) as usize + HANDLE.0, HANDLE.1);
+    let pixel = |x: usize, y: usize| {
+        if (handle..handle + HANDLE.0).contains(&x) {
+            let (light, dark) = (x == handle || y == 0, x == handle + HANDLE.0 - 1 || y == height - 1);
+            return Some(if light == dark { METAL } else if light { LIGHT } else { DARK });
+        }
+        match y.checked_sub(GROOVE_TOP)? {
+            0 => Some(DARK),
+            row @ (1 | 2) => Some(if x < handle { FILLED[row - 1] } else { DARK }),
+            3 => Some(GROOVE_EDGE),
+            _ => None,
+        }
+    };
+    let pixels = (0..height).flat_map(|y| (0..width).map(move |x| pixel(x, y))).collect();
+    let frame = Arc::new(Frame { width, height, pixels });
+    *made = Some((handle, frame.clone()));
+    frame
 }
 
 /// The panel and each button's pressed look, made from the dialog's sprite set.
@@ -314,6 +399,14 @@ mod tests {
         assert_eq!([(Less, 0), (More, 12)].map(|(b, count)| counted(b, count, 12)), [0, 12]);
         assert_eq!([1, 2, 5, 12].map(|owned| counted(Half, 1, owned)), [1, 1, 2, 6]);
         assert_eq!(counted(Max, 3, 12), 12);
+    }
+
+    #[test]
+    fn the_slider_gives_back_every_count() {
+        for owned in 1..=99 {
+            assert!((0..=owned).all(|count| count_at(handle_x(count, owned), owned) == count));
+            assert_eq!([count_at(-50, owned), count_at(500, owned)], [0, owned]);
+        }
     }
 
     #[test]

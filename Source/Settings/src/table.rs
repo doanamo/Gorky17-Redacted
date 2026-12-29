@@ -1286,7 +1286,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "count-buttons",
         default: "true",
         kind: Kind::Switch,
-        description: "Adds Half and Max buttons when you give another hero part of a stack, and shows both heroes with how many they have. Off: only - and +, as the original.",
+        description: "Adds a slider and Half and Max buttons when you give another hero part of a stack, and shows both heroes with how many they have. Off: only - and +, as the original.",
     },
     Setting {
         section: "Inventory",

@@ -215,7 +215,8 @@
   panel) are drawn left and right of the item. The receiver's number counts items as the dialog's opening counts the
   giver's: those of the same id and owner, wherever they are (for ammo, their counts).
 - **Check:** `INPUT=Source/Verify/Inputs/InventoryCount.txt Source/Verify/Repro/ReproBattle.sh --headless --deterministic --trace-game --quit-after-frames 520 --dump-items 510`:
-  a `count dialog:` line per button, then 5 Pistol Ammo left with the first hero and 7 more with the second.
+  a `count dialog:` line per button and change of the slider, then 3 Pistol Ammo left with the first hero and 9 more
+  with the second.
 
 ## An item held on the mouse when the inventory closes
 - **Original bug:** closing the inventory (Escape) with an item on the mouse leaves it at place 0, lost; the port puts
