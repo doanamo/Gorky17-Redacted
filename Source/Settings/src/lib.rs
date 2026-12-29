@@ -5,10 +5,11 @@
 //! **The player's file** is `Settings.ini` in the saves folder (`Saves/Settings.ini`). Nothing
 //! tracks it: the game (in a run that isn't in the background) and the launcher write it from
 //! the table (`file_text`), every setting with its description and default, keeping the player's
-//! values (`Document`). Only a setting that differs from its default is given a value: one left
+//! values (`Document`). Only a setting the player changed has a value, and keeps it until it is
+//! reverted, even when it equals the default: a build whose default it is (an older one, such as
+//! a worktree's sharing `Saves/`) must not take it away from one with another default. One left
 //! out or empty takes its default, so a file written by an older version gets each newer setting,
-//! and each changed default, as this version has it (a value an older version wrote for every
-//! setting, its default then, is emptied when it equals this version's); a setting this version doesn't know is
+//! and each changed default, as this version has it; a setting this version doesn't know is
 //! kept at the end (a newer version's, such as a worktree's sharing `Saves/`) and warned of.
 //! Without the file, the game starts with the defaults and writes it.
 //!
@@ -99,11 +100,12 @@ const HEADER: &str = "\
 ; The game and the launcher write this file: every setting, with what it does and its
 ; default. A setting left empty (or left out) takes its default, so it follows the game's
 ; defaults as they change, and a new feature comes on by itself; only a setting you change
-; gets a value. Change one here or in the launcher, then start the game. true turns an
-; improvement of the port on; false brings back the original game's behaviour; emptying a
-; value goes back to the default. Comments of your own are not kept. Each setting is also a command-line switch, which wins over
-; this file: --name (true), --no-name (false) or --name VALUE. What the game remembers
-; itself (window, options menu) is in Registry.ini.
+; gets a value, and keeps it until you revert it. Change one here or in the launcher, then
+; start the game. true turns an improvement of the port on; false brings back the original
+; game's behaviour; emptying a value goes back to the default. Comments of your own are not
+; kept. Each setting is also a command-line switch, which wins over this file: --name (true),
+; --no-name (false) or --name VALUE. What the game remembers itself (window, options menu) is
+; in Registry.ini.
 ";
 
 impl Setting {
@@ -183,9 +185,9 @@ fn parse_lines(text: &str) -> (Vec<(&str, &str)>, Vec<String>) {
 }
 
 /// A settings file's text written from the table: each section with its description, each
-/// setting with its description and its default, and the value `value` gives it, left empty when
-/// that is the default (so the setting follows a later version's default); then `others`, the
-/// settings this version doesn't know, as they were.
+/// setting with its description and its default, and the value `value` gives it, empty for one the
+/// player hasn't changed (so it follows a later version's default); then `others`, the settings
+/// this version doesn't know, as they were.
 pub fn file_text(value: impl Fn(&str) -> String, others: &[(String, String)]) -> String {
     let mut out = String::from(HEADER);
     // A description as comment lines, its words wrapped at `WIDTH` columns.
@@ -218,7 +220,7 @@ pub fn file_text(value: impl Fn(&str) -> String, others: &[(String, String)]) ->
             if !s.default.is_empty() {
                 out.push_str(&format!("; (default: {})\n", s.default));
             }
-            if v == s.default {
+            if v.is_empty() {
                 out.push_str(&format!("{} =\n", s.name));
             } else {
                 out.push_str(&format!("{} = {v}\n", s.name));
@@ -363,8 +365,8 @@ mod tests {
         }
         assert_eq!(setting("smooth-camera").unwrap().label(), "Smooth camera");
         assert_eq!(setting("msaa").unwrap().label(), "MSAA");
-        let text = file_text(|n| default(n).unwrap().to_string(), &[]);
-        let names: Vec<_> = parse(&text).0.into_iter().map(|(n, v)| { assert!(v.is_empty(), "{n}: a default is written empty"); n }).collect();
+        let text = file_text(|_| String::new(), &[]);
+        let names: Vec<_> = parse(&text).0.into_iter().map(|(n, v)| { assert!(v.is_empty(), "{n}: an unchanged setting is written empty"); n }).collect();
         assert_eq!(names, SETTINGS.iter().map(|s| s.name).collect::<Vec<_>>(), "the file lists every setting, in order");
     }
 
@@ -421,7 +423,7 @@ mod tests {
         let (path, legacy) = (folder.join("Saves.ini"), folder.join("Root.ini"));
         // No file: the defaults, and the file written.
         assert_eq!(player(&path, &legacy, true), (Vec::new(), Vec::new()));
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), file_text(|n| default(n).unwrap().to_string(), &[]));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), file_text(|_| String::new(), &[]));
         // An older file: its values kept, the settings it lacks at their defaults, others kept.
         std::fs::write(&path, "msaa = 8\nfps = true\nlow-power =\nstun-resistance = true\nkeep-launcher-open = true\nfuture-thing = 3\n").unwrap();
         let (switches, problems) = player(&path, &legacy, false);
@@ -433,10 +435,20 @@ mod tests {
         player(&path, &legacy, true);
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("; (default: 4)\nmsaa = 8\n") && text.contains("\nfps = true\n") && text.contains("\nkeep-launcher-open = true\n") && text.contains("\nfuture-thing = 3\n"), "{text}");
-        assert!(text.contains("; (default: true)\nstun-resistance =\n") && text.contains("\nlow-power =\n"), "a value at its default written empty, to follow a later default: {text}");
+        assert!(text.contains("; (default: true)\nstun-resistance = true\n") && text.contains("\nlow-power =\n"), "a value stays though it is the default, an empty one stays empty: {text}");
+        // Set to its default's value a setting is still changed; reverted, it is empty again.
+        let mut document = Document::open(&path, &legacy);
+        assert!(document.is_changed("stun-resistance") && !document.is_changed("low-power"));
+        document.set("msaa", "4");
+        document.revert("stun-resistance");
+        assert!(document.is_changed("msaa") && !document.is_changed("stun-resistance") && document.get("stun-resistance") == "true");
+        document.save().unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\nmsaa = 4\n") && text.contains("\nstun-resistance =\n"), "{text}");
         // The legacy file is read only while the player's is missing.
         std::fs::remove_file(&path).unwrap();
-        std::fs::write(&legacy, "turn-speed = 200\n").unwrap();
+        std::fs::write(&legacy, "turn-speed = 200\nmsaa = 4\n").unwrap();
+        assert!(!Document::open(&path, &legacy).is_changed("msaa"), "the legacy file gave every setting a value: one at its default is no change");
         assert_eq!(player(&path, &legacy, false).0, ["--turn-speed", "200"].map(String::from));
         std::fs::remove_dir_all(&folder).unwrap();
     }

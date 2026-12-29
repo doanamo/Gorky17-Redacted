@@ -14,15 +14,16 @@
 - **The player's file is `Settings.ini` in the saves folder** (`Saves/Settings.ini`, untracked). A run in a window (not
   `--background`) and the launcher write it from the table whenever it differs: every section and setting with its
   description and default, settings this version doesn't know kept in an `[Other]` section (a newer worktree's, which
-  shares `Saves/`) and warned of. Only a setting the player changed gets a value; one at its default is written empty
-  (`name =`). Comments of the player's own are not kept. A setting left out or empty takes its default, so a newer
-  setting, or a default a newer version changes, reaches the player without their doing anything; a file whose values
-  were all written out (as older versions did) has those equal to this version's defaults emptied when it is next
-  written, while one that differs is kept as the player's choice (the file cannot tell an old default from a choice).
+  shares `Saves/`) and warned of. Only a setting the player changed gets a value; the others are written empty
+  (`name =`). A changed one keeps its value until it is reverted (the launcher's Revert, or emptied by hand), even when
+  the value equals the default: builds with different defaults share the file (worktrees), and one whose default it is
+  must not empty it for the others. Comments of the player's own are not kept. A setting left out or empty takes its
+  default, so a newer setting, or a default a newer version changes, reaches the player without their doing anything.
   Without the file, the defaults. While it is missing, the values of the root's `Settings.ini` (the tracked file of
-  older versions, now ignored by git) are taken over. Background runs, the tests' included, only read it: they write
+  older versions, now ignored by git) that differ from the defaults are taken over (it listed every setting with a
+  value, so one at its default is no choice). Background runs, the tests' included, only read it: they write
   nothing to a saves folder's settings. The settings that equal their defaults give no switch, so the start-up line
-  `from …/Settings.ini: …` shows only the changed ones; an unknown name or a value a setting doesn't take is a warning.
+  `from …/Settings.ini: …` shows only those that differ; an unknown name or a value a setting doesn't take is a warning.
 - **Any other file** (`--settings FILE`: a battle replay's `Settings.ini`, which lists every setting then in force) is
   only read, and a feature is on only where it says so: an on-or-off setting it leaves out or empty is off
   (`--no-name`), so a replay recorded before a feature existed plays without it. A value setting it leaves out or empty
@@ -30,8 +31,8 @@
   `ORIGINAL_VALUES`: `keep-replays` 0, nothing deleted). `--no-settings` reads none: every feature off, the original
   game. Checked: a replay whose `Settings.ini` lacks `stun-resistance` plays with `--no-stun-resistance`
   (`BattleStunTwice.txt`'s second dart stuns again); `--no-settings --stop-at-winmain` logs every feature off; the
-  crate's unit tests (the player's file written with its defaults empty, an older file's changed values kept, its
-  default values emptied and its missing settings at their defaults, the legacy file taken over, a replay's file read).
+  crate's unit tests (the player's file written with its unchanged settings empty, an older file's values kept, those equal to
+  the defaults too, its missing settings at their defaults, a reverted setting emptied, the legacy file taken over, a replay's file read).
   Studies without the game (`--dump-video`) read no file.
 - **Renamed settings:** every file is read with an old name as its new one (the crate's `RENAMED`), unless it also gives
   the new one, so a replay recorded before a rename keeps that feature as recorded and the player's file is written with
@@ -69,8 +70,8 @@
   Inventory, Input, Developer; Audio: Audio, Soundtrack; Video: Video, Enhanced video; the settings file lists the
   sections in the same order; a tab's first section named as the tab shows as General, and Enhanced video as Enhanced)
   and Replays. In all of these but Start and Saves, each section of settings is closed until a click on its heading (a
-  chevron on its left) opens it; which are open is not remembered once the launcher closes. A setting that differs from
-  its default has its name marked, the default shown and a Revert button; a section with changes has its heading marked,
+  chevron on its left) opens it; which are open is not remembered once the launcher closes. A setting the
+  player changed (even to its default's value, until it is reverted) has its name marked, the default shown and a Revert button; a section with changes has its heading marked,
   their number and a Revert button for the whole section on its right, open or closed, and its tab is marked too. The
   game and soundtrack folders are never marked or reverted (their default is none chosen), and Revert all keeps them.
   Names come from the settings' own (`smooth-camera`: "Smooth camera"), so the launcher, the file and the command line
@@ -134,8 +135,9 @@
   even into a pipe, each drawn over the last after a carriage return. The extraction is followed on every tab. Each GOG
   release holds one language: the game files carry one tag (`en-US`, `pl-PL`; the installer's own language list is only
   for its screens), the most common among them outside the installer's `[temp]` files is the one extracted. Then "All
-  settings": how many settings differ from their defaults, "Revert all" and "Original game" (every improvement off and
-  `ORIGINAL_VALUES`; the folders and the launcher's own settings are kept); last "Startup": full screen, intro videos,
+  settings": how many settings are changed, "Revert all" and "Original game" (every improvement off and
+  `ORIGINAL_VALUES`; a setting that has that value already isn't marked as changed; the folders and the launcher's own
+  settings are kept); last "Startup": full screen, intro videos,
   the look the game starts in (as if F1 were pressed at the start) and whether the launcher stays open once the game
   starts.
 - **Where things are:** the root is the current folder when it is the project's (it holds `RunGame.sh`), else the

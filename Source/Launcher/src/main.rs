@@ -1,11 +1,11 @@
 //! Gorky 17 Launcher: shows the port's settings (`Settings.ini`) grouped in tabs, in sections that
-//! open and close, marks those that differ from their defaults with buttons that revert each or its
-//! whole section, starts the game, and lists the battle replays to start one at a turn. It is drawn
-//! with the game's own menu frames and logo (`skin.rs`) and plays its menu sounds (`sound.rs`), read from the game's folder each time it
-//! opens; while that folder is not chosen or can't be read, it asks for it first. It runs from the
-//! project's folders and expects the game already built (`game.rs`). The settings, their defaults
-//! and what each accepts come from the shared settings crate (Source/Settings), as the runtime
-//! reads them.
+//! open and close, marks those the player changed with buttons that revert each or its whole
+//! section, starts the game, and lists the battle replays to start one at a turn. It is drawn
+//! with the game's own menu frames and logo (`skin.rs`) and plays its menu sounds (`sound.rs`),
+//! read from the game's folder each time it opens; while that folder is not chosen or can't be
+//! read, it asks for it first. It runs from the project's folders and expects the game already
+//! built (`game.rs`). The settings, their defaults and what each accepts come from the shared
+//! settings crate (Source/Settings), as the runtime reads them.
 
 mod archive;
 mod art;
@@ -266,28 +266,41 @@ impl Launcher {
     fn set(&mut self, name: &str, value: &str) {
         self.document.set(name, value);
         self.typing.remove(name);
-        self.status = self.document.save().err().map(|e| (format!("Saving {}: {e}", self.document.path().display()), true));
+        self.save();
         if name == "game-folder" {
             self.skin_error = self.load_skin(value).err();
         }
     }
 
-    /// Whether `entry` differs from its default. Never for the folders: a chosen folder is no
-    /// change to revert (their default is none), so they have no Revert and Revert all keeps them.
+    fn save(&mut self) {
+        self.status = self.document.save().err().map(|e| (format!("Saving {}: {e}", self.document.path().display()), true));
+    }
+
+    /// Whether the player changed `entry`, even to its default's value, and hasn't reverted it.
+    /// Never for the folders: a chosen folder is no change to revert (their default is none), so
+    /// they have no Revert and Revert all keeps them.
     fn modified(&self, entry: &Setting) -> bool {
-        !matches!(entry.kind, Kind::Folder) && self.document.get(entry.name) != entry.default
+        !matches!(entry.kind, Kind::Folder) && self.document.is_changed(entry.name)
+    }
+
+    /// Back to its default: `name` follows it again.
+    fn revert(&mut self, name: &str) {
+        self.document.revert(name);
+        self.typing.remove(name);
+        self.save();
     }
 
     /// Back to the defaults: `section`'s settings, or with none every one.
     fn reset(&mut self, section: Option<&str>) {
-        let names: Vec<_> = self.entries.iter().filter(|e| section.is_none_or(|s| s == e.section) && self.modified(e)).map(|e| (e.name, e.default)).collect();
-        for (name, default) in names {
-            self.set(name, default);
+        let names: Vec<_> = self.entries.iter().filter(|e| section.is_none_or(|s| s == e.section) && self.modified(e)).map(|e| e.name).collect();
+        for name in names {
+            self.revert(name);
         }
     }
 
     /// Every improvement off and the values of the original game: as no settings file, but the
-    /// folders and the launcher's own settings kept.
+    /// folders and the launcher's own settings kept. A setting that has its value already is left
+    /// alone, so it isn't marked as changed.
     fn original_game(&mut self) {
         let values: Vec<_> = self
             .entries
@@ -299,7 +312,9 @@ impl Launcher {
             })
             .collect();
         for (name, value) in values {
-            self.set(name, value);
+            if self.document.get(name) != value {
+                self.set(name, value);
+            }
         }
     }
 
@@ -418,8 +433,8 @@ impl Launcher {
         format!("Have GOG's Windows installer (setup_gorky_17_….exe and its -1.bin)? Extracts the game from it into {}, without running it. Needs innoextract.", installer::folder(&self.root, chosen).display())
     }
 
-    /// One setting: its input, its name (marked when it differs from the default, with a button
-    /// that reverts it) and its comment.
+    /// One setting: its input, its name (marked when it is changed, with a button that
+    /// reverts it) and its comment.
     fn setting_ui(&mut self, ui: &mut egui::Ui, skin: &Skin, entry: &Setting) {
         let value = self.document.get(entry.name);
         let modified = self.modified(entry);
@@ -427,6 +442,7 @@ impl Launcher {
         let mut extract = false;
         let kind = settings::kind(entry.name);
         let mut new_value: Option<String> = None;
+        let mut revert = false;
         let (root, extract_hint) = (self.root.clone(), self.extract_hint(&self.document.get("game-folder")));
         ui.horizontal(|ui| {
             let mut label = egui::RichText::new(entry.label()).strong();
@@ -490,9 +506,7 @@ impl Launcher {
             }
             if modified {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if skin.button(ui, "Revert").on_hover_text(format!("Back to the default: {}", entry.default)).clicked() {
-                        new_value = Some(entry.default.into());
-                    }
+                    revert = skin.button(ui, "Revert").on_hover_text(format!("Back to the default: {}", entry.default)).clicked();
                     ui.label(egui::RichText::new(format!("default: {}", entry.default)).weak());
                 });
             }
@@ -502,7 +516,9 @@ impl Launcher {
         if extract {
             self.extract(&value);
         }
-        if let Some(v) = new_value {
+        if revert {
+            self.revert(entry.name);
+        } else if let Some(v) = new_value {
             let typed_now = self.typing.get(entry.name).cloned();
             self.set(entry.name, &v);
             // Keep what is being typed (it may say 1.50 for 1.5) unless a button changed it.
@@ -577,8 +593,8 @@ impl Launcher {
         let changed = self.entries.iter().filter(|e| self.modified(e)).count();
         ui.label(match changed {
             0 => "Every setting is at its default: all of the port's improvements.".to_string(),
-            1 => "1 setting differs from its default (marked in its tab).".to_string(),
-            n => format!("{n} settings differ from their defaults (marked in their tabs)."),
+            1 => "1 setting is changed (marked in its tab).".to_string(),
+            n => format!("{n} settings are changed (marked in their tabs)."),
         });
         ui.horizontal(|ui| {
             if skin.enabled_button(ui, changed > 0, "Revert all to defaults").clicked() {

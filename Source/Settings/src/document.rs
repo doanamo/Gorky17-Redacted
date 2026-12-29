@@ -1,7 +1,8 @@
 //! The player's settings file, open for reading and editing (the game and the launcher): the
 //! values it gives, read with the player's file's rules (a setting left out or empty takes its
-//! default), and the settings this version doesn't know. Saving writes the whole file from the
-//! table (`file_text`), so its descriptions and order are always this version's.
+//! default), and the settings this version doesn't know. A setting with a value is changed, even
+//! when the value equals the default, until `revert` takes the value away. Saving writes the whole
+//! file from the table (`file_text`), so its descriptions and order are always this version's.
 
 use crate::{SETTINGS, default, file_text, parse};
 use std::collections::HashMap;
@@ -11,6 +12,7 @@ pub struct Document {
     path: PathBuf,
     /// The text the file holds now (empty when there is none).
     on_disk: String,
+    /// The changed settings' values.
     values: HashMap<&'static str, String>,
     /// Settings this version doesn't know, as the file gives them.
     others: Vec<(String, String)>,
@@ -20,15 +22,18 @@ pub struct Document {
 
 impl Document {
     /// The file at `path`; while it is missing, the values of `legacy` (the root's settings file
-    /// of older versions), if there is one, else the defaults.
+    /// of older versions), if there is one, else the defaults. That file listed every setting with
+    /// a value, so there only those that differ from the defaults are changes.
     pub fn open(path: &Path, legacy: &Path) -> Document {
         let on_disk = std::fs::read_to_string(path).unwrap_or_default();
-        let text = if path.exists() { on_disk.clone() } else { std::fs::read_to_string(legacy).unwrap_or_default() };
+        let from_legacy = !path.exists();
+        let text = if from_legacy { std::fs::read_to_string(legacy).unwrap_or_default() } else { on_disk.clone() };
         let (settings, problems) = parse(&text);
         let mut values = HashMap::new();
         let mut others = Vec::new();
         for (name, value) in settings.into_iter().filter(|s| !s.1.is_empty()) {
             match SETTINGS.iter().find(|s| s.name == name) {
+                Some(s) if from_legacy && value == s.default => {}
                 Some(s) => {
                     values.insert(s.name, value.to_string());
                 }
@@ -48,16 +53,28 @@ impl Document {
         self.values.get(name).cloned().or_else(|| default(name).map(String::from)).unwrap_or_default()
     }
 
-    /// Gives `name` the value `value`.
+    /// Whether the player has given `name` a value, its default's too, and not reverted it.
+    pub fn is_changed(&self, name: &str) -> bool {
+        self.values.contains_key(name)
+    }
+
+    /// Gives `name` the value `value`; an empty one (no folder chosen) reverts it.
     pub fn set(&mut self, name: &str, value: &str) {
-        if let Some(s) = SETTINGS.iter().find(|s| s.name == name) {
+        if value.is_empty() {
+            self.revert(name);
+        } else if let Some(s) = SETTINGS.iter().find(|s| s.name == name) {
             self.values.insert(s.name, value.to_string());
         }
     }
 
+    /// Takes `name`'s value away: it follows its default again, a later version's too.
+    pub fn revert(&mut self, name: &str) {
+        self.values.remove(name);
+    }
+
     /// The file's text as written from the table.
     pub fn text(&self) -> String {
-        file_text(|name| self.get(name), &self.others)
+        file_text(|name| self.values.get(name).cloned().unwrap_or_default(), &self.others)
     }
 
     /// Whether the file on disk differs from what saving would write (or is missing).
