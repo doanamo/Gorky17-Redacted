@@ -235,6 +235,14 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
 - **MetalFX outputs no alpha** (alpha 1) and keeps pure black black, so blend-based transparency survives, but alpha
   textures take alpha from the original texture. Repro: `BattleTurnText.txt`; `CompareTextures.sh`.
 
+## Textures changed by the port
+- **McFadden's shirt** (`textures/shirt.rs`): her skin (`mac_fadden.3df`, 256×256) has anatomy painted on the shirt's
+  bust, two dark rings about 8 texels wide with a bright point. At 640×480 they are a pixel or two; at the window's size
+  they are plain to see. At the texture's upload each is filled in from the cloth around it and the light patch it sits
+  in is softened, ending before the zip's stitching. MetalFX then upscales the result. The texture is known by a hash of
+  that part's 565 texels, so another release's different texture would be left alone. The original look has a renderer of
+  its own and keeps the game's texture. Check: `--log-bridge` prints "her shirt smoothed", and `--dump-textures` shows it.
+
 ## Full colour
 - **Original:** every picture ends up in RGB 565, which shows as bands in dark gradients. The sources differ: the 59
   JPEG backgrounds (the battles and some rooms, such as the port's radiator room) have 8 bits a channel, decoded by

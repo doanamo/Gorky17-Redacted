@@ -393,6 +393,13 @@ pub const SETTINGS: &[Setting] = &[
         description: "The facing arrows get a new texture, smooth and symmetrical in the game's style. Off: the game's own.",
     },
     Setting {
+        section: "Textures",
+        name: "smooth-mcfadden-shirt",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Smooths the front of McFadden's shirt, where the game painted details that stand out in high resolution. Off: the game's own texture.",
+    },
+    Setting {
         section: "Effects",
         name: "scorch-marks",
         default: "true",

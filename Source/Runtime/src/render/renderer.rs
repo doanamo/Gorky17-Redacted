@@ -46,6 +46,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ptr::NonNull;
 
 use crate::render::scenery_detail::SceneryDetail;
+use crate::render::textures::shirt;
 use crate::render::zoom::View;
 use crate::platform::mac::cursor::Frame;
 
@@ -3512,6 +3513,22 @@ impl Renderer {
             }
             replace_rect(&copy.texture, (x0, start), (x1 - x0, y - start), &texels);
             uploaded += texels.len();
+        }
+        // McFadden's shirt, without what is painted on its bust.
+        if masks == RGB565 && !self.plain && !crate::state().original_shirt && shirt::is_shirt(&now, w, h) {
+            let (left, top, width, height) = shirt::AREA;
+            texels.clear();
+            for r in top..top + height {
+                let row = &now[r * w + left..][..width];
+                let at = texels.len();
+                texels.extend(row.iter().map(|&p| table[p as usize]));
+                crate::render::full_colour::refine(t.pixels + r as u32 * t.pitch + 2 * left as u32, row, &mut texels[at..]);
+            }
+            shirt::smooth(&mut texels);
+            replace_rect(&copy.texture, (left, top), (width, height), &texels);
+            if self.log {
+                eprintln!("bridge: texture {:#x} is McFadden's: her shirt smoothed", t.surface);
+            }
         }
         if self.log {
             eprintln!("bridge: texture {:#x} {w}x{h} copy {index} of {} uploaded {} texels, {full} in 8-bit colours", t.surface, count, uploaded);

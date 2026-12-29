@@ -418,6 +418,9 @@ pub struct State {
     /// --no-smooth-arrows: the facing arrows drawn with the game's own texture (facing_arrows.rs;
     /// by default our smooth, symmetrical one, render/textures/arrow.rs).
     pub original_arrows: bool,
+    /// --no-smooth-mcfadden-shirt: the marks painted on the bust of McFadden's shirt left as in the
+    /// game's texture (by default smoothed away, render/textures/shirt.rs).
+    pub original_shirt: bool,
     /// --no-steady-shakes: the screen shake counts down and jitters once per drawn frame, as the
     /// original (screen_shake.rs; by default once per tick, blended between ticks).
     pub frame_shake: bool,
@@ -1357,6 +1360,7 @@ fn game() {
         whole_pixel_markers: !on("--smooth-markers"),
         dotted_square_outline: !on("--smooth-square-outline"),
         original_arrows: !on("--smooth-arrows"),
+        original_shirt: !on("--smooth-mcfadden-shirt"),
         frame_shake: !on("--steady-shakes"),
         timer_flip: !on("--vsync"),
         paint_all: flag("--no-paint-changes-only"),

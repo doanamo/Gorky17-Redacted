@@ -103,7 +103,8 @@ Performance.md; open work: Todo.md.
   the points themselves are moved back, to about a third of that height. They are moved in the loaded model, as modelled:
   the game makes pose, normals, box and shadow from those points, so light and shadow fit the shape drawn. Written only
   where a point lies as modelled or as moved, and put back whenever models are not smoothed (the original's look draws
-  both in one frame during the fade). The bust drawn on her shirt's texture stays. Check: the sewers with
+  both in one frame during the fade). What is painted there on her shirt is smoothed apart from
+  this (`Direct3D.md`, "Textures changed by the port"). Check: the sewers with
   `--level 02_serwers --repair-items "300;enable MacFadden;join MacFadden"`, a click on her and one to walk her sideways,
   against the same with `--no-smooth-models`.
 - **Texture slips on the barrel:** the curved surface keeps each original face's own texture coordinates, so where
