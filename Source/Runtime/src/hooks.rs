@@ -11,7 +11,7 @@
 
 use crate::render::{self, depth_calibration, empty_locks, fonts, screen_copies, screen_copies::Tint, text_edges};
 use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, critical_hit_camera, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, flammable_fire, grandma_turn, gun_falloff, gun_height, hero_weapon_damage, hud_restore, immunity_messages, incubus_blast, panel_hero, portrait, status_label, stun_gun_recharge, stun_resistance, stun_turns, turn_speed, unit_cards, uzi_burst, weapon_levels};
-use crate::game::items::{bag_rows, chest_take, count_dialog, dynamic_loot, empty_chests, gas_antidote, give_counts, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, spare_ammo, stun_guns, walk_heal};
+use crate::game::items::{bag_rows, bomb_damage, chest_take, count_dialog, dynamic_loot, empty_chests, gas_antidote, give_counts, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, spare_ammo, stun_guns, walk_heal};
 use crate::game::menus::{battle_return, console, continue_game, loading, loading_fade, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
 use crate::game::motion::{area_markers, blood, camera, camera_return, claw_lift, effects, facing_arrows, popup_slide, screen_rects, shock_fade, square_marks, ui_mouse};
 use crate::game::{party_level, span_patch, texts, walk_corners};
@@ -192,8 +192,9 @@ pub fn install() {
             if let Flow::RunOriginal = battle_replay::location_changing(name, a, b) {
                 location::change_location::original(name, a, b);
             }
-            // The location's weapons are all there (hero_weapon_damage.rs).
+            // The location's weapons are all there (hero_weapon_damage.rs, bomb_damage.rs).
             hero_weapon_damage::set_all();
+            bomb_damage::set_all();
             Flow::Done(())
         }),
         // The r-files show the location's sprite pack: nothing copied into the cache (files.rs).
@@ -308,8 +309,9 @@ pub fn install() {
         menu::load_game::replace(|path| {
             resume_music::game_started();
             let done = stun_guns::load(path);
-            // The save's weapons are all there with their variables (hero_weapon_damage.rs).
+            // The save's weapons are all there with their variables (hero_weapon_damage.rs, bomb_damage.rs).
             hero_weapon_damage::set_all();
+            bomb_damage::set_all();
             done
         }),
         bridge::program::new_game_start::entry(resume_music::game_started),

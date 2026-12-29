@@ -14,7 +14,7 @@ use bridge::battle::{GAME_OVER_MODE, VICTORY_MODE, game_over_start, victory_star
 use bridge::camera::{CAMERA, VIEW_3D, VIEW_SCALES};
 use bridge::canvas::get_string;
 use bridge::heroes::{ACTIVE_HERO, PARTY, hero_add_experience, hero_level_experience};
-use bridge::items::AREA_SHAPE_TILES;
+use bridge::items::{AREA_SHAPE_TILES, Item};
 use bridge::location::{DRAWING_OBJECT, PANORAMA_HEIGHT, PANORAMA_ON};
 use bridge::models::{MeshFaces, PERSPECTIVE, PERSPECTIVE_SCALE};
 use bridge::program::CURRENT_SCREEN;
@@ -146,11 +146,19 @@ pub fn dump_reach(frame: u32) {
     }
 }
 
+/// The percentages of a weapon's damage that light, medium and heavy armour stop, as "0/15/20".
+fn armour_stops(item: Item) -> String {
+    [item.light_armour_stops(), item.medium_armour_stops(), item.heavy_armour_stops()]
+        .map(|stops| stops.get_checked().map_or("-".into(), |s| s.get().to_string()))
+        .join("/")
+}
+
 /// `--dump-items`: lists the game's item objects (the location's objects that are items): its object name, item
 /// id, owner name (empty for loot in a chest or on the ground), kind (10 = ammo with a count),
 /// count, where it is kept (1 in the bag, 0xb the ammo slot, 0xd the armour slot, from
 /// `inventory_update`), the deleted flag, for weapons the id of the ammo they use (-1 = none:
-/// the weapon is thrown itself) and its damage, the name (`get_string` of the item id, as the tooltip shows it), the
+/// the weapon is thrown itself), its damage and the percentages that light, medium and heavy
+/// armour stop, the name (`get_string` of the item id, as the tooltip shows it), the
 /// position `item_draw` (`f_004adb20`) draws it at and, for weapons with charges, the charges.
 /// Each item also shows its `enabled` flag. Then the party: each hero's name, position and health, and every hero object with its party flag and
 /// deleted mark. Prints `gorky17: items frame N:` lines and goes on.
@@ -163,7 +171,7 @@ pub fn dump_items(frame: u32) {
         let Some(item) = object.as_item() else { continue };
         let charges = if item.weapon() != 0 && item.has_charges() != 0 { format!(" charges={}", item.charges()) } else { String::new() };
         eprintln!(
-            "  item {:#x} {} id58={:#x} owner={} kind={:#x} count={} place={:#x} enabled={} deleted={:#x} ammo={:#x} damage={} name={:?} pos={}{charges}",
+            "  item {:#x} {} id58={:#x} owner={} kind={:#x} count={} place={:#x} enabled={} deleted={:#x} ammo={:#x} damage={} armour_stops={} name={:?} pos={}{charges}",
             place(item),
             text(object.name()),
             item.id().get(),
@@ -175,6 +183,7 @@ pub fn dump_items(frame: u32) {
             item.deleted().get(),
             if item.weapon() != 0 { item.ammo_id().unwrap_or(0xffff_ffff) } else { 0xffff_ffff },
             if item.weapon() != 0 { item.damage().get_checked().map_or("-".into(), |d| d.get().to_string()) } else { "-".into() },
+            if item.weapon() != 0 { armour_stops(item) } else { "-".into() },
             text(Some(get_string(item.id().get()))),
             item.placement().map_or("-".into(), |p| position(&p)),
         );

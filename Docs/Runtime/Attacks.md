@@ -196,6 +196,19 @@
   original's 5 with `--no-stronger-petrol-bottle`.
 - **Checking:** `--level 03_museum_oldship --dump-items 300` (two lie in its chests) lists their damage.
 
+## The Time Bomb's two weapons
+- **Original:** the item (`cw_time_bomb.s`: 80 damage, medium armour stops 15%, heavy 20%) only places the bomb, an
+  object that keeps who placed it. As it goes off (`Runtime/EnemyTurns.md`, "Explosions at the turn's start") it makes a
+  weapon of its own from `wp_timebomb_explode.s`: 40 damage, the name and damage of a barrel's explosion, and no armour
+  percentages, so armour classes stop nothing. The item's numbers reach the item box and never the blast. Both weapons
+  are attack kind 9, which skips the damage roll: weapon level, critical hits and rage change nothing. Whoever placed
+  the bomb gets the credit for its hits. The target's side still counts (`fighter_take_hit`).
+- **Port** (`bomb_damage.rs`): the item gets the blast's numbers, set on the objects where `hero_weapon_damage.rs`
+  sets its own, as saves keep them; the blast is untouched. `--no-real-bomb-damage` sets the original's, also in a save made
+  without it. All the game's Time Bombs are made as their location loads (the museum, the city, the laboratory).
+- **Checking:** `--level 03_museum --dump-items 300` lists the damage and armour percentages of the three in its chests;
+  `gorky17: bomb damage: …` lines name each one changed.
+
 ## Weapon levels
 - **Original:** a hero's weapon list (up to 50 entries of item id, level, hits) gives its level with each weapon; a
   weapon not in it is level 1, and a fighter that is not a hero counts as 10 (`item_level_for_hero`). After an impact's

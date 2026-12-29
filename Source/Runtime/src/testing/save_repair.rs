@@ -177,6 +177,7 @@ pub fn run(actions: &[Action]) {
                     None => {
                         script_weapon_new(args);
                         crate::game::battle::hero_weapon_damage::set_all();
+                        crate::game::items::bomb_damage::set_all();
                     }
                 }
                 eprintln!("gorky17: repair: new {script} for {owner}");

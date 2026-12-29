@@ -1325,6 +1325,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Inventory",
+        name: "real-bomb-damage",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Shows the damage a Time Bomb's blast really deals: 40, the same through every armour. The blast itself is the original's. Off: the original's 80, which it never deals.",
+    },
+    Setting {
+        section: "Inventory",
         name: "keep-item-picked",
         default: "true",
         kind: Kind::Switch,

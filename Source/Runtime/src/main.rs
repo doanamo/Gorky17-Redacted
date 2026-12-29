@@ -513,6 +513,9 @@ pub struct State {
     /// Item tooltips show the damage, the armour's let-through and the healing (item_tooltip.rs;
     /// `--no-item-stats`: the original's one line).
     pub item_stats: bool,
+    /// --no-real-bomb-damage: the Time Bomb's item shows the original's 80 damage, though its
+    /// blast deals 40 (bomb_damage.rs; by default it shows the blast's).
+    pub real_bomb_damage: bool,
     /// The battle panel's portraits marked as the inventory marks them (portrait.rs).
     pub turn_marks: bool,
     /// The main menu's Continue entry (continue_game.rs).
@@ -1386,6 +1389,7 @@ fn game() {
         loading_fade: on("--loading-fade"),
         live_battle_return: on("--live-battle-return"),
         item_stats: on("--item-stats"),
+        real_bomb_damage: on("--real-bomb-damage"),
         turn_marks: on("--turn-marks"),
         continue_entry: on("--continue-entry"),
         trackpad_scrolling: on("--trackpad-scrolling"),
