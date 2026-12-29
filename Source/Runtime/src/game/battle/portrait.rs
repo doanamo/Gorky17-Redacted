@@ -68,16 +68,6 @@ pub fn draw(rect: Option<Rect>, sprite: Option<SpriteSet>, state: u32) -> Flow {
     Flow::Done(())
 }
 
-/// inventory.spr, by our own reference: loaded at the first need and kept.
-pub fn inventory_sprites() -> Option<SpriteSet> {
-    let loaded = *INVENTORY_SPRITES.lock().unwrap();
-    loaded.or_else(|| {
-        let sheet = load_sprite_set(SPRITE_LIBRARY, game_file_path(SPRITE_FILE_KIND, INVENTORY_SPRITES_FILE));
-        *INVENTORY_SPRITES.lock().unwrap() = sheet;
-        sheet
-    })
-}
-
 /// Part of the hook on `draw_sprite_frame`: after the panel's strip under the portrait
 /// of a hero who has acted, draws the inventory screen's bars across the portrait. The call itself goes on.
 pub fn bars(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) {
@@ -94,7 +84,13 @@ pub fn bars(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) {
     if !PARTY.hero(place).get().is_some_and(|hero| hero.turn_record().get() != 0) {
         return;
     }
-    if let Some(sheet) = inventory_sprites() {
+    let loaded = *INVENTORY_SPRITES.lock().unwrap();
+    let sheet = loaded.or_else(|| {
+        let sheet = load_sprite_set(SPRITE_LIBRARY, game_file_path(SPRITE_FILE_KIND, INVENTORY_SPRITES_FILE));
+        *INVENTORY_SPRITES.lock().unwrap() = sheet;
+        sheet
+    });
+    if let Some(sheet) = sheet {
         let r = PORTRAIT_RECTS.rect(place);
         draw_sprite_frame(sheet, r.left().get().wrapping_add(BARS_DX), r.top().get().wrapping_add(BARS_DY), BARS_FRAME, None);
     }
