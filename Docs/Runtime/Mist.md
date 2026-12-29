@@ -242,8 +242,9 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   more the nearer walking pace. A character put elsewhere (over 500 map pixels a second) moves nothing. The mist
   within 8 pixels of the feet takes 0.55 of their speed (legs are no wall) and is churned up.
 - **A larger unit moves more of it:** a battle's unit stands on 1, 4 or 9 squares (`Unit::exposed`, which is its
-  size too), and its path, the mist it takes along, its stride and its footfalls' puffs are 1.7 times as wide on 2 × 2
-  and 2.4 times on 3 × 3: less than its squares' side, as its body does not fill them. Outside a battle all are a man's.
+  size too), and its path, the mist it takes along, its stride and its footfalls' puffs are 1.5 times as wide on 2 × 2
+  and twice on 3 × 3 (`TREADS_WIDER`): less than its squares' side, as its body does not fill them, and less than a
+  fallen body's push ("Falling bodies"). Outside a battle all are a man's.
 - **A walk sets in over a moment:** a walker moves the mist by the square of how far into its walk it is, which
   takes 0.7 s for a man and so much longer for a wider unit. At once in full, a unit on 3 × 3 squares blew a hole as
   wide as itself the moment it set off. A spot of thin mist under whoever stands was tried instead and looked wrong:
@@ -359,8 +360,8 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   little off the ground's. So a body off the screen, or without soft shadows, moves nothing, as with walkers.
 - **Three gusts along it,** the outer two blown on outward. They reach past the body's own width: the body hides what is
   cleared under it, and with a few pixels more nothing of it was seen.
-- **By the unit's size:** how far they reach and how hard they push goes by its squares, as a walker's path does (1 on
-  one square, 1.7 on 2 × 2, 2.4 on 3 × 3). The body's own length only says where along it they lie.
+- **By the unit's size:** how far they reach and how hard they push goes by its squares, more than a walker's path
+  does (1 on one square, 1.7 on 2 × 2, 2.4 on 3 × 3: `FALLS_WIDER`). The body's own length only says where along it they lie.
 - **A push, not a blast:** it swells and dies down over 0.4 s, with few whirls. All at once and with a grenade's whirls it
   drew rings in the mist around the body and looked too strong.
 - **Check:** `--ground-mist-debug 9` prints each fall and its size (`falls to the ground`): `--level 01__port_castlegate --deterministic --input

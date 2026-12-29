@@ -165,7 +165,7 @@ fn pushes(new: Vec<WorldObject>, found: Found, view: View, seconds: f64, larger:
             [at[0] / larger, at[1] / larger / flat]
         }).collect();
         let lying = Lying::of(&points)?;
-        let size = super::wide(object);
+        let size = super::wide(object, super::FALLS_WIDER);
         if crate::state().ground_mist_debug == 9 {
             eprintln!("gorky17: mist: {} falls to the ground at map {:.0}, {:.0}, {:.0} long and {:.0} wide, of size {size:.1}", object.name_text(), lying.middle[0] * larger, lying.middle[1] * larger * flat, 2.0 * lying.half[0], 2.0 * lying.half[1]);
         }
