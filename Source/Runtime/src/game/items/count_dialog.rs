@@ -1,6 +1,6 @@
 //! count_dialog.rs: the dialog asking how many of a stack to give another hero shows the transfer
-//! (the giving hero, an arrow, the item, an arrow, the receiving hero, and under each hero how many
-//! they have after it) and has a slider between - and +, under the count.
+//! (the giving hero, an arrow, the item, an arrow, the receiving hero, and on each hero's portrait
+//! how many they have after it) and has a slider between - and +, under the count.
 //!
 //! **The original** (`count_dialog_update` `f_004b3110`, `count_dialog_draw` `f_004b3330`): the
 //! sprite set `giveman.spr` (frame 0: the 147x168 panel; frames 1 to 4: -, +, Accept and Cancel
@@ -23,7 +23,7 @@ use crate::platform::mac::cursor::{Frame, guest_frame};
 use crate::render::pictures::draw_made;
 use crate::state;
 use bridge::battle::PANEL_SHOWN;
-use bridge::canvas::{draw_text_centred, get_string, sprite_font_draw_centred};
+use bridge::canvas::{draw_text_centred, get_string, sprite_font_draw_centred, text_width};
 use bridge::heroes::{Hero, PORTRAIT_NORMAL};
 use bridge::input::{KEY_ESCAPE, LEFT_BUTTON, MOUSE_X, MOUSE_Y, RIGHT_BUTTON, key_pressed, mouse_button_clicked, mouse_button_held, mouse_button_pressed};
 use bridge::interface::{MOUSE_SPRITES, TOOLTIP_TEXT};
@@ -40,7 +40,7 @@ const CLOSED: u32 = 2;
 
 /// The panel's width and its top row on the screen.
 const WIDTH: usize = 233;
-const TOP: i32 = 120;
+const TOP: i32 = 135;
 /// Frame 0's size.
 const SOURCE: (usize, usize) = (147, 168);
 
@@ -57,36 +57,37 @@ use Button::*;
 /// Each button's place on the panel (left, top, right, bottom, inclusive: - and + taller
 /// than the original's, Accept and Cancel wider) and the frame of its pressed look.
 const BUTTONS: [(Button, [i32; 4], u32); 4] = [
-    (Less, [10, 111, 41, 156], 1),
-    (More, [188, 111, 219, 156], 2),
-    (Accept, [15, 173, 115, 194], 3),
-    (Cancel, [117, 173, 217, 194], 4),
+    (Less, [10, 81, 41, 126], 1),
+    (More, [188, 81, 219, 126], 2),
+    (Accept, [15, 143, 115, 164], 3),
+    (Cancel, [117, 143, 217, 164], 4),
 ];
 
 /// Where the heroes' portraits, the item's picture and the arrows between them have their middle,
 /// and the item's name its middle and top.
 const GIVER: (i32, i32) = (39, 41);
 const RECEIVER: (i32, i32) = (194, 41);
-const PICTURE: (i32, i32) = (116, 48);
-const ARROWS: [(i32, i32); 2] = [(71, 48), (161, 48)];
-const NAME: (i32, i32) = (116, 74);
-/// The last row of the numbers under the heroes, and the count's middle and last row.
-const NUMBERS: i32 = 93;
-const COUNT: (i32, i32) = (116, 135);
+const PICTURE: (i32, i32) = (116, 40);
+const ARROWS: [(i32, i32); 2] = [(71, 40), (161, 40)];
+const NAME: (i32, i32) = (116, 57);
+/// Where a hero's number has its right edge and top, from the portrait's middle: in its top right corner.
+const NUMBER: (i32, i32) = (20, -22);
+/// The count's middle and last row.
+const COUNT: (i32, i32) = (116, 105);
 /// A wide button's text: its middle from the button's left, its top from the button's top.
 const LABEL: (i32, i32) = (51, 6);
 /// The slider: its picture's left and top, where its handle's middle is at 0 and at all, and where
 /// a press takes hold of it (left, top, right, bottom, inclusive).
-const SLIDER_PLACE: (i32, i32) = (56, 140);
+const SLIDER_PLACE: (i32, i32) = (56, 110);
 const SLIDER_LEFT: i32 = 62;
 const SLIDER_RIGHT: i32 = 172;
-const SLIDER_AREA: [i32; 4] = [55, 137, 180, 156];
+const SLIDER_AREA: [i32; 4] = [55, 107, 180, 126];
 /// The slider's number among the buttons (`CountDialog::pressed`), after `BUTTONS`.
 const SLIDER: usize = BUTTONS.len();
-/// The fonts of the name and the labels, and the sprite font of the numbers.
+/// The fonts of the name, and of the labels and the heroes' numbers, and the sprite font of the count.
 const NAME_FONT: u32 = 2;
 const LABEL_FONT: u32 = 3;
-const NUMBER_FONT: u32 = 1;
+const COUNT_FONT: u32 = 1;
 /// The frame of an item's sprite set the dialog shows.
 const ITEM_FRAME: u32 = 1;
 /// The game's texts "Accept" and "Cancel".
@@ -213,24 +214,25 @@ pub fn draw(this: CountDialog) -> Flow {
     }
     // The transfer: what the giver keeps and what the receiver has then.
     let (count, owned) = (this.count().get(), this.owned().get());
-    let number = |x: i32, y: i32, number: i32| {
-        with_game_str(number.to_string().as_bytes(), |text| sprite_font_draw_centred(left + x, top + y, text, NUMBER_FONT));
+    let colour = item_list::number_colour();
+    let hero = |hero: Hero, at: (i32, i32), has: i32| {
+        draw_sprite_centred(left + at.0, top + at.1, hero.portrait().get(), PORTRAIT_NORMAL);
+        let digits = has.to_string();
+        let width = with_game_str(digits.as_bytes(), |text| text_width(LABEL_FONT, text));
+        item_badges::draw_count(left + at.0 + NUMBER.0 - width, top + at.1 + NUMBER.1, digits.as_bytes(), colour);
     };
-    let portrait = |hero: Hero, at: (i32, i32)| draw_sprite_centred(left + at.0, top + at.1, hero.portrait().get(), PORTRAIT_NORMAL);
     if let Some(giver) = this.giver().get() {
-        portrait(giver, GIVER);
-        number(GIVER.0, NUMBERS, owned - count);
+        hero(giver, GIVER, owned - count);
     }
     if let Some(receiver) = this.receiver().get() {
-        portrait(receiver, RECEIVER);
-        number(RECEIVER.0, NUMBERS, item_badges::owned(item, receiver) + count);
+        hero(receiver, RECEIVER, item_badges::owned(item, receiver) + count);
     }
     draw_sprite_centred(left + PICTURE.0, top + PICTURE.1, item.sprite().get(), ITEM_FRAME);
     for (x, y) in ARROWS {
         draw_made(&art.arrow, left + x - art.arrow.width as i32 / 2, top + y - art.arrow.height as i32 / 2);
     }
     draw_text_centred(NAME_FONT, left + NAME.0, top + NAME.1, get_string(item.id().get()), item_list::screen_colour([0xff; 3]), true);
-    number(COUNT.0, COUNT.1, count);
+    with_game_str(count.to_string().as_bytes(), |text| sprite_font_draw_centred(left + COUNT.0, top + COUNT.1, text, COUNT_FONT));
     let handle = handle_x(count, owned) - SLIDER_PLACE.0 - HANDLE as i32 / 2;
     draw_made(&slider(handle as usize), left + SLIDER_PLACE.0, top + SLIDER_PLACE.1);
     for (button, r, _) in BUTTONS {
@@ -239,7 +241,7 @@ pub fn draw(this: CountDialog) -> Flow {
             Cancel => CANCEL_TEXT,
             Less | More => continue,
         };
-        draw_text_centred(LABEL_FONT, left + r[0] + LABEL.0, top + r[1] + LABEL.1, get_string(text), item_list::number_colour(), true);
+        draw_text_centred(LABEL_FONT, left + r[0] + LABEL.0, top + r[1] + LABEL.1, get_string(text), colour, true);
     }
     if let Some(mouse) = MOUSE_SPRITES.get() {
         draw_sprite_frame(mouse, MOUSE_X.get(), MOUSE_Y.get(), 0, None);
@@ -320,11 +322,10 @@ fn columns(y: usize) -> Vec<usize> {
     }
 }
 
-/// The panel's rows: the item's box taller, for the numbers, and the count's, for the slider, by
-/// rows of the -'s and +'s faces above and below the signs.
+/// The panel's rows: the count's box taller, for the slider, by rows of the -'s and +'s faces above
+/// and below the signs.
 fn rows() -> impl Iterator<Item = usize> {
-    let count = (60..84).chain(stretch(84, 88, 9)).chain(88..113).chain(stretch(113, 116, 8)).chain(116..SOURCE.1);
-    (0..20).chain(stretch(20, 60, 70)).chain(count)
+    (0..84).chain(stretch(84, 88, 9)).chain(88..113).chain(stretch(113, 116, 8)).chain(116..SOURCE.1)
 }
 
 /// The panel: frame 0 with its columns and rows as `columns` and `rows` say.
@@ -426,7 +427,7 @@ mod tests {
         assert!((0..SOURCE.1).all(|y| columns(y).len() == WIDTH && columns(y).iter().all(|&x| x < SOURCE.0)));
         let blank = |(width, height): (usize, usize)| Frame { width, height, pixels: vec![Some(1); width * height] };
         let panel = panel(&blank(SOURCE));
-        assert_eq!((panel.width, panel.height, panel.pixels.len()), (WIDTH, 208, WIDTH * 208));
+        assert_eq!((panel.width, panel.height, panel.pixels.len()), (WIDTH, 178, WIDTH * 178));
         let art = make(&blank(SOURCE), |frame| Some(Arc::new(blank(if frame < 3 { (36, 40) } else { (58, 22) })))).unwrap();
         for (made, (_, r, _)) in art.pressed.iter().zip(BUTTONS) {
             assert!(made.width as i32 >= r[2] - r[0] && made.height as i32 >= r[3] - r[1] + 1);

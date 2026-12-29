@@ -23,16 +23,16 @@
 # Its slider and buttons (count_dialog.rs; --trace-game prints each): from 1 of 12, a press right of
 # the handle brings it to 6, one more, one fewer, then the handle is dragged past the right end and
 # back to 9, and Accept: 9 go to the second hero.
-350 move 320 266    # the slider's middle: 6
+350 move 320 251    # the slider's middle: 6
 360 click left
-370 move 406 253    # +
+370 move 406 238    # +
 380 click left
-390 move 228 253    # -
+390 move 228 238    # -
 400 click left
-430 move 320 266    # the handle, at 6
+430 move 320 251    # the handle, at 6
 435 down left
 440 move 480 300    # past the right end: all
-445 move 345 266    # 9
+445 move 345 251    # 9
 455 up left
-460 move 268 303    # Accept
+460 move 268 288    # Accept
 470 click left
