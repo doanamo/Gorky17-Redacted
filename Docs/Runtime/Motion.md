@@ -201,7 +201,7 @@ own pose blending already is. Player view and switches: `Features.md`.
   for a foot to land ahead of the body in its place of the standing pose; the other foot closes up to it with the body's
   last ticks. The body's own places don't change. Where no landing fits (mostly walks of one square), one foot after
   the other steps into the standing pose as the body stops: the one in the air first, at the speed it has, and the
-  other as that lands. The body glides on for the easing's ticks after the game has stopped, so a longer wait leaves
+  other as that lands (at once when it has far to go and the first only glides the last bit). The body glides on for the easing's ticks after the game has stopped, so a longer wait leaves
   both feet behind it.
 - **Turning on the way:** a walk starts before its turn is done, so the body turns over a held foot, by up to half a
   turn. A foot that gets too far to the side of its place lifts early and steps back in a few frames; in the air it

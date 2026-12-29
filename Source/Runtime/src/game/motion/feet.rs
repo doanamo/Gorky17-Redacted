@@ -700,7 +700,10 @@ impl Feet {
                 [false, true] => 1,
                 _ => usize::from(far[1] > far[0]),
             };
-            self.first = Some((first, (step_ticks(far[first], flying[first].unwrap_or(0.0)) - OVERLAP).max(0.0)));
+            // The other one follows as it lands, but with far to go doesn't wait for it to glide.
+            let glides = far[first] < NEAR && far[1 - first] > LONG / 2.0;
+            let next = if glides { 0.0 } else { step_ticks(far[first], flying[first].unwrap_or(0.0)) - OVERLAP };
+            self.first = Some((first, next.max(0.0)));
             let ended = now.ended.unwrap_or(0.0);
             self.step = [0, 1].map(|k| {
                 if let Step::Closes(step) = self.step[k] {
@@ -1016,9 +1019,11 @@ mod tests {
         let mut feet = Feet::new(&gait, &standing, stand(0.0));
         let (mut held, mut x) = (0, 0.0);
         for frame in 0..60 {
-            // Half as far again as the animation steps.
-            x += 1.5;
-            let mut now = poses[frame % FRAMES].clone();
+            // Half as far again as the animation steps, once the body has gathered speed and the
+            // stride has blended in, over 6 ticks (walk_ease.rs).
+            let share = (frame as f32 / 6.0).min(1.0);
+            x += 1.5 * share;
+            let mut now: Vec<f32> = standing.iter().zip(&poses[frame % FRAMES]).map(|(a, b)| a + (b - a) * share).collect();
             let before = feet.clone();
             let moment = Moment { drawn: stand(x), game: stand(x), frame: frame as f32, step: 1.5, ended: None, time: 0.0, standing: &standing, arrival: None, left: 0.0, corner: false };
             feet.pose(&gait, &mut now, &moment);
