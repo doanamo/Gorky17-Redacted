@@ -374,12 +374,12 @@ pub struct State {
     /// (weapon_levels.rs; by default they go on to 20, each past 10 adding 1 damage).
     pub weapon_levels: bool,
     /// `--enemy-health SCALE`: every enemy but a boss, and the Singing Mutant the party saves
-    /// from two of them, starts its battle with its health and maximum times SCALE (0.1-10, default 1.3; enemy_health.rs); `--boss-health SCALE` the
+    /// from two of them, starts its battle with its health and maximum times SCALE (0.1-10, default 1.0, the original's; enemy_health.rs); `--boss-health SCALE` the
     /// same for the bosses (default 1.0). `--no-tougher-enemies` keeps both at 1.0.
     pub enemy_health: f32,
     pub boss_health: f32,
     /// The museum terminal the party protects starts its battle with 115 health times
-    /// `--enemy-health` (150 by default) instead of 75 (enemy_health.rs);
+    /// `--enemy-health` instead of 75 (enemy_health.rs);
     /// `--no-tougher-enemies` keeps its 75.
     pub terminal_health: bool,
     /// `--enemy-damage FILE`: enemy attacks deal the damage of that balance table instead of the

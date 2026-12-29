@@ -20,7 +20,7 @@
 //! takes the original game's value. `--no-settings` reads no file: the original game.
 //!
 //! A setting is on or off (`true` or `false`: each improvement of the port is on with `true`,
-//! the original game's behaviour comes back with `false`) or has a value (`enemy-health = 1.3`).
+//! the original game's behaviour comes back with `false`) or has a value (`enemy-health = 1`).
 //! Each is also a command-line switch: `--name` (true), `--no-name` (false), `--name VALUE`. The
 //! runtime's main.rs reads every setting through `on` and `value`: the command line first, then
 //! the file's switches, then the default, so the command line wins.

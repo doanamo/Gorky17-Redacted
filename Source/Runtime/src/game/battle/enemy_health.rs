@@ -1,6 +1,6 @@
 //! enemy_health.rs: enemies start a battle with more (or less) health. Every enemy's health and
-//! maximum are multiplied by `--enemy-health` (default 1.3), a boss's by `--boss-health`
-//! (default 1.0, the original's); `--no-tougher-enemies` keeps both at 1.0.
+//! maximum are multiplied by `--enemy-health`, a boss's by `--boss-health` (both 1.0 by default,
+//! the original's); `--no-tougher-enemies` keeps both at 1.0.
 //!
 //! **The original:** a fighter's health and maximum are its script variables `hp` and `max_hp`
 //! (`Character::health`, `max_health`), set by its template (`ft_*.ss`, included in the init of
@@ -36,7 +36,7 @@
 //! **The museum terminal** (`03mm_monitor`, a `.hro` locked in place amid the party in
 //! `03__museum_monitor`, of a class of its own: `WorldObject::as_terminal`) is what the party
 //! protects there: the enemies go for it. It is scaled as an enemy, but from `TERMINAL_HEALTH`
-//! instead of its 75 (150 at the default scale), to stand the enemies' harder hits
+//! instead of its 75, to stand the enemies' harder hits
 //! (`enemy_damage.rs`) as well as their extra health; `--no-tougher-enemies` keeps its 75.
 //!
 //! **The Singing Mutant** (`01bg_msm`, a `.hro` in `01__port_barge`), whom the party saves from
