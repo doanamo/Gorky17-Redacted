@@ -217,12 +217,15 @@ own pose blending already is. Player view and switches: `Features.md`.
   ahead or to the side. So no foot is held farther from its place in the animation than half a leg's length (`PULLED`),
   nor much farther than the leg reaches (`DRAGS`): past that it slides. On a straight way a human's standing foot stays
   within 0.4. The Medusa takes steps as long as its short legs, so for it the limit follows from its walk.
-- **The body comes down for the longer steps** (`feet.rs`, `Gait::dips`, `lower`; `stride.rs`, `Dip`): the animations lower
-  the hips only as their own short steps need, MacFadden's by a fortieth of her leg, most others' by more. Over feet held
-  farther apart her legs would be drawn up to 8% too long at each step, growing and shrinking as she walks. So once the
-  feet are placed, the whole pose goes down by what the legs need (some 5% of a person's height as the feet are farthest
-  apart), the feet stay, and the knees are put where thigh and shin have the length they have in the animation. The feet,
-  the timing and all that is decided by the legs' reach go by the pose before that.
+- **The body comes down for the longer steps** (`feet.rs`, `lower`; `stride.rs`, `Dip`): the animations lower the hips only
+  as their own short steps need, MacFadden's by a fortieth of her leg, most others' by more. Over feet held farther apart
+  the legs would be drawn up to a tenth too long at each step, growing and shrinking as she walks. So once the feet are
+  placed, the whole pose goes down until no leg is much longer than its longest in the animation (`GIVES`), by 3 to 5% of
+  a person's height at most. The feet, the timing and all that is decided by the legs' reach go by the pose before that.
+- **The legs come first:** nothing of them moves over the ground for it, they only get lower, from all of it at the hip to
+  none at the ankle. The leg in the air, bent anyway, is squeezed a little by that. Bending the knees instead, so that thigh
+  and shin keep their length exactly, looks much worse: a nearly straight leg has to put its knee far out for a little less
+  height, so both knees go forward and apart. From a battle's low camera that shows at once, from above hardly.
 - **How the body comes down evenly:** followed as it arises, the need comes within some 4 drawings, which jolts; eased, it
   comes too late. So each drawing walks the feet on over the next ticks of the known way (`Stride::needs_ahead`), as they
   will go, and the body comes down gently for what they will need. What can't be foreseen (an order on the way) is late by
@@ -230,10 +233,6 @@ own pose blending already is. Player view and switches: `Features.md`.
   never taken, and the character squats at each short walk. Check: `WalkShort.txt`;
   the `sunk` of a hero shouldn't be more than what it is `of` some ticks before or after.
 - **Turns on the spot** lower the body by the same rule, as a short walk mostly ends in one with the feet still apart.
-- **Some legs still give a little:** in the poses of Owicz and Trantin thigh and shin are together shorter than the leg's
-  longest reach; without the 4% they may give (`GIVES`), these two would sink nearly twice as far. The Medusa's legs have
-  no knee (one bone above the foot), so they are only squeezed or drawn out. A soldier's have a third bone at the hip,
-  which stays as it is: the knee is between the lower two.
 - **The game takes over the lowered pose** when an animation starts in the middle of a blend (it blends on from the pose
   last drawn): the dip starts from nothing there, or the body would come down twice.
 - **An order given while a foot is in the air** changes where that foot lands: clicks ahead in quick succession each make
@@ -277,9 +276,8 @@ own pose blending already is. Player view and switches: `Features.md`.
   `feet:` lines what was found of each model's legs and how far each foot moved over the ground (0 while it `stands`, but for
   the drawing it lands in); `apart` is the way between them to the side, 1 as in the walk, below 0 crossed; `ahead` is
   how far each is before its hip, in lengths of the leg (both under -0.25: the body has left them behind); `pulled` is how
-  far each is from its place in the animation, and `long` how long its leg is, both in lengths of the leg; `bones` is
-  how many times as long as in the animation the thigh and the shin of each leg are drawn (MacFadden's 1.00, the others'
-  up to 1.1 for moments); `sunk` is how far the body is lowered `of` what the legs need at that moment (model units; a person is 26 to 28 high). Those of a
+  far each is from its place in the animation, and `long` how long its leg is, both in lengths of the leg (a person's mostly under 1.05);
+  `sunk` is how far the body is lowered `of` what the legs need at that moment (model units; a person is 26 to 28 high). Those of a
   turn on the spot say what is left `to turn`, and for each foot whether it is `held` (moving 0), `steps` or `follows` the
   pose again, how far it is `away` from under the hip, the leg's `twist` and how high the sole is.
 

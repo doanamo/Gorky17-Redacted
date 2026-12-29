@@ -218,9 +218,9 @@ impl Turning {
                     ([x, self.low[k] - own_low, z], twist.clamp(-TWIST, TWIST))
                 }
             };
-            let (long, bones) = (distance(leg.ankle.at(pose), leg.hip.at(pose)), leg.bones(pose));
+            let long = distance(leg.ankle.at(pose), leg.hip.at(pose));
             let off = place_leg(pose, leg, off, twist);
-            self.sinks = self.sinks.max(leg.sinks(pose, long, bones));
+            self.sinks = self.sinks.max(leg.sinks(pose, long));
             self.at[k] = now.drawn.place([own[0] + off[0], 0.0, own[2] + off[2]]);
             self.low[k] = own_low + off[1];
             self.heading[k] = now.drawn.angle + twist;

@@ -341,9 +341,8 @@ impl Stride {
                 let (drawn, game) = (Stand::new(character, places.drawn), Stand::new(character, places.game));
                 // Exact for days of play.
                 let time = (tick & 0xf_ffff) as f32 + f;
-                // What the legs need now, will need, the thighs' and shins' length in the animation, the feet
-                // before a walk's drawing, and the log's line.
-                let (mut sinks, mut ahead, mut bones, mut walked, mut told) = (0.0, 0.0, None, None, None);
+                // What the legs need now and will need, the feet before a walk's drawing, and the log's line.
+                let (mut sinks, mut ahead, mut walked, mut told) = (0.0, 0.0, None, None);
                 let log = crate::state().log_camera;
                 if part.standing.is_empty() {
                     (self.feet, self.turning) = (None, None);
@@ -356,7 +355,6 @@ impl Stride {
                         None => Turning::new(gait, pose, drawn),
                     });
                     let before = turning.clone();
-                    bones = Some(gait.bones(pose));
                     turning.pose(gait, pose, &now);
                     sinks = turning.sinks;
                     told = log.then(|| format!("to turn {:.2} {}", places.to_turn, turning.moved(&before, gait, drawn.angle, pose)));
@@ -373,22 +371,20 @@ impl Stride {
                     });
                     let pose = pose.get_or_insert_with(|| part.standing.clone());
                     let before = feet.clone();
-                    let own = gait.bones(pose);
                     let standing = part.standing.clone();
                     let now = Moment { drawn, game, frame, step: pace.step, ended, time, standing: &standing, arrival: self.arrival, corner: places.corner, left: places.way.map_or(0.0, |way| (way.ticks() - f).max(0.0)) };
                     feet.pose(gait, pose, &now);
-                    (sinks, bones) = (feet.sinks, Some(own));
+                    sinks = feet.sinks;
                     ahead = self.needs_ahead(player, &Pace { gait: Some(gait), way: places.way, ..pace }, &now, f);
                     walked = Some(before);
                 }
                 self.dip.go_on(sinks.max(ahead), time);
-                if (self.dip.down > 0.0 || bones.is_some()) && !self.parts[0].standing.is_empty() {
+                if self.dip.down > 0.0 && !self.parts[0].standing.is_empty() {
                     let pose = pose.get_or_insert_with(|| self.parts[0].standing.clone());
-                    let bones = bones.unwrap_or_else(|| gait.bones(pose));
-                    feet::lower(pose, gait, self.dip.down, bones);
-                    if log && let Some((before, feet)) = walked.zip(self.feet.as_ref()) {
-                        told = Some(feet.moved(&before, gait, drawn, pose, bones));
-                    }
+                    feet::lower(pose, gait, self.dip.down);
+                }
+                if log && let (Some(before), Some(feet), Some(pose)) = (walked, &self.feet, &pose) {
+                    told = Some(feet.moved(&before, gait, drawn, pose));
                 }
                 if let Some((told, x)) = told.zip(character.x().get_checked()) {
                     eprintln!("gorky17: feet: tick {tick} obj {:#x} {told}, sunk {:.3} of {sinks:.3}", x.place(), self.dip.down);
