@@ -10,7 +10,7 @@ Performance.md; open work: Todo.md.
   position are texture seams, so neighbours must be found by position, not vertex.
 - **Posed by a skeleton, on the CPU:** the game writes each pose into a part's positions before drawing it, so positions
   and normals change with nearly every frame. The points as modelled, their bones and the faces never do ("The game's
-  skeleton").
+  skeleton"), but for those the port moves ("Which parts are smoothed").
 - **No facet/crease gap:** bends spread evenly from 0° to over 100° (median ≈30°); an angle alone can't tell a modelled
   crease from a coarse curve. Check: `Source/Verify/Measure/StudyMeshes.sh`.
 
@@ -97,6 +97,15 @@ Performance.md; open work: Todo.md.
   so smoothed as the rest each bends into one curve, like a hose, and loses its elbows. They are soft-edged pieces, as
   Garcia's gun, told by their part of the texture. Sharp from 5°, as with 25° and more a side shows through at the elbow.
   Check: `EnemyPictures.sh "03__museum_medusa'sdeath"`, against the same with `--no-smooth-models`.
+- **Points moved for the smoothing** (`models/reshape.rs`): Joan McFadden's bust (`mac_fadden`, the body part `cialo`) is
+  eight points up to 1.2 units in front of the flat of her chest: a low angular shape in the game's model, two domes once
+  the surface is rounded through them. No sharp-edge or size setting helps, as they are part of the body's one shell, so
+  the points themselves are moved back, to about a third of that height. They are moved in the loaded model, as modelled:
+  the game makes pose, normals, box and shadow from those points, so light and shadow fit the shape drawn. Written only
+  where a point lies as modelled or as moved, and put back whenever models are not smoothed (the original's look draws
+  both in one frame during the fade). The bust drawn on her shirt's texture stays. Check: the sewers with
+  `--level 02_serwers --repair-items "300;enable MacFadden;join MacFadden"`, a click on her and one to walk her sideways,
+  against the same with `--no-smooth-models`.
 - **Texture slips on the barrel:** the curved surface keeps each original face's own texture coordinates, so where
   neighbouring faces disagree on a shared corner the texture jumps along the old edge. The barrel's (`beczka`, 28
   faces) do by up to 0.013 (also between a side's two triangles), its real seams (its sides in two strips of the

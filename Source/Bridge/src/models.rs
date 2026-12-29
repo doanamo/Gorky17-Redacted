@@ -174,7 +174,7 @@ pub struct ModelPart {
     /// drawn).
     #[at(0x2c)]
     weights: Option<BoneWeights>,
-    /// Its points as modelled, before any bone moves them; they never change.
+    /// Its points as modelled, before any bone moves them; the game never changes them.
     #[at(0x30)]
     rest: Option<RestPoints>,
 }

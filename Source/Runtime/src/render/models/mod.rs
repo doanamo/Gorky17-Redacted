@@ -46,6 +46,7 @@
 //! (render/shadows/map.rs `mesh_faces`).
 
 mod loop_subdivision;
+mod reshape;
 mod skin;
 
 pub use loop_subdivision::gpu::{Fixed, SmoothModel};
@@ -241,6 +242,7 @@ pub fn wireframe_draw(kind: u32, indices: Option<&[u16]>, index_at: u32) -> bool
 /// `characters::BODY_DRAW`), and whose, or an item's on the ground. The weapon in a character's
 /// hands is drawn from elsewhere and left alone (weapons, mostly right angles, come out inflated).
 pub fn note_model(model: Model, player: Option<AnimationPlayer>) {
+    reshape::apply(model);
     if crate::state().study_skeleton {
         loop_subdivision::skeleton_study::note_player(player);
     }
@@ -574,6 +576,7 @@ pub fn is_named(model: Model) -> bool {
 /// A location was loaded (depth_calibration.rs): another model may lie where one was.
 pub fn new_location() {
     MODELS.with_borrow_mut(|m| m.clear());
+    reshape::new_location();
     LOOP_LAYOUTS.with_borrow_mut(|l| l.clear());
 }
 
