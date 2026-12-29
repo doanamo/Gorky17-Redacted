@@ -98,6 +98,11 @@ pub struct CountDialog {
     /// The item given.
     #[at(0x14)]
     item: Option<Item>,
+    /// The hero who gives it and the one who gets it.
+    #[at(0x18)]
+    giver: Option<Hero>,
+    #[at(0x1c)]
+    receiver: Option<Hero>,
     /// The button the mouse went down on and the one it is over (-1: none).
     #[at(0x2c)]
     pressed: i32,

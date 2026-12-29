@@ -211,7 +211,8 @@
 - **Here** (`count_dialog.rs`): the update and the drawing are replaced; opening, giving and closing stay the game's. The
   panel is put together from frame 0's columns and rows once per loaded set. The - and + cells repeat from one light
   dividing line to the next (columns 8-49 and 98-138), the row of Accept and Cancel from its dark top line; the lower
-  row's screws are left out of the first copy.
+  row's screws are left out of the first copy. The dialog keeps the giving and the receiving hero, whose small
+  portraits (frame 2 of the hero's portrait set, as on the battle panel) are drawn left and right of the item.
 - **Check:** `INPUT=Source/Verify/Inputs/InventoryCount.txt Source/Verify/Repro/ReproBattle.sh --headless --deterministic --trace-game --quit-after-frames 520 --dump-items 510`:
   a `count dialog:` line per button, then 7 Pistol Ammo left with the first hero and 5 more with the second.
 

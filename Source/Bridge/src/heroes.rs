@@ -29,6 +29,9 @@ pub struct Hero {
     /// The item list's scroll position it had (kept per hero).
     #[at(0x32c4)]
     item_list_scroll: i32,
+    /// Its small portrait's sprite set (`draw_portrait`; None before it is loaded).
+    #[at(0x24584)]
+    portrait: Option<SpriteSet>,
     /// Experience waiting to be added (`hero_add_experience` adds it).
     #[at(0x245d4)]
     pending_experience: u32,

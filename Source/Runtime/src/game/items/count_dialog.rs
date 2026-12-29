@@ -1,5 +1,6 @@
 //! count_dialog.rs: the dialog asking how many of a stack to give another hero gets buttons for
-//! two fewer, two more, half and all, on a wider panel in the middle of the screen.
+//! two fewer, two more, half and all, on a wider panel in the middle of the screen, which also
+//! shows who gives (the portrait left of the item) and who gets it (right).
 //!
 //! **The original** (`count_dialog_update` `f_004b3110`, `count_dialog_draw` `f_004b3330`): the
 //! sprite set `giveman.spr` (frame 0: the 147x168 panel; frames 1 to 4: -, +, Accept and Cancel
@@ -24,6 +25,7 @@ use crate::platform::mac::cursor::{Frame, guest_frame};
 use crate::state;
 use bridge::battle::PANEL_SHOWN;
 use bridge::canvas::{draw_text_centred, get_string, sprite_font_draw_centred, text_width};
+use bridge::heroes::PORTRAIT_NORMAL;
 use bridge::input::{KEY_ESCAPE, LEFT_BUTTON, MOUSE_X, MOUSE_Y, RIGHT_BUTTON, key_pressed, mouse_button_clicked, mouse_button_held, mouse_button_pressed};
 use bridge::interface::{MOUSE_SPRITES, TOOLTIP_TEXT};
 use bridge::inventory::{CountDialog, count_dialog_close, item_count_transfer};
@@ -70,12 +72,15 @@ const BUTTONS: [(Button, [i32; 4], u32); 8] = [
     (Max, [117, 133, 217, 154], 4),
 ];
 
-/// Where the item's picture and the count have their middle, the item's name its middle and top,
-/// and its number its right and top.
+/// Where the item's picture, the giving and the receiving hero's portrait and the count have their
+/// middle, the item's name its middle and top, and the giver's number of it, beside the giver, its
+/// right and top.
 const PICTURE: (i32, i32) = (116, 42);
+const GIVER: (i32, i32) = (39, 42);
+const RECEIVER: (i32, i32) = (194, 42);
 const COUNT: (i32, i32) = (116, 109);
 const NAME: (i32, i32) = (116, 57);
-const OWNED: (i32, i32) = (212, 20);
+const OWNED: (i32, i32) = (82, 20);
 /// A wide button's text: its middle from the button's left, its top from the button's top.
 const LABEL: (i32, i32) = (51, 6);
 /// The fonts of the name, of the labels and the number, and the sprite font of the count.
@@ -174,6 +179,9 @@ pub fn draw(this: CountDialog) -> Flow {
     }
     let (left, top) = place(this);
     crate::render::pictures::draw_made(&art.panel, left, top);
+    for (hero, at) in [(this.giver().get(), GIVER), (this.receiver().get(), RECEIVER)] {
+        draw_sprite_centred(left + at.0, top + at.1, hero.and_then(|h| h.portrait().get()), PORTRAIT_NORMAL);
+    }
     draw_sprite_centred(left + PICTURE.0, top + PICTURE.1, item.sprite().get(), ITEM_FRAME);
     let pressed = this.pressed().get();
     if pressed == this.hovered().get()
