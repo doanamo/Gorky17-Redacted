@@ -106,7 +106,7 @@ pub const ITEM_LIST_CELL: Rect = Rect(fixed(0x0052_b338));
 /// pixels): the ammo or charges at its lower left.
 pub const WEAPON_SLOT: Rect = Rect(fixed(0x0052_b3a8));
 
-/// The rectangles of the hero portraits on the battle panel, one per party place.
+/// The rectangles of the hero portraits on a screen (battle panel, inventory), one per party place.
 #[game_struct]
 pub struct PortraitRects {
     /// The rectangle of party place `index`.

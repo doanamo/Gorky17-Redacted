@@ -395,8 +395,11 @@
   panel's slots and keep their edges. Without MetalFX, and at 1×, the frame is drawn bilinear. MetalFX's spatial scaler
   has no quality or sharpness setting (only sizes, formats and the colour mode); the portraits are 39×47 to 92×85,
   16-bit, so it smooths edges but adds no detail.
-- **The heroes' small frames:** the 39×47 frames (the battle panel; the greyed one for a hero below the action point
-  limit, as `draw_portrait` draws the frame its state names) are a separate, coarser drawing of the dialogue frame's
+- **When a hero is greyed** (`portrait.rs`): in a battle, when its action points less those spent are below 1, a step's
+  cost. The original's inventory asks also that the hero has acted, a flag that attacking, defending, pushing and
+  healing set but walking doesn't; its battle panel greys only a hero who can't act for the whole turn.
+- **The heroes' small frames:** the 39×47 frames (the normal and the greyed one; `draw_portrait` draws the frame its
+  state names) are a separate, coarser drawing of the dialogue frame's
   head, colours crushed, some heads turned (Bt, Ovitz); the 51×70 one is the dialogue frame cut at its own scale. For a
   39×47 frame the window upscales instead the dialogue frame's 63×76 pixels at 8, 4: a fit per hero (scale and place
   against the small frame's luminance) lands within a few pixels of it, and one cut needs no table a release could

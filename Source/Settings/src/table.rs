@@ -1167,7 +1167,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "turn-marks",
         default: "true",
         kind: Kind::Switch,
-        description: "In battles, the panel's portraits show who has moved or acted (bars) and who is out of action points (greyed), as the inventory does. Off: plain portraits.",
+        description: "In battles, the portraits show who has acted (bars) and who is out of moves (greyed), on the panel and in the inventory. Off: as the original, plain on the panel, and greyed in the inventory only for those who have also acted.",
     },
     Setting {
         section: "Battle",

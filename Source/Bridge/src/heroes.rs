@@ -32,11 +32,13 @@ pub struct Hero {
     /// Experience waiting to be added (`hero_add_experience` adds it).
     #[at(0x245d4)]
     pending_experience: u32,
-    /// What its next action costs in action points (a battle's attack cost).
+    /// The action points it has spent this turn: what its walks cost, all of them once it defends
+    /// or when it can't act. `action_points` itself stays whole.
     #[at(0x2460c)]
     action_cost: f32,
-    /// Its turn record in a battle: non-zero once it has one (what it holds is not studied);
-    /// the inventory screen marks such a hero's portrait.
+    /// Non-zero once it has acted this turn (attacked, defended, pushed, used a healing item) or
+    /// when it can't act; walking leaves it 0 (`hero_turn_reset` clears it). The inventory
+    /// screen marks such a hero's portrait.
     #[at(0x24610)]
     turn_record: u32,
     /// Its weapon list: its level and landed hits with each weapon it has hit with, `weapon_skill_count`
@@ -46,7 +48,7 @@ pub struct Hero {
     /// How many entries its weapon list has.
     #[at(0x2489c)]
     weapon_skill_count: i32,
-    /// Points at its action points left in the battle.
+    /// Points at its action points for a turn (`action_cost` holds those spent).
     #[at(0x248b0)]
     action_points: Option<Var<i32>>,
     /// Points at its experience.
@@ -140,14 +142,14 @@ pub fn hero_update_held(this: Hero);
 #[game_function(0x0045_acb0, cdecl, sure, hook = replace)]
 pub fn set_active_hero(hero: Hero);
 
-/// Draws a hero portrait sprite in a rectangle; state 2 normal, 3 with the bars of a hero who has acted; hooked (portrait.rs) so the battle panel marks heroes as the inventory does.
+/// Draws a hero portrait sprite in a rectangle; state 2 normal, 3 greyed; hooked (portrait.rs) so every hero out of moves is greyed.
 #[game_function(0x0047_d6e0, cdecl, guess, hook = replace)]
 pub fn draw_portrait(rect: Option<Rect>, sprite: Option<SpriteSet>, state: u32);
 
 /// The state of `draw_portrait` for a portrait as it is.
 pub const PORTRAIT_NORMAL: u32 = 2;
-/// The state of `draw_portrait` for a portrait with the bars of a hero who has acted.
-pub const PORTRAIT_ACTED: u32 = 3;
+/// The state of `draw_portrait` for a greyed portrait.
+pub const PORTRAIT_GREYED: u32 = 3;
 
 /// Rebuilds the party (PARTY) from the heroes whose party flag is 0, sorted by id, keeps or picks the active hero; hooked (party.rs: items of a hero who left go to the leader).
 #[game_function(0x0048_1ce0, cdecl, sure, hook = replace)]

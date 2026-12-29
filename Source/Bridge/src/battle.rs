@@ -112,8 +112,7 @@ pub const CURRENT_MODE: Var<Option<BattleMode>> = Var::at(0x0065_1cbc);
 pub const PANEL_SHOWN: Var<bool> = Var::at(0x0052_47d0);
 /// Non-zero while a battle runs (the inventory and the item list act differently then).
 pub const BATTLE_RUNNING: Var<u32> = Var::at(0x0069_6ea0);
-/// The action points a hero must keep after its next action's cost; below it, the inventory
-/// greys the hero's portrait.
+/// The action points a step takes: a hero with fewer left is out of moves.
 pub const ACTION_POINT_LIMIT: Var<f32> = Var::at(0x0050_8360);
 
 /// A unit on the battle ground: a hero or an enemy.
