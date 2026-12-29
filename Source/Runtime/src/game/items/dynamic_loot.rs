@@ -114,13 +114,15 @@ pub struct Difficulty {
     least: f32,
 }
 
-/// The least and the most keep the three apart where the need can't: a party with plenty (the
-/// port) gets the least, one that is short the most.
+/// Made for the original's enemy health: normal is a challenge there, and hard one for players
+/// who know the game when the enemies have more (`--enemy-health 1.3`).
+/// The least keeps the three apart where the need can't, for a party with plenty (in the port).
+/// Hard may give all of the original's as normal does, but only to a party that is shorter of it.
 /// Drafted with a campaign played from the game's data (`LootBalance.py`, which reads these lines).
 const DIFFICULTIES: [Difficulty; 3] = [
     Difficulty { name: "easy", battles: 4.5, healing: 2.0, most: 1.5, least: 0.65 },
     Difficulty { name: "normal", battles: 3.5, healing: 1.5, most: 1.0, least: 0.4 },
-    Difficulty { name: "hard", battles: 2.5, healing: 1.0, most: 0.85, least: 0.0 },
+    Difficulty { name: "hard", battles: 2.5, healing: 1.0, most: 1.0, least: 0.0 },
 ];
 
 /// The difficulty of a name (`--loot-difficulty`).

@@ -887,7 +887,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "loot-difficulty",
         default: "normal",
         kind: Kind::Choice(&["easy", "normal", "hard"]),
-        description: "How much the chests give with dynamic-loot: easy (more than the original's when the party runs short), normal (up to the original's) or hard (less than the original's).",
+        description: "How much the chests give with dynamic-loot: easy (more than the original's when the party runs short), normal (up to the original's) or hard (up to the original's as well, but it keeps the party shorter).",
     },
     Setting {
         section: "Difficulty",
