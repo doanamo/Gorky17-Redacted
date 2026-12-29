@@ -5210,8 +5210,8 @@ fn guest_texels(t: &TextureSource) -> Vec<u16> {
         // The surface's rows (made by ddraw.rs, pitch >= 2 × width).
         let Some(src) = GuestBuffer::at(t.pixels + y as u32 * t.pitch, 2 * w as u32) else { break };
         src.with(|src| {
-            for (p, b) in row.iter_mut().zip(src.chunks_exact(2)) {
-                *p = u16::from_le_bytes([b[0], b[1]]);
+            for (p, b) in row.iter_mut().zip(src.as_chunks::<2>().0) {
+                *p = u16::from_le_bytes(*b);
             }
         });
     }
@@ -5382,8 +5382,8 @@ pub fn fill_picture(pixels: u32, pitch: u32, value: u16) {
         // The surface's rows (made by ddraw.rs, pitch >= 2 × width).
         let Some(dst) = GuestBuffer::at(pixels + y as u32 * pitch, 2 * cols as u32) else { return };
         dst.with_mut(|d| {
-            for (b, v) in d.chunks_exact_mut(2).zip(&row) {
-                b.copy_from_slice(&v.to_le_bytes());
+            for (b, v) in d.as_chunks_mut::<2>().0.iter_mut().zip(&row) {
+                *b = v.to_le_bytes();
             }
         });
     }

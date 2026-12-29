@@ -27,3 +27,14 @@ cpal = "0.18"
 # Writes the title and the icon as PNG files (`--export-title`, `--export-icon`); eframe builds it
 # already.
 png = "0.18"
+
+# As the runtime's (Source/Runtime/Cargo.toml): the everyday build, and the one for players.
+[profile.release]
+incremental = true
+lto = "off"
+
+[profile.final]
+inherits = "release"
+incremental = false
+codegen-units = 1
+lto = "fat"

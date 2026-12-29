@@ -14,7 +14,12 @@
 # takes a second or two. To build everything again from nothing, delete <BuildDir>/Objects.
 # Nothing in <BuildDir> is ever committed: it is the game's code in another form.
 #
-# Usage (from anywhere): Source/Build.sh [--launcher-only] [BuildDir]      default: Build
+# Usage (from anywhere): Source/Build.sh [--final] [--launcher-only] [BuildDir]      default: Build,
+#                                                                       with --final Build/Final
+#   --final: the build for players: the runtime and the launcher optimized as one piece each, which
+#            compiles them whole at every change. Without it both are compiled incrementally, only
+#            what changed (cargo's profiles `final` and `release`, in their Cargo.toml). It has a
+#            folder of its own, so it never replaces the program everyday work uses.
 #   --launcher-only: only step 7 (RunLauncher.sh, while no game folder is chosen yet)
 # Needs the game folder chosen in the launcher (the setting game-folder, Tools/GameFolder.sh).
 # Needs Tools/Analysis/Data (committed: Functions.json and Exceptions.json, made by Ghidra from GOG's
@@ -69,17 +74,27 @@ FFMPEG_CONFIGURE=(
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 launcher_only=false
-if [ "${1:-}" = --launcher-only ]; then launcher_only=true; shift; fi
-build="${1:-Build}"
+profile=release  # cargo's profile, and the folder under target/ its programs are in
+build=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --launcher-only) launcher_only=true ;;
+        --final) profile=final ;;
+        -*) echo "Build: unknown option $1" >&2; exit 1 ;;
+        *) build="$1" ;;
+    esac
+    shift
+done
+[ -n "$build" ] || { build=Build; [ $profile = release ] || build=Build/Final; }
 
 build_launcher() {  # step 7, alone with --launcher-only (the launcher needs no game folder)
     mkdir -p "$build"
     echo "== The launcher (Source/Launcher)"
-    cargo build --release --offline --manifest-path Source/Launcher/Cargo.toml
-    if cmp -s Source/Launcher/target/release/launcher "$build/Launcher"; then
+    cargo build --profile "$profile" --offline --manifest-path Source/Launcher/Cargo.toml
+    if cmp -s "Source/Launcher/target/$profile/launcher" "$build/Launcher"; then
         echo "launcher: $build/Launcher (unchanged)"
     else
-        cp Source/Launcher/target/release/launcher "$build/Launcher.new"
+        cp "Source/Launcher/target/$profile/launcher" "$build/Launcher.new"
         mv -f "$build/Launcher.new" "$build/Launcher"
         echo "launcher: $build/Launcher (updated)"
     fi
@@ -264,7 +279,7 @@ build_ffmpeg "$build"
 
 echo "== The program: the Rust runtime linked with game.o, native.o and FFmpeg"
 # "Compiling runtime" covers both compiling the changed Rust code and linking the program.
-GORKY_OBJECTS="$(cd "$build/Objects" && pwd)" cargo build --release --offline --manifest-path Source/Runtime/Cargo.toml
+GORKY_OBJECTS="$(cd "$build/Objects" && pwd)" cargo build --profile "$profile" --offline --manifest-path Source/Runtime/Cargo.toml
 # Never overwrite the file of a running program in place: macOS kills it. Copy to a new file and
 # rename it over the old one: the rename is atomic (a relaunch at any moment finds a whole program),
 # the old file stays with the running game until it quits, and the next start gets the new one.
@@ -277,7 +292,7 @@ commit="$(git rev-parse --short=10 HEAD 2>/dev/null || echo unknown)"
 git diff --quiet HEAD 2>/dev/null || commit="$commit+changes"
 version="$(tr -d '[:space:]' < Source/Version.txt)"  # compiled into the program too (settings::VERSION)
 info="$build/Build.txt"
-if cmp -s Source/Runtime/target/release/gorky17 "$build/Game"; then
+if cmp -s "Source/Runtime/target/$profile/gorky17" "$build/Game"; then
     echo "program: $build/Game (unchanged)"
     old_commit="$(sed -n 's/^commit //p' "$info" 2>/dev/null)"
     old_built="$(sed -n 's/^built //p' "$info" 2>/dev/null)"
@@ -285,7 +300,7 @@ if cmp -s Source/Runtime/target/release/gorky17 "$build/Game"; then
         ""|*+changes) printf 'built %s\ncommit %s\nport-version %s\n' "${old_built:-$(date '+%Y-%m-%d %H-%M-%S')}" "$commit" "$version" > "$info" ;;
     esac
 else
-    cp Source/Runtime/target/release/gorky17 "$build/Game.new"
+    cp "Source/Runtime/target/$profile/gorky17" "$build/Game.new"
     printf 'built %s\ncommit %s\nport-version %s\n' "$(date '+%Y-%m-%d %H-%M-%S')" "$commit" "$version" > "$info"
     mv -f "$build/Game.new" "$build/Game"
     echo "program: $build/Game (updated, commit $commit)"

@@ -44,7 +44,7 @@ Tools/GameFolder.sh                           # prints the game folder chosen in
 Tools/Analysis/Scripts/RebuildAnalysis.sh     # Ghidra project + stage reports, steps 1-7 (optional output folder)
 Tools/Analysis/Scripts/RunReports.sh          # final reports, steps 8-14 and later studies (optional output folder)
 Tools/Analysis/Scripts/AnalysisData.sh update # after both: copies Functions.json and Exceptions.json into Tools/Analysis/Data with the exe's hash
-Source/Build.sh                               # the game and the launcher, incremental (cargo --offline); needs the game folder chosen (not with --launcher-only), with the exe Tools/Analysis/Data was made from
+Source/Build.sh [--final]                     # the game and the launcher, incremental (cargo --offline); --final: the build for players, optimized whole and slow to make, in Build/Final (run it from the project folder: Build/Final/Game); needs the game folder chosen (not with --launcher-only), with the exe Tools/Analysis/Data was made from
 ./RunGame.sh [options]                        # builds when anything changed, then runs Build/Game (build log: Build/Logs/Build.txt)
 ./RunLauncher.sh                              # builds when anything changed (only the launcher while no game folder is chosen), then runs Build/Launcher (--first-start: as a new player first sees it, the settings untouched)
 Tools/Recompiler/TestRecompiler.sh            # recompiler tests (19 skipped without Rosetta)

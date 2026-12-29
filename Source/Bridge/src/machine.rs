@@ -85,24 +85,31 @@ pub static mut mem: *mut u8 = std::ptr::null_mut();
 
 /// Guest memory access. The whole 4 GB is reserved; only 0x0-0xffff stops the program, like a
 /// null pointer on Windows (memory_guard.c).
+#[inline]
 pub fn base() -> *mut u8 {
     unsafe { mem }
 }
+#[inline]
 pub fn rd8(a: u32) -> u8 {
     unsafe { *base().add(a as usize) }
 }
+#[inline]
 pub fn wr8(a: u32, v: u8) {
     unsafe { *base().add(a as usize) = v }
 }
+#[inline]
 pub fn rd16(a: u32) -> u16 {
     unsafe { (base().add(a as usize) as *const u16).read_unaligned() }
 }
+#[inline]
 pub fn wr16(a: u32, v: u16) {
     unsafe { (base().add(a as usize) as *mut u16).write_unaligned(v) }
 }
+#[inline]
 pub fn rd32(a: u32) -> u32 {
     unsafe { (base().add(a as usize) as *const u32).read_unaligned() }
 }
+#[inline]
 pub fn wr32(a: u32, v: u32) {
     unsafe { (base().add(a as usize) as *mut u32).write_unaligned(v) }
 }
@@ -131,12 +138,14 @@ pub fn read_cstr(a: u32) -> Vec<u8> {
 }
 
 /// Stack helpers, like guest.h's push32/pop32.
+#[inline]
 pub fn push32(c: &mut Cpu, v: u32) {
     c.esp = c.esp.wrapping_sub(4);
     wr32(c.esp, v);
 }
 
 /// Returns from a stdcall Windows function: result in eax, the callee removes its arguments.
+#[inline]
 pub fn stdcall_return(c: &mut Cpu, args: u32, value: u32) {
     c.eax = value;
     c.esp += 4 + 4 * args;

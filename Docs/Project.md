@@ -50,6 +50,7 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 ```bash
 Tools/LinkWorktree.sh                        # prepares a new worktree: links the game, analysis output and Saves/, clones build results
 Source/Build.sh                              # builds the game and the launcher, incrementally and offline
+Source/Build.sh --final                      # the build for players, fully optimized, into Build/Final: only for a release or to measure it
 ./RunGame.sh [options]                       # builds when anything changed, then runs Build/Game
 ./RunLauncher.sh                             # the same for Build/Launcher
 Source/Verify/TestRuntime.sh [group|all]     # runtime tests: smoke by default; groups listed in its header

@@ -41,6 +41,7 @@ pub trait Register: Copy {
     fn to_reg(self, _: Token) -> u32;
     /// Returns `self` from a hooked function: eax (nothing for `()`).
     #[doc(hidden)]
+    #[inline]
     fn set_result(self, c: *mut crate::machine::Cpu, token: Token) {
         if !Self::VOID {
             // SAFETY: the registers of the game thread running the hook.
@@ -53,17 +54,21 @@ macro_rules! integer {
     ($($t:ty: $size:literal, $read:ident, $write:ident;)*) => {$(
         impl GuestValue for $t {
             const SIZE: u32 = $size;
+            #[inline]
             fn load(address: u32, _: Token) -> Self {
                 $read(address) as $t
             }
+            #[inline]
             fn store(address: u32, value: Self, _: Token) {
                 $write(address, value as _)
             }
         }
         impl Register for $t {
+            #[inline]
             fn from_reg(value: u32, _: Token) -> Self {
                 value as $t
             }
+            #[inline]
             fn to_reg(self, _: Token) -> u32 {
                 self as u32
             }
@@ -81,9 +86,11 @@ integer! {
 
 impl GuestValue for u64 {
     const SIZE: u32 = 8;
+    #[inline]
     fn load(address: u32, _: Token) -> Self {
         rd32(address) as u64 | (rd32(address.wrapping_add(4)) as u64) << 32
     }
+    #[inline]
     fn store(address: u32, value: Self, _: Token) {
         wr32(address, value as u32);
         wr32(address.wrapping_add(4), (value >> 32) as u32);
@@ -93,9 +100,11 @@ impl GuestValue for u64 {
 /// A float argument (pushed as its 32 bits). Not a result: those come in st0, which the
 /// declarations refuse.
 impl Register for f32 {
+    #[inline]
     fn from_reg(value: u32, _: Token) -> Self {
         f32::from_bits(value)
     }
+    #[inline]
     fn to_reg(self, _: Token) -> u32 {
         self.to_bits()
     }
@@ -103,9 +112,11 @@ impl Register for f32 {
 
 impl GuestValue for f32 {
     const SIZE: u32 = 4;
+    #[inline]
     fn load(address: u32, _: Token) -> Self {
         f32::from_bits(rd32(address))
     }
+    #[inline]
     fn store(address: u32, value: Self, _: Token) {
         wr32(address, value.to_bits())
     }
@@ -114,9 +125,11 @@ impl GuestValue for f32 {
 /// A double in memory (8 bytes).
 impl GuestValue for f64 {
     const SIZE: u32 = 8;
+    #[inline]
     fn load(address: u32, _: Token) -> Self {
         f64::from_bits(rd32(address) as u64 | (rd32(address + 4) as u64) << 32)
     }
+    #[inline]
     fn store(address: u32, value: Self, _: Token) {
         let bits = value.to_bits();
         wr32(address, bits as u32);
@@ -128,17 +141,21 @@ impl GuestValue for f64 {
 /// looks at).
 impl GuestValue for bool {
     const SIZE: u32 = 1;
+    #[inline]
     fn load(address: u32, _: Token) -> Self {
         rd8(address) != 0
     }
+    #[inline]
     fn store(address: u32, value: Self, _: Token) {
         wr8(address, value as u8)
     }
 }
 impl Register for bool {
+    #[inline]
     fn from_reg(value: u32, _: Token) -> Self {
         value & 0xff != 0
     }
+    #[inline]
     fn to_reg(self, _: Token) -> u32 {
         self as u32
     }
@@ -147,12 +164,15 @@ impl Register for bool {
 /// A float result: it comes in st0, the x87's top, as the emulator holds it (a double), so a value
 /// passed on (a hook's `original`, then `Done`) stays exact. Only a result, never an argument.
 impl Register for f64 {
+    #[inline]
     fn from_reg(_: u32, _: Token) -> Self {
         unreachable!("an f64 is only a result (st0)")
     }
+    #[inline]
     fn to_reg(self, _: Token) -> u32 {
         unreachable!("an f64 is only a result (st0)")
     }
+    #[inline]
     fn set_result(self, _: *mut crate::machine::Cpu, _: Token) {
         crate::machine::push_st0(self);
     }
@@ -161,6 +181,7 @@ impl Register for f64 {
 impl Register for () {
     const VOID: bool = true;
     fn from_reg(_: u32, _: Token) -> Self {}
+    #[inline]
     fn to_reg(self, _: Token) -> u32 {
         0
     }
@@ -188,6 +209,7 @@ pub(crate) fn null(what: &str) -> ! {
 }
 
 /// A fixed object's address, for a handle constant (the bridge's declarations only).
+#[inline]
 pub(crate) const fn fixed(address: u32) -> NonZeroU32 {
     match NonZeroU32::new(address) {
         Some(address) => address,
@@ -203,6 +225,7 @@ pub struct Var<T> {
 
 impl<T> Var<T> {
     /// The place at a guest address (the bridge's declarations only).
+    #[inline]
     pub(crate) const fn at(address: u32) -> Self {
         match NonZeroU32::new(address) {
             Some(address) => Var { address, kind: PhantomData },
@@ -212,9 +235,11 @@ impl<T> Var<T> {
 }
 
 impl<T: GuestValue> Var<T> {
+    #[inline]
     pub fn get(self) -> T {
         T::load(self.address.get(), TOKEN)
     }
+    #[inline]
     pub fn set(self, value: T) {
         T::store(self.address.get(), value, TOKEN)
     }
@@ -227,6 +252,7 @@ impl<T: GuestValue> Var<T> {
 }
 
 impl<T> Clone for Var<T> {
+    #[inline]
     fn clone(&self) -> Self {
         *self
     }
@@ -234,6 +260,7 @@ impl<T> Clone for Var<T> {
 impl<T> Copy for Var<T> {}
 impl<T> Var<T> {
     /// Where it is, as an identity to key tables by and to print.
+    #[inline]
     pub fn place(self) -> Place {
         Place(self.address.get())
     }
@@ -256,6 +283,7 @@ impl Place {
 }
 
 /// Where a game object is (see `Place`).
+#[inline]
 pub fn place<H: Handle>(object: H) -> Place {
     Place(object.address(TOKEN).get())
 }
@@ -267,6 +295,7 @@ impl fmt::LowerHex for Place {
 }
 
 impl<T> PartialEq for Var<T> {
+    #[inline]
     fn eq(&self, other: &Self) -> bool {
         self.address == other.address
     }
@@ -280,9 +309,11 @@ impl<T> fmt::Debug for Var<T> {
 
 impl<T> sealed::Address for Var<T> {
     const NAME: &'static str = "pointer";
+    #[inline]
     fn from_address(address: NonZeroU32, _: Token) -> Self {
         Var { address, kind: PhantomData }
     }
+    #[inline]
     fn address(self, _: Token) -> NonZeroU32 {
         self.address
     }
@@ -294,38 +325,46 @@ macro_rules! handle_values {
     ([$($generics:tt)*] $t:ty) => {
         impl<$($generics)*> $crate::GuestValue for $t {
             const SIZE: u32 = 4;
+            #[inline]
             fn load(address: u32, _: $crate::Token) -> Self {
                 <Option<$t> as $crate::GuestValue>::load(address, $crate::value::TOKEN)
                     .unwrap_or_else(|| $crate::value::null(<$t as $crate::value::sealed::Address>::NAME))
             }
+            #[inline]
             fn store(address: u32, value: Self, _: $crate::Token) {
                 $crate::machine::wr32(address, <$t as $crate::value::sealed::Address>::address(value, $crate::value::TOKEN).get())
             }
         }
         impl<$($generics)*> $crate::GuestValue for Option<$t> {
             const SIZE: u32 = 4;
+            #[inline]
             fn load(address: u32, _: $crate::Token) -> Self {
                 ::std::num::NonZeroU32::new($crate::machine::rd32(address))
                     .map(|a| <$t as $crate::value::sealed::Address>::from_address(a, $crate::value::TOKEN))
             }
+            #[inline]
             fn store(address: u32, value: Self, _: $crate::Token) {
                 $crate::machine::wr32(address, value.map_or(0, |v| <$t as $crate::value::sealed::Address>::address(v, $crate::value::TOKEN).get()))
             }
         }
         impl<$($generics)*> $crate::Register for $t {
+            #[inline]
             fn from_reg(value: u32, _: $crate::Token) -> Self {
                 ::std::num::NonZeroU32::new(value)
                     .map(|a| <$t as $crate::value::sealed::Address>::from_address(a, $crate::value::TOKEN))
                     .unwrap_or_else(|| $crate::value::null(<$t as $crate::value::sealed::Address>::NAME))
             }
+            #[inline]
             fn to_reg(self, _: $crate::Token) -> u32 {
                 <$t as $crate::value::sealed::Address>::address(self, $crate::value::TOKEN).get()
             }
         }
         impl<$($generics)*> $crate::Register for Option<$t> {
+            #[inline]
             fn from_reg(value: u32, _: $crate::Token) -> Self {
                 ::std::num::NonZeroU32::new(value).map(|a| <$t as $crate::value::sealed::Address>::from_address(a, $crate::value::TOKEN))
             }
+            #[inline]
             fn to_reg(self, _: $crate::Token) -> u32 {
                 self.map_or(0, |v| <$t as $crate::value::sealed::Address>::address(v, $crate::value::TOKEN).get())
             }
@@ -411,6 +450,7 @@ pub struct TextBuffer {
 
 impl TextBuffer {
     /// The buffer at a guest address (the bridge's declarations only).
+    #[inline]
     pub(crate) const fn at(address: u32, capacity: u32) -> Self {
         TextBuffer { text: GameStr(fixed(address)), capacity }
     }
@@ -450,6 +490,7 @@ impl TextBuffer {
         (0..self.capacity - 1).map(|i| crate::machine::rd8(start + i)).take_while(|&b| b != 0).collect()
     }
     /// Writes `text` into it (cut to fit), zero-terminated.
+    #[inline]
     pub fn set(self, text: &[u8]) {
         let text = &text[..text.len().min(self.capacity as usize - 1)];
         crate::machine::write_bytes(self.text.0.get(), text);
@@ -464,9 +505,11 @@ impl fmt::Debug for GameStr {
 }
 impl sealed::Address for GameStr {
     const NAME: &'static str = "string";
+    #[inline]
     fn from_address(address: NonZeroU32, _: Token) -> Self {
         GameStr(address)
     }
+    #[inline]
     fn address(self, _: Token) -> NonZeroU32 {
         self.0
     }

@@ -20,7 +20,9 @@
 #   Build/FFmpeg                  FFmpeg's libraries (reused only if BuildSettings.txt matches)
 #   Build/Objects                 compiled objects (reused only if each one's content key matches)
 #   */target                      cargo's build folders of the runtime, launcher, recompiler and bindings
-#                                 (cargo checks its own fingerprints; crates.io crates are reused)
+#                                 (cargo checks its own fingerprints; crates.io crates are reused, our
+#                                 own are compiled anew in each folder, so without their incremental
+#                                 data, which nothing here would read)
 # Each is cloned only if the worktree doesn't have it yet; without them (or on a disk without
 # clones) Source/Build.sh builds from nothing.
 # Usage (from anywhere inside the worktree): Tools/LinkWorktree.sh   (safe to run again; it also undoes
@@ -75,7 +77,7 @@ done
 clone_one() {  # clones $main/$1 to $1 (APFS clone, file dates kept) if it exists there and not here
     if [ -d "$main/$1" ] && [ ! -L "$main/$1" ] && [ ! -e "$1" ] && [ ! -L "$1" ]; then
         mkdir -p "$(dirname "$1")"
-        if cp -cRp "$main/$1" "$1.part" 2> /dev/null && mv "$1.part" "$1"; then
+        if cp -cRp "$main/$1" "$1.part" 2> /dev/null && rm -rf "$1.part"/*/incremental && mv "$1.part" "$1"; then
             echo "$1: cloned"
         else
             rm -rf "$1.part"

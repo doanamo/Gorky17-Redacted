@@ -588,8 +588,8 @@ impl Video {
         let row = 2 * self.width as usize;
         for (y, line) in p.game.chunks_exact(self.width as usize).enumerate() {
             let Some(dst) = pixels.get_mut(y * pitch..y * pitch + row) else { break };
-            for (d, s) in dst.chunks_exact_mut(2).zip(line) {
-                d.copy_from_slice(&s.to_le_bytes());
+            for (d, s) in dst.as_chunks_mut::<2>().0.iter_mut().zip(line) {
+                *d = s.to_le_bytes();
             }
         }
         self.full = p.full;

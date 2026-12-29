@@ -4,6 +4,11 @@ What the port costs on the CPU and GPU now, where the time goes, and how to meas
 
 Numbers are from an Apple M-series Mac with `--background --full-picture` and the defaults, but 4× MSAA (`--no-smaa`): a 3.5× window scale and MetalFX. **The GPU's clock varies from run to run** (the same work can be 3–6× slower in some runs), so compare runs from one session, two rounds each, and trust only differences of about a millisecond or more.
 
+**Two builds:** `Source/Build.sh` makes the everyday one, compiled incrementally in many small units with no optimization across them, so that a change costs seconds; `Source/Build.sh --final` the one for players, each program optimized as one piece. They play the same, picture for picture. In the Trabant battle the everyday build runs about 30% more instructions than an optimized one at the same frame time, and headless about as many. Compare a change within one kind of build; for a number that stands for the player's game, `Source/Build.sh --final Build` puts the final one where the scripts look.
+
+- **Hot small functions need `#[inline]`** in the everyday build: without it a function is compiled in one unit and called from the others. The bridge's accessors have it. The standard library's `chunks_exact` lacks it when zipped, a call for every pixel: use `as_chunks::<N>()` in loops over pixels.
+- **What a change costs to build:** local LTO (cargo's default) is off because it compiles nearly the whole runtime again after a line added anywhere. A new worktree compiles our own crates once: cargo keeps incremental data by the folder's path.
+
 ## How to measure
 
 | Tool | Gives |
@@ -173,7 +178,7 @@ A frame shows at the display refresh after its `Flip`: the game thread works, th
 - **Skipping the light shader where no shadow can fall** (tiles, a scissor): a light shader that returns at once still leaves 7.3–7.7 ms of the 7.9 ms GPU busy time in a real-time Trabant frame, so at most about 0.4 ms is to be had.
 - **Less work in the mist's march** (each stage in a command buffer of its own, 2292 × 1440): 8 steps for 10 save 0.03 ms. The fluid or the light looked up once for two steps saves 0.01–0.02 ms and changes the light. Leaving out the steps over the highest mist of each of the light grid's columns loses mist, as the lumps are finer than a column. Nor is there a quality setting's worth in a coarser mist: worked out at every fourth pixel instead of every third the frame is 0.09 ms shorter, at every fifth with 7 steps 0.20 ms (each frame's best of five rounds, a museum battle), as most of what is left is the light's grid and the passes at the twin's size.
 - **A cheaper shrink shader:** about 0.2 ms of a read-back's cost; the rest is waiting (above).
-- **Compiler options:** `-O3` for the generated C, and fat LTO with one codegen unit for the runtime: no measurable change in the Trabant frame.
+- **Compiler options:** `-O3` for the generated C: no measurable change in the Trabant frame. Fat LTO with one codegen unit for the runtime (the final build) runs about 6% fewer instructions than cargo's defaults, with no measurable change in the frame.
 - **Inlining across the game's functions** (LTO on the generated C, which `ld -r` accepts: ThinLTO makes native code in about 10 s, full LTO stays bitcode until the program's link, 34 s longer): ThinLTO inlines about 2,300 calls and makes the code 10% larger. Neither is faster: the Trabant battle's CPU time was the same or 0.1–0.2 s higher in two alternating pairs of 2000 frames each, with the same instructions retired (ThinLTO) or 1–2% fewer (full LTO). The game code's time is in its loops and memory, not in its calls.
 
 ## Not measured

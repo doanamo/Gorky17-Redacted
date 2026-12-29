@@ -911,8 +911,8 @@ pub fn read_picture_rows_into(pixels: u32, pitch: u32, width: usize, height: usi
         // Zipped, not indexed: without bounds checks the compiler makes it a plain vector copy
         // (a location frame reads up to seven pictures).
         src.with(|src| {
-            for (p, b) in row.iter_mut().zip(src.chunks_exact(2)) {
-                *p = u16::from_le_bytes([b[0], b[1]]);
+            for (p, b) in row.iter_mut().zip(src.as_chunks::<2>().0) {
+                *p = u16::from_le_bytes(*b);
             }
         });
     }
