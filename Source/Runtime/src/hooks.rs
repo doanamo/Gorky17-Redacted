@@ -12,7 +12,7 @@
 use crate::render::{self, depth_calibration, empty_locks, fonts, screen_copies, screen_copies::Tint, text_edges};
 use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, critical_hit_camera, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, flammable_fire, grandma_turn, gun_falloff, gun_height, hud_restore, immunity_messages, incubus_blast, melee_damage, panel_hero, portrait, status_label, stun_gun_recharge, stun_resistance, stun_turns, turn_speed, unit_cards, uzi_burst, weapon_levels};
 use crate::game::items::{bag_rows, chest_take, dynamic_loot, empty_chests, gas_antidote, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, stun_guns, walk_heal};
-use crate::game::menus::{console, continue_game, loading, loading_fade, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
+use crate::game::menus::{battle_return, console, continue_game, loading, loading_fade, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
 use crate::game::motion::{area_markers, blood, camera, camera_return, claw_lift, effects, facing_arrows, popup_slide, screen_rects, shock_fade, square_marks, ui_mouse};
 use crate::game::{party_level, span_patch, texts, walk_corners};
 use crate::game::widescreen::{self, CopyUse, wide_menu};
@@ -396,6 +396,7 @@ pub fn install() {
         location::stop_loading_animation::replace(|| {
             hud_restore::restore("location loaded");
             loading_fade::loaded();
+            battle_return::location_loaded();
             loading::stop()
         }),
         // The item list's update (item_list.rs) with the mouse in the panel's place (widescreen.rs).
@@ -534,19 +535,31 @@ pub fn install() {
         bridge::camera::camera_move_to::replace(widescreen::camera_jump),
         bridge::camera::return_control::replace(camera_return::return_control),
         fades::screen_copy::replace(|| widescreen::without_mmx("screen_copy", CopyUse::Copy, fades::screen_copy::original)),
+        // Back from a battle, the location fades in moving (battle_return.rs).
         fades::screen_copy_for_fade::replace(|which| {
+            if bridge::caller() == fades::COPY_AFTER_BATTLE {
+                battle_return::location_copied();
+            }
             widescreen::without_mmx("screen_copy_for_fade", CopyUse::CopyForFade(which, Tint::Grey), || fades::screen_copy_for_fade::original(which))
         }),
         fades::screen_copy_for_red_fade::replace(|which| {
             widescreen::without_mmx("screen_copy_for_red_fade", CopyUse::CopyForFade(which, Tint::Red), || fades::screen_copy_for_red_fade::original(which))
         }),
         fades::screen_copy_fill::replace(screen_copies::filled),
-        fades::screen_copy_free::entry(screen_copies::freed),
+        fades::screen_copy_free::entry(|| {
+            battle_return::copies_freed();
+            screen_copies::freed()
+        }),
         location::stretch_row::replace(|_, from, _, step| screen_copies::row_stretched(from, step)),
         bridge::software::copy_pixels_16::replace(|_, _, count| screen_copies::row_copied(count)),
         fades::fade_draw::replace(|first, share| {
             loading_fade::game_fades();
-            widescreen::without_mmx("fade_draw", CopyUse::Fade { first, share }, || fades::fade_draw::original(first, share))
+            let share = battle_return::fade_share(share);
+            let draw = || fades::fade_draw::original(first, share);
+            Flow::Done(match widescreen::without_mmx("fade_draw", CopyUse::Fade { first, share }, draw) {
+                Flow::Done(drawn) => drawn,
+                Flow::RunOriginal => draw(),
+            })
         }),
         panel::item_list_draw::replace(item_list::draw),
         // An item's picture in the inventory screen or the panel's weapon slot gets its badges.
@@ -643,12 +656,13 @@ pub fn install() {
         }),
         // A battle or cutscene starting or ending shows the hidden panel (hud_restore.rs); the
         // blood is drawn under what came after it (blood.rs). The spinner held over the
-        // first frames after loading (loading.rs) and the fade in after them (loading_fade.rs).
+        // first frames after loading (loading.rs) and the fades after them (loading_fade.rs, battle_return.rs).
         program::draw_screen::replace(|| {
             hud_restore::frame();
             blood::draw_order();
             loading::before_draw();
             loading_fade::before_draw();
+            battle_return::before_draw();
             if let Flow::RunOriginal = ui_mouse::draw_screen() {
                 program::draw_screen::original();
             }

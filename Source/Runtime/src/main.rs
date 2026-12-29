@@ -501,6 +501,9 @@ pub struct State {
     /// The location fades in smoothly after every loading screen (loading_fade.rs;
     /// `--no-loading-fade`: only after loading a save, in ten steps, as in the original).
     pub loading_fade: bool,
+    /// The location a battle leads back to moves during the cross-fade (battle_return.rs;
+    /// `--no-live-battle-return`: a still picture of it until the fade ends, as in the original).
+    pub live_battle_return: bool,
     /// Item tooltips show the damage, the armour's let-through and the healing (item_tooltip.rs;
     /// `--no-item-stats`: the original's one line).
     pub item_stats: bool,
@@ -1370,6 +1373,7 @@ fn game() {
         click_cancels_aim: on("--click-cancels-aim"),
         full_loading_spinner: on("--full-loading-spinner"),
         loading_fade: on("--loading-fade"),
+        live_battle_return: on("--live-battle-return"),
         item_stats: on("--item-stats"),
         turn_marks: on("--turn-marks"),
         continue_entry: on("--continue-entry"),

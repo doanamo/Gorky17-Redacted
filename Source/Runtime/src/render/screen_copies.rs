@@ -35,6 +35,19 @@ pub enum Tint {
     Red,
 }
 
+impl Tint {
+    /// A pixel (BGRA 8) in this tint, by the game's weights (screen_copies.metal, `tinted`).
+    pub fn of(self, pixel: u32) -> u32 {
+        let [b, g, r, a] = pixel.to_le_bytes();
+        let light = ((r as u32 * 151 + g as u32 * 76 + b as u32 * 28) / 256) as u8;
+        u32::from_le_bytes(match self {
+            Tint::None => [b, g, r, a],
+            Tint::Grey => [light, light, light, a],
+            Tint::Red => [0, 0, light, a],
+        })
+    }
+}
+
 /// One of the squeeze's frames, as the game drew it.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Squeeze {

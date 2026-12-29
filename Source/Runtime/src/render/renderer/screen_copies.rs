@@ -83,6 +83,23 @@ impl Renderer {
         });
     }
 
+    /// The game's copy `picture`, in its tint, as a picture of its own that stays when the game
+    /// frees its copies; None when it isn't known in full colour.
+    pub fn kept_screen_copy(&self, picture: usize) -> Option<Texture> {
+        let copied = self.screen_copies.pictures.get(picture)?.as_ref().filter(|_| self.full_colour_copies())?;
+        let (w, h) = (copied.picture.width(), copied.picture.height());
+        let mut texels = vec![0u32; w * h];
+        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
+        // SAFETY: a shared texture only the CPU writes, read whole in rows of w * 4 bytes.
+        unsafe { copied.picture.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(texels.as_mut_ptr().cast()).unwrap(), w * 4, region, 0) };
+        for t in &mut texels {
+            *t = copied.tint.of(*t);
+        }
+        let kept = shared_texture(&self.device, w, h, MTLTextureUsage::ShaderRead).ok()?;
+        replace(&kept, w, h, &texels);
+        Some(kept)
+    }
+
     /// The game freed its copies.
     pub fn forget_screen_copies(&mut self) {
         self.screen_copies.pictures = Default::default();
@@ -107,7 +124,7 @@ impl Renderer {
         let Ok(Some(twin)) = self.twin_copy(surface) else { return };
         let (w, h) = ((twin.width() * width).div_ceil(cols()), twin.height());
         let columns = crate::platform::mac::display::Columns { width, of: cols() };
-        let made = crate::platform::mac::display::render_shown_with(&twin, columns, None, Some(&letters), layer, 0.0, w, h).and_then(|bgra| {
+        let made = crate::platform::mac::display::render_shown_with(&twin, columns, None, Some(&letters), layer, None, 0.0, w, h).and_then(|bgra| {
             let texels: Vec<u32> = bgra.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], 0xff])).collect();
             let picture = shared_texture(&self.device, w, h, MTLTextureUsage::ShaderRead)?;
             replace(&picture, w, h, &texels);

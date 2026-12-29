@@ -120,10 +120,17 @@
   `--no-hide-speaker-ring`, none without).
 
 ## The fade after a battle
-- **What the game does:** Close on the summary draws the location once as it will be (its interface included, the
-  summary gone), copies that frame and cross-fades from the battle's picture to it with `fade_draw`, a whole picture
-  each frame.
-- **Nothing of the window's goes over a fade frame:** the copy already has the panel in it, so the frame's panel layer
+- **What the game does:** Close on the summary fades the battle to grey, loads the location (the grey battle stands
+  still meanwhile), draws it once as it will be (its interface included, the summary gone), copies that frame and
+  cross-fades from the grey battle to it with `fade_draw`, a whole picture each frame, 20 ticks (the tuning variable
+  `flash2`). All of it runs inside `change_location`, so no tick of the location runs until the fade ends: it stands
+  still for two thirds of a second, then its mist, heroes and light jump from the copy to the first live frame, which
+  looks like a hitch though no frame is late.
+- **Port** (`battle_return.rs`): the game's cross-fade is cut to one tick that shows the grey battle unchanged, and the
+  window fades that picture out over the location's live frames (`display::set_fade`) in the same time. The location's
+  ticks, scripts and clicks start with the fade, as after a loading screen. The game's fade stays in the original's
+  looks and with `--no-full-colour`.
+- **Nothing of the window's goes over a frame of the game's fade:** the copy already has the panel in it, so the frame's panel layer
   is dropped (`widescreen.rs`) and so are the twin's letters and pictures ("The interface drawn on the GPU", screen copies and fades). Kept, the summary stayed on one of the two flipped twins and showed
   at full brightness over every other frame, and the panel appeared only when the fade ended.
 - **A location change must be a camera cut** of both position and zoom, or the previous location's zoom is blended in
@@ -132,9 +139,12 @@
   own pixels do (`Runtime/Direct3D.md`, "Full colour", Transitions).
 - Repro:
   `INPUT=Source/Verify/Inputs/WideVictory.txt Source/Verify/Repro/ReproBattle.sh --background --deterministic --victory 1100 --widescreen-width 854 --no-wide-menu --metal-scale 2 --quit-after-frames 1850 --save-screens DIR --screens-from 1806 --screens-every 1`:
-  the fade is frames 1812 to 1836, none of them with a `_shown` picture (nothing drawn over the twin), and
+  the battle fades out in the `_shown` pictures from frame 1818 on, twenty ticks (`--trace-game` logs each frame's
+  opacity as `battle return`; `_full` is the location alone). With `--no-film-grain` the change from one `_shown` picture
+  to the next falls straight to the location's own motion where the fade ends. With `--no-live-battle-return` the fade is
+  frames 1812 to 1836, none of them with a `_shown` picture (nothing drawn over the twin), and
   `PrintBrightness.py --rows 800 960` gives the panel's rows of the last one's `_full` picture about as bright as the
-  next frame's `_shown`.
+  next frame's `_shown`; the change to that frame is some ten times the ones after it.
 
 ## States and the status label
 - **States** start in `fighter_start_state` (`f_004900f0`, kind and attacker) when the fighter's resistance and armour

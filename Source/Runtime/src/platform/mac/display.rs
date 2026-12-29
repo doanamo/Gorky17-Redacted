@@ -1077,28 +1077,39 @@ pub fn dark() -> f32 {
     f32::from_bits(DARK.load(Ordering::Relaxed))
 }
 
-/// A picture of one of the original's looks, 640 game pixels wide, to fade over a frame.
+/// A picture to fade over a frame: of one of the original's looks, 640 game pixels wide, or `Frame`.
 pub enum FadePicture {
     /// The Software Renderer's: 640 × 480 RGB 565.
     Memory(Vec<u16>),
     /// Direct3D's (render/renderer.rs, `frame_drawn`): the texture, its frame number, the game
     /// pixels it covers across.
     Texture(SharedTexture, u64, usize),
+    /// A whole frame of the port's, as wide as the one it fades over (game/menus/battle_return.rs);
+    /// finished before it is handed over.
+    Frame(SharedTexture),
 }
 
 /// What `Gpu::draw` fades over the frame: how opaque, and the texture with its frame number and
-/// the game pixels it covers across (None: the picture in `fade_texture`).
-type Fade<'a> = (f32, Option<(&'a ProtocolObject<dyn MTLTexture>, u64, usize)>);
+/// the game pixels it covers across, of which 640 show (None: a whole frame) (without a texture:
+/// the picture in `fade_texture`).
+type Fade<'a> = (f32, Option<(&'a ProtocolObject<dyn MTLTexture>, u64, Option<usize>)>);
 
-/// The original's picture and how opaque, drawn over the next frame the game
-/// hands over (`set_fade`).
+/// The picture to fade and how opaque, drawn over the next frame the game hands over (`set_fade`).
 static FADE: Mutex<Option<(FadePicture, f32)>> = Mutex::new(None);
 
-/// Draws the original's picture over the next frame shown, `alpha` opaque,
-/// in the middle 640 of a wide frame with black beside it: the switch between the port's look and
-/// the original's fades (render/original_look.rs).
+/// Draws `picture` over the next frame shown, `alpha` opaque: one of the original's looks in the
+/// middle 640 of a wide frame with black beside it, as the switch between the port's look and the
+/// original's fades (render/original_look.rs), or a whole frame over it all.
 pub fn set_fade(picture: FadePicture, alpha: f32) {
     *FADE.lock().unwrap() = Some((picture, alpha));
+}
+
+/// The whole frame faded over the last one `submit_texture` handed over, for `save_shown`.
+static SHOWN_FADE: Mutex<Option<(SharedTexture, f32)>> = Mutex::new(None);
+
+/// Whether the last frame shown has a whole frame fading over it (`FadePicture::Frame`).
+pub fn shown_fade_waiting() -> bool {
+    SHOWN_FADE.lock().unwrap().is_some()
 }
 
 /// Shows a finished texture from the Direct3D path as the next frame (game thread, at Flip).
@@ -1127,6 +1138,10 @@ pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: 
     // the GPU it has none).
     *SHOWN_LAYER.lock().unwrap() = layer.as_ref().map(|l| Layer { pixels: if crate::game::menus::comparison_shots::keep_shown_layers() { l.pixels.clone() } else { Vec::new() }, letters: l.letters.clone(), ..*l });
     let fade = FADE.lock().unwrap().take();
+    *SHOWN_FADE.lock().unwrap() = match &fade {
+        Some((FadePicture::Frame(t), alpha)) => Some((SharedTexture(t.0.clone()), *alpha)),
+        _ => None,
+    };
     *FRAME.lock().unwrap() = Some((Frame::Texture(SharedTexture(texture), frame, columns, layer, interface, letters), fade, dark(), holding()));
     wake_presenter();
 }
@@ -1192,21 +1207,25 @@ pub fn save_picture_window(path: &std::path::Path, picture: &[u16], width: usize
 /// PNG at `path`. `columns`: the frame's. `interface`: the frame's interface layer, if it
 /// has one. Drawn with a GPU side of its own on the calling thread.
 /// `letters`: the frame's letters drawn again (render/fonts.rs). The frame's panel layer, if it
-/// had one (`SHOWN_LAYER`), goes over it as in the window, and it is as dark (`set_dark`).
+/// had one (`SHOWN_LAYER`), goes over it as in the window, with the frame fading over it
+/// (`SHOWN_FADE`), and it is as dark (`set_dark`).
 pub fn save_shown(path: &std::path::Path, texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, interface: Option<&[u32]>, letters: Option<&Shown>, width: usize, height: usize) {
-    if let Err(e) = render_shown_with(texture, columns, interface, letters, shown_layer(), dark(), width, height).and_then(|bgra| save_png_bgra(path, &bgra, width, height).map_err(|e| e.to_string())) {
+    let fade = SHOWN_FADE.lock().unwrap();
+    let fade = fade.as_ref().map(|(t, alpha)| (*alpha, Some((&*t.0, 0, None))));
+    if let Err(e) = render_shown_with(texture, columns, interface, letters, shown_layer(), fade, dark(), width, height).and_then(|bgra| save_png_bgra(path, &bgra, width, height).map_err(|e| e.to_string())) {
         eprintln!("gorky17: warning: can't save {}: {e}", path.display());
     }
 }
 
 /// `save_shown`'s picture, BGRA 8.
 pub fn render_shown(texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, interface: Option<&[u32]>, letters: Option<&Shown>, width: usize, height: usize) -> Result<Vec<u8>, String> {
-    render_shown_with(texture, columns, interface, letters, shown_layer(), 0.0, width, height)
+    render_shown_with(texture, columns, interface, letters, shown_layer(), None, 0.0, width, height)
 }
 
-/// `render_shown` with the panel layer `layer` instead of the last frame's, darkened by `dark`.
+/// `render_shown` with the panel layer `layer` instead of the last frame's, `fade` over it and
+/// darkened by `dark`.
 #[allow(clippy::too_many_arguments)]
-pub fn render_shown_with(texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, interface: Option<&[u32]>, letters: Option<&Shown>, layer: Option<Layer>, dark: f32, width: usize, height: usize) -> Result<Vec<u8>, String> {
+pub fn render_shown_with(texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, interface: Option<&[u32]>, letters: Option<&Shown>, layer: Option<Layer>, fade: Option<Fade>, dark: f32, width: usize, height: usize) -> Result<Vec<u8>, String> {
     thread_local! {
         static GPU: Option<Gpu> = Gpu::new().map_err(|e| eprintln!("gorky17: warning: no shown pictures: {e}")).ok();
     }
@@ -1221,7 +1240,7 @@ pub fn render_shown_with(texture: &ProtocolObject<dyn MTLTexture>, columns: Colu
             *gpu.layer_letters.borrow_mut() = Some((l.letters.clone(), l.order));
             l.width
         });
-        gpu.render_offscreen_overlay(width, height, columns.width, layer, None, Some((texture, columns.of)), interface, letters, false, None, dark)
+        gpu.render_offscreen_overlay(width, height, columns.width, layer, None, Some((texture, columns.of)), interface, letters, false, fade, dark)
     })
 }
 
@@ -1800,12 +1819,14 @@ impl Gpu {
             }
         }
         if let Some((alpha, texture)) = fade {
-            // The original's picture over it all (`set_fade`), in the middle 640 / the frame's
-            // width, black beside it. In the picture's rectangle again: the letters are drawn
+            // The picture over it all (`set_fade`): the original's in the middle 640 / the frame's
+            // width, black beside it, or a whole frame. In the picture's rectangle again: the letters are drawn
             // over the whole target, and after them the fade stretched the original's picture
             // across a full screen wider than 4:3.
-            let (picture, of) = texture.map_or((&*self.fade_texture, crate::game::widescreen::WIDEST as usize), |(t, _, of)| (t, of));
-            let params = [alpha, crate::game::widescreen::NARROW as f32 / columns.width as f32, (h as f32 / picture.height() as f32).floor().max(1.0), crate::game::widescreen::NARROW as f32 / of as f32];
+            let (picture, of) = texture.map_or((&*self.fade_texture, Some(crate::game::widescreen::WIDEST as usize)), |(t, _, of)| (t, of));
+            let narrow = crate::game::widescreen::NARROW as f32;
+            let (share, used) = of.map_or((1.0, 1.0), |of| (narrow / columns.width as f32, narrow / of as f32));
+            let params = [alpha, share, (h as f32 / picture.height() as f32).floor().max(1.0), used];
             encoder.setViewport(MTLViewport { originX: x as f64, originY: y as f64, width: w as f64, height: h as f64, znear: 0.0, zfar: 1.0 });
             encoder.setRenderPipelineState(&self.fade);
             // SAFETY: as above, with the fade's texture and its 16-byte `FadeParams`.
@@ -2327,13 +2348,13 @@ impl Gpu {
     /// Direct3D twin (its texture and the game pixels it covers across) shown as the window
     /// would, and `interface` the frame's interface layer over it (`save_shown`).
     #[allow(clippy::too_many_arguments)]
-    fn render_offscreen_overlay(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>, twin: Option<(&ProtocolObject<dyn MTLTexture>, usize)>, interface: Option<&[u32]>, letters: Option<&Shown>, overlay: bool, fade: Option<f32>, dark: f32) -> Result<Vec<u8>, String> {
+    fn render_offscreen_overlay(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>, twin: Option<(&ProtocolObject<dyn MTLTexture>, usize)>, interface: Option<&[u32]>, letters: Option<&Shown>, overlay: bool, fade: Option<Fade>, dark: f32) -> Result<Vec<u8>, String> {
         let columns = Columns { width: frame_width, of: twin.map_or(crate::game::widescreen::WIDEST as usize, |(_, of)| of) };
         if let Some(pixels) = interface {
             self.upload_interface(pixels);
         }
         self.render_with(width, height, |target| {
-            let commands = self.draw(target, twin.map(|(t, _)| (t, 0)), false, columns, layer, interface.is_some(), letters, video, fade.map(|alpha| (alpha, None)))?;
+            let commands = self.draw(target, twin.map(|(t, _)| (t, 0)), false, columns, layer, interface.is_some(), letters, video, fade)?;
             self.draw_dark(&commands, target, dark);
             if overlay {
                 self.draw_overlay_picture(&commands, target);
@@ -2545,7 +2566,8 @@ impl Presenter {
                 self.gpu.upload_fade(&picture);
                 (alpha, None)
             }
-            FadePicture::Texture(t, n, of) => (alpha, Some((t.0, n, of))),
+            FadePicture::Texture(t, n, of) => (alpha, Some((t.0, n, Some(of)))),
+            FadePicture::Frame(t) => (alpha, Some((t.0, 0, None))),
         });
         let layer = layer.filter(|l| l.frame_width == columns.width).map(|l| {
             if !l.pixels.is_empty() {
@@ -2742,7 +2764,7 @@ mod tests {
         gpu.upload_sized(&vec![0x07e0u16; 854 * HEIGHT], 854); // green
         gpu.upload_fade(&vec![0xf800u16; WIDTH * HEIGHT]); // red
         let (w, h) = (854usize, 480usize);
-        let p = gpu.render_offscreen_overlay(w, h, 854, None, None, None, None, None, false, Some(0.5), 0.0).expect("render");
+        let p = gpu.render_offscreen_overlay(w, h, 854, None, None, None, None, None, false, Some((0.5, None)), 0.0).expect("render");
         let rgb = |x: usize, y: usize| {
             let i = (y * w + x) * 4;
             (p[i + 2], p[i + 1], p[i])
@@ -2768,6 +2790,7 @@ mod tests {
     /// The original hardware look's texture (1.25 times the game's size, 960 game pixels across,
     /// of which the frame has 640: red, blue beyond, one white pixel), as the frame and faded
     /// over a wide one: its 640 columns fill their place, none beyond show, its pixels are blocks.
+    /// Faded as a whole frame, all its columns show.
     #[test]
     fn the_hardware_looks_texture_shows_its_640_columns() {
         let gpu = Gpu::new().expect("Metal");
@@ -2791,10 +2814,17 @@ mod tests {
         // Over a green 854 frame at half opacity.
         gpu.upload_sized(&vec![0x07e0u16; 854 * HEIGHT], 854);
         let wide = Columns { width: 854, of: crate::game::widescreen::WIDEST as usize };
-        let p = gpu.render_with(854, 480, |t| gpu.draw(t, None, false, wide, None, false, None, None, Some((0.5, Some((&*texture, 0, 960)))))).expect("render");
+        let p = gpu.render_with(854, 480, |t| gpu.draw(t, None, false, wide, None, false, None, None, Some((0.5, Some((&*texture, 0, Some(960))))))).expect("render");
         for (x, middle) in [(50, false), (110, true), (744, true), (800, false)] {
             let (r, g, b) = pixel(&p, 854, x, 240);
             assert!(r.abs_diff(if middle { 128 } else { 0 }) <= 2 && g.abs_diff(128) <= 2 && b <= 2, "at {x}: {r} {g} {b}");
+        }
+        // As a whole frame (`FadePicture::Frame`): all of it across the frame, red for two thirds.
+        let p = gpu.render_with(854, 480, |t| gpu.draw(t, None, false, wide, None, false, None, None, Some((0.5, Some((&*texture, 0, None)))))).expect("render");
+        for (x, red) in [(5, true), (560, true), (580, false), (850, false)] {
+            let (r, g, b) = pixel(&p, 854, x, 240);
+            let (full, none) = if red { (r, b) } else { (b, r) };
+            assert!(full.abs_diff(128) <= 2 && g.abs_diff(128) <= 2 && none <= 2, "whole, at {x}: {r} {g} {b}");
         }
     }
 

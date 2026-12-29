@@ -60,6 +60,11 @@ pub const FADE_LEVEL: Var<f32> = Var::at(0x0059_2850);
 /// The level the location fade moves toward (f_00420110 steps FADE_LEVEL by the step at 0x592858 each tick until it gets there).
 pub const FADE_TARGET: Var<f32> = Var::at(0x0059_2854);
 
+/// How many ticks the fade from a battle to the location takes (the tuning variable `flash2`; change_location makes 0 into 20 right before it).
+pub const BATTLE_FADE_TICKS: Var<i32> = Var::at(0x0059_27ac);
+/// change_location's screen_copy_for_fade of the location a battle leads back to; next it reads BATTLE_FADE_TICKS and fades, then frees the copies.
+pub const COPY_AFTER_BATTLE: Caller = Caller(0x0041_fdb7);
+
 /// The screen copy buffer (screen_copy_alloc).
 const SCREEN_COPY: Var<u32> = Var::at(0x006b_4c64);
 

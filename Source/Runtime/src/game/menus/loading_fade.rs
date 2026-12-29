@@ -14,8 +14,9 @@
 //! `LONGEST_FRAME` at most.
 //!
 //! **Not after a battle:** there the game has no loading screen, but cross-fades from the battle to
-//! the location itself (`fade_draw`), with `stop_loading_animation` called before. That fade is the
-//! only one (`game_fades`); ours after it turned the location black and faded it in again.
+//! the location itself (`fade_draw`), with `stop_loading_animation` called before. That fade
+//! (battle_return.rs) is the only one (`game_fades`); ours after it turned the location black and
+//! faded it in again.
 //!
 //! **The game's own fade** runs on meanwhile, only its quad is not drawn (`FADE_LEVEL` is 0 during
 //! the drawing), so what waits for it (scripts, replays, `camera_return.rs`) sees no difference. A
@@ -30,30 +31,41 @@ const LENGTH: f64 = 0.6;
 /// The most one frame moves it on, in seconds.
 const LONGEST_FRAME: f64 = 0.05;
 
+/// How far a fade over drawn frames is.
+#[derive(Clone, Copy)]
+pub(super) struct Progress {
+    /// In seconds, and when that was (None: no frame yet).
+    done: f64,
+    last: Option<f64>,
+}
+
+impl Progress {
+    pub(super) const WAITING: Progress = Progress { done: 0.0, last: None };
+
+    /// Moves it on to the frame at `now` (seconds): the seconds done, 0 at its first frame.
+    pub(super) fn step(&mut self, now: f64) -> f64 {
+        if let Some(last) = self.last {
+            self.done += (now - last).clamp(0.0, LONGEST_FRAME);
+        }
+        self.last = Some(now);
+        self.done
+    }
+}
+
 /// A fade that waits for the location's first frame or runs.
 #[derive(Clone, Copy)]
 struct Fade {
-    /// How far it is, in seconds, and when that was (None: no frame yet).
-    done: f64,
-    last: Option<f64>,
+    progress: Progress,
     /// The game's own fade in, running when ours started, is not drawn.
     instead: bool,
 }
 
 impl Fade {
-    const WAITING: Fade = Fade { done: 0.0, last: None, instead: false };
-
-    /// Moves it on to the frame at `now` (seconds).
-    fn step(&mut self, now: f64) {
-        if let Some(last) = self.last {
-            self.done += (now - last).clamp(0.0, LONGEST_FRAME);
-        }
-        self.last = Some(now);
-    }
+    const WAITING: Fade = Fade { progress: Progress::WAITING, instead: false };
 
     /// How dark the frame is: 1 black, 0 as it is; no jump in speed at either end.
     fn dark(&self) -> f32 {
-        let t = (self.done / LENGTH).min(1.0);
+        let t = (self.progress.done / LENGTH).min(1.0);
         (1.0 - t * t * (3.0 - 2.0 * t)) as f32
     }
 }
@@ -90,9 +102,9 @@ pub fn before_draw() {
     }
     let s = crate::state();
     let (level, brightens) = (FADE_LEVEL.get(), FADE_TARGET.get() == 0.0);
-    fade.instead = brightens && level > 0.0 && (fade.instead || fade.last.is_none());
+    fade.instead = brightens && level > 0.0 && (fade.instead || fade.progress.last.is_none());
     // The time of the refresh, as everything drawn between ticks (frame_time.rs).
-    fade.step(s.frame_time().as_secs_f64());
+    fade.progress.step(s.frame_time().as_secs_f64());
     if fade.instead {
         GAME_LEVEL.set(Some(level));
         FADE_LEVEL.set(0.0);
@@ -125,11 +137,11 @@ mod tests {
     #[test]
     fn it_brightens_evenly_from_black_to_the_picture() {
         let mut fade = Fade::WAITING;
-        fade.step(7.0);
+        fade.progress.step(7.0);
         assert_eq!(fade.dark(), 1.0, "the first frame is black");
         let mut last = 1.0;
         for frame in 1..=36 {
-            fade.step(7.0 + frame as f64 / 60.0);
+            fade.progress.step(7.0 + frame as f64 / 60.0);
             let dark = fade.dark();
             assert!(dark < last && last - dark < 0.05, "frame {frame}: {last} to {dark}");
             last = dark;
@@ -140,8 +152,8 @@ mod tests {
     #[test]
     fn a_slow_frame_does_not_skip_it() {
         let mut fade = Fade::WAITING;
-        fade.step(1.0);
-        fade.step(3.0);
+        fade.progress.step(1.0);
+        fade.progress.step(3.0);
         assert!(fade.dark() > 0.9);
     }
 }

@@ -9,6 +9,7 @@ pub mod comparison_shots;
 pub mod save_info;
 pub mod loading;
 pub mod loading_fade;
+pub mod battle_return;
 pub mod console;
 pub mod video_skip;
 pub mod soundtrack;

@@ -1143,6 +1143,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "General",
+        name: "live-battle-return",
+        default: "true",
+        kind: Kind::Switch,
+        description: "After a battle, the location already moves while the battle's picture fades out over it. Off: as the original, it fades in as a still picture and starts moving with a jump when the fade ends.",
+    },
+    Setting {
+        section: "General",
         name: "fixed-texts",
         default: "true",
         kind: Kind::Switch,

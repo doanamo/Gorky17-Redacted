@@ -4367,12 +4367,12 @@ impl Renderer {
         unsafe { copy.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::new(bgra.as_mut_ptr().cast()).unwrap(), w * 4, region, 0) };
         // With a fixed `--metal-scale`, when the twin is smaller than the output (a render
         // scale), the window draws letters or pictures over it (fonts.rs, pictures.rs) or a
-        // wide frame's panel layer, or darkens it (loading_fade.rs): the frame as the window shows it too (`frame_N_shown.png`,
+        // wide frame's panel layer, or darkens it (loading_fade.rs) or fades another over it (battle_return.rs): the frame as the window shows it too (`frame_N_shown.png`,
         // render/scale.rs).
         if let Some(s) = self.fixed_scale {
             let s = s.clamp(1.0, 8.0);
             let (width, height) = ((crate::game::widescreen::active() as f32 * s).round() as usize, (H as f32 * s).round() as usize);
-            if height != h || self.saved_letters.as_ref().is_some_and(|l| !l.is_empty()) || crate::platform::mac::display::shown_layer_waiting(columns.width) || crate::platform::mac::display::dark() > 0.0 {
+            if height != h || self.saved_letters.as_ref().is_some_and(|l| !l.is_empty()) || crate::platform::mac::display::shown_layer_waiting(columns.width) || crate::platform::mac::display::dark() > 0.0 || crate::platform::mac::display::shown_fade_waiting() {
                 let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().replacen("_full", "_shown", 1));
                 crate::platform::mac::display::save_shown(&path.with_file_name(name), &copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), width, height);
             }
@@ -4413,7 +4413,7 @@ impl Renderer {
         let columns = crate::platform::mac::display::Columns { width: width.min(cols()), of: cols() };
         let k = (copy.height() as f32 / H as f32).round().max(1.0) as usize;
         let (w, h) = (columns.width * k, H * k);
-        let bgra = crate::platform::mac::display::render_shown_with(&copy, columns, interface, Some(letters), layer, 0.0, w, h)
+        let bgra = crate::platform::mac::display::render_shown_with(&copy, columns, interface, Some(letters), layer, None, 0.0, w, h)
             .map_err(|e| eprintln!("gorky17: warning: the frame shown not drawn: {e}"))
             .ok()?;
         let n = (k * k) as u32;
