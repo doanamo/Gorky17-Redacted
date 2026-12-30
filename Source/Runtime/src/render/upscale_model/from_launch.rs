@@ -118,7 +118,10 @@ fn queue_all() {
         }
     }
     if let Some(run) = &mut run {
+        // `wait` would close its input first, and so end it.
+        let input = run.stdin.take();
         let ended = run.wait();
+        drop(input);
         super::log(|| format!("the run that lists the game's pictures ended: {ended:?}"));
         list = read();
     }
