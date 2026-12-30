@@ -105,11 +105,12 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
   none. Check: with `--log-shadow`, each object of a `camera obj` line has a `mesh obj … caster true` line in that frame.
 - **Map cracks:** a model's animated pieces leave gaps up to 4 texels; the map is morphologically closed. The
   map holds every caster, so points outside it are lit.
-- **Soft edge:** on the scenery only, that of a light with a size (percentage-closer soft shadows): a first search finds how
+- **Soft edge:** that of a light with a size (percentage-closer soft shadows): a first search finds how
   far above the point the casters before the light are, and the light is averaged over an area 0.06 of that distance in
   radius. The areas lie on the ground, in lengths that don't depend on the model: a circle in the map or on the screen
   would be wrong wherever the ground is seen, or lit, nearly edge-on (low cameras; the walk's flattened world). They are never
-  smaller than a pixel's footprint there. Each pixel turns its sample points differently: a fixed pattern shows as bands.
+  smaller than a pixel's footprint there. On bodies and crates the area lies in the map instead (`BODY_EDGE`), each point
+  held to the surface's own slope there, or over a wide edge a flat side shades itself. Each pixel turns its sample points differently: a fixed pattern shows as bands.
 - **The light is worked out at half resolution** and scaled up: only the low-resolution samples of the same surface are
   blended (on characters within 0.0005 of the pixel's depth, on scenery within 0.014, over one pixel's change along a
   low camera's floor), else the nearest in depth. A plain bilinear upscale leaves halos along the
@@ -140,7 +141,9 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
 - **Characters' own lighting:** the original lights bodies evenly. The walk's matrices share no space with true angles
   (a plain scale times an isometric projection), so n · L is computed in model space, with each corner's normal summed
   over the faces at its position. The light is the previous frame's. With the light at each pixel (below) the shadow
-  pass leaves this out (`lit_apart`): it would shade the bodies twice.
+  pass leaves this out (`lit_apart`): it would shade the bodies twice. For the same reason a shadow then fades where a
+  side turns from the light: along such a side it drew stair steps and speckles. A crate's sides count as flat there
+  (`is_box`): with its corners' normals rounded over the edges, a shadow faded out halfway down a side.
 - **Positions move, their numbers don't:** the game writes each pose into a mesh's positions before drawing it, so they
   differ every frame, but the corners at one position share a position number that stays. The corners are grouped by
   number once per mesh; each frame only the numbers' positions are checked (two numbers at one point are merged, one
@@ -317,8 +320,13 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.
   mercy on middling darkness, which lit the rim nearly everywhere), so a character deep in a shadow has
   hardly any but one in a merely dim place most of it, and at each pixel how much darker the legs are than the body, so
   a leg standing in a hard shadow has none.
+- **With the light at each pixel it goes by the surface** (`back_light`): it stands beside and a little behind the body,
+  grows around it toward its edge, and takes the material's colour, with a little sheen at the very edge. Following the
+  outline, it was a pale line of one width beside an evenly lit body, and around a crate's flat sides it looked cut out;
+  now a crate has one lit side. All over that side a sheen would be a grey veil. The outline only holds it back on folds
+  inside the body. The next points are about the light without it (`--no-model-light`).
 - **It follows the outline of the whole figure**, brightest right at the outline and fading softly inward: a light, not
-  a drawn line. Taken from the angle of the surface instead, it broke into short lines of different widths on a detailed
+  a drawn line. Taken from the angle of the original's flat faces instead, it broke into short lines of different widths on a detailed
   body (Trantigne's gear), and lit folds and the arm's edge against the chest; only a smooth, large one (Garcia) had it
   even. How far a pixel is from the outline is asked toward the light: the share of a small cone there (3 game pixels,
   3.6 close to a strong light) that lies outside the figure, to a high power, so it falls off steeply from the first
@@ -372,6 +380,8 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/model_light.rs
   glared. The mean over a body doesn't show it: look at the share of its pixels under half their light, and at its
   darkest tenth and brightest twentieth. Dark paint may get less dark than bright paint, being a fold's shadow already. The
   limits differ little from dark to bright, or dark-skinned monsters get brighter and pale ones darker.
+- **Relief fades where the surface is seen from the side** (`plain.z`): there it would turn the surface away from the
+  viewer, as dark and pale specks along the outline.
 - **Limbs and gear darken each other** by the bodies' outlines and their depths, which hold only bodies. The reach is in
   the models' own lengths (a person is about 27 tall): the world's differ from location to location. Every pixel looks at the same
   places around it; turned from pixel to pixel they left a checker pattern on the cloth.

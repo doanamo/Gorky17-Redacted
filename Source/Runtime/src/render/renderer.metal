@@ -60,11 +60,14 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 #define RIM_DARKEST 0.42
 #define RIM_ROOT 12.0
 #define RIM_LEGS 0.5
+// The rim light where it goes by the surface (`back_light`): how much of it, and how much farther in the outline counts.
+#define RIM_TURNED 0.7
+#define RIM_WIDE 4.0
 // The light at each pixel, the materials and the place's colour (render/model_light.rs, `Look`).
 struct Look { float4 on; float4 light; float4 up; float4 steps[3]; float4 place; };
 struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; uint4 flame; uint4 flame_fades; float4 flame_across; float4 flame_along; float4 flame_line; uint4 mist; float4 finer; Look look; };
 struct Out;
-static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint> outlines, texture2d<float> slopes, texture2d<float> surfaces);   // model_light.metal
+static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint> outlines, texture2d<float> slopes, texture2d<float> surfaces, thread float &edge);   // model_light.metal
 static float3 fire_laid(float3 behind, float3 glow, float2 through);    // fire.metal
 // The moon's, of the clouds' rays (`fragment_apply_light`).
 constant float3 RAY_COLOUR = float3(0.62, 0.78, 1.0);
@@ -100,12 +103,12 @@ constant float3 RIM_TAPS[] = {
 // from the light; an arm before the body, a pocket or a fold has none. Another body in front is no outline.
 // A held weapon (an odd number, its holder's the even one before) belongs to the figure's outline,
 // but has its own too, so a gun held before the body is lit along its length.
-static float rim_light(constant Shading &s, texture2d<uint> outlines, float3 at) {
+static float rim_light(constant Shading &s, texture2d<uint> outlines, float3 at, float wider, float power) {
     constexpr sampler nearest(coord::normalized, address::clamp_to_edge, filter::nearest);
     float2 size = float2(outlines.get_width(), outlines.get_height());
     float2 here = at.xy * s.scale.xy / float2(GAME_W, 480.0) * size;       // in `outlines`' texels
     uint own = uint(s.scale.z), front = uint(saturate(at.z) * 16777215.0);
-    float reach = s.rim_from.z * size.y / 480.0, open = 0.0, all = 0.0;
+    float reach = wider * s.rim_from.z * size.y / 480.0, open = 0.0, all = 0.0;
     for (int i = 0; i < 16; i++) {
         float3 tap = RIM_TAPS[i];
         float2 way = float2(s.rim_from.x * tap.x - s.rim_from.y * tap.y, s.rim_from.y * tap.x + s.rim_from.x * tap.y);
@@ -124,7 +127,7 @@ static float rim_light(constant Shading &s, texture2d<uint> outlines, float3 at)
         // Inside the figure, most of it, the farthest alone tell.
         if (i == 4 && open == 0.0) return 0.0;
     }
-    return pow(open / max(all, 1e-3), 4.0) * 1.35;
+    return pow(open / max(all, 1e-3), power);
 }
 
 static bool among(uint2 bits, uint texel) {
@@ -219,7 +222,8 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
     }
     // The rim light falls on the material without the game's specular colour, a shot's flash.
     float3 light = scenery_light(s, in.position.xy), own = c.rgb;
-    if (any(s.look.on.xyz > 0.0)) c.rgb = model_light(c.rgb, in, s, outlines, slopes, surfaces);
+    float edge = 0.0;
+    if (any(s.look.on.xyz > 0.0)) c.rgb = model_light(c.rgb, in, s, outlines, slopes, surfaces, edge);
     if (s.specular != 0) c.rgb += in.specular.rgb;
     c.rgb = s.light.w != 0.0 ? light * 0.5 : c.rgb * light;
     if (s.scale.z != 0.0) {
@@ -235,13 +239,16 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
         // drawn around the figure.
         float high = mix(RIM_LEGS, 1.0, smoothstep(0.1, 0.75, above / max(s.rim_from.w, 1.0)));
         float3 rim = s.rim.rgb * shade * high * smoothstep(0.0, RIM_ROOT, above);
-        if (any(rim > 0.0)) rim *= rim_light(s, outlines, in.position.xyz);
+        // With the light at each pixel, by how the surface is turned; the outline only tells folds inside the body from its edge.
+        bool turned = s.look.on.x > 0.0;
+        if (any(rim > 0.0)) rim *= turned ? RIM_TURNED * edge * ((uint(s.look.up.w) & 1) != 0 ? mix(0.3, 1.0, rim_light(s, outlines, in.position.xyz, RIM_WIDE, 1.0)) : 1.0) : rim_light(s, outlines, in.position.xyz, 1.0, 4.0) * 1.35;
         // Partly on the material's own colour as drawn unlit, partly a sheen, for black clothes.
         // On cloth darker than a middling one (RIM_DARKEST) it dims only half as much as the cloth, in
         // its tint: as bright as on the middling one, it looked painted on black.
         float3 cloth = RIM_SHEEN + (1.0 - RIM_SHEEN) * 4.0 * pow(saturate(own), 2.2);
         // Little of its colour: a sheen has the light's (a rusty barrel's rim was orange).
-        rim *= mix(float3(luminance(cloth)), cloth, 0.35) * max(1.0, pow(RIM_DARKEST / luminance(cloth), 0.5));
+        // Over a whole side of a crate that sheen is a grey veil: there it is the material's colour, with a sheen at the very edge.
+        rim *= turned ? 4.0 * pow(saturate(own), 2.2) + RIM_SHEEN * edge * edge : mix(float3(luminance(cloth)), cloth, 0.35) * max(1.0, pow(RIM_DARKEST / luminance(cloth), 0.5));
         // Added so that it nears white softly: a plain sum was cut off there on bright textures.
         float3 under = pow(saturate(c.rgb), 2.2);
         c.rgb = s.light.w == 2.0 ? pow(rim, 1.0 / 2.2) : pow(1.0 - (1.0 - under) * exp(-rim), 1.0 / 2.2);
@@ -899,6 +906,8 @@ static float grain(float2 pixel) { return fract(52.9829189 * fract(dot(floor(pix
 static float2 turned(float2 pixel) { float a = 6.2831853 * grain(pixel); return float2(cos(a), sin(a)); }
 constant int SEARCHED = 16;
 constant int LOOKED_UP = 32;
+// The narrowest and the widest soft edge's radius on a body, in the map's texels.
+constant float2 BODY_EDGE = float2(2.5, 14.0);
 // How much of the light (0 all, 1 none) the casters hide from the scenery at camera point `p`,
 // game position `g`, and whose shadow it is (`whose`: the caster's feet's index + 1, 0 none). The light
 // is a disc, so a shadow is sharp where the caster touches the ground and softer the farther above it
@@ -1064,9 +1073,10 @@ static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> ma
     // 1% of the depth); a side turned from the light darkens like a shadow, by up to `strength`.
     float lit_by = 1.0;
     bool found = false;
+    float2 fl = 0.0;
     if (character) {
         uint2 fp = min(uint2(g * s.lit_scale), uint2(facing.get_width() - 1, facing.get_height() - 1));
-        float2 fl = facing.read(fp).xy;
+        fl = facing.read(fp).xy;
         found = fl.y > 0.0 && abs(fl.y - camera_depth) < 0.01 * camera_depth;
         if (found && s.lit_apart == 0) lit_by = smoothstep(-0.1, 0.5, fl.x);
     }
@@ -1187,29 +1197,50 @@ static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> ma
         float m = map.sample(nearest, uv);
         return m >= 1.0 ? float4(0.3, 0.3, 1.0, 1.0) : (c.z - s.bias > m ? float4(1.0, 0.3, 0.3, 1.0) : float4(0.3, 1.0, 0.3, 1.0));
     }
-    // Early out: where no map texel within the taps' reach is nearer to the light than this point
+    // A side that hardly faces the light gets hardly any of it to lose (the light at each pixel has it dark
+    // already): there a shadow drew steps and speckles, lying nearly along the surface.
+    float faces = s.lit_apart == 0 ? 1.0 : smoothstep(0.0, 0.4, found ? fl.x : 1.0);
+    if (faces == 0.0) return float4(1.0);
+    // Early out: where no map texel within the widest edge's reach is nearer to the light than this point
     // (less its bias), every tap answers lit (`min_map`, as in `scenery_shadow`).
-    // The sharp test, 1.5 texels wide so the map's texels never show as steps: what shades a body
-    // (an arm, its own side) is right beside it. The bias grows with the texel (2 of them), against
-    // speckles where texels are large.
-    float radius = 1.5 / s.map_size;
-    float bias = s.bias + 2.0 * texel_world * s.inv_range;
+    // The bias grows with the texel (2 of them), against speckles where texels are large.
+    float texel = 1.0 / s.map_size, bias = s.bias + 2.0 * texel_world * s.inv_range;
+    // How the surface's own depth in the map changes along the map, up to a steep slope: over a wide edge a flat one shades itself.
+    float3 t1 = normalize(abs(n.x) < 0.7 ? cross(n, float3(1.0, 0.0, 0.0)) : cross(n, float3(0.0, 1.0, 0.0))) * 0.01, t2 = cross(n, t1);
+    float4 c1 = light_clip(s, p + t1), c2 = light_clip(s, p + t2);
+    float2 u1 = map_uv(c1) - uv, u2 = map_uv(c2) - uv;
+    float area = u1.x * u2.y - u1.y * u2.x, steep = 3.0 * texel_world * s.map_size * s.inv_range;
+    float2 slope = abs(area) > 1e-14 ? float2((c1.z - c.z) * u2.y - (c2.z - c.z) * u1.y, (c2.z - c.z) * u1.x - (c1.z - c.z) * u2.x) / area : float2(0.0);
+    slope *= min(1.0, steep / max(length(slope), 1e-9));
+    float widest = BODY_EDGE.y * texel;
     if (debug == 0) {
         int last = int(s.map_size) - 1;
-        int2 lo = clamp(int2(floor((uv - radius) * s.map_size - 0.5)) - 1, int2(0), int2(last));
-        int2 hi = clamp(int2(floor((uv + radius) * s.map_size - 0.5)) + 2, int2(0), int2(last));
-        int2 i0 = lo >> 3, i1 = hi >> 3;
+        int2 lo = clamp(int2(floor((uv - widest) * s.map_size - 0.5)) - 1, int2(0), int2(last));
+        int2 hi = clamp(int2(floor((uv + widest) * s.map_size - 0.5)) + 2, int2(0), int2(last));
+        int2 i0 = lo >> 4, i1 = hi >> 4;
         float m = 1.0;
         for (int y = i0.y; y <= i1.y; y++)
             for (int x = i0.x; x <= i1.x; x++)
-                m = min(m, min_map.read(uint2(x, y), 2).r);
-        if (m >= min(c.z - bias, 1.0)) return float4(float3(1.0 - strength * (1.0 - min(1.0, lit_by))), 1.0);
+                m = min(m, min_map.read(uint2(x, y), 3).r);
+        if (m >= min(c.z - bias + length(slope) * widest, 1.0)) return float4(float3(1.0 - strength * (1.0 - min(1.0, lit_by))), 1.0);
+    }
+    // As soft as on the ground: the farther what hides the light, the wider the edge (`scenery_shadow`).
+    float2 turn = turned(pixel);
+    float gaps = 0.0, hiding = 0.0;
+    for (int i = 0; i < SEARCHED; i++) {
+        float2 o = widest * on_disc(i, SEARCHED, turn);
+        float own = c.z - bias + dot(slope, o), z = map.sample(nearest, uv + o);
+        if (z < own) { gaps += (own - z) / s.inv_range; hiding += 1.0; }
     }
     float shadowed = 0.0;
-    for (int j = -2; j <= 2; j++)
-        for (int i = -2; i <= 2; i++)
-            shadowed += 1.0 - map.sample_compare(lit, uv + float2(i, j) * 0.5 * radius, min(c.z - bias, 1.0));
-    shadowed /= 25.0;
+    if (hiding > 0.0) {
+        float radius = clamp(s.light_size * gaps / hiding / texel_world, BODY_EDGE.x, BODY_EDGE.y) * texel;
+        for (int i = 0; i < LOOKED_UP; i++) {
+            float2 o = radius * on_disc(i, LOOKED_UP, turn);
+            shadowed += 1.0 - map.sample_compare(lit, uv + o, min(c.z - bias + dot(slope, o), 1.0));
+        }
+        shadowed *= faces / float(LOOKED_UP);
+    }
     // What is no caster (a chest) takes shadows as the floor it stands on does: not from who stands on a platform above.
     if (!found && shadowed > 0.0 && s.perspective == 0 && !under_bridge(p, s)) {
         uint whose = shadow_of(owners, uv, s);

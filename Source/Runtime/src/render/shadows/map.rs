@@ -921,7 +921,7 @@ fn mesh_faces_timed(faces: Option<MeshFaces>, count: i32) {
             fr.owners.extend(std::iter::repeat_n(object, 3 * corners.len()));
             let outward = groups.groups.as_chunks::<3>().0.iter().zip(swapped.iter()).map(|(&[a, b, c], &swap)| if swap { [a, c, b] } else { [a, b, c] });
             fr.triangles.extend(outward.clone().flatten().map(|g| camera[g as usize]));
-            vertex_facing_into(model, outward, &ma, ta, &mb, tb, LAST_LIGHT.get(), &mut fr.facing);
+            vertex_facing_into(model, outward, &ma, ta, &mb, tb, LAST_LIGHT.get(), lit_apart(), &mut fr.facing);
         });
     });
     if crate::state().log_shadow {
@@ -1084,9 +1084,9 @@ pub(crate) fn inverse3(m: &[f32; 9]) -> Option<([f32; 9], f32)> {
 /// (height into screen y and depth), so camera space has no true angles there; the light goes
 /// into the model through the inverse of camera = A · (B · p + b) + a.
 /// `model`: each position once; `faces`: each face's corners among them, wound outward. Appended to
-/// `out`, one value a corner.
+/// `out`, one value a corner. `boxes`: a box's sides each have their own normal, not one rounded over its edges.
 #[allow(clippy::too_many_arguments)]
-fn vertex_facing_into(model: &[[f32; 3]], faces: impl Iterator<Item = [u32; 3]> + Clone, ma: &[f32; 9], ta: [f32; 3], mb: &[f32; 9], tb: [f32; 3], light: Option<Light>, out: &mut Vec<f32>) {
+fn vertex_facing_into(model: &[[f32; 3]], faces: impl Iterator<Item = [u32; 3]> + Clone, ma: &[f32; 9], ta: [f32; 3], mb: &[f32; 9], tb: [f32; 3], light: Option<Light>, boxes: bool, out: &mut Vec<f32>) {
     let m = mul3(ma, mb);
     let (Some(light), Some((inv, det))) = (light, inverse3(&m)) else {
         out.extend(faces.flatten().map(|_| 1.0));
@@ -1113,6 +1113,15 @@ fn vertex_facing_into(model: &[[f32; 3]], faces: impl Iterator<Item = [u32; 3]> 
         Light::Point(l) => Err(apply(&inv, sub(l, t))),
         Light::Direction(d) => Ok(unit(apply(&inv, d))),
     };
+    if boxes && is_box(model, faces.clone()) {
+        for corners in faces {
+            let [a, b, c] = corners.map(|g| model[g as usize]);
+            let n = unit(cross(sub(b, a), sub(c, a)).map(|x| x * sign));
+            out.extend([a, b, c].map(|p| dot(n, toward.unwrap_or_else(|at| unit(sub(at, p))))));
+        }
+        NORMAL_SUMS.set(sums);
+        return;
+    }
     // The answer at each position takes its normal's sum's place.
     for (sum, &p) in sums.iter_mut().zip(model) {
         let l = match toward {
@@ -1123,6 +1132,27 @@ fn vertex_facing_into(model: &[[f32; 3]], faces: impl Iterator<Item = [u32; 3]> 
     }
     out.extend(faces.flatten().map(|g| sums[g as usize][0]));
     NORMAL_SUMS.set(sums);
+}
+
+/// Whether all faces of a mesh lie along each other or at right angles (a crate).
+fn is_box(model: &[[f32; 3]], faces: impl Iterator<Item = [u32; 3]>) -> bool {
+    let mut first: Option<[f32; 3]> = None;
+    faces.map(|corners| corners.map(|g| model[g as usize])).all(|[a, b, c]| {
+        let n = cross(sub(b, a), sub(c, a));
+        let long = dot(n, n).sqrt();
+        if long <= 0.0 {
+            return true;
+        }
+        let n = n.map(|x| x / long);
+        let along = dot(*first.get_or_insert(n), n).abs();
+        !(0.1..=0.98).contains(&along)
+    })
+}
+
+/// Whether the light at each pixel shades the bodies, and not this pass.
+fn lit_apart() -> bool {
+    let s = crate::state();
+    s.model_light && s.smooth_models
 }
 
 /// How dark a fully shadowed pixel gets (the twin times 1 − this), and how far nearer the light
@@ -1380,7 +1410,7 @@ fn shadow_pass(own: bool) -> bool {
             },
             fine_scenery: m.fine_scenery() as u32,
             only_clouds: 0,
-            lit_apart: (s.model_light && s.smooth_models) as u32,
+            lit_apart: lit_apart() as u32,
             unused: 0,
             along: [floor.along[0], floor.along[1], floor.along[2], 1.0 / floor.light_height],
             beside: [floor.beside[0], floor.beside[1], floor.beside[2], 1.0 / floor.unit],
@@ -2144,7 +2174,7 @@ mod tests {
         let mut places = vec![[0.0; 3]; groups.count];
         groups.groups.iter().zip(model).for_each(|(&g, &p)| places[g as usize] = p);
         let mut out = Vec::new();
-        vertex_facing_into(&places, groups.groups.as_chunks::<3>().0.iter().copied(), ma, ta, mb, tb, light, &mut out);
+        vertex_facing_into(&places, groups.groups.as_chunks::<3>().0.iter().copied(), ma, ta, mb, tb, light, false, &mut out);
         out
     }
 

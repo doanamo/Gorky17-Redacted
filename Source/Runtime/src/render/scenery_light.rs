@@ -24,7 +24,8 @@
 //! in its colour, and brighter than the backdrop, to lift the figure off it. The shader finds the
 //! outline in the bodies the pass draws (`Renderer::draw_outlines`) and fades the light
 //! where the light above is dark: a leg in a hard shadow has none. It goes by the mean of the cells
-//! in view at that moment, not the running one.
+//! in view at that moment, not the running one. With the light at each pixel (model_light.metal, `back_light`) it goes by how
+//! the surface is turned instead, the outline only telling folds inside the body from its edge.
 //!
 //! **What is lit:** on the location's screen, what `object_draw` draws for a character's body
 //! (the dinghy and other actors too, and a dying one's fade-out), the weapon in its hands and an

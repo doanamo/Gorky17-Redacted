@@ -65,6 +65,14 @@ static float3 held(float3 t, float bright, float strength) {
     return t / whole * exp(x);
 }
 
+// How much of the rim light a surface turned to `n` gets: a light beside and a little behind the body, that grows around it
+// toward its edge. So a crate's flat side has one light all over, and a body no line along its outline.
+static float back_light(constant Shading &s, float3 n) {
+    float3 from = normalize(float3(s.rim_from.x, -s.rim_from.y, -0.15));
+    float toward = saturate((dot(n, from) + 0.1) / 1.1);
+    return toward * toward * (1.0 - saturate(n.z));
+}
+
 // How much light a surface as rough as `rough` throws back from `to_light` toward the viewer (GGX, its
 // height-correlated shadowing joined with the division).
 static float glint(float3 n, float3 to_light, float rough) {
@@ -77,7 +85,7 @@ static float glint(float3 n, float3 to_light, float rough) {
 }
 
 // The model's colour `c` (the game's light on its skin) with the light, the materials and the place's colour.
-static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint> outlines, texture2d<float> slopes, texture2d<float> surfaces) {
+static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint> outlines, texture2d<float> slopes, texture2d<float> surfaces, thread float &edge) {
     constexpr sampler smooth(coord::normalized, address::repeat, filter::linear, mip_filter::linear);
     constant Look &l = s.look;
     float materials = l.on.y;
@@ -89,6 +97,7 @@ static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint>
     if ((uint(l.up.w) & 1) != 0) n = normalize(in.normal);
     else { n = normalize(cross(across, down)); if (n.z < 0.0) n = -n; }
     float3 plain = n;
+    edge = 0.0;
 
     Material m = { float2(0.0), 0.0, 0.0, 0.0, 0.0 };
     if (materials > 0.0) {
@@ -99,6 +108,8 @@ static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint>
         float3 r1 = cross(down, plain), r2 = cross(plain, across);
         float turned = dot(across, r1) < 0.0 ? -1.0 : 1.0;
         float3 to_u = turned * (u.x * r1 + u.y * r2), to_v = turned * (v.x * r1 + v.y * r2);
+        // Seen from the side, relief would turn the surface away from the viewer: dark and pale specks along the outline.
+        m.slope *= smoothstep(0.05, 0.55, plain.z);
         n = normalize(plain - m.slope.x * to_u / max(length(to_u), 1e-9) - m.slope.y * to_v / max(length(to_v), 1e-9));
         // The cloth's grain, gone before it is finer than a pixel.
         float fine = 1.0 - smoothstep(0.35, 0.8, max(length(u), length(v)) * 640.0);
@@ -118,6 +129,7 @@ static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint>
     }
 
     float open = l.on.x > 0.0 && l.on.w > 0.0 ? shadowing(s, outlines, in.position.xyz, plain) : 1.0;
+    edge = back_light(s, normalize(mix(plain, n, 0.5))) * open;
     float facing = dot(n, l.light.xyz), sky = dot(n, l.up.xyz) * 0.5 + 0.5;
     float3 around = AROUND + m.soft * AROUND_SOFT;
     float3 lit = saturate((facing + around) / (1.0 + around));
