@@ -42,7 +42,7 @@ pub(super) struct ModelDraw {
     normals: Option<(Buffer, usize)>,
     uv: Option<(Buffer, usize)>,
     /// The world's shift on the screen (`Renderer::world`).
-    shift: [f32; 2],
+    pub(super) shift: [f32; 2],
 }
 
 /// Lists written one after the other into one buffer, each where the GPU may be told to start.

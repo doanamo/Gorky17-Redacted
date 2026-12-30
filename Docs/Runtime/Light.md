@@ -447,7 +447,14 @@ Direct3D (Metal) only, in battles, with the shadow maps. Modules: `render/lights
   around a light amid the casters, one picture for a light outside. A new light that casts shadows takes the same ones.
 - **A fire's wide edge needs many points** (16 to search, 32 to look up): with half of them its shadow is all grain.
 - **Who holds the light throws no shadow from it:** a burning body's light lies within it, and it would put all around it in the dark.
-- **The painted scenery is lit as level ground,** as its depths come in steps; the bodies by their slopes.
+- **The painted scenery is lit as level ground,** as its depths come in steps; the bodies by which way they face.
+- **A smoothed body faces as its own normals say** (`fragment_effect_normals`): the depths know only the flat triangles it is made of, whose edges
+  cut the light on a beret or a hood in straight lines, with teeth where slopes come from blocks of pixels. So while something glows the
+  frame's smooth models are drawn once more, at the light's half resolution, normals and depths only; a pixel at an outline takes the
+  neighbour's whose depth fits. What has no normals (a weapon, a crate, any body with `--no-model-light`) is lit by the slopes of its depths.
+- **A light close by is around a body, not on one side of it** (`EFFECT_AROUND`): a burning body's stands within it, and the way there turns
+  about within a few pixels of its skin, which drew a line across the neck. The nearer, the less the facing counts. Check:
+  `--level 01__port_trabant --repair-items "1200;state Sullivan 1"`, frame 1280.
 - **The painted scenery blocks the two strongest lights** by its depths: from each pixel steps go toward the light, and where
   the way runs behind what is seen there, it is in shadow. Only the fronts of things are known, so all count as about a
   metre thick (`EFFECT_THICK`): unlimited, a pillar would shade all that lies behind it on screen, however far. The first and last quarter metre

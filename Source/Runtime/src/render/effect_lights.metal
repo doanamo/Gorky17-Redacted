@@ -78,6 +78,7 @@ static float effect_shadow(depthcube_array<float> cubes, uint cube, float3 way, 
 // than such things are thick: only their fronts are known, and further behind the way is free again.
 constant int EFFECT_STEPS = 28;
 constant float EFFECT_THICK = 1.1;      // metres
+constant float EFFECT_AROUND = 0.7;     // metres: how near a light is around a body rather than on one side of it
 static float effect_scenery(float3 p, float3 to, float away, float jitter, const device float4 *smooth, constant ShadowParams &s, constant EffectLights &e) {
     // Clear of the surface itself and of the light, whose own place may lie in what burns.
     float start = 0.25, end = away - 0.35;
@@ -98,8 +99,33 @@ static float effect_scenery(float3 p, float3 to, float away, float jitter, const
     return 1.0 - hidden;
 }
 
+// The smooth models of the frame once more, at the pixels the light is worked out at: which way their smoothed surfaces face, in the
+// viewer's axes, 0 for one without normals.
+fragment float4 fragment_effect_normals(Out in [[stage_in]]) { return float4(length_squared(in.normal) > 0.0 ? normalize(in.normal) : float3(0.0), 1.0); }
+
+// Which way the body seen at `p` with depth `d` faces, in metres of the camera's space: that model's normal here, or at an outline of
+// a pixel beside this one; 0 where no smooth model is seen (a weapon, a crate).
+static float3 effect_normal(uint2 here, float d, float3 p, texture2d<float> normals, depth2d<float> depths, constant EffectLights &e) {
+    float3 n = float3(0.0);
+    float least = 0.2;      // metres
+    int2 last = int2(normals.get_width() - 1, normals.get_height() - 1);
+    for (int i = 0; i < 9; i++) {
+        int k = (i + 4) % 9;        // its own first
+        uint2 at = uint2(clamp(int2(here) + int2(k % 3 - 1, k / 3 - 1), int2(0), last));
+        float gap = abs(depths.read(at) - d) / e.metres[2];
+        if (gap >= least) continue;
+        least = gap;
+        n = normals.read(at).xyz;
+        if (i == 0 && gap < 0.04) break;
+    }
+    if (all(n == 0.0)) return n;
+    float3 toward = -normalize(p), right = normalize(float3(1.0, 0.0, 0.0) - toward * toward.x);
+    return normalize(right * n.x + cross(toward, right) * n.y + toward * n.z);
+}
+
 // The light on what is seen at every `scale`th pixel each way, and that pixel's depth (below 0 a body's), for `fragment_effect_upscale`.
 fragment float4 fragment_effect_lights(Plain in [[stage_in]], depth2d<float> depth [[texture(0)]], depthcube_array<float> cubes [[texture(1)]],
+                                       texture2d<float> normals [[texture(2)]], depth2d<float> normal_depths [[texture(3)]],
                                        texture2d<float> fine [[texture(5)]], texture2d<float> low [[texture(6)]],
                                        const device float *scenery [[buffer(0)]], constant ShadowParams &s [[buffer(1)]], constant float4 *feet [[buffer(2)]],
                                        constant Fit &f [[buffer(3)]], const device float4 *smooth [[buffer(4)]], constant float &scale [[buffer(5)]],
@@ -115,6 +141,11 @@ fragment float4 fragment_effect_lights(Plain in [[stage_in]], depth2d<float> dep
     // Over an outline the slope is of no surface.
     bool edge = max(length(dx), length(dy)) > 0.15;
     n = edge ? float3(0.0) : normalize(n + 1e-9);
+    // The depths of a smoothed body know only the flat faces it is made of, whose edges would cut its light.
+    if (body) {
+        float3 smooth_one = effect_normal(uint2(in.position.xy), d, p, normals, normal_depths, e);
+        if (any(smooth_one != 0.0)) { n = smooth_one; edge = false; }
+    }
     // The steps start unlike from pixel to pixel, or they would show as bands.
     float jitter = grain(in.position.xy);
     float2 turn = turned(in.position.xy);
@@ -126,6 +157,8 @@ fragment float4 fragment_effect_lights(Plain in [[stage_in]], depth2d<float> dep
         float3 to = -way / max(away, 1e-3);
         // A body by its slopes, wrapped around it a little; the painted scenery, whose depths come in steps, as level ground.
         float faces = body ? (edge ? 0.5 : saturate((dot(n, to) + 0.25) / 1.25)) : 0.4 + 0.6 * saturate(dot(float3(e.up), to));
+        // Close by, what glows is no point but all around: the way to a burning body's middle turns about within a few pixels of its skin.
+        if (body) faces = mix(0.5, faces, smoothstep(0.1, EFFECT_AROUND, away));
         float ends = 1.0 - share * share;
         float light = faces * ends * ends / (0.6 + 0.4 * away * away);
         int cube = int(e.colour[i].w);

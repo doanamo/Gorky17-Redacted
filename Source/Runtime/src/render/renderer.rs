@@ -3174,6 +3174,9 @@ impl Renderer {
         // A model faded as a whole is drawn twice, the same: once is enough.
         let solid = !blend.enabled && write && matches!(primitive, MTLPrimitiveType::Triangle);
         let number = if number == 0 && self.smaa_ahead() && (solid || light.is_some_and(|l| !l.over_body)) && crate::render::scenery_light::in_location() && self.outlines_ready(false) { NOBODY } else { number };
+        if let Some(m) = model.as_ref().filter(|m| solid && self.model_pass != ModelPass::Front && !m.model.normals.is_empty() && crate::state().effect_lights) {
+            self.effect_lights.models.push((m.model.clone(), m.shift));
+        }
         if number > 0 && self.model_pass != ModelPass::Front {
             self.smaa.drawn(vertices, bounds);
             if let Some(body) = self.outline_objects.get_mut(number as usize / 2 - 1).filter(|b| number != NOBODY && crate::render::flame::burns(b.object)) {
@@ -4682,6 +4685,7 @@ impl Renderer {
         self.end_frame();
         // The outlines are this frame's: a flame in the next, with no body drawn, must not find them.
         self.outline_objects.clear();
+        self.effect_lights.models.clear();
         let (f, b) = (self.target_index(front.surface), self.target_index(back.surface));
         match (f, b) {
             (Some(f), Some(b)) => {
