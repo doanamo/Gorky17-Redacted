@@ -437,6 +437,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "AI upscaler",
+        name: "ai-upscaler-frame-rate",
+        default: "game",
+        kind: Kind::Choice(&["game", "60", "30"]),
+        description: "The frames a second while assets are left to upscale. game: the game's own rate; only what you will soon need is upscaled, in the time that rate leaves free. 60 or 30: the game runs at no more than this until every asset of the whole game is upscaled, not only those you will soon need, then at its own rate again. A lower rate leaves far more time for upscaling and stays the same all the while. Needs upscaling while you play (above).",
+    },
+    Setting {
+        section: "AI upscaler",
         name: "ai-upscaler-loading-wait",
         default: "8",
         kind: Kind::Integer { min: 0, max: 120 },

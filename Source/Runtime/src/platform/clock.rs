@@ -122,14 +122,20 @@ impl Clock {
 
     /// The time between two refreshes where no display paces the game.
     pub fn period(&self) -> Duration {
-        Duration::from_secs(1) / self.refresh_hz as u32
+        Duration::from_secs(1) / self.rate() as u32
+    }
+
+    /// The refreshes a second now: fewer while the AI upscaler asks for it, as vsync.rs does with a display's.
+    fn rate(&self) -> u64 {
+        let most = if self.deterministic { None } else { crate::render::upscale_model::soon::frame_rate() };
+        self.refresh_hz.min(most.map_or(u64::MAX, u64::from))
     }
 
     /// Waits for the screen's next refresh (Flip with DDFLIP_WAIT, ddraw.rs): really, or by moving
     /// the virtual clock to it. Returns the refresh's number and its time since the start.
     pub fn wait_for_refresh(&mut self) -> (u64, Duration) {
         let now = if self.deterministic { self.now } else { self.started.elapsed() };
-        let (number, at) = next_refresh(now, self.refresh_hz);
+        let (number, at) = next_refresh(now, self.rate());
         if self.deterministic {
             self.now = at;
         } else if let Some(left) = at.checked_sub(self.started.elapsed()) {

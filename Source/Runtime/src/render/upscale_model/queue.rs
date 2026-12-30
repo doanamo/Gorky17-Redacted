@@ -63,6 +63,8 @@ pub enum Need {
     OtherIcons,
     /// The locations further on.
     Next,
+    /// All the others of the game, where `ai-upscaler-frame-rate` gives them the time.
+    Rest,
     /// Nothing asks for it any more, but it was begun.
     Left,
 }

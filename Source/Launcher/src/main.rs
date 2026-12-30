@@ -726,7 +726,7 @@ impl Launcher {
         }
 
         heading(ui, "While you play");
-        self.named_ui(ui, skin, &["ai-upscaler-while-playing", "ai-upscaler-loading-wait"]);
+        self.named_ui(ui, skin, &["ai-upscaler-while-playing", "ai-upscaler-frame-rate", "ai-upscaler-loading-wait"]);
     }
 
     /// How much of the second pass is made, where it is kept, and the buttons that make the rest or delete it.

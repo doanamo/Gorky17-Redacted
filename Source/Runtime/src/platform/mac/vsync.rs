@@ -27,6 +27,8 @@
 //! before it): at most 60 frames a second (30 in Low Power Mode), as playing draws no more;
 //! `Flip` says which screen it is (`set_menu`), the next refresh asks the link. Only the rate:
 //! multisampling and the filter stay as they are (`low_power_active` is not affected).
+//!
+//! **The AI upscaler** may ask for at most 60 or 30 until all is upscaled (`ai-upscaler-frame-rate`, soon.rs).
 
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, NSObject};
@@ -122,8 +124,8 @@ pub fn set_menu(menu: bool) {
 }
 
 /// The display link's rate: 10 a second in the background; else by power: 30 in Low Power Mode,
-/// 60 on battery, at most 120 on AC power (a 60 Hz display still gets its 60). Menus: at most 60.
-fn wanted_rate(background: bool, low_power: bool, on_ac: bool, menu: bool) -> u32 {
+/// 60 on battery, at most 120 on AC power (a 60 Hz display still gets its 60). Menus: at most 60. `most`: what the AI upscaler asks for.
+fn wanted_rate(background: bool, low_power: bool, on_ac: bool, menu: bool, most: Option<u32>) -> u32 {
     let power = if low_power {
         LOW_POWER_FPS
     } else if on_ac {
@@ -131,6 +133,7 @@ fn wanted_rate(background: bool, low_power: bool, on_ac: bool, menu: bool) -> u3
     } else {
         BATTERY_FPS
     };
+    let power = power.min(most.unwrap_or(u32::MAX));
     if background {
         BACKGROUND_FPS
     } else if menu {
@@ -251,7 +254,8 @@ fn look_at_power(link: &AnyObject, first: bool) {
     let capped = CAPPED.load(Ordering::Relaxed);
     let on_ac = ON_AC.load(Ordering::Relaxed);
     let menu = IN_MENU.load(Ordering::Relaxed);
-    let want = wanted_rate(slow_background(), capped, on_ac, menu);
+    let most = crate::render::upscale_model::soon::frame_rate();
+    let want = wanted_rate(slow_background(), capped, on_ac, menu, most);
     if !first && want == ASKED.load(Ordering::Relaxed) {
         return;
     }
@@ -271,6 +275,8 @@ fn look_at_power(link: &AnyObject, first: bool) {
         eprintln!("gorky17: Low Power Mode: at most {LOW_POWER_FPS} frames a second");
     } else if menu {
         eprintln!("gorky17: menu: at most {want} frames a second");
+    } else if most == Some(want) {
+        eprintln!("gorky17: until all assets are upscaled: at most {want} frames a second");
     } else if !first {
         eprintln!("gorky17: {} at most {want} frames a second", if on_ac { "on AC power:" } else { "on battery:" });
     }
@@ -375,12 +381,14 @@ mod tests {
 
     #[test]
     fn menus_at_60_a_second() {
-        assert_eq!(wanted_rate(false, false, true, false), 120, "AC power: at most 120");
-        assert_eq!(wanted_rate(false, false, false, false), 60, "battery");
-        assert_eq!(wanted_rate(false, true, true, false), 30, "Low Power Mode wins over AC");
-        assert_eq!(wanted_rate(false, false, true, true), 60, "menu on AC");
-        assert_eq!(wanted_rate(false, true, false, true), 30, "menu in Low Power Mode");
-        assert_eq!(wanted_rate(true, false, true, true), BACKGROUND_FPS, "background wins");
+        assert_eq!(wanted_rate(false, false, true, false, None), 120, "AC power: at most 120");
+        assert_eq!(wanted_rate(false, false, false, false, None), 60, "battery");
+        assert_eq!(wanted_rate(false, true, true, false, None), 30, "Low Power Mode wins over AC");
+        assert_eq!(wanted_rate(false, false, true, true, None), 60, "menu on AC");
+        assert_eq!(wanted_rate(false, true, false, true, None), 30, "menu in Low Power Mode");
+        assert_eq!(wanted_rate(true, false, true, true, None), BACKGROUND_FPS, "background wins");
+        assert_eq!(wanted_rate(false, false, true, false, Some(60)), 60, "until all assets are upscaled");
+        assert_eq!(wanted_rate(false, true, true, false, Some(60)), 30, "Low Power Mode wins over the upscaler's");
     }
 
     #[test]

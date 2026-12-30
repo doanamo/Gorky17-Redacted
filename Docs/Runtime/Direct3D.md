@@ -290,6 +290,10 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     - **Only what comes soon is made** (`soon.rs`), then the GPU rests: the rest of this chapter's locations and the next chapter's way in and main
       map. So the port brings the sewers and the museum, the museum the city, the city the laboratory. In the main menu it is the location
       last played (`Saves/Cache/Location.txt`), else the port. The launcher can still make everything.
+    - **With `--ai-upscaler-frame-rate 60` or `30`** everything else follows (`Need::Rest`), and the game keeps to that rate until all of it
+      is made (`soon::frame_rate`, used by vsync.rs and clock.rs), then returns to its own once. Capping it only while something soon needed
+      is missing would change the rate many times in a playthrough. At 60 the model gets most of each frame. A cache that is complete
+      at the start never caps it.
     - **What comes soon is read from the game's scripts** (`routes.rs`; `Datamine.md`, "How the game's content is stored"), so the
       nearest door and the nearest battle not fought yet come first. During a battle it is the plan of the location around it. The doors
       from the museum's middle level to the city and to its balcony arrive at different places: the nearer one's is made first.

@@ -65,6 +65,8 @@ pub struct Settings {
     pub kinds: Vec<Kind>,
     /// Missing pictures are made while the game is played, not only on loading screens and by the launcher.
     pub while_playing: bool,
+    /// The most frames a second until all pictures of the game are made (soon.rs). None: the game's own rate, and only those needed soon.
+    pub frame_rate: Option<u32>,
     /// The most a loading screen waits for the location's pictures.
     pub loading_wait: std::time::Duration,
     /// Where the pictures are kept.

@@ -7,6 +7,10 @@
 //! the laboratory. In a battle it is that of the location around it, whose background comes in too. In the main menu
 //! it is only the location last played (`LAST`), or the first.
 //!
+//! **With a frame rate of its own** (`ai-upscaler-frame-rate`) all the rest of the game follows, the later locations first: the game keeps
+//! to that rate (`frame_rate`; vsync.rs, clock.rs) until everything is made, then goes back to its own once and stays there. Resting
+//! between two locations would change the rate again and again.
+//!
 //! It is made anew when the party has walked some way, a battle was fought or the location changed. The portraits, the interface and the
 //! items' icons are few and needed anywhere: they are asked for once, at the start.
 //!
@@ -20,6 +24,7 @@ use super::{Kind, every_picture, finer, history, originals, settings};
 use settings::upscaler::{List, made_from};
 use std::collections::HashSet;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -45,6 +50,15 @@ struct Situation {
     party: Option<[i32; 2]>,
     /// The variables of the level's script that are 0.
     off: HashSet<String>,
+}
+
+/// Every picture of the game is made: once so, for the rest of the run.
+static ALL_MADE: AtomicBool = AtomicBool::new(false);
+
+/// The most frames a second now, for the upscaler's sake.
+pub fn frame_rate() -> Option<u32> {
+    let settings = settings()?;
+    settings.frame_rate.filter(|_| settings.while_playing && !ALL_MADE.load(Ordering::Relaxed) && !every_picture::runs())
 }
 
 static SITUATION: LazyLock<Mutex<Situation>> = LazyLock::new(Mutex::default);
@@ -104,6 +118,8 @@ enum What {
     Animations,
     /// Its characters' and objects' textures.
     Models,
+    /// Those of all models of the game.
+    AllModels,
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -120,7 +136,7 @@ impl Goal {
             What::Scenery(near) => (&[Kind::Backgrounds, Kind::AnimatedScenery], near),
             What::Background => (&[Kind::Backgrounds], None),
             What::Animations => (&[Kind::AnimatedScenery], None),
-            What::Models => (&[Kind::Textures], None),
+            What::Models | What::AllModels => (&[Kind::Textures], None),
         };
         history::Planned { kinds, need: self.need, order: self.order, near }
     }
@@ -129,6 +145,14 @@ impl Goal {
 /// The location loaded, or the main menu.
 pub fn here() -> String {
     situation().here.clone().unwrap_or_else(|| "menu".into())
+}
+
+/// All of the game: the location's own first, then the later ones, then those before it.
+fn rest(locations: &[String], centre: &str) -> Vec<Goal> {
+    let at = locations.iter().position(|l| l == centre).unwrap_or(0);
+    let scenery = locations[at..].iter().chain(&locations[..at]).map(|l| (l.clone(), What::Scenery(None)));
+    let models = [(String::new(), What::AllModels)];
+    models.into_iter().chain(scenery).enumerate().map(|(i, (location, what))| Goal { need: Need::Rest, order: i as u32, location, what }).collect()
 }
 
 /// What comes soon, the most important first.
@@ -177,8 +201,9 @@ pub fn print_plans() {
 /// Makes what comes soon for as long as the game runs, on a thread of its own.
 pub fn work() {
     let Some(settings) = settings() else { return };
+    let small = Counter::default();
     for (kind, source) in every_picture::small_pictures(false) {
-        finer::ask_to_keep(kind, every_picture::SMALL_PICTURE.into(), source, 0, None, Some(Ahead { need: Need::Left, order: 0, near: None }));
+        finer::ask_to_keep(kind, every_picture::SMALL_PICTURE.into(), source, 0, Some(small.one()), Some(Ahead { need: Need::Left, order: 0, near: None }));
     }
     let started = Instant::now();
     let cache = crate::upscaler_cache();
@@ -191,6 +216,11 @@ pub fn work() {
     tell(&list);
     let has_all = |list: &List| list.pictures.iter().map(|p| &p.location).filter(|l| !l.is_empty()).collect::<HashSet<_>>().into_iter().all(|l| originals::are_there(&cache, l));
     let mut run = if list.as_ref().is_some_and(has_all) { None } else { list_beside() };
+    let nothing_missing = |list: &List| list.pictures.iter().all(|p| !super::on(p.kind) || settings.kept(p.kind, &p.stem).exists());
+    if run.is_none() && list.as_ref().is_some_and(nothing_missing) {
+        ALL_MADE.store(true, Ordering::Relaxed);
+    }
+    let locations: Vec<String> = every_picture::locations().iter().map(|l| l.to_lowercase()).collect();
     let mut centre = std::fs::read_to_string(cache.join(LAST)).map_or(FIRST.into(), |name| name.trim().to_string());
     let mut last: Option<Situation> = None;
     let mut waited = false;
@@ -226,7 +256,10 @@ pub fn work() {
         }
         last = Some(now.clone());
         queue::plan_anew();
-        let goals = plan(&routes, &now, &centre);
+        let mut goals = plan(&routes, &now, &centre);
+        if frame_rate().is_some() {
+            goals.extend(rest(&locations, &centre));
+        }
         super::log(|| format!("the plan at {} {:?}: {}", now.here.as_deref().unwrap_or("the menu"), now.party, goals.iter().map(|g| format!("{:?} {} {} {}", g.need, g.order, g.location, named(&g.what))).collect::<Vec<_>>().join(", ")));
         history::plan(now.here.as_deref().unwrap_or(""), goals.iter().map(|g| (g.location.clone(), g.planned())));
         let Some(list) = &list else { continue };
@@ -237,11 +270,17 @@ pub fn work() {
             feed(goal, list, settings, &routes, &counter, &changed);
             !changed()
         });
-        while done && counter.left() > 0 && !changed() {
+        // All of the game is made only with the small ones too, and by the list of a run that has ended.
+        let whole = frame_rate().is_some() && run.is_none();
+        while done && (counter.left() > 0 || whole && small.left() > 0) && !changed() {
             std::thread::sleep(Duration::from_millis(500));
         }
         if done && !changed() {
             super::log(|| format!("all that comes soon is made, after {:.0} s", started.elapsed().as_secs_f64()));
+            if whole {
+                eprintln!("gorky17: every asset of the game is upscaled: the frame rate is the game's own again");
+                ALL_MADE.store(true, Ordering::Relaxed);
+            }
         }
     }
 }
@@ -253,6 +292,7 @@ fn named(what: &What) -> &'static str {
         What::Background => "background",
         What::Animations => "animations",
         What::Models => "models",
+        What::AllModels => "all models",
     }
 }
 
@@ -270,6 +310,16 @@ fn feed(goal: &Goal, list: &List, settings: &super::Settings, routes: &Routes, c
     if goal.what == What::Models {
         for (_, source) in every_picture::textures_of_models(&routes.models(&goal.location)) {
             ask(Kind::Textures, every_picture::TEXTURE.into(), source, 0, None);
+        }
+        return;
+    }
+    if goal.what == What::AllModels {
+        let missing: HashSet<&str> = list.pictures.iter().filter(|p| p.kind == Kind::Textures && !settings.kept(p.kind, &p.stem).exists()).map(|p| p.stem.as_str()).collect();
+        if !missing.is_empty() {
+            let all = every_picture::textures(every_picture::all_model_textures());
+            for (_, source) in all.into_iter().filter(|(_, source)| missing.contains(every_picture::stem(every_picture::TEXTURE, source).as_str())) {
+                ask(Kind::Textures, every_picture::TEXTURE.into(), source, 0, None);
+            }
         }
         return;
     }
