@@ -264,7 +264,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     the launcher's Delete cache removes files.
   - **In the background** (`queue.rs`): the pictures are made while the game runs, at 120, 60 or 30 frames a second, in what
     each frame leaves free (`headroom.rs`; `--log-ai-upscaler` tells its state each second). The GPU's work is cut into steps
-    of a few tenths of a millisecond, a few of them a frame. The order is decided in one place (`queue.rs`, `rank`): the location loaded last comes first, and in it what was asked for
+    of a few tenths of a millisecond, a few of them a frame. The order is decided in one place (`queue.rs`, `Rank`): the location loaded last comes first, and in it what was asked for
     first, with the animated scenery at the end, one object after the other. A small picture takes a smaller tile. `--save-screens`
     takes the time the queue would get: to see a fade, save few pictures.
     - **How much of the GPU is free can't be read off.** Metal's start and end times count a command buffer's waits, so the
@@ -278,6 +278,12 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
       map takes minutes, or waits for a menu or a lower rate.
     - **Memory:** a location's animated scenery stays on the GPU at 4×, 64 bytes for each of the original's pixels: hundreds
       of megabytes in `01_port`.
+  - **What the next location needs goes first:** from the start of a loading screen nothing of earlier locations is worked at, and the tile
+    being made is given back within a step of the GPU or a layer of the CPU, whose whole tile takes seconds. A picture's finished tiles are
+    kept and it goes on from there later, with the same result to the bit. Once the location is loaded its pictures are asked for,
+    those queued before move up to it, and the rest goes on after them when the location is shown. Without a loading screen (after a
+    battle) the last location's come first in the same way, as they are asked for. Check: walk into a battle with an empty cache
+    (`Battle.txt`, `--log-ai-upscaler`): the lines "a loading screen: N pictures wait" and "a tile given back", then the battle's map.
   - **Before a location is shown** (`ahead.rs`): its loading screen stays up to `--ai-upscaler-loading-wait` seconds for its map, animated
     scenery, models' textures and the heroes' portraits. There is no game to leave anything to then, so the model gets the whole
     GPU. With `--no-ai-upscaler-while-playing` this and the run below are the only times a picture is begun.

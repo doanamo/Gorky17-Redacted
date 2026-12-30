@@ -54,20 +54,30 @@ static START: AtomicU32 = AtomicU32::new(0);
 /// `start_loading_animation` has been called. Always lets the original run.
 pub fn start() -> Flow {
     end("another loading");
+    crate::render::upscale_model::loading_begins();
     START.store(LOADING_COUNTER.get(), Ordering::Relaxed);
     Flow::RunOriginal
 }
 
-/// `stop_loading_animation` has been called: holds the spinner, or waits for two full turns, then
-/// lets the original run.
+/// `stop_loading_animation` has been called: waits for the location's finer pictures, then holds the spinner, or waits
+/// for two full turns, then lets the original run.
 pub fn stop() -> Flow {
-    // First for the location's finer pictures, the game's own thread still turning the spinner.
+    // The game's own thread still turns the spinner.
     if LOADING_THREAD_ALIVE.get() && !crate::state().clock.is_deterministic() {
         crate::render::upscale_model::ahead::wait(|| {
             LOADING_DRAWING.set(true);
             crate::platform::threads::sleep(20);
         });
     }
+    let flow = hold_or_turn();
+    // Otherwise once the spinner is gone (`end`).
+    if !held() {
+        crate::render::upscale_model::loading_ends();
+    }
+    flow
+}
+
+fn hold_or_turn() -> Flow {
     if !crate::state().full_loading_spinner {
         return Flow::RunOriginal;
     }
@@ -145,6 +155,7 @@ fn hold(frames: u32, left: Duration) {
 /// Ends the hold, if there is one: the window shows the game's next frame.
 pub fn end(why: &str) {
     let Some(held) = HELD.lock().unwrap().take() else { return };
+    crate::render::upscale_model::loading_ends();
     let shown = crate::platform::mac::display::release();
     if crate::state().trace_game {
         let (count, longest) = shown.unwrap_or_default();

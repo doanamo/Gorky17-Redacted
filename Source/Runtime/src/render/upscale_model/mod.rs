@@ -31,7 +31,7 @@ pub mod tiles;
 mod weights;
 
 pub use network::Model;
-pub use queue::new_location;
+pub use queue::{loading_begins, loading_ends, new_location};
 pub use settings::upscaler::Kind;
 use std::path::PathBuf;
 use std::sync::OnceLock;

@@ -286,7 +286,7 @@ fn measure(pace: &mut [f64; 2]) -> Result<(), String> {
     let took = if processor {
         let engine = super::cpu::Engine::new(&network);
         let started = Instant::now();
-        engine.run(&tile, side);
+        engine.run(&tile, side, || false);
         started.elapsed()
     } else {
         let mut engine = super::gpu::Gpu::new(&crate::platform::mac::display::metal()?.device, &network, settings.full)?;

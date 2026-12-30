@@ -252,7 +252,7 @@ fn finished(start: Instant, limit: Duration) -> Duration {
 
 /// Whether the GPU's turns are so short that the CPU is about as fast.
 pub fn gpu_is_short() -> bool {
-    state().room < SHORT
+    !is_free() && state().room < SHORT
 }
 
 /// The cores the background may use now.

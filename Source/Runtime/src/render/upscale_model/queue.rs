@@ -1,8 +1,16 @@
 //! The pictures asked of the model (finer.rs), made in the background while the game runs, in what its frames leave
 //! free (headroom.rs), and kept in `Saves/Cache/` (cache.rs).
 //!
-//! **The order** (`rank`): the pictures of the location loaded last come first, each location's in the order they were asked
-//! for, but the sets shown only together (the animated scenery's) last, one after the other. The GPU's
+//! **The order** (`Rank`): the pictures of the location loaded last come first, each location's in the order they were asked
+//! for, but the sets shown only together (the animated scenery's) last, one after the other. One queued for an earlier
+//! location that the last one asks for too moves up to it, as if asked for only then.
+//!
+//! **Pausing:** a tile being made for an earlier location is given back as soon as there is one to make for the last
+//! (`gives_way`): the engines ask between their steps. What the picture has of its other tiles is kept, and it goes on from there
+//! when its turn comes. From the start of a loading screen (`loading_begins`) nothing of earlier locations is worked at
+//! at all: the GPU and the CPU are the loading's, then the new location's (ahead.rs), until it is shown (`loading_ends`).
+//!
+//! **The work:** the GPU's
 //! worker, the CPU's or both take their tiles one by one (with both, the CPU only while the GPU has little time: otherwise
 //! it is much the slower and slows the GPU down); a third thread puts the results together and packs them strip by strip, so that
 //! a picture never lies in memory whole. The workers and the engines' memory are gone once there was nothing to do for
@@ -20,6 +28,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 const IDLE: Duration = Duration::from_secs(20);
+/// A loading screen holds the others up for no longer than this, should its end not be told.
+const LOADING: Duration = Duration::from_secs(10);
 
 /// A picture asked for.
 pub struct Asked {
@@ -27,8 +37,16 @@ pub struct Asked {
     name: String,
     source: Source,
     wanted: Wanted,
+    rank: Rank,
+}
+
+/// The place in the order: the greatest comes first, among equals the one asked for first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+struct Rank {
+    /// The number of the location it was asked for in: of the last one first.
     location: u32,
-    set: u32,
+    /// Those shown only together (`finer::next_set`): the later the set the later, after those of none.
+    set: Reverse<u32>,
 }
 
 /// What it is wanted for.
@@ -41,7 +59,7 @@ pub enum Wanted {
 
 impl Asked {
     pub fn new(kind: Kind, name: String, source: Source, wanted: Wanted, set: u32) -> Asked {
-        Asked { kind, name, source, wanted, location: LOCATION.load(Ordering::Relaxed), set }
+        Asked { kind, name, source, wanted, rank: Rank { location: LOCATION.load(Ordering::Relaxed), set: Reverse(set) } }
     }
 }
 
@@ -52,19 +70,28 @@ struct Making {
     source: Source,
     tiles: Tiles,
     file: PathBuf,
-    location: u32,
-    set: u32,
-    /// The next tile to take.
-    next: AtomicUsize,
+    now: Mutex<Now>,
+}
+
+/// How it stands with one. Locked after `STATE` where both are.
+struct Now {
+    rank: Rank,
+    /// The tiles not taken, the next one last.
+    left: Vec<usize>,
     /// When the first was taken.
-    started: Mutex<Option<Instant>>,
-    wanted: Mutex<Vec<Wanted>>,
+    started: Option<Instant>,
+    wanted: Vec<Wanted>,
 }
 
 impl Making {
-    /// The one with the least comes first; among equals the one asked for first.
-    fn rank(&self) -> impl Ord {
-        (Reverse(self.location), self.set)
+    fn now(&self) -> MutexGuard<'_, Now> {
+        self.now.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Its rank, if there is a tile to take. `begin`: whether one may be begun now (`may_begin`).
+    fn waits(&self, begin: bool) -> Option<Rank> {
+        let now = self.now();
+        (!now.left.is_empty() && (begin || now.started.is_some())).then_some(now.rank)
     }
 }
 
@@ -82,12 +109,37 @@ struct State {
     /// The workers at a tile: as long as there is one the others stay.
     busy: usize,
     running: bool,
+    /// A loading screen is up, until then at the latest: only the last location's are made.
+    loading: Option<Instant>,
+}
+
+impl State {
+    /// The location whose pictures alone may be worked at now.
+    fn only(&self) -> Option<u32> {
+        self.loading.filter(|until| Instant::now() < *until).map(|_| LOCATION.load(Ordering::Relaxed))
+    }
 }
 
 /// A tile taken, until its worker drops it.
 struct Taken {
     making: Arc<Making>,
     tile: usize,
+}
+
+impl Taken {
+    /// The tile is not made now: it is the picture's next one again.
+    fn give_back(self) {
+        super::log(|| format!("{:?} {}: a tile given back, others come first", self.making.kind, self.making.name));
+        self.making.now().left.push(self.tile);
+    }
+
+    /// Whether another picture comes first by now, so that this tile should be given back.
+    fn gives_way(&self, settings: &Settings) -> bool {
+        let s = state();
+        let own = self.making.now().rank.location;
+        let begin = may_begin(settings);
+        s.only().is_some_and(|only| own != only) || s.making.iter().filter_map(|m| m.waits(begin)).any(|r| r.location > own)
+    }
 }
 
 impl Drop for Taken {
@@ -97,7 +149,7 @@ impl Drop for Taken {
     }
 }
 
-static STATE: Mutex<State> = Mutex::new(State { making: Vec::new(), busy: 0, running: false });
+static STATE: Mutex<State> = Mutex::new(State { making: Vec::new(), busy: 0, running: false, loading: None });
 static CHANGED: Condvar = Condvar::new();
 /// Counted up at each location loaded.
 static LOCATION: AtomicU32 = AtomicU32::new(0);
@@ -112,6 +164,27 @@ fn state() -> MutexGuard<'static, State> {
 /// A location is loaded: what is asked for from now on comes before what was.
 pub fn new_location() {
     LOCATION.fetch_add(1, Ordering::Relaxed);
+}
+
+/// A loading screen appears: everything queued or being made waits.
+pub fn loading_begins() {
+    if super::settings().is_none() || every_picture::runs() {
+        return;
+    }
+    new_location();
+    let mut s = state();
+    s.loading = Some(Instant::now() + LOADING);
+    super::log(|| {
+        let begun = s.making.iter().filter(|m| m.now().started.is_some()).count();
+        format!("a loading screen: {} pictures wait, {begun} of them begun", s.making.len())
+    });
+}
+
+/// The location is shown, or about to be: what waited goes on after its pictures.
+pub fn loading_ends() {
+    if state().loading.take().is_some() {
+        CHANGED.notify_all();
+    }
 }
 
 /// The calling thread leaves the fast cores to the game, unless there is none (every_picture.rs).
@@ -136,7 +209,7 @@ pub fn look_up(asked: mpsc::Receiver<Asked>) {
     let (Some(settings), true, Some(uploader)) = (super::settings(), super::model_is_there(), Uploader::new()) else { return };
     // The last map's key: every frame of its animated scenery needs it.
     let mut picture: (Weak<Vec<u32>>, u64) = (Weak::new(), 0);
-    for Asked { kind, name, source, wanted, location, set } in asked {
+    for Asked { kind, name, source, wanted, rank } in asked {
         if picture.0.upgrade().is_none_or(|p| !Arc::ptr_eq(&p, &source.picture)) {
             picture = (Arc::downgrade(&source.picture), cache::key(&source.picture));
         }
@@ -153,15 +226,25 @@ pub fn look_up(asked: mpsc::Receiver<Asked>) {
             continue;
         }
         let mut s = state();
-        if let Some(making) = s.making.iter().find(|m| m.file == file) {
-            making.wanted.lock().unwrap_or_else(|e| e.into_inner()).push(wanted);
+        if let Some(at) = s.making.iter().position(|m| m.file == file) {
+            let mut now = s.making[at].now();
+            now.wanted.push(wanted);
+            if rank.location > now.rank.location {
+                now.rank = rank;
+                drop(now);
+                // As if asked for only now: not before what the location asked for first.
+                let making = s.making.remove(at);
+                s.making.push(making);
+                CHANGED.notify_all();
+            }
             continue;
         }
         let tiles = Tiles::new(&source);
         if tiles.count() == 0 {
             continue;
         }
-        s.making.push(Arc::new(Making { kind, name, tiles, source, file, location, set, next: AtomicUsize::new(0), started: Mutex::new(None), wanted: Mutex::new(vec![wanted]) }));
+        let now = Mutex::new(Now { rank, left: (0..tiles.count()).rev().collect(), started: None, wanted: vec![wanted] });
+        s.making.push(Arc::new(Making { kind, name, tiles, source, file, now }));
         if !s.running {
             s.running = true;
             spawn("finer pictures queue", run);
@@ -237,7 +320,7 @@ fn run() {
         headroom::set_on(false);
         let mut s = state();
         // A worker that stopped leaves its picture unfinished: not taken up again.
-        s.making.retain(|m| m.next.load(Ordering::Relaxed) == 0);
+        s.making.retain(|m| m.now().started.is_none());
         if s.making.is_empty() {
             s.running = false;
             return;
@@ -253,8 +336,14 @@ fn may_begin(settings: &Settings) -> bool {
 /// Forgets the pictures not begun, if they may no longer be.
 pub fn forget() {
     if super::settings().is_some_and(|s| !may_begin(s)) {
-        state().making.retain(|m| m.next.load(Ordering::Relaxed) > 0);
+        state().making.retain(|m| m.now().started.is_some());
     }
+}
+
+/// The one of those `waiting` that comes first; `only`: of this location alone.
+fn first<T>(waiting: Vec<(Rank, T)>, only: Option<u32>) -> Option<T> {
+    // Of equals the last is the greatest: from behind it is the one asked for first.
+    waiting.into_iter().rev().filter(|(r, _)| only.is_none_or(|only| r.location == only)).max_by_key(|(r, _)| *r).map(|(_, m)| m)
 }
 
 /// The next tile for the worker `on`. None when there was none for `IDLE`.
@@ -262,14 +351,19 @@ fn take(on: On, settings: &Settings) -> Option<Taken> {
     let mut s = state();
     let mut since = Instant::now();
     loop {
-        let next = s.making.iter().filter(|m| m.next.load(Ordering::Relaxed) < m.tiles.count()).min_by_key(|m| m.rank()).filter(|m| may_begin(settings) || m.next.load(Ordering::Relaxed) > 0).cloned();
+        let (begin, only) = (may_begin(settings), s.only());
+        let waiting: Vec<(Rank, &Arc<Making>)> = s.making.iter().filter_map(|m| Some((m.waits(begin)?, m))).collect();
+        let left = !waiting.is_empty();
+        let next = first(waiting, only).cloned();
         let helps = on != On::Processor || settings.on != On::Both || headroom::gpu_is_short();
-        let left = next.is_some();
         if let Some(making) = next.filter(|_| helps) {
-            let tile = making.next.fetch_add(1, Ordering::Relaxed);
-            making.started.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Instant::now);
-            s.busy += 1;
-            return Some(Taken { making, tile });
+            let mut now = making.now();
+            if let Some(tile) = now.left.pop() {
+                now.started.get_or_insert_with(Instant::now);
+                drop(now);
+                s.busy += 1;
+                return Some(Taken { making, tile });
+            }
         }
         if s.busy > 0 || left {
             since = Instant::now();
@@ -285,7 +379,7 @@ fn gpu_worker(network: &Network, settings: &Settings, send: &mpsc::SyncSender<Do
     let mut frame = 0;
     // What the turns before left over, or took too much: milliseconds.
     let mut over = 0.0;
-    while let Some(taken) = take(On::Gpu, settings) {
+    'tiles: while let Some(taken) = take(On::Gpu, settings) {
         let (making, tile) = (&taken.making, taken.tile);
         engine.begin(&making.tiles.cut(&making.source, tile), making.tiles.side)?;
         while !engine.finished() {
@@ -293,6 +387,10 @@ fn gpu_worker(network: &Network, settings: &Settings, send: &mpsc::SyncSender<Do
             // Room too short for a step adds up over the frames.
             let mut left = room + f64::min(over, engine.next());
             while !engine.finished() && left >= engine.next() && Instant::now() < until {
+                if taken.gives_way(settings) {
+                    taken.give_back();
+                    continue 'tiles;
+                }
                 let took = objc2::rc::autoreleasepool(|_| engine.advance(left.min(headroom::slice())))?;
                 left -= took;
                 GPU_MICROSECONDS.fetch_add((took * 1e3) as u32, Ordering::Relaxed);
@@ -311,7 +409,10 @@ fn cpu_worker(network: &Network, settings: &Settings, send: &mpsc::SyncSender<Do
     while let Some(taken) = take(On::Processor, settings) {
         let (making, tile) = (&taken.making, taken.tile);
         let engine = engine.get_or_insert_with(|| cpu::Engine::new(network));
-        let fine = engine.run(&making.tiles.cut(&making.source, tile), making.tiles.side);
+        let Some(fine) = engine.run(&making.tiles.cut(&making.source, tile), making.tiles.side, || taken.gives_way(settings)) else {
+            taken.give_back();
+            continue;
+        };
         if send.send(Done { making: making.clone(), tile, on: On::Processor, fine }).is_err() {
             break;
         }
@@ -353,7 +454,10 @@ fn put_together(results: mpsc::Receiver<Done>, uploader: &Uploader, settings: &S
             warn(format!("{}: {e}", making.file.display()));
             continue;
         }
-        let wanted = std::mem::take(&mut *making.wanted.lock().unwrap_or_else(|e| e.into_inner()));
+        let (wanted, started) = {
+            let mut now = making.now();
+            (std::mem::take(&mut now.wanted), now.started)
+        };
         hand_out(uploader, &making.file, &making.source, making.kind, &wanted, false);
         for wanted in wanted {
             if let Wanted::Kept(left) = wanted {
@@ -361,7 +465,7 @@ fn put_together(results: mpsc::Receiver<Done>, uploader: &Uploader, settings: &S
             }
         }
         if settings.log || making.kind == Kind::Backgrounds {
-            let took = making.started.lock().unwrap_or_else(|e| e.into_inner()).map_or(0.0, |t| t.elapsed().as_secs_f64());
+            let took = started.map_or(0.0, |t| t.elapsed().as_secs_f64());
             let (w, h) = making.source.asked();
             eprintln!("gorky17: finer {:?} {} {w}x{h} made by {:?} in {took:.1} s: {} tiles of {} on the GPU, {} on the CPU", making.kind, making.name, settings.model, part.made[0], making.tiles.side, part.made[1]);
         }
@@ -376,7 +480,7 @@ fn log() {
     let done = TILES_DONE.swap(0, Ordering::Relaxed);
     let (pictures, tiles) = {
         let s = state();
-        (s.making.len(), s.making.iter().map(|m| m.tiles.count().saturating_sub(m.next.load(Ordering::Relaxed))).sum::<usize>())
+        (s.making.len(), s.making.iter().map(|m| m.now().left.len()).sum::<usize>())
     };
     if done == 0 && pictures == 0 {
         return;
@@ -393,4 +497,21 @@ fn log() {
         s.cores,
         GPU_MICROSECONDS.swap(0, Ordering::Relaxed) as f64 / 1e3,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_location_comes_first() {
+        let rank = |location, set| Rank { location, set: Reverse(set) };
+        let waiting = || vec![(rank(1, 0), "old"), (rank(2, 7), "water"), (rank(2, 0), "map"), (rank(2, 0), "texture"), (rank(2, 3), "lamp")];
+        assert_eq!(first(waiting(), None), Some("map"));
+        assert_eq!(first(waiting().split_off(4), None), Some("lamp"));
+        assert_eq!(first(vec![(rank(2, 7), "water"), (rank(2, 3), "lamp"), (rank(1, 0), "old")], None), Some("lamp"));
+        // While one is loaded the others' wait, even if there is nothing else.
+        assert_eq!(first(waiting(), Some(1)), Some("old"));
+        assert_eq!(first(waiting(), Some(3)), None);
+    }
 }

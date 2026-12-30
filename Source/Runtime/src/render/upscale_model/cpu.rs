@@ -80,13 +80,17 @@ impl Engine {
         Engine { channels, mean: network.mean, shifted: network.shifted, layers: layers.into_iter().flatten().collect(), base: network.base }
     }
 
-    /// `picture` (`n` × `n`, 0xRRGGBB, `n` a multiple of `STEP`) `SCALE` times as large each way.
-    pub fn run(&self, picture: &[u32], n: usize) -> Vec<u32> {
+    /// `picture` (`n` × `n`, 0xRRGGBB, `n` a multiple of `STEP`) `SCALE` times as large each way. None if `stop`, asked before
+    /// each layer, says so.
+    pub fn run(&self, picture: &[u32], n: usize, stop: impl Fn() -> bool) -> Option<Vec<u32>> {
         let mut between: Vec<Vec<f32>> = self.channels.iter().map(|c| vec![0.0f32; n * n * c]).collect();
         self.picture_in(picture, n, &mut between[0]);
         // Takes the place of a picture whose old values are still needed while the new ones are made.
         let mut spare = Vec::new();
         for layer in &self.layers {
+            if stop() {
+                return None;
+            }
             match layer {
                 Ready::Convolve { conv, from, to, finish } => {
                     let in_place = matches!(finish, Finish::Attention(with) | Finish::Add(with) | Finish::Gate(with) if with == to);
@@ -132,7 +136,7 @@ impl Engine {
                 *o = value(0) << 16 | value(1) << 8 | value(2);
             }
         });
-        fine
+        Some(fine)
     }
 
     /// The source as the first layer takes it.

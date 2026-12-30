@@ -2,6 +2,8 @@
 //! no longer than the setting `ai-upscaler-loading-wait`. Meanwhile there is no game to leave anything to, so the
 //! model has the whole GPU and CPU (headroom.rs). What isn't done by then is made while the game is played.
 //!
+//! They are asked for even if the wait is 0: so they come before all that is left of earlier locations (queue.rs).
+//!
 //! These are the location's map, its animated scenery, the textures of its models and the heroes' portraits.
 
 use super::{Kind, every_picture, finer, headroom, queue, settings};
@@ -41,7 +43,7 @@ impl Drop for Left {
 /// Part of the hook on `stop_loading_animation`: the location is loaded, its loading screen still up. `turn` lets it go on
 /// for a moment.
 pub fn wait(turn: impl Fn()) {
-    let Some(settings) = settings().filter(|s| !s.loading_wait.is_zero() && !every_picture::runs()) else { return };
+    let Some(settings) = settings().filter(|s| (s.while_playing || !s.loading_wait.is_zero()) && !every_picture::runs()) else { return };
     let started = Instant::now();
     let counter = Counter::default();
     headroom::set_free(true);
@@ -50,12 +52,12 @@ pub fn wait(turn: impl Fn()) {
     for (kind, name, source, set) in crate::render::background_plane::model_sources().into_iter().chain(models).chain(heroes) {
         finer::ask_to_keep(kind, name, source, set, counter.one());
     }
-    let asked = counter.left();
+    let (asked, asking) = (counter.left(), started.elapsed());
     while counter.left() > 0 && started.elapsed() < settings.loading_wait {
         turn();
     }
     let left = counter.left();
     headroom::set_free(false);
     queue::forget();
-    super::log(|| format!("the loading screen stayed {:.2} s for {asked} pictures, {left} left", started.elapsed().as_secs_f64()));
+    super::log(|| format!("the loading screen stayed {:.2} s for {asked} pictures, {left} left; {:.0} ms of it to ask for them", started.elapsed().as_secs_f64(), asking.as_secs_f64() * 1e3));
 }
