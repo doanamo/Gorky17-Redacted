@@ -930,6 +930,7 @@ fn set_up_upscaler() {
         (Kind::Textures, on("--ai-upscaled-textures")),
         (Kind::Portraits, on("--ai-upscaled-portraits")),
         (Kind::ItemIcons, on("--ai-upscaled-item-icons")),
+        (Kind::Interface, on("--ai-upscaled-interface")),
     ];
     set_up(Settings {
         model,

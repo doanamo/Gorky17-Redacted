@@ -183,19 +183,31 @@ fn join_menu(all: &mut [(String, Source)]) {
     }
 }
 
-/// The portraits and the items' icons; `heroes`: only the heroes' portraits.
-pub fn small_pictures(heroes: bool) -> Vec<(Kind, Source)> {
-    if !runs() && !super::on(Kind::Portraits) && (heroes || !super::on(Kind::ItemIcons)) {
+/// Common's sprite sets that are no part of the interface as the window draws it: the cursor, the fonts and the captions.
+const NOT_INTERFACE: [&str; 3] = ["mouse.spr", "fonts.spr", "intro.spr"];
+/// The set of the panel over a location.
+const PANEL: &str = "game_box.spr";
+
+/// The portraits, the items' icons and the interface's sprites; `soon`: only those a location shows at once, the heroes'
+/// portraits and the panel.
+pub fn small_pictures(soon: bool) -> Vec<(Kind, Source)> {
+    if !runs() && ![Kind::Portraits, Kind::ItemIcons, Kind::Interface].into_iter().any(super::on) {
         return Vec::new();
     }
     let Some(mut sprites) = archive("common", "sprite.dat") else { return Vec::new() };
     let mut all = Vec::new();
-    for file in sprites.names().iter().filter(|n| n.starts_with("icons\\") && n.ends_with(".spr")) {
+    for file in sprites.names().iter().filter(|n| n.ends_with(".spr") && !NOT_INTERFACE.contains(&n.as_str())) {
         let Some(frames) = sprites.read(file).ok().and_then(|data| crate::platform::mac::cursor::file_frames(&data)) else { continue };
-        if heroes && frames.len() != crate::render::portraits::HERO_FRAMES.len() {
+        let is_icon = file.starts_with("icons\\");
+        if soon && if is_icon { frames.len() != crate::render::portraits::HERO_FRAMES.len() } else { file != PANEL } {
             continue;
         }
-        let looks = crate::render::portraits::looks_of(&frames).or_else(|| Some(vec![crate::render::item_icons::look_of(&frames)?]));
+        if !is_icon {
+            let sources = frames.iter().flat_map(|f| crate::render::pictures::whole_look(f, Kind::Interface).model_sources());
+            all.extend(sources.map(|(size, colours)| (Kind::Interface, Source { picture: Arc::new(colours), size, part: None })));
+            continue;
+        }
+        let looks = crate::render::portraits::looks_of(&frames).or_else(|| crate::render::item_icons::looks_of(&frames));
         for look in looks.into_iter().flatten() {
             let Some(kind) = look.by_model else { continue };
             all.extend(look.model_sources().into_iter().map(|(size, colours)| (kind, Source { picture: Arc::new(colours), size, part: None })));

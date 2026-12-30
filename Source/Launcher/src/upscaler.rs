@@ -39,7 +39,7 @@ struct Run {
 struct Counted {
     of: String,
     at: Instant,
-    counts: Option<[Count; 5]>,
+    counts: Option<[Count; settings::upscaler::Kind::ALL.len()]>,
     /// The cache's bytes, and those of pictures made another way.
     size: (u64, u64),
 }
@@ -65,7 +65,7 @@ impl Upscaler {
 
     /// Every kind's count for the settings in `document`, none while there is no list for them, and the cache's size
     /// in bytes: all of it, and what was made with another model or precision.
-    pub fn counts(&mut self, document: &Document, game: &Path) -> (Option<[Count; 5]>, (u64, u64)) {
+    pub fn counts(&mut self, document: &Document, game: &Path) -> (Option<[Count; settings::upscaler::Kind::ALL.len()]>, (u64, u64)) {
         let on = |setting: &str| document.get(setting) == "true";
         let [model, precision, runs_on] = ["ai-upscaler", "ai-upscaler-precision", "ai-upscaler-runs-on"].map(|s| document.get(s));
         let made_from = upscaler::made_from(game, on);

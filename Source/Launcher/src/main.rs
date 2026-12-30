@@ -730,7 +730,7 @@ impl Launcher {
     }
 
     /// How much of the second pass is made, where it is kept, and the buttons that make the rest or delete it.
-    fn cache_ui(&mut self, ui: &mut egui::Ui, skin: &Skin, is_on: bool, counts: Option<[settings::upscaler::Count; 5]>, size: u64) {
+    fn cache_ui(&mut self, ui: &mut egui::Ui, skin: &Skin, is_on: bool, counts: Option<[settings::upscaler::Count; settings::upscaler::Kind::ALL.len()]>, size: u64) {
         let task = self.upscaler.task();
         let wanted = settings::upscaler::Kind::ALL.into_iter().filter(|k| k.wanted(|s| self.document.get(s) == "true"));
         let total = counts.map(|counts| wanted.fold(settings::upscaler::Count::default(), |sum, kind| {

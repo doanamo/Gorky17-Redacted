@@ -19,8 +19,10 @@
 //!
 //! **Looks** (`Look`): a frame with how its shape is made (a portrait's fade and finer frame, a
 //! shadow's alpha), made once per decoded frame and keyed by its pixels; the window upscales a
-//! look once for each size it is drawn at, whatever part of it is drawn.
+//! look once for each size it is drawn at, whatever part of it is drawn. The AI upscaler's picture of
+//! it, once made, takes that one's place (`Look::by_model`).
 
+use bridge::interface::MOUSE_SPRITES;
 use bridge::sprites::{Rect, SPRITE_CLIP, SPRITE_TARGET, SpriteSet, sprite_shadow_draw};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -64,7 +66,7 @@ pub struct Look {
     pub alpha: Option<Vec<u8>>,
     /// A finer picture of the whole frame, drawn instead where the window has the pixels.
     pub detail: Option<Detail>,
-    /// A portrait or an item's icon: the model makes it finer still (upscale_model/finer.rs).
+    /// A portrait, an item's icon or a sprite of the interface: the model makes it finer still (upscale_model/finer.rs).
     pub by_model: Option<Kind>,
 }
 
@@ -165,6 +167,22 @@ pub fn look(frame: &Arc<Frame>, make: impl FnOnce() -> Look) -> Arc<Look> {
 /// A frame's plain look: opaque where it has a pixel.
 pub fn plain(frame: &Arc<Frame>) -> Arc<Look> {
     look(frame, || Look::new(frame.clone(), false, None, None))
+}
+
+/// The look of `set`'s `frame` (decoded `f`) if it is one of the interface's, or an item's large picture, and the model makes
+/// it finer. None for the cursor, and for a portrait or an icon that isn't to be drawn again (`special`).
+pub fn interface(set: SpriteSet, frame: u32, f: &Arc<Frame>) -> Option<Arc<Look>> {
+    let kind = match crate::render::item_icons::is_large(set, frame) {
+        true => Kind::ItemIcons,
+        false if MOUSE_SPRITES.get() == Some(set) || crate::render::portraits::is_portrait(set) || crate::render::item_icons::is_item(set) => return None,
+        false => Kind::Interface,
+    };
+    crate::render::upscale_model::on(kind).then(|| look(f, || whole_look(f, kind)))
+}
+
+/// A frame as it is, made finer as one of `kind`.
+pub fn whole_look(frame: &Arc<Frame>, kind: Kind) -> Look {
+    Look::new(frame.clone(), false, None, None).by_model(kind)
 }
 
 /// Something the game or the port drew, as the window draws it again.
@@ -271,7 +289,7 @@ pub fn draw_interface(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<R
         captured.push((f, part));
         return true;
     }
-    let look = special(set, frame, &f).unwrap_or_else(|| plain(&f));
+    let look = special(set, frame, &f).or_else(|| interface(set, frame, &f)).unwrap_or_else(|| plain(&f));
     note(Some(look), part, (x, y), [1.0; 4])
 }
 

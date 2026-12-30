@@ -4,7 +4,7 @@
 //!
 //! They are asked for even if the wait is 0: so they come before all that is left of earlier locations (queue.rs).
 //!
-//! These are the location's map, its animated scenery, the textures of its models and the heroes' portraits.
+//! These are the location's map, its animated scenery, the textures of its models, the heroes' portraits and the panel.
 
 use super::{Kind, every_picture, finer, headroom, queue, settings};
 use std::sync::Arc;
@@ -48,8 +48,8 @@ pub fn wait(turn: impl Fn()) {
     let counter = Counter::default();
     headroom::set_free(true);
     let models = every_picture::textures(every_picture::loaded_textures()).into_iter().map(|(_, s)| (Kind::Textures, every_picture::TEXTURE.to_string(), s, 0));
-    let heroes = every_picture::small_pictures(true).into_iter().map(|(kind, s)| (kind, every_picture::SMALL_PICTURE.to_string(), s, 0));
-    for (kind, name, source, set) in crate::render::background_plane::model_sources().into_iter().chain(models).chain(heroes) {
+    let small = every_picture::small_pictures(true).into_iter().map(|(kind, s)| (kind, every_picture::SMALL_PICTURE.to_string(), s, 0));
+    for (kind, name, source, set) in crate::render::background_plane::model_sources().into_iter().chain(models).chain(small) {
         finer::ask_to_keep(kind, name, source, set, counter.one());
     }
     let (asked, asking) = (counter.left(), started.elapsed());

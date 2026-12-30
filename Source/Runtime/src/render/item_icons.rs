@@ -44,10 +44,20 @@ fn item_sizes(large: (usize, usize), icon: (usize, usize)) -> bool {
     (30..=80).contains(&icon.0) && (16..=48).contains(&icon.1) && 2 * large.0 >= 3 * icon.0 && large.1 >= icon.1
 }
 
+/// Whether `set` is an item's.
+pub fn is_item(set: SpriteSet) -> bool {
+    let size = |i: u32| set.frame(i).map(|(dims, _)| ((dims & 0x7fff) as usize, (dims >> 16) as usize));
+    set.frame_count().get() == 2 && size(LARGE).zip(size(ICON)).is_some_and(|(large, icon)| item_sizes(large, icon))
+}
+
 /// Whether `set`'s `frame` is an item's icon the window draws from its large picture.
 pub fn is_icon(set: SpriteSet, frame: u32) -> bool {
-    let size = |i: u32| set.frame(i).map(|(dims, _)| ((dims & 0x7fff) as usize, (dims >> 16) as usize));
-    enabled() && frame == ICON && set.frame_count().get() == 2 && size(LARGE).zip(size(ICON)).is_some_and(|(large, icon)| item_sizes(large, icon))
+    enabled() && frame == ICON && is_item(set)
+}
+
+/// Whether `set`'s `frame` is an item's large picture.
+pub fn is_large(set: SpriteSet, frame: u32) -> bool {
+    frame == LARGE && is_item(set)
 }
 
 /// `set`'s `frame` (decoded `f`) as an item icon's look, made once. None for any other sprite.
@@ -63,11 +73,11 @@ fn icon_look(f: &Arc<Frame>, large: Option<Frame>) -> Look {
     Look::new(f.clone(), false, None, detail).by_model(Kind::ItemIcons)
 }
 
-/// The look of the icon in an item's `frames`, all of its set's. None for any other set's.
-pub fn look_of(frames: &[Arc<Frame>]) -> Option<Look> {
+/// The looks of an item's `frames`, all of its set's: the icon's and the large picture's. None for any other set's.
+pub fn looks_of(frames: &[Arc<Frame>]) -> Option<Vec<Look>> {
     let [large, icon] = frames else { return None };
     let size = |f: &Frame| (f.width, f.height);
-    item_sizes(size(large), size(icon)).then(|| icon_look(icon, fit(icon, large)))
+    item_sizes(size(large), size(icon)).then(|| vec![icon_look(icon, fit(icon, large)), crate::render::pictures::whole_look(large, Kind::ItemIcons)])
 }
 
 /// The shadow of `set`'s `frame` (decoded `f`) as the window draws it, for the look of the game's

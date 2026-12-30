@@ -475,7 +475,14 @@ pub const SETTINGS: &[Setting] = &[
         name: "ai-upscaled-item-icons",
         default: "true",
         kind: Kind::Switch,
-        description: "Upscales the items' icons in the inventory, the battle panel and the item lists. Needs detailed item icons (Graphics). Off: only the first pass for them.",
+        description: "Upscales the items' icons in the inventory, the battle panel and the item lists, and their large pictures. Needs detailed item icons (Graphics). Off: only the first pass for them.",
+    },
+    Setting {
+        section: "AI upscaler",
+        name: "ai-upscaled-interface",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Upscales the interface: the battle panel, the inventory, windows, buttons and bars. Texts and the pointer are not part of it. Needs the upscaled interface (Graphics). Off: only the first pass for them.",
     },
     Setting {
         section: "Effects",

@@ -380,6 +380,11 @@
   upscaled once ("The interface drawn on the GPU"). Where the pass is painted instead (`--no-gpu-interface`,
   `--no-upscale-interface`, the original look) it is sharp, and at a render scale its pixels also go to the window as a
   layer at the window's resolution (`interface_layer`).
+- **The AI upscaler** (`ai-upscaled-interface`) makes every sprite of common's sprite.dat finer but the pointer, the
+  letters and the captions. Over the 3D scene its picture takes MetalFX's place in the sprite's look. On the other
+  screens each whole sprite, the 640×480 background too, is noted, taken out and drawn again as a portrait is
+  (`portraits::draw_interface`; "The portraits drawn again"); one drawn in part (a bar) stays in the picture MetalFX
+  upscales whole. The menu's own background is left out, as the menu's 3D lies over it. Made apart, the panel's pieces still join without a seam.
 - **MetalFX unavailable:** sharp, as the other filters.
 
 ## The portraits drawn again

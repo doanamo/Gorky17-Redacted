@@ -10,7 +10,8 @@
 //! (86×90 for dialogues, 51×70, 39×47 normal and greyed) or a speaker's or monster's one (86×90
 //! or 92×85). The items' pictures there have two frames.
 //!
-//! **Items' icons** (item_icons.rs) and their shadows (`draw_shadow`) take the same way.
+//! **Items' icons** (item_icons.rs) and their shadows (`draw_shadow`) take the same way, and the
+//! interface's other whole sprites where the AI upscaler makes them finer (`draw_interface`).
 //!
 //! **Finer small frames:** a hero's 39×47 frames (the battle panel, normal and greyed) are a
 //! coarser, separately coloured drawing of the dialogue frame's head. The window draws, in their
@@ -78,7 +79,7 @@ fn enabled() -> bool {
 }
 
 /// Whether `set` is a portrait set.
-fn is_portrait(set: SpriteSet) -> bool {
+pub fn is_portrait(set: SpriteSet) -> bool {
     has_portrait_sizes(set.frame_count().get(), |i| set.frame(i).map(|(dims, _)| ((dims & 0x7fff) as usize, (dims >> 16) as usize)))
 }
 
@@ -174,7 +175,7 @@ static PANEL_DRAWN: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
 static COVERED: Mutex<Option<[i32; 4]>> = Mutex::new(None);
 
 /// At most this many wait for the renderer: portraits drawn into no twin are dropped past it.
-const MAX_DRAWN: usize = 128;
+const MAX_DRAWN: usize = 512;
 
 /// Part of the hook on `draw_sprite_frame` (f_0041b920): a portrait's frame, or an item's icon
 /// (item_icons.rs), is drawn by the game and noted.
@@ -184,6 +185,23 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
     }
     let Some(f) = guest_frame(set, frame) else { return Flow::RunOriginal };
     let Some(look) = crate::render::pictures::special(set, frame, &f) else { return Flow::RunOriginal };
+    note(look, x, y, || draw_sprite_frame::original(set, x, y, frame, part))
+}
+
+/// Part of the hook on `draw_sprite_frame` (f_0041b920), after all else that takes one: on a screen the window otherwise upscales
+/// whole (the inventory; the menu, with the saves' window), a sprite the model makes finer (upscale_model/) is noted as a
+/// portrait is. Not one that fills the menu: the menu's 3D lies over it.
+pub fn draw_interface(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> Flow {
+    use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION, SCREEN_MENU};
+    let whole = match CURRENT_SCREEN.get() {
+        SCREEN_LOCATION => false,
+        SCREEN_MENU => set.frame(frame).is_some_and(|(dims, _)| (dims & 0x7fff, dims >> 16) != SCREEN),
+        _ => true,
+    };
+    if part.is_some() || !whole || !crate::render::pictures::interface_enabled() || crate::render::pictures::own_pictures() {
+        return Flow::RunOriginal;
+    }
+    let Some(look) = guest_frame(set, frame).and_then(|f| crate::render::pictures::interface(set, frame, &f)) else { return Flow::RunOriginal };
     note(look, x, y, || draw_sprite_frame::original(set, x, y, frame, part))
 }
 
@@ -230,20 +248,27 @@ fn note(look: Arc<Look>, x: i32, y: i32, draw: impl FnOnce()) -> Flow {
     };
     let clip = [SPRITE_CLIP.left().get(), SPRITE_CLIP.top().get(), SPRITE_CLIP.right().get(), SPRITE_CLIP.bottom().get()];
     let (w, h) = (f.width as i32, f.height as i32);
-    let read = |px: i32, py: i32| SPRITE_TARGET.pixel(px, py).map(|v| v.get());
-    let inside = |dx: i32, dy: i32| (clip[0]..=clip[2]).contains(&(x + dx)) && (clip[1]..=clip[3]).contains(&(y + dy));
-    let mut before = Vec::with_capacity((w * h) as usize);
-    for dy in 0..h {
-        for dx in 0..w {
-            before.push(if inside(dx, dy) { read(x + dx, y + dy) } else { None });
+    // The cell's columns and rows within the clip, and what is there now.
+    let (left, right) = ((clip[0] - x).clamp(0, w), (clip[2] + 1 - x).clamp(0, w));
+    let rows = (clip[1] - y).clamp(0, h)..(clip[3] + 1 - y).clamp(0, h);
+    let width = (right - left).max(0) as usize;
+    let read = || {
+        let mut all = Vec::with_capacity(width * rows.len());
+        for dy in rows.clone() {
+            if let Some(start) = SPRITE_TARGET.start() {
+                start.bytes((y + dy) * pitch as i32 + 2 * (x + left)).with_slice(width, |row| all.extend_from_slice(row));
+            }
         }
-    }
+        all
+    };
+    let before = read();
     draw();
-    let cell = before
-        .iter()
-        .enumerate()
-        .map(|(i, &b)| Some((b?, read(x + i as i32 % w, y + i as i32 / w)?)))
-        .collect();
+    let after = read();
+    let mut cell = vec![None; f.pixels.len()];
+    for (i, both) in before.into_iter().zip(after).enumerate() {
+        let (dx, dy) = (left as usize + i % width, rows.start as usize + i / width);
+        cell[dy * w as usize + dx] = Some(both);
+    }
     let clip = [clip[0] + column, clip[1] + row, clip[2] + column, clip[3] + row];
     let whole = Picture::new(Some(look), [0, 0, w, h], (x + column, y + row), clip, [1.0; 4]);
     let picture = Portrait { whole, shown: vec![false; f.pixels.len()] };

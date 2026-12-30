@@ -46,10 +46,12 @@ pub enum Kind {
     Textures,
     Portraits,
     ItemIcons,
+    /// A sprite of the panels, windows and buttons.
+    Interface,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [Kind::Backgrounds, Kind::AnimatedScenery, Kind::Textures, Kind::Portraits, Kind::ItemIcons];
+    pub const ALL: [Kind; 6] = [Kind::Backgrounds, Kind::AnimatedScenery, Kind::Textures, Kind::Portraits, Kind::ItemIcons, Kind::Interface];
 
     /// The setting that turns it on.
     pub fn setting(self) -> &'static str {
@@ -59,6 +61,7 @@ impl Kind {
             Kind::Textures => "ai-upscaled-textures",
             Kind::Portraits => "ai-upscaled-portraits",
             Kind::ItemIcons => "ai-upscaled-item-icons",
+            Kind::Interface => "ai-upscaled-interface",
         }
     }
 
@@ -120,7 +123,7 @@ pub const COLOURS: [&str; 3] = ["full-colour", "deblock-scenery", "smooth-mcfadd
 pub fn made_from(game: &Path, on: impl Fn(&str) -> bool) -> String {
     let game = std::fs::canonicalize(game).unwrap_or_else(|_| game.to_path_buf());
     let colours = COLOURS.map(|s| on(s).to_string()).join(" ");
-    format!("2 {colours} {}", game.display())
+    format!("3 {colours} {}", game.display())
 }
 
 impl List {
@@ -176,7 +179,7 @@ pub struct Count {
 }
 
 /// Every kind's count (in `Kind::ALL`'s order), by the files in the `cache`.
-pub fn count(cache: &Path, list: &List, way: Way) -> [Count; 5] {
+pub fn count(cache: &Path, list: &List, way: Way) -> [Count; Kind::ALL.len()] {
     let there = Kind::ALL.map(|kind| {
         let files = std::fs::read_dir(cache.join(kind.folder())).into_iter().flatten().flatten();
         files.map(|f| f.file_name().to_string_lossy().into_owned()).collect::<HashSet<_>>()
@@ -184,7 +187,7 @@ pub fn count(cache: &Path, list: &List, way: Way) -> [Count; 5] {
     let processor = way.runs_on == "cpu";
     let tile = model(way.model).map_or(0.0, |m| m.tile[if processor { 2 } else { (way.precision == "full") as usize }]);
     let pace = Some(list.pace[processor as usize]).filter(|p| *p > 0.0).unwrap_or(1.0);
-    let mut counts = [Count::default(); 5];
+    let mut counts = [Count::default(); Kind::ALL.len()];
     for p in &list.pictures {
         let kind = p.kind as usize;
         counts[kind].all += 1;

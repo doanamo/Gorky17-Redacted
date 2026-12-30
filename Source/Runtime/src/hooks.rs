@@ -393,6 +393,7 @@ pub fn install() {
             match cursor::draw(set, moved, y, frame, part) {
                 // The interface's other sprites, drawn again on the GPU (render/pictures.rs).
                 Flow::RunOriginal if crate::render::pictures::draw_interface(set, moved, y, frame, part) => Flow::Done(()),
+                Flow::RunOriginal if let done @ Flow::Done(()) = crate::render::portraits::draw_interface(set, moved, y, frame, part) => done,
                 Flow::RunOriginal if moved != x => {
                     sprites::draw_sprite_frame::original(set, moved, y, frame, part);
                     Flow::Done(())
