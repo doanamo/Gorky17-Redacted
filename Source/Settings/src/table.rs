@@ -1581,7 +1581,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "quieter-pain-gods",
         default: "true",
         kind: Kind::Switch,
-        description: "Lets the Pain Gods, the winged monsters, shriek one at a time, at least 4 seconds apart and half as loud, while they wait in a battle. Off: as the original, each shrieks every few seconds at full volume, several without a pause.",
+        description: "Lets the Pain Gods, the winged monsters, shriek one at a time, at least 3 to 7 seconds apart (at random) and half as loud, while they wait in a battle. Off: as the original, each shrieks every few seconds at full volume, several without a pause.",
     },
     Setting {
         section: "Audio",
