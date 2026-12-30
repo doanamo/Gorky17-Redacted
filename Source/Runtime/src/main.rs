@@ -74,8 +74,8 @@
 //!                      pictures upscaled outside the game, where the folder has one; where not, the scenery's own
 //!                      colours are written there to make it from (render/scenery_pictures.rs)
 //!   --scenery-model <file>  Metal (a study): the locations' scenery upscaled by the model
-//!                      4xNomosWebPhoto_RealPLKSR, its safetensors file, each time a location
-//!                      loads, which waits for it (render/nomos/)
+//!                      4xNomosWebPhoto_RealPLKSR, its safetensors file, the first time a location
+//!                      loads, which waits for it; then kept in Saves/Cache/Scenery (render/nomos/)
 //!   --scenery-model-on <gpu|cpu>  what runs that model (default gpu); the picture is the same
 //!   --headless         a --background run that leaves the 3D models out of the picture, by far the
 //!                      most of its work (the Software Renderer draws the rest): for what the log

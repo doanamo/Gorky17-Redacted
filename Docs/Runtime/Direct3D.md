@@ -231,13 +231,17 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     picture where it changes nothing; how far it differs is its shape. That way unchanged parts neither show a seam nor
     flicker. In the original's art `01_port`'s fire at 1504, 606 lies about 3 pixels beside the map: sharper pictures
     show the edges of its rectangle more.
-  - **In the game itself** (`--scenery-model FILE`, `render/nomos/`): the same network without a library, each time a
-    location loads, on the GPU or the CPU (`--scenery-model-on`), from the author's safetensors file. Nearly all its work
+  - **In the game itself** (`--scenery-model FILE`, `render/nomos/`): the same network without a library, the first time
+    a location loads, on the GPU or the CPU (`--scenery-model-on`), from the author's safetensors file. Nearly all its work
     is convolutions, and both engines take the same two exact shortcuts: Winograd's F(4×4, 3×3) for the 3×3 ones, a
     quarter of the multiplications, and the Fourier transform for the 17×17 ones, about an eightieth. On the GPU the
     multiplications are then the smaller part and the order in memory decides: what neighbouring threads read has to
     lie together. Half precision is enough there (Winograd's points in full precision gain nothing). The CPU's result is
     Core ML's to within 2 of 255, the GPU's rarely 10 off.
+  - **What it made is kept** in `Saves/Cache/Scenery/`, a file a map, named by its colours, the model's file and `MADE`
+    (`cache.rs`): raise `MADE` when the engines change the picture. Packed without loss to about half of 3 bytes a pixel,
+    a file is read far faster than its map is upscaled, and a damaged one is made again. Nothing removes files no
+    longer used.
   - **General libraries don't do this:** Burn computes the convolutions plainly and took four times as long as our GPU
     engine, and Core ML is only about a quarter faster than it.
   - **A tile's size and place change its result** a little, as the group normalization works on the whole tile: a part made

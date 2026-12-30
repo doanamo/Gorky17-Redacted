@@ -17,8 +17,8 @@
 //! to `X_Y-wxh-HASH.bgra` when the map is made and has none: the game's 565 values widened, the
 //! fourth byte 255, or 0 where transparent.
 //!
-//! With `--scenery-model` the map's picture is made by the model itself when the location loads
-//! (nomos/), its animated scenery upscaled as usual.
+//! With `--scenery-model` the map's picture is made by the model itself the first time the location
+//! loads (nomos/), its animated scenery upscaled as usual.
 
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -49,11 +49,13 @@ pub fn background_loaded(name: &[u8]) {
 /// The picture for the map loaded now (`w` × `h`, its colours `values`), 0xAARRGGBB, `SCALE` times
 /// as large each way. None without the option, or where the folder has none.
 pub fn picture(device: &Retained<ProtocolObject<dyn MTLDevice>>, (w, h): (usize, usize), values: &[u32]) -> Option<Vec<u32>> {
-    if let Some(model) = crate::state().scenery_model.as_ref() {
-        return crate::render::nomos::upscale(model, crate::state().scenery_model_on_cpu, device, (w, h), values);
-    }
-    let folder = crate::state().scenery_pictures.as_ref()?;
     let name = NAME.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let s = crate::state();
+    if let Some(model) = s.scenery_model.as_ref() {
+        let kept = s.files.saves_folder().join("Cache").join("Scenery");
+        return crate::render::nomos::picture(&name, &kept, model, s.scenery_model_on_cpu, device, (w, h), values);
+    }
+    let folder = s.scenery_pictures.as_ref()?;
     let frames = folder.join(format!("{name}-{w}x{h}"));
     write_frames(&frames);
     *FRAMES.lock().unwrap_or_else(|e| e.into_inner()) = None;

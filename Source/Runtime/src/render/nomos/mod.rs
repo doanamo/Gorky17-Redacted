@@ -5,8 +5,10 @@
 //! the weights (weights.rs) and give the same picture but for rounding.
 //!
 //! The map is upscaled in tiles, as the network's group normalization works on a whole picture: each
-//! tile overlaps its neighbours by twice `EDGE`, faded over the middle half. Loading waits for it.
+//! tile overlaps its neighbours by twice `EDGE`, faded over the middle half. Loading waits for it,
+//! once: the picture is then kept in `Saves/Cache/Scenery/` (cache.rs).
 
+mod cache;
 mod cpu;
 mod fourier;
 #[allow(unsafe_code)] // Metal
@@ -18,7 +20,10 @@ mod weights;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::MTLDevice;
+use std::path::Path;
 use weights::{SCALE, Weights};
+
+type Device = Retained<ProtocolObject<dyn MTLDevice>>;
 
 /// A tile's side and its margin to each side, in map pixels.
 const TILE: usize = 512;
@@ -29,17 +34,38 @@ enum Engine {
     Gpu(Box<gpu::Gpu>),
 }
 
-/// The map (`w` × `h`, 0xAARRGGBB) `SCALE` times as large each way by the model in `file`, on the processor
-/// (`on_cpu`) or on `device`. None, with a warning, if the file isn't the model's or the GPU fails.
-pub fn upscale(file: &std::path::Path, on_cpu: bool, device: &Retained<ProtocolObject<dyn MTLDevice>>, (w, h): (usize, usize), values: &[u32]) -> Option<Vec<u32>> {
+/// The map `name` (`w` × `h`, 0xAARRGGBB) `SCALE` times as large each way: as kept in the folder `kept`, or
+/// made by the model in `file` and kept there. None, with a warning, if the file isn't the model's or the
+/// GPU fails.
+pub fn picture(name: &str, kept: &Path, file: &Path, on_cpu: bool, device: &Device, size: (usize, usize), values: &[u32]) -> Option<Vec<u32>> {
     let started = std::time::Instant::now();
-    let warn = |e: String| eprintln!("gorky17: warning: scenery model: {e}");
     let bytes = std::fs::read(file).map_err(|e| warn(format!("{}: {e}", file.display()))).ok()?;
+    let (w, h) = size;
+    let kept = kept.join(format!("{name}-{w}x{h}-{:016x}.g17p", cache::key(&bytes, values)));
+    if let Some(picture) = cache::read(&kept, (w * SCALE, h * SCALE)) {
+        eprintln!("gorky17: scenery model: {} loaded in {:.2} s", kept.display(), started.elapsed().as_secs_f64());
+        return Some(picture);
+    }
     let Some(weights) = Weights::read(&bytes) else {
         warn(format!("{} is not 4xNomosWebPhoto_RealPLKSR", file.display()));
         return None;
     };
-    let mut engine = if on_cpu { Engine::Cpu(cpu::Cpu::new(&weights)) } else { Engine::Gpu(Box::new(gpu::Gpu::new(device, &weights).map_err(warn).ok()?)) };
+    let picture = upscale(&weights, on_cpu, device, size, values)?;
+    match cache::write(&kept, w * SCALE, &picture) {
+        Ok(()) => eprintln!("gorky17: scenery model: kept as {}", kept.display()),
+        Err(e) => warn(format!("{}: {e}", kept.display())),
+    }
+    Some(picture)
+}
+
+fn warn(e: String) {
+    eprintln!("gorky17: warning: scenery model: {e}");
+}
+
+/// The map upscaled, on the processor (`on_cpu`) or on `device`.
+fn upscale(weights: &Weights, on_cpu: bool, device: &Device, (w, h): (usize, usize), values: &[u32]) -> Option<Vec<u32>> {
+    let started = std::time::Instant::now();
+    let mut engine = if on_cpu { Engine::Cpu(cpu::Cpu::new(weights)) } else { Engine::Gpu(Box::new(gpu::Gpu::new(device, weights).map_err(warn).ok()?)) };
     let ready = started.elapsed().as_secs_f64();
     let (tiles_x, tiles_y) = (tiles(w), tiles(h));
     let (fine_w, fine_h) = (w * SCALE, h * SCALE);
