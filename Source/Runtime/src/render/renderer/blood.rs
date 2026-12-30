@@ -12,6 +12,11 @@ const ROOM: usize = 128;
 const WIDE: f32 = 2.2;
 /// No particle is drawn with a smaller radius, in twin pixels: thinner instead.
 const LEAST: f32 = 0.75;
+/// Blood in flight is drawn larger than life, as true to size it is lost in the picture: this many times its
+/// radius, and from afar at least as large as this many of the game's pixels for a ball of 1 cm (smaller ones by the
+/// root of their size, so that specks stay specks).
+const LARGER: f32 = 1.3;
+const FROM_AFAR: f32 = 0.62;
 
 #[derive(Default)]
 pub(super) struct Blood {
@@ -157,9 +162,9 @@ impl Renderer {
         let Some((_, sum, over)) = self.blood_pipelines() else { return };
         let fit = self.shifted_fit(self.world_shift.unwrap_or([0.0; 2]));
         let (sx, sy) = (fit[0] / cols() as f32, fit[1] / H as f32);
-        // In twin pixels, none too small for them.
+        // In twin pixels, none too small for them or for the eye.
         let drops: Vec<Drawn> = drops.iter().map(|d| {
-            let radius = d.radius * sy;
+            let radius = (d.radius * LARGER).hypot(FROM_AFAR * d.thick.sqrt()) * sy;
             let drawn = radius.max(LEAST);
             // (A vertex's pixel centre is half a pixel further, as Direct3D's.)
             Drawn { at: [(d.at[0] + 0.5 + fit[4]) * sx, (d.at[1] + 0.5 + fit[5]) * sy], radius: drawn, along: [d.along[0] * sx, d.along[1] * sy], thick: d.thick * (radius / drawn).powi(2), ..*d }

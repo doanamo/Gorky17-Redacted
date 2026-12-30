@@ -40,7 +40,7 @@ pub const TILE: f32 = METRES_TALL / 2.0;
 /// The most hits whose blood is in flight at once: the oldest lands at once.
 const MOST: usize = 12;
 /// How long a speck in flight is drawn along its way, in seconds, as a picture is exposed for a moment.
-const EXPOSED: f32 = 0.007;
+const EXPOSED: f32 = 0.016;
 
 /// The corners of the battle's tiles, for the ground's painted height over the battle's floor.
 pub const CORNERS: usize = TILES + 1;

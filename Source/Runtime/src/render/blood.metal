@@ -138,15 +138,17 @@ vertex BloodPoint vertex_blood_drop(uint id [[vertex_id]], uint drop [[instance_
     o.off = corners[id] * float2(o.reach + BLOOD_WIDE, BLOOD_WIDE);
     float2 at = float2(d.at) + along + (way * o.off.x + float2(-way.y, way.x) * o.off.y) * d.radius - s.first;
     o.position = float4(at / s.size * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
-    // Drawn out along its way it is as much blood as before.
-    o.thick = d.thick / (1.0 + 0.8 * o.reach);
+    // Drawn out along its way it is thinner, though not by all of that: it would fade.
+    o.thick = d.thick / (1.0 + 0.45 * o.reach);
     o.depth = d.depth;
     return o;
 }
 
 fragment float2 fragment_blood_drop(BloodPoint in [[stage_in]], constant BloodSpray &s [[buffer(1)]], depth2d<float> depth [[texture(0)]]) {
     if (depth.read(uint2(in.position.xy + s.first)) < in.depth) discard_fragment();
-    float2 off = float2(max(abs(in.off.x) - in.reach, 0.0), in.off.y) / BLOOD_WIDE;
+    // Narrower toward its tail (`along` goes back the way it came), the more so the further it is drawn out: a drop, not a rod.
+    float tail = saturate((in.off.x + in.reach) / max(2.0 * in.reach, 1e-3)) * saturate(in.reach);
+    float2 off = float2(max(abs(in.off.x) - in.reach, 0.0), in.off.y) / (BLOOD_WIDE * (1.0 - 0.6 * tail));
     float near = saturate(1.0 - dot(off, off));
     float w = near * near * near;
     // How thick it is, and how much of a particle: the surface goes by the second, whatever the particle's size.
@@ -165,11 +167,12 @@ fragment float4 fragment_blood_spray(Plain in [[stage_in]], constant BloodSpray 
     float dy = sum.sample(near_edge, at + float2(0.0, 1.0)).r - sum.sample(near_edge, at - float2(0.0, 1.0)).r;
     float3 normal = normalize(float3(-dx, -dy, 0.55));
     float3 lamp = normalize(float3(-0.45, -0.65, 0.62));
-    float lit = 0.45 + 1.3 * sqrt(s.light.x);
+    // (Never less than most of a lit place's: in the dark it was lost against the ground.)
+    float lit = 0.76 + 0.8 * sqrt(s.light.x), shone = 0.20 + 1.3 * sqrt(s.light.x);
     float turned = 0.45 + 0.55 * saturate(dot(normal, lamp));
     float opaque = 1.0 - exp(-here.r * 3.2);
-    float3 colour = BLOOD_FRESH * mix(1.15, 0.6, smoothstep(0.4, 2.2, here.r)) * lit * turned;
-    colour += pow(saturate(dot(normal, normalize(lamp + float3(0.0, 0.0, 1.0)))), 40.0) * 0.5 * lit;
+    float3 colour = BLOOD_FRESH * mix(1.6, 0.8, smoothstep(0.4, 2.2, here.r)) * lit * turned;
+    colour += pow(saturate(dot(normal, normalize(lamp + float3(0.0, 0.0, 1.0)))), 40.0) * 0.35 * shone;
     float a = cover * mix(0.45, 0.97, opaque);
     return float4(pow(colour, 1.0 / 2.2) * a, a);
 }

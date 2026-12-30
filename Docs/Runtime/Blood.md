@@ -39,6 +39,10 @@ game's own blood is drawn.
   its own.
 - **Drawn as one surface:** the particles are summed up in a picture, tested against the scene's depth one by one, and where the sum passes a
   threshold there is liquid. It is laid over the scene after the bodies and before the volumetric fires.
+- **Drawn larger and brighter than life:** true to size a drop is a pixel or two wide, less from afar, and one lit as the ground is lost in the
+  dark and in the lens's blur. So each has a least size in the game's pixels (specks less, by the root of their size), and its red a floor
+  under its light; only its shine follows the place's light, as with a floor it looked like glass beads. Each is drawn out along its way
+  and narrows toward its tail, without which single ones were rods. What lands is the true amount.
 
 ## On the ground
 - **A thin film** on a sheet of cells of 9.4 mm over the battle's grid (32 tiles each way, 96 cells a tile), in patches of 64 × 64 made where blood
