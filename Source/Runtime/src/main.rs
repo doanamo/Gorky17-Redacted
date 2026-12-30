@@ -75,6 +75,9 @@
 //!                      colours are written there to make it from (render/scenery_pictures.rs)
 //!   --log-ai-upscaler  (with the setting ai-upscaler: render/upscale_model/) a line for each picture made, each loading
 //!                      screen's wait, and one a second: the game's frames, what they leave free and what was made of it
+//!   --log-upscaler-cache  writes what the AI upscaler kept, and what was on the screen before it was ready and why, to
+//!                      Logs/UpscalerCache.txt in the saves folder, as the player's own runs from the main checkout do by
+//!                      themselves (render/upscale_model/history.rs)
 //!   --ai-upscaler-cache <list|fill|plan>  a hidden run that goes through every location and ends: lists every picture there is to
 //!                      make for the launcher, or makes them all as the settings say, and keeps them in Saves/Cache
 //!                      (render/upscale_model/every_picture.rs). It writes nothing else into Saves/. plan: loads nothing, and prints
@@ -950,6 +953,17 @@ fn set_up_upscaler() {
         cache: upscaler_cache(),
         log: flag("--log-ai-upscaler"),
     });
+    if logs_upscaler_cache() {
+        let saves = &STARTUP.get().expect("started in main").saves;
+        render::upscale_model::history::start(saves.join("Logs/UpscalerCache.txt"));
+    }
+}
+
+/// Whether this run writes the AI upscaler's history: the player's own, from the main checkout. In a worktree, whose Saves/ is a link to
+/// the same folder, .git is a file.
+fn logs_upscaler_cache() -> bool {
+    let startup = STARTUP.get().expect("started in main");
+    render::upscale_model::history::is_written_by(&startup.args, startup.root.join(".git").is_dir())
 }
 
 /// Sets the runtime's state, once, before the game's first thread starts.

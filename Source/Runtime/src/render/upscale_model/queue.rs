@@ -24,7 +24,8 @@ use super::partly::Partly;
 use super::tiles::{Assembly, ROWS, Source, Tiles};
 use super::network::Network;
 use super::ahead::Left;
-use super::{Kind, On, Settings, cache, cpu, every_picture, gpu, headroom, warn};
+use super::history::{self, Event, Line};
+use super::{Kind, On, Settings, cache, cpu, every_picture, gpu, headroom, soon, warn};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak, mpsc};
@@ -120,6 +121,8 @@ impl Wanted {
 struct Making {
     kind: Kind,
     name: String,
+    /// Its file's name, without the model.
+    stem: String,
     source: Source,
     tiles: Tiles,
     file: PathBuf,
@@ -140,6 +143,35 @@ struct Now {
     /// When the first was taken.
     started: Option<Instant>,
     wanted: Vec<Wanted>,
+    past: Past,
+}
+
+/// What happened to it, for the history (history.rs).
+struct Past {
+    asked: Instant,
+    /// Its place in the order when nothing needed it yet.
+    planned: Option<(Need, u32)>,
+    /// How often a tile was given back, and what for the last time.
+    given_back: (u32, String),
+    /// The loading screen stayed as long as it may, and went without it.
+    in_vain: bool,
+    /// There was a file, but a damaged one.
+    damaged: bool,
+    missed: Option<Missed>,
+}
+
+/// It is on the screen, or was, without the model's picture.
+struct Missed {
+    /// The location, for how long that was shown, and how long the picture was missing by the last look.
+    here: String,
+    in_location: Duration,
+    missing: Duration,
+    looked: Instant,
+    /// How it stood then.
+    planned: Option<(Need, u32)>,
+    asked: Duration,
+    begun: Option<Duration>,
+    tiles: (usize, usize),
 }
 
 /// What the order depends on, as it is now.
@@ -203,6 +235,82 @@ impl Making {
         rank(self.kind, self.tiles.covers(tile), now, sight)
     }
 
+    /// The first of its places in the order.
+    fn place(&self, now: &Now, sight: Sight) -> Option<(Need, u32)> {
+        now.left.iter().chain(&now.open).map(|&t| self.rank(now, t, sight)).min().map(|r| (r.need, r.order))
+    }
+
+    /// The part of the map of a tile that is on the screen now but not made; anything, for a picture that is on no map.
+    fn missing(&self, now: &Now, sight: Sight) -> Option<[i32; 4]> {
+        let drawn = |w: &Wanted| matches!(w, Wanted::Shown(slot) if slot.upgrade().is_some_and(|s| s.is_missed()));
+        let mut missing = now.left.iter().chain(&now.open).map(|&t| self.tiles.covers(t));
+        if !on_a_map(self.kind) {
+            return missing.next().filter(|_| now.wanted.iter().any(drawn));
+        }
+        let [left, top, right, bottom] = sight.view.filter(|_| now.location == sight.location && now.wanted.iter().any(Wanted::is_shown))?;
+        missing.find(|covers| meet(*covers, [left + AROUND, top + AROUND, right - AROUND, bottom - AROUND]))
+    }
+
+    /// It is on the screen without the model's picture.
+    fn miss(&self, now: &mut Now, covers: [i32; 4]) {
+        let look = Instant::now();
+        if let Some(missed) = &mut now.past.missed {
+            // Not the time it wasn't on the screen.
+            missed.missing += look.duration_since(missed.looked).min(LOOK);
+            missed.looked = look;
+            return;
+        }
+        let (here, all) = (soon::here(), self.tiles.count());
+        now.past.missed = Some(Missed {
+            in_location: SHOWN.lock().unwrap_or_else(|e| e.into_inner()).map_or(Duration::ZERO, |t| t.elapsed()),
+            missing: Duration::ZERO,
+            looked: look,
+            planned: now.past.planned.or_else(|| history::planned(&here, self.kind, covers)),
+            asked: now.past.asked.elapsed(),
+            begun: now.started.map(|t| t.elapsed()),
+            tiles: (all - now.left.len() - now.open.len(), all),
+            here,
+        });
+    }
+
+    /// The line that tells how it was missing. None if it wasn't.
+    fn missed(&self, now: &mut Now, end: &'static str) -> Option<Line> {
+        let missed = now.past.missed.take()?;
+        let reason = match (missed.planned.is_some(), missed.begun.is_some()) {
+            (false, false) => "not planned",
+            (false, true) => "not planned, begun as it was needed",
+            (true, false) => "planned, not begun",
+            (true, true) => "planned, begun, not finished",
+        };
+        Some(Line {
+            missing: Some(missed.missing),
+            in_location: Some(missed.in_location),
+            tiles: missed.tiles,
+            end,
+            ..self.line(now, Event::Missed, missed.here, missed.planned, reason, missed.asked, missed.begun)
+        })
+    }
+
+    fn line(&self, now: &Now, event: Event, here: String, planned: Option<(Need, u32)>, reason: &'static str, asked: Duration, begun: Option<Duration>) -> Line {
+        let notes = [(now.past.in_vain, "the loading screen went without it"), (now.past.damaged, "its file was damaged")];
+        Line {
+            event,
+            here,
+            kind: self.kind,
+            stem: self.stem.clone(),
+            planned,
+            reason,
+            missing: None,
+            in_location: None,
+            asked,
+            begun,
+            tiles: (self.tiles.count(), self.tiles.count()),
+            given_back: now.past.given_back.clone(),
+            end: "-",
+            notes: notes.into_iter().filter(|n| n.0).map(|n| n.1).collect(),
+        }
+    }
+
     /// Its tile that comes first, if there is one to take. `begin`: whether one may be begun now (`may_begin`).
     fn waits(&self, begin: bool, sight: Sight) -> Option<(Rank, usize)> {
         let now = self.now();
@@ -255,9 +363,11 @@ struct Taken {
 
 impl Taken {
     /// The tile is not made now: it is the picture's next one again.
-    fn give_back(self) {
+    fn give_back(self, settings: &Settings) {
         super::log(|| format!("{:?} {}: a tile given back, others come first", self.making.kind, self.making.name));
+        let first = state().first(may_begin(settings), Sight::now()).map_or("a loading screen".into(), |(rank, _, m)| format!("{:?} {}", rank.need, m.stem));
         let mut now = self.making.now();
+        now.past.given_back = (now.past.given_back.0 + 1, first);
         now.left.push(self.tile);
         now.open.retain(|t| *t != self.tile);
     }
@@ -284,7 +394,12 @@ static STATE: Mutex<State> = Mutex::new(State { making: Vec::new(), busy: 0, run
 static CHANGED: Condvar = Condvar::new();
 /// Counted up at each location loaded.
 static LOCATION: AtomicU32 = AtomicU32::new(0);
-/// The part of the location's map in view.
+/// When the last loading screen went.
+static SHOWN: Mutex<Option<Instant>> = Mutex::new(None);
+/// The longest time between two looks at the screen that counts as missing (`Making::miss`).
+const LOOK: Duration = Duration::from_millis(500);
+/// The part of the location's map in view, and `AROUND` it: the party walks, so what comes into view next as well.
+const AROUND: i32 = 48;
 static VIEW: Mutex<Option<[i32; 4]>> = Mutex::new(None);
 /// Those asked for and not yet looked up.
 pub static ASKED: AtomicUsize = AtomicUsize::new(0);
@@ -298,15 +413,63 @@ fn state() -> MutexGuard<'static, State> {
 
 /// A location is loaded: what is asked for from now on is its own.
 pub fn new_location() {
+    if history::on() {
+        history::write(leave("the location was left first"));
+        *SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    }
     LOCATION.fetch_add(1, Ordering::Relaxed);
     *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// The part of the map in view now (left, top, right, bottom).
 pub fn look(view: [i32; 4]) {
-    // The party walks: what comes into view next as well.
-    const AROUND: i32 = 48;
     *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = Some([view[0] - AROUND, view[1] - AROUND, view[2] + AROUND, view[3] + AROUND]);
+}
+
+/// What the screen that goes away now was still missing.
+fn leave(end: &'static str) -> Vec<Line> {
+    let making = state().making.clone();
+    let missed = |m: Arc<Making>| {
+        let mut now = m.now();
+        let line = m.missed(&mut now, end);
+        now.past.in_vain = false;
+        line
+    };
+    making.into_iter().filter_map(missed).collect()
+}
+
+/// The same as the program ends: other threads may have been stopped anywhere.
+pub fn leave_last() {
+    let Some(making) = STATE.try_lock().ok().filter(|_| history::on()).map(|s| s.making.clone()) else { return };
+    let missed = |m: Arc<Making>| m.now.try_lock().ok().and_then(|mut now| m.missed(&mut now, "the game ended first"));
+    history::write_last(making.into_iter().filter_map(missed).collect());
+}
+
+/// Looks at what is on the screen without the model's picture, for the history.
+pub fn watch() {
+    let s = state();
+    if s.is_loading() {
+        return;
+    }
+    let sight = Sight::now();
+    for m in &s.making {
+        let mut now = m.now();
+        if let Some(covers) = m.missing(&now, sight) {
+            m.miss(&mut now, covers);
+        } else if now.past.missed.is_none() && now.location == sight.location && sight.view.is_some() && on_a_map(m.kind) {
+            // Of this map, but out of view: planned as what it is now.
+            now.past.planned = m.place(&now, sight).filter(|p| !p.0.is_urgent()).or(now.past.planned);
+        }
+    }
+}
+
+/// The loading screen goes though not all that is needed now is there.
+pub fn waited_in_vain() {
+    let sight = Sight::now();
+    for m in &state().making {
+        let mut now = m.now();
+        now.past.in_vain = now.location == sight.location && m.place(&now, sight).is_some_and(|p| p.0.is_urgent());
+    }
 }
 
 /// How many pictures the location shows at once still miss something, `need` or more important.
@@ -348,6 +511,7 @@ pub fn loading_begins() {
 pub fn loading_ends() {
     if state().loading.take().is_some() {
         CHANGED.notify_all();
+        *SHOWN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
     }
 }
 
@@ -393,12 +557,36 @@ fn look_one_up(Asked { kind, name, source, wanted, set, ahead }: Asked, settings
         Some((at, _, colours)) => cache::part_key(picture.1, *at, colours),
         None => picture.1,
     };
-    let file = settings.kept(kind, &cache::stem(&name, source.asked(), key));
+    let stem = cache::stem(&name, source.asked(), key);
+    let file = settings.kept(kind, &stem);
     let there = match &wanted {
         Wanted::Shown(_) => hand_out(uploader, &file, &source, kind, std::slice::from_ref(&wanted), true),
         Wanted::Kept(_) => file.exists(),
     };
-    if there || matches!(wanted, Wanted::Shown(_)) && !may_begin(settings) {
+    if there {
+        return;
+    }
+    let is_drawn = matches!(wanted, Wanted::Shown(_)) && ahead.is_none();
+    if matches!(wanted, Wanted::Shown(_)) && !may_begin(settings) {
+        if history::on() {
+            let line = Line {
+                event: Event::Missed,
+                here: soon::here(),
+                kind,
+                stem,
+                planned: None,
+                reason: "not made while playing (setting)",
+                missing: None,
+                in_location: None,
+                asked: Duration::ZERO,
+                begun: None,
+                tiles: (0, Tiles::new(&source).count()),
+                given_back: (0, String::new()),
+                end: "-",
+                notes: Vec::new(),
+            };
+            history::write(vec![line]);
+        }
         return;
     }
     let location = if ahead.is_none() { LOCATION.load(Ordering::Relaxed) } else { u32::MAX };
@@ -414,6 +602,11 @@ fn look_one_up(Asked { kind, name, source, wanted, set, ahead }: Asked, settings
             (now.location, now.set) = (location, set);
         } else {
             now.ahead = ahead;
+            // Not if the location had asked for it before.
+            now.past.planned = making.place(&now, Sight::now()).filter(|p| !p.0.is_urgent()).or(now.past.planned);
+        }
+        if is_drawn && history::on() && !s.is_loading() && !on_a_map(kind) {
+            making.miss(&mut now, making.tiles.covers(0));
         }
         drop(now);
         CHANGED.notify_all();
@@ -423,14 +616,43 @@ fn look_one_up(Asked { kind, name, source, wanted, set, ahead }: Asked, settings
     if tiles.count() == 0 {
         return;
     }
-    let now = Mutex::new(Now { location, set, ahead, left: (0..tiles.count()).collect(), open: Vec::new(), started: None, wanted: vec![wanted] });
-    s.making.push(Arc::new(Making { kind, name, tiles, source, file, now, partly: OnceLock::new() }));
+    let past = Past { asked: Instant::now(), planned: None, given_back: (0, String::new()), in_vain: false, damaged: history::was_damaged(&file), missed: None };
+    let now = Mutex::new(Now { location, set, ahead, left: (0..tiles.count()).collect(), open: Vec::new(), started: None, wanted: vec![wanted], past });
+    let making = Making { kind, name, stem, tiles, source, file, now, partly: OnceLock::new() };
+    if history::on() {
+        let mut now = making.now();
+        if ahead.is_some() {
+            now.past.planned = making.place(&now, Sight::now());
+        } else if is_drawn && !s.is_loading() && !on_a_map(kind) {
+            making.miss(&mut now, making.tiles.covers(0));
+        }
+    }
+    s.making.push(Arc::new(making));
     if !s.running {
         s.running = true;
         spawn("finer pictures queue", run);
     }
     drop(s);
     CHANGED.notify_all();
+}
+
+/// Whether its place is on a location's map.
+fn on_a_map(kind: Kind) -> bool {
+    matches!(kind, Kind::Backgrounds | Kind::AnimatedScenery)
+}
+
+/// The history's lines for one that is made and kept.
+fn stored(making: &Making, now: &mut Now) -> Vec<Line> {
+    // Its last look was a moment ago.
+    if let Some(missed) = now.past.missed.as_mut().filter(|m| m.looked.elapsed() < LOOK) {
+        missed.missing += missed.looked.elapsed();
+    }
+    let here = now.location == LOCATION.load(Ordering::Relaxed);
+    let reason = if now.past.missed.is_some() { "missed" } else if here || now.wanted.iter().any(Wanted::is_shown) { "needed" } else { "ahead" };
+    let name = soon::here();
+    let planned = now.past.planned.or_else(|| history::planned(&name, making.kind, making.tiles.covers(0)).filter(|_| here));
+    let stored = making.line(now, Event::Stored, name, planned, reason, now.past.asked.elapsed(), now.started.map(|t| t.elapsed()));
+    [Some(stored), making.missed(now, "it was made")].into_iter().flatten().collect()
 }
 
 /// Reads the kept picture `file` onto the GPU for those of `wanted` that still show it. False if there is none, or it is damaged.
@@ -455,6 +677,7 @@ fn hand_out(uploader: &Uploader, file: &Path, source: &Source, kind: Kind, wante
     if !read {
         warn(format!("{} is damaged: made again", file.display()));
         let _ = std::fs::remove_file(file);
+        history::damaged(file);
         return false;
     }
     if upload.finish(&slots, kept).is_none() {
@@ -562,7 +785,7 @@ fn gpu_worker(network: &Network, settings: &Settings, send: &mpsc::SyncSender<Do
             let mut left = room + f64::min(over, engine.next());
             while !engine.finished() && left >= engine.next() && Instant::now() < until {
                 if taken.gives_way(settings) {
-                    taken.give_back();
+                    taken.give_back(settings);
                     continue 'tiles;
                 }
                 let took = objc2::rc::autoreleasepool(|_| engine.advance(left.min(headroom::slice())))?;
@@ -584,7 +807,7 @@ fn cpu_worker(network: &Network, settings: &Settings, send: &mpsc::SyncSender<Do
         let (making, tile) = (&taken.making, taken.tile);
         let engine = engine.get_or_insert_with(|| cpu::Engine::new(network));
         let Some(fine) = engine.run(&making.tiles.cut(&making.source, tile), making.tiles.side, || taken.gives_way(settings)) else {
-            taken.give_back();
+            taken.give_back(settings);
             continue;
         };
         if send.send(Done { making: making.clone(), tile, on: On::Processor, fine }).is_err() {
@@ -648,10 +871,12 @@ fn put_together(results: mpsc::Receiver<Done>, uploader: &Uploader, settings: &S
             warn(format!("{}: {e}", making.file.display()));
             continue;
         }
-        let (wanted, started) = {
+        let (wanted, started, lines) = {
             let mut now = making.now();
-            (std::mem::take(&mut now.wanted), now.started)
+            let lines = if history::on() { stored(&making, &mut now) } else { Vec::new() };
+            (std::mem::take(&mut now.wanted), now.started, lines)
         };
+        history::write(lines);
         match making.partly.get() {
             Some(partly) => partly.done(),
             None => _ = hand_out(uploader, &making.file, &making.source, making.kind, &wanted, false),
@@ -699,7 +924,7 @@ mod tests {
     #[test]
     fn what_is_seen_comes_first() {
         let sight = Sight { location: 2, view: Some([0, 0, 640, 480]) };
-        let now = |location, ahead| Now { location, set: 0, ahead, left: Vec::new(), open: Vec::new(), started: None, wanted: Vec::new() };
+        let now = |location, ahead| Now { location, set: 0, ahead, left: Vec::new(), open: Vec::new(), started: None, wanted: Vec::new(), past: Past { asked: Instant::now(), planned: None, given_back: (0, String::new()), in_vain: false, damaged: false, missed: None } };
         let need = |kind, covers, now: Now| rank(kind, covers, &now, sight).need;
         let (seen, away) = ([600, 100, 700, 200], [900, 100, 1000, 200]);
         let room = |near| Some(Ahead { need: Need::Nearby, order: 3, near });

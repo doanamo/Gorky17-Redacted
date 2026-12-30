@@ -115,6 +115,7 @@ fn pass_on(reader: c_int, real: c_int) {
 }
 
 extern "C" fn at_exit() {
+    crate::render::upscale_model::game_ends();
     finish_output();
 }
 

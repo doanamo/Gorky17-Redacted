@@ -308,6 +308,12 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     can be made before it is loaded only from copies: the game's own JPEG code makes them, and another decoder's would differ in
     the last bit and so in their key. The listing run below keeps them (`originals.rs`, `Saves/Cache/Originals`); without them the
     game starts that run beside itself.
+  - **Whether the order was right** is told by `Saves/Logs/UpscalerCache.txt` (`history.rs`), which the player's own runs from the main
+    checkout write, and any other with `--log-upscaler-cache`. A line with columns parted by tabs for each picture kept (made ahead, or only
+    when needed) and for each that was on the screen without its finer one: as what it was planned, how far it had come by then, what it
+    was given back for, how long it was missing, and the frame rate and the GPU's time, which tell a wrong order from a slow computer.
+    What is found in the cache isn't written, so it stops growing once all is kept. A picture in one location is planned anew as the camera
+    moves, so "planned as" a map's own animations means that they came into view later.
   - **During a video** the GPU is free but for a few pictures a second, so the model takes most of it, in steps of 3 ms at most. Check:
     `--log-video-waits` counts the same pictures and waits as without the model.
   - **Every picture of the game** (`every_picture.rs`, `--ai-upscaler-cache <list|fill|plan>`): a hidden run loads all locations one after

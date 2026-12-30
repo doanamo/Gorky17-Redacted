@@ -25,6 +25,7 @@ pub mod from_launch;
 mod gpu;
 #[allow(unsafe_code)] // Metal's events
 pub mod headroom;
+pub mod history;
 #[allow(unsafe_code)] // the processor's vector instructions
 mod lanes;
 mod network;
@@ -108,6 +109,11 @@ pub fn video(plays: bool) {
     headroom::set_video(plays);
 }
 
+/// The program is about to end.
+pub fn game_ends() {
+    queue::leave_last();
+}
+
 /// Whether pictures of this kind are made finer.
 pub fn on(kind: Kind) -> bool {
     settings().is_some_and(|s| s.kinds.contains(&kind))
@@ -149,6 +155,7 @@ pub fn kept_map(name: &str, size: (usize, usize), values: &[u32]) -> Option<fine
         // Out of the way, or it would be taken for done.
         warn(format!("{} is damaged: made again", file.display()));
         let _ = std::fs::remove_file(&file);
+        history::damaged(&file);
         return None;
     }
     eprintln!("gorky17: finer map {name} read in {:.2} s", started.elapsed().as_secs_f64());

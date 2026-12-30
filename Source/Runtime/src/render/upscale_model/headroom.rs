@@ -313,6 +313,19 @@ pub fn wait_for_cores() -> usize {
     }
 }
 
+/// The frames so far while the model worked, those the screen has room for a second, and the milliseconds of the GPU's turn in one.
+pub fn frames() -> u64 {
+    state().frames
+}
+
+pub fn rate() -> f64 {
+    1.0 / state().period.as_secs_f64()
+}
+
+pub fn turn() -> f64 {
+    state().turn()
+}
+
 /// The frames since the last call, for the log.
 pub fn seen() -> Seen {
     let mut s = state();

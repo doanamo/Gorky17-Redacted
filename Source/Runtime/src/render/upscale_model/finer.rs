@@ -30,9 +30,24 @@ pub struct Slot {
     made: OnceLock<Made>,
     /// A map's while it grows, and whole.
     partly: OnceLock<Arc<Partly>>,
+    /// When it was drawn last without the model's picture: `now_ms`. Only for the history.
+    drawn: AtomicU32,
+}
+
+/// Milliseconds since the first call.
+fn now_ms() -> u32 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u32
 }
 
 impl Slot {
+    /// Whether it was drawn just now, without the model's picture.
+    pub fn is_missed(&self) -> bool {
+        const JUST_NOW: u32 = 300;
+        let drawn = self.drawn.load(Ordering::Relaxed);
+        drawn > 0 && now_ms().saturating_sub(drawn) < JUST_NOW
+    }
+
     /// There is a part of it, or more.
     pub fn grows(&self, partly: &Arc<Partly>) {
         let _ = self.partly.set(partly.clone());
@@ -51,7 +66,11 @@ unsafe impl Sync for Made {}
 impl Finer {
     /// The picture, once it is there, and its weight against the usual one: 0 to 1.
     pub fn now(&self) -> Option<(&Texture, f32)> {
-        self.0.made.get().map(|m| (&m.texture, ramp(m.at, m.fade)))
+        let made = self.0.made.get();
+        if made.is_none() && super::history::on() {
+            self.0.drawn.store(now_ms().max(1), Ordering::Relaxed);
+        }
+        made.map(|m| (&m.texture, ramp(m.at, m.fade)))
     }
 
     /// Whether it was only read.

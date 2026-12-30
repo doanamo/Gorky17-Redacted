@@ -62,6 +62,9 @@ pub fn wait(turn: impl Fn()) {
         turn();
     }
     let (left, unseen) = (missing(), queue::missing(Need::Left));
+    if left > 0 && !settings.loading_wait.is_zero() {
+        queue::waited_in_vain();
+    }
     headroom::set_free(false);
     queue::forget();
     if settings.while_playing {

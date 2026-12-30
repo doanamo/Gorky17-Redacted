@@ -16,7 +16,7 @@
 use super::ahead::Counter;
 use super::queue::{self, Ahead, Need};
 use super::routes::{Routes, is_battle};
-use super::{Kind, every_picture, finer, originals, settings};
+use super::{Kind, every_picture, finer, history, originals, settings};
 use settings::upscaler::{List, made_from};
 use std::collections::HashSet;
 use std::process::{Child, Command, Stdio};
@@ -114,6 +114,23 @@ struct Goal {
     what: What,
 }
 
+impl Goal {
+    fn planned(&self) -> history::Planned {
+        let (kinds, near): (&[Kind], _) = match self.what {
+            What::Scenery(near) => (&[Kind::Backgrounds, Kind::AnimatedScenery], near),
+            What::Background => (&[Kind::Backgrounds], None),
+            What::Animations => (&[Kind::AnimatedScenery], None),
+            What::Models => (&[Kind::Textures], None),
+        };
+        history::Planned { kinds, need: self.need, order: self.order, near }
+    }
+}
+
+/// The location loaded, or the main menu.
+pub fn here() -> String {
+    situation().here.clone().unwrap_or_else(|| "menu".into())
+}
+
 /// What comes soon, the most important first.
 fn plan(routes: &Routes, now: &Situation, centre: &str) -> Vec<Goal> {
     let goal = |need, order, location: &str, what| Goal { need, order, location: location.into(), what };
@@ -170,6 +187,8 @@ pub fn work() {
     let of = made_from(&crate::game_files(), |setting| crate::on(&format!("--{setting}")));
     let read = || List::read(&cache).filter(|l| l.of == of);
     let mut list = read();
+    let tell = |list: &Option<List>| list.iter().for_each(|l| history::list(l.pictures.iter().map(|p| (p.stem.clone(), p.location.to_lowercase()))));
+    tell(&list);
     let has_all = |list: &List| list.pictures.iter().map(|p| &p.location).filter(|l| !l.is_empty()).collect::<HashSet<_>>().into_iter().all(|l| originals::are_there(&cache, l));
     let mut run = if list.as_ref().is_some_and(has_all) { None } else { list_beside() };
     let mut centre = std::fs::read_to_string(cache.join(LAST)).map_or(FIRST.into(), |name| name.trim().to_string());
@@ -181,6 +200,7 @@ pub fn work() {
         {
             super::log(|| format!("the run that lists the game's pictures ended: {ended}"));
             (run, list, last) = (None, read(), None);
+            tell(&list);
         }
         let now = situation().clone();
         if last.as_ref() == Some(&now) {
@@ -208,6 +228,7 @@ pub fn work() {
         queue::plan_anew();
         let goals = plan(&routes, &now, &centre);
         super::log(|| format!("the plan at {} {:?}: {}", now.here.as_deref().unwrap_or("the menu"), now.party, goals.iter().map(|g| format!("{:?} {} {} {}", g.need, g.order, g.location, named(&g.what))).collect::<Vec<_>>().join(", ")));
+        history::plan(now.here.as_deref().unwrap_or(""), goals.iter().map(|g| (g.location.clone(), g.planned())));
         let Some(list) = &list else { continue };
         let (counter, started) = (Counter::default(), Instant::now());
         // Until the plan is another.
