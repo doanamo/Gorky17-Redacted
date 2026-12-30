@@ -229,7 +229,7 @@
   the Polish letters. Our labels on the menu (`version_label.rs`) are lower case, and a full stop or a dash is the top
   of the font's "i" (the letter's quad taken from `draw_sprite` and cut to its dot; a dash stretches it wide at the
   small letters' middle). The font's "f" reads as a long s and its "1" as an "l", so "F1" gets a capital F: the "l" with
-  two such stretched dots as its bars. A percent sign is two small "o"s and a row of dots. The look's label is drawn in the window's original look too, but not in a
+  two such stretched dots as its bars. The look's label is drawn in the window's original look too, but not in a
   screenshot's picture of it. The Software Renderer's menu draws no shadows (`draw_main_menu` skips them,
   `renderer_is_software`).
 - **The menu's shadows:** an item's shadow is its text drawn white with blend mode 3 (darkening), before the items, at
