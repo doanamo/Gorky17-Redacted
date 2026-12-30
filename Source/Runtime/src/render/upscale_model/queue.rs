@@ -6,6 +6,9 @@
 //! tiles in view come first, the others wait. What a location shows is its own (`Now::location`); what is made before
 //! it is needed carries its place in the plan of what comes soon (`Ahead`, soon.rs).
 //!
+//! **An animation shows only once all its frames are made** (finer_frames.rs), so one is finished before the next is begun, the
+//! nearest to the middle of the view first (`OPEN`).
+//!
 //! **Pausing:** a tile of something not needed yet is given back as soon as there is one that is (`gives_way`): the worker asks between
 //! the steps. What the picture has of its other tiles is kept, and it goes on from there when its turn comes. From
 //! the start of a loading screen (`loading_begins`) nothing but the new location's is worked at: the GPU is the
@@ -23,6 +26,7 @@ use super::network::Network;
 use super::ahead::Left;
 use super::history::{self, Event, Line};
 use super::{Kind, Settings, cache, every_picture, gpu, headroom, soon, warn};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak, mpsc};
@@ -173,6 +177,8 @@ struct Missed {
     asked: Duration,
     begun: Option<Duration>,
     tiles: (usize, usize),
+    /// Of an animation: the frames that weren't made.
+    frames: usize,
 }
 
 /// What the order depends on, as it is now.
@@ -181,11 +187,13 @@ struct Sight {
     location: u32,
     /// The part of the map in view. None: not known.
     view: Option<[i32; 4]>,
+    /// The animation begun last (its set).
+    open: u32,
 }
 
 impl Sight {
     fn now() -> Sight {
-        Sight { location: LOCATION.load(Ordering::Relaxed), view: *VIEW.lock().unwrap_or_else(|e| e.into_inner()) }
+        Sight { location: LOCATION.load(Ordering::Relaxed), view: *VIEW.lock().unwrap_or_else(|e| e.into_inner()), open: OPEN.load(Ordering::Relaxed) }
     }
 }
 
@@ -202,8 +210,9 @@ fn middle(r: [i32; 4]) -> [i32; 2] {
     [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2]
 }
 
-/// The place in the order of a tile of a picture of `kind` that covers `covers` of its map.
-fn rank(kind: Kind, covers: [i32; 4], now: &Now, sight: Sight) -> Rank {
+/// The place in the order of a tile of a picture of `kind` that covers `covers` of its map. `corner`: a frame's, the same for all of its
+/// animation, whatever their sizes.
+fn rank(kind: Kind, covers: [i32; 4], corner: Option<[i32; 2]>, now: &Now, sight: Sight) -> Rank {
     let here = now.location == sight.location;
     let shown = now.wanted.iter().any(Wanted::is_shown);
     let away = sight.view.filter(|v| !meet(*v, covers)).map(|v| distance(middle(v), middle(covers)));
@@ -215,8 +224,12 @@ fn rank(kind: Kind, covers: [i32; 4], now: &Now, sight: Sight) -> Rank {
         Kind::ItemIcons => small(Need::ItemIcons, (Need::OtherIcons, 0)),
         Kind::Textures => (here && now.ahead.is_none() || shown).then_some((Need::Models, (!shown) as u32)),
         Kind::Backgrounds if here => Some(away.map_or((Need::Seen, 0), |d| (Need::Map, d))),
-        // A frame only shows on a finished map.
-        Kind::AnimatedScenery if here => Some(away.map_or((Need::Moving, 0), |d| (Need::Animations, d))),
+        // A frame only shows on a finished map. The animation begun is finished first.
+        Kind::AnimatedScenery if here => {
+            let far = sight.view.zip(corner).map_or(0, |(view, corner)| distance(middle(view), corner));
+            let order = if now.set > 0 && now.set == sight.open { 0 } else { 1 + far };
+            Some((if away.is_some() { Need::Animations } else { Need::Moving }, order))
+        }
         _ => None,
     };
     let ahead = now.ahead.map(|a| match a.near {
@@ -233,7 +246,7 @@ impl Making {
     }
 
     fn rank(&self, now: &Now, tile: usize, sight: Sight) -> Rank {
-        rank(self.kind, self.tiles.covers(tile), now, sight)
+        rank(self.kind, self.tiles.covers(tile), self.source.part.as_ref().map(|p| p.0), now, sight)
     }
 
     /// The first of its places in the order.
@@ -252,8 +265,8 @@ impl Making {
         missing.find(|covers| meet(*covers, [left + AROUND, top + AROUND, right - AROUND, bottom - AROUND]))
     }
 
-    /// It is on the screen without the model's picture.
-    fn miss(&self, now: &mut Now, covers: [i32; 4]) {
+    /// It is on the screen without the model's picture. `frames`: those left of its animation, which it stands for.
+    fn miss(&self, now: &mut Now, covers: [i32; 4], frames: usize) {
         let look = Instant::now();
         if let Some(missed) = &mut now.past.missed {
             // Not the time it wasn't on the screen.
@@ -270,6 +283,7 @@ impl Making {
             asked: now.past.asked.elapsed(),
             begun: now.started.map(|t| t.elapsed()),
             tiles: (all - now.left.len() - now.open.len(), all),
+            frames,
             here,
         });
     }
@@ -283,13 +297,11 @@ impl Making {
             (true, false) => "planned, not begun",
             (true, true) => "planned, begun, not finished",
         };
-        Some(Line {
-            missing: Some(missed.missing),
-            in_location: Some(missed.in_location),
-            tiles: missed.tiles,
-            end,
-            ..self.line(now, Event::Missed, missed.here, missed.planned, reason, missed.asked, missed.begun)
-        })
+        let mut line = self.line(now, Event::Missed, missed.here, missed.planned, reason, missed.asked, missed.begun);
+        if missed.frames > 0 {
+            line.notes.push(format!("an animation, {} frames left", missed.frames));
+        }
+        Some(Line { missing: Some(missed.missing), in_location: Some(missed.in_location), tiles: missed.tiles, end, ..line })
     }
 
     fn line(&self, now: &Now, event: Event, here: String, planned: Option<(Need, u32)>, reason: &'static str, asked: Duration, begun: Option<Duration>) -> Line {
@@ -308,7 +320,7 @@ impl Making {
             tiles: (self.tiles.count(), self.tiles.count()),
             given_back: now.past.given_back.clone(),
             end: "-",
-            notes: notes.into_iter().filter(|n| n.0).map(|n| n.1).collect(),
+            notes: notes.into_iter().filter(|n| n.0).map(|n| n.1.to_string()).collect(),
         }
     }
 
@@ -401,6 +413,8 @@ const LOOK: Duration = Duration::from_millis(500);
 /// The part of the location's map in view, and `AROUND` it: the party walks, so what comes into view next as well.
 const AROUND: i32 = 48;
 static VIEW: Mutex<Option<[i32; 4]>> = Mutex::new(None);
+/// The set of the animation begun last.
+static OPEN: AtomicU32 = AtomicU32::new(0);
 /// Those asked for and not yet looked up.
 pub static ASKED: AtomicUsize = AtomicUsize::new(0);
 /// The tiles done and the GPU's microseconds since the log's last line.
@@ -452,10 +466,23 @@ pub fn watch() {
         return;
     }
     let sight = Sight::now();
-    for m in &s.making {
+    // An animation is missing until all of it is there: one of its frames stands for it, and how many are left.
+    let mut animations: HashMap<u32, (usize, usize)> = HashMap::new();
+    for (i, m) in s.making.iter().enumerate().filter(|(_, m)| m.kind == Kind::AnimatedScenery) {
+        let now = m.now();
+        let (left, stands) = animations.entry(now.set).or_insert((0, i));
+        *left += 1;
+        if now.past.missed.is_some() {
+            *stands = i;
+        }
+    }
+    for (i, m) in s.making.iter().enumerate() {
         let mut now = m.now();
+        let animation = if m.kind == Kind::AnimatedScenery { animations.get(&now.set) } else { None };
         if let Some(covers) = m.missing(&now, sight) {
-            m.miss(&mut now, covers);
+            if animation.is_none_or(|(_, stands)| *stands == i) {
+                m.miss(&mut now, covers, animation.map_or(0, |a| a.0));
+            }
         } else if now.past.missed.is_none() && now.location == sight.location && sight.view.is_some() && on_a_map(m.kind) {
             // Of this map, but out of view: planned as what it is now.
             now.past.planned = m.place(&now, sight).filter(|p| !p.0.is_urgent()).or(now.past.planned);
@@ -598,7 +625,10 @@ fn look_one_up(Asked { kind, name, source, wanted, set, ahead }: Asked, settings
         let mut now = making.now();
         now.wanted.push(wanted);
         if ahead.is_none() {
-            // A set is shown by whoever asks for it now.
+            // A set is shown by whoever asks for it now: an animation begun as the location was loaded goes on under its new number.
+            if set > 0 && now.set == OPEN.load(Ordering::Relaxed) {
+                OPEN.store(set, Ordering::Relaxed);
+            }
             (now.location, now.set) = (location, set);
         } else {
             now.ahead = ahead;
@@ -606,7 +636,7 @@ fn look_one_up(Asked { kind, name, source, wanted, set, ahead }: Asked, settings
             now.past.planned = making.place(&now, Sight::now()).filter(|p| !p.0.is_urgent()).or(now.past.planned);
         }
         if is_drawn && history::on() && !s.is_loading() && !on_a_map(kind) {
-            making.miss(&mut now, making.tiles.covers(0));
+            making.miss(&mut now, making.tiles.covers(0), 0);
         }
         drop(now);
         CHANGED.notify_all();
@@ -624,7 +654,7 @@ fn look_one_up(Asked { kind, name, source, wanted, set, ahead }: Asked, settings
         if ahead.is_some() {
             now.past.planned = making.place(&now, Sight::now());
         } else if is_drawn && !s.is_loading() && !on_a_map(kind) {
-            making.miss(&mut now, making.tiles.covers(0));
+            making.miss(&mut now, making.tiles.covers(0), 0);
         }
     }
     s.making.push(Arc::new(making));
@@ -641,8 +671,8 @@ fn on_a_map(kind: Kind) -> bool {
     matches!(kind, Kind::Backgrounds | Kind::AnimatedScenery)
 }
 
-/// The history's lines for one that is made and kept.
-fn stored(making: &Making, now: &mut Now) -> Vec<Line> {
+/// The history's lines for one that is made and kept. `goes_on`: other frames of its animation aren't, so it is still missing.
+fn stored(making: &Making, now: &mut Now, goes_on: bool) -> Vec<Line> {
     // Its last look was a moment ago.
     if let Some(missed) = now.past.missed.as_mut().filter(|m| m.looked.elapsed() < LOOK) {
         missed.missing += missed.looked.elapsed();
@@ -652,7 +682,8 @@ fn stored(making: &Making, now: &mut Now) -> Vec<Line> {
     let name = soon::here();
     let planned = now.past.planned.or_else(|| history::planned(&name, making.kind, making.tiles.covers(0)).filter(|_| here));
     let stored = making.line(now, Event::Stored, name, planned, reason, now.past.asked.elapsed(), now.started.map(|t| t.elapsed()));
-    [Some(stored), making.missed(now, "it was made")].into_iter().flatten().collect()
+    let missed = if goes_on { None } else { making.missed(now, "it was made") };
+    [Some(stored), missed].into_iter().flatten().collect()
 }
 
 /// Reads the kept picture `file` onto the GPU for those of `wanted` that still show it. False if there is none, or it is damaged.
@@ -752,9 +783,12 @@ fn take(settings: &Settings) -> Option<Taken> {
             let mut now = making.now();
             now.left.retain(|t| *t != tile);
             now.open.push(tile);
+            if making.kind == Kind::AnimatedScenery {
+                OPEN.store(now.set, Ordering::Relaxed);
+            }
             if now.started.is_none() {
                 now.started = Some(Instant::now());
-                super::log(|| format!("begins {:?} {}, {:?} {}", making.kind, making.name, rank.need, rank.order));
+                super::log(|| format!("begins {:?} {}, {:?} {}{}", making.kind, making.name, rank.need, rank.order, if rank.set > 0 { format!(", animation {}", rank.set) } else { String::new() }));
             }
             drop(now);
             s.busy += 1;
@@ -802,6 +836,13 @@ fn work(network: &Network, settings: &Settings, send: mpsc::SyncSender<Done>) ->
         }
     }
     Ok(())
+}
+
+/// Another frame still to be made of the animation of `making`, to stand for it from now on.
+fn next_frame(making: &Making) -> Option<Arc<Making>> {
+    let set = making.now().set;
+    let s = state();
+    s.making.iter().find(|m| making.kind == Kind::AnimatedScenery && m.kind == making.kind && m.stem != making.stem && m.now().set == set).cloned()
 }
 
 /// Puts the results together, writes each finished picture and hands it out, until the workers are gone.
@@ -859,11 +900,15 @@ fn put_together(results: mpsc::Receiver<Done>, uploader: &Uploader, settings: &S
             continue;
         }
         super::progress::made(making.kind, &making.stem);
-        let (wanted, started, lines) = {
+        let next = if history::on() { next_frame(&making) } else { None };
+        let (wanted, started, lines, missed) = {
             let mut now = making.now();
-            let lines = if history::on() { stored(&making, &mut now) } else { Vec::new() };
-            (std::mem::take(&mut now.wanted), now.started, lines)
+            let lines = if history::on() { stored(&making, &mut now, next.is_some()) } else { Vec::new() };
+            (std::mem::take(&mut now.wanted), now.started, lines, now.past.missed.take())
         };
+        if let (Some(next), Some(missed)) = (next, missed) {
+            next.now().past.missed.get_or_insert(missed);
+        }
         history::write(lines);
         match making.partly.get() {
             Some(partly) => partly.done(),
@@ -910,9 +955,9 @@ mod tests {
 
     #[test]
     fn what_is_seen_comes_first() {
-        let sight = Sight { location: 2, view: Some([0, 0, 640, 480]) };
+        let sight = Sight { location: 2, view: Some([0, 0, 640, 480]), open: 0 };
         let now = |location, ahead| Now { location, set: 0, ahead, left: Vec::new(), open: Vec::new(), started: None, wanted: Vec::new(), past: Past { asked: Instant::now(), planned: None, given_back: (0, String::new()), in_vain: false, damaged: false, missed: None } };
-        let need = |kind, covers, now: Now| rank(kind, covers, &now, sight).need;
+        let need = |kind, covers, now: Now| rank(kind, covers, None, &now, sight).need;
         let (seen, away) = ([600, 100, 700, 200], [900, 100, 1000, 200]);
         let room = |near| Some(Ahead { need: Need::Nearby, order: 3, near });
         assert_eq!(need(Kind::Backgrounds, seen, now(2, None)), Need::Seen);
@@ -928,5 +973,17 @@ mod tests {
         assert_eq!(need(Kind::ItemIcons, seen, now(u32::MAX, None)), Need::OtherIcons);
         assert_eq!(need(Kind::AnimatedScenery, seen, now(2, None)), Need::Moving);
         assert!(Need::Seen < Need::Models && Need::Models < Need::Moving && Need::Interface < Need::ItemIcons && Need::ItemIcons.is_urgent() && !Need::Small.is_urgent() && Need::Small < Need::Nearby);
+    }
+    #[test]
+    fn one_animation_after_the_other() {
+        let now = |set| Now { location: 2, set, ahead: None, left: Vec::new(), open: Vec::new(), started: None, wanted: Vec::new(), past: Past { asked: Instant::now(), planned: None, given_back: (0, String::new()), in_vain: false, damaged: false, missed: None } };
+        let place = |set, corner: [i32; 2], open| {
+            let covers = [corner[0], corner[1], corner[0] + 60, corner[1] + 60];
+            rank(Kind::AnimatedScenery, covers, Some(corner), &now(set), Sight { location: 2, view: Some([0, 0, 640, 480]), open })
+        };
+        let (near, far, away) = ([330, 200], [20, 20], [900, 100]);
+        // The nearest to the middle first, but not before the one begun, unless that is out of view.
+        assert!(place(5, near, 0) < place(1, far, 0) && place(1, far, 1) < place(5, near, 1));
+        assert!(place(5, near, 3) < place(3, away, 3) && place(3, away, 3) < place(4, away, 3));
     }
 }

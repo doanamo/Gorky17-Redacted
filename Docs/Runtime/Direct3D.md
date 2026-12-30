@@ -285,7 +285,9 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   - **The order** is decided in one place (`queue.rs`, `Need`), tile by tile as the camera moves. Needed now: the map's tiles in view,
     the textures of the characters and objects that are there, the map's animations in view, the heroes' portraits and any other on the screen,
     the interface, the icons of what the party has. The models come before the animations because they are few: a location's take
-    seconds, the frames of its animations minutes with `nomos` while playing. Then what is needed soon: the other portraits and the rest of the interface (few and
+    seconds, the frames of its animations minutes with `nomos` while playing. One animation is finished before the next is begun, the nearest to
+    the middle of the view first, as none shows before its last frame is made. Each object is one animation: its sprite set holds a
+    single sequence, a loop or a door, lever or hatch that moves once (.ba, .aba). Then what is needed soon: the other portraits and the rest of the interface (few and
     small, and any may be opened next), what is seen on entering the locations next door, the rest of the map, the location's battles
     still to come with their fighters, its other animations, the other items' icons, and the locations further on.
     - **Only what comes soon is made** (`soon.rs`), then the GPU rests: the rest of this chapter's locations and the next chapter's way in and main
@@ -322,7 +324,8 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     when needed) and for each that was on the screen without its finer one: as what it was planned, how far it had come by then, what it
     was given back for, how long it was missing, and the frame rate, the GPU's time and what held it back, which tell a wrong order from a slow computer.
     What is found in the cache isn't written, so it stops growing once all is kept. A picture in one location is planned anew as the camera
-    moves, so "planned as" a map's own animations means that they came into view later.
+    moves, so "planned as" a map's own animations means that they came into view later. An animation has one line, not one a frame: it is
+    missing until all of it is there ("an animation, N frames left").
   - **During a video** the GPU is free but for a few pictures a second, so the model takes most of it, in steps of 3 ms at most. Check:
     `--log-video-waits` counts the same pictures and waits as without the model.
   - **Every picture of the game** (`every_picture.rs`, `--ai-upscaler-cache <list|fill|plan>`): a hidden run loads all locations one after

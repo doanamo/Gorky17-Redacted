@@ -3,7 +3,7 @@
 //!
 //! - **stored**: a picture was made and kept. `reason`: made ahead of its need, needed, or missed (it was missing on the screen).
 //! - **missed**: a picture was drawn without its finer one: one line for each visit to a location, written once it is there, or
-//!   the location is left. `planned as` is its place in the order before it was needed, `reason` how far it had come by then.
+//!   the location is left. An animation counts as one, missing until its last frame is made. `planned as` is its place in the order before it was needed, `reason` how far it had come by then.
 //!
 //! What is found in the cache is not written, so the file stops growing once all is kept. What can never be kept must not
 //! make it grow either: the same picture is told as missed no more than `MOST` times without being stored between, and
@@ -72,7 +72,7 @@ pub struct Line {
     pub tiles: (usize, usize),
     pub given_back: (u32, String),
     pub end: &'static str,
-    pub notes: Vec<&'static str>,
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -200,7 +200,7 @@ fn write_with(mut s: MutexGuard<State>, lines: Vec<Line>) {
         let mut notes = line.notes;
         let others = settings::upscaler::MODELS.iter().flat_map(|m| ["half", "full"].map(|p| (m.name, p))).filter(|o| *o != (way.model, way.precision));
         if line.event == Event::Missed && others.into_iter().any(|(m, p)| settings::upscaler::file(&settings.cache, line.kind, &line.stem, m, p).exists()) {
-            notes.push("kept by another model or precision");
+            notes.push("kept by another model or precision".into());
         }
         let seconds = |d: Option<Duration>| d.map_or("-".into(), |d| format!("{:.1}", d.as_secs_f64()));
         let columns: [String; COLUMNS.len()] = [
