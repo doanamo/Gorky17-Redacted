@@ -184,6 +184,23 @@
   (18000 frames); a temporary log there showed Sullivan's burning at 3 and his flammable count cleared after the hit.
   The other Garcia stays on its square all battle in both runs, with no attack from there.
 
+## The Stinger's battle
+- **The original's places:** a battle's `.lev` places every fighter in `restore` (`PlaceActor("name", x, y)`, the unit's
+  lowest column and row). In `03__museum_stinger` (8 × 17 squares, row 16 nearest the camera) the heroes stand in rows
+  2-4, the far end, and the Stinger, 3 × 3, from row 12, near the camera: the other way round than the way they come
+  from and the fence it jumps from in the cutscene (`Stingermus.avi`). At the start the game turns each side toward the
+  other by itself, and the camera goes to the active hero.
+- **Its Long Attack is unfinished:** its reach steps name a hit shape for each direction (0 up the rows, 1 right, 2
+  down, 3 left), but only shape 0 has tiles, the 3 × 3 blast, so aimed any other way it hits nothing and the planner
+  never picks it. The game's other blasts use shape 0 in every direction. From the original's place the heroes are up
+  the rows, which hides it until they walk round the Stinger. `--dump-reach` shows it (`reach shapes`, `stingerlong`).
+- **Port** (`stinger_sides.rs`): the rows in the `.lev`'s lines are mirrored in the script text (the same lines in the
+  English and Polish releases), and before `weapon_reach` every step of the Long Attack gets shape 0. Off:
+  `--no-swap-stinger-sides`, both as the original.
+- **Checking:** `--level 03__museum_stinger` logs `stinger sides: …`, and the replay it records has the squares
+  (`base/`) and the plans (`replay.txt`). With the turns ended at once, the Stinger's plans mirror the original's turn
+  for turn: the Long Attack from the first turn on, from the same distance.
+
 ## Enemy health
 - **Health is script data:** a fighter's health and maximum are its script variables `hp` and `max_hp` (the fighter
   constructor `f_0048e0a0` binds +0x248a8 and +0x248ac to them), set by its template (`ft_*.ss`, included in the `init`

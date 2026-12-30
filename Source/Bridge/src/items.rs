@@ -241,6 +241,11 @@ pub const DAMAGE_TYPES: [u32; 8] = [1, 3, 0xc, 0xb, 2, 9, 5, 0xe];
 /// status label").
 pub const IGNITING_ATTACK_KINDS: [i32; 2] = [102, 115];
 
+/// The attack kind of the Stinger's Long Attack (`wp_stingerlong.ss`), a blast of nine tiles. Its
+/// reach steps name a hit shape for each direction (0 up the grid's rows, 1 right, 2 down, 3 left),
+/// but only shape 0 has tiles (`Item::area_tile`).
+pub const STINGER_LONG_KIND: i32 = 1005;
+
 /// The Incubus's attack kind (`attack_kind`, `wp_incubus.ss`' classType): it throws a delayed
 /// blast (`IncubusMine`) at its target square and hits nothing then; the blast goes off at the
 /// start of the enemies' turn after next.

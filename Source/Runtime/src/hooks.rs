@@ -10,7 +10,7 @@
 //! so their functions are named with the `bridge::` path.
 
 use crate::render::{self, depth_calibration, empty_locks, fonts, screen_copies, screen_copies::Tint, text_edges};
-use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, critical_hit_camera, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, flammable_fire, grandma_turn, guard_stance, gun_falloff, gun_height, hero_weapon_damage, hud_restore, immunity_messages, incubus_blast, pain_god_shrieks, panel_hero, portrait, status_label, stun_gun_recharge, stun_resistance, stun_turns, turn_speed, unit_cards, uzi_burst, weapon_levels};
+use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_preview, bare_screen, critical_hit_camera, death_wait, double_hit, empty_attack, enemy_ai, enemy_damage, enemy_health, enemy_moves, enemy_turn, fire_combo, flammable_fire, grandma_turn, guard_stance, gun_falloff, gun_height, hero_weapon_damage, hud_restore, immunity_messages, incubus_blast, pain_god_shrieks, panel_hero, portrait, status_label, stinger_sides, stun_gun_recharge, stun_resistance, stun_turns, turn_speed, unit_cards, uzi_burst, weapon_levels};
 use crate::game::items::{bag_rows, bomb_damage, chest_take, count_dialog, dynamic_loot, empty_chests, gas_antidote, give_counts, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, spare_ammo, stun_guns, walk_heal};
 use crate::game::menus::{battle_return, console, continue_game, loading, loading_fade, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
 use crate::game::motion::{area_markers, blood, camera, camera_return, claw_lift, effects, facing_arrows, popup_slide, screen_rects, shock_fade, square_marks, ui_mouse};
@@ -333,7 +333,10 @@ pub fn install() {
         // Around the others: it adds to what they leave of a chest's script.
         script::script_preprocess_file::replace(|file, found| {
             spare_ammo::preprocess(file, found, |file, found| match stun_guns::preprocess(file, found) {
-                Flow::RunOriginal => enemy_damage::preprocess(file, found),
+                Flow::RunOriginal => match stinger_sides::preprocess(file, found) {
+                    Flow::RunOriginal => enemy_damage::preprocess(file, found),
+                    done => done,
+                },
                 done => done,
             })
         }),
@@ -348,10 +351,12 @@ pub fn install() {
             attack_camera::planned(unit);
             Flow::Done(())
         }),
-        // The soldiers' guns lose strength with range (gun_falloff.rs), then the fire combo while an
+        // The soldiers' guns lose strength with range (gun_falloff.rs) and the Stinger's Long Attack
+        // gets its blast in every direction (stinger_sides.rs), then the fire combo while an
         // enemy plans (fire_combo.rs).
         battle::weapon_reach::replace(|weapon, x, y, tiles, count, a, b| {
             gun_falloff::reach(weapon);
+            stinger_sides::reach(weapon);
             fire_combo::reach(weapon, x, y, tiles, count, a, b)
         }),
         battle::threat_at::replace(enemy_ai::threat),

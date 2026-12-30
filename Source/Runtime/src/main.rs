@@ -342,6 +342,9 @@ pub struct State {
     /// --no-fix-corner-walking: a walk round a blocked corner can get stuck, as in the original
     /// (walk_corners.rs).
     pub fix_corner_walking: bool,
+    /// --no-swap-stinger-sides: in the Stinger's battle the heroes start at the far end and the
+    /// Stinger near the camera, as in the original (stinger_sides.rs).
+    pub swap_stinger_sides: bool,
     /// --no-party-follows-levels: companions left on another level of a location stay there, below
     /// or above the leader, as in the original (party_level.rs).
     pub party_follows_levels: bool,
@@ -1470,6 +1473,7 @@ fn game() {
         stun_resistance: on("--stun-resistance"),
         gas_antidote: on("--working-gas-antidote"),
         fix_corner_walking: on("--fix-corner-walking"),
+        swap_stinger_sides: on("--swap-stinger-sides"),
         party_follows_levels: on("--party-follows-levels"),
         stun_guns: on("--stun-gun-darts"),
         loot: on("--dynamic-loot").then(|| setting("--loot-difficulty", game::items::dynamic_loot::difficulty)),

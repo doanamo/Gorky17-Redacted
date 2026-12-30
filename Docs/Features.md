@@ -191,6 +191,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Balanced enemy damage**: 22 enemy attacks deal the damage of a built-in table, `enemy_damage.txt`: those weak for their stage of the game hit harder (RC28 and Garcia's slashes 25, Needle 20), bosses only a little more (not the Cripple, which attacks twice a turn), the Fang's blast less. `enemy_damage.rs`. Off: `--no-stronger-weak-enemies` (`--enemy-damage FILE`).
 - **Slightly weaker melee**: the Axe deals 18 damage (the original: 20), the Baseball Bat 14 (15), the Crowbar 12 (15), as they never miss and need no ammo; the Axe stays the one to specialize in. Weapons in older saves change too. `hero_weapon_damage.rs`. Off: `--no-balanced-melee-damage`.
 - **Stronger Petrol Bottle**: the Petrol Bottle deals 10 damage (the original: 5, as the Vodka Bottle) and still makes its target flammable. Bottles in older saves change too. `hero_weapon_damage.rs`. Off: `--no-stronger-petrol-bottle`.
+- **Stinger's battle the right way round**: the heroes start near the camera, the side they come from, and the Stinger by the fence it jumps from; its stunning blast works in all four directions, not only up the map. `stinger_sides.rs`. Off: `--no-swap-stinger-sides`.
 - **Weapon levels to 20**: weapon levels go on past 10 (33 hits for 11, 103 for 20), damage rising 5% of the weapon's own a level as up to 10 (125% at 15, 150% at 20), shown in the aiming cards; the inventory keeps the base damage. `weapon_levels.rs`. Off: `--no-higher-weapon-levels`.
 
 ## Battle

@@ -66,7 +66,7 @@
   0.30's)): the window "Gorky 17 Redacted Launcher v" with the version (named "Gorky 17 Launcher" in the Dock and menu
   bar), drawn with the game's own frames and logo ("The launcher's look" below) and egui's fonts. It has the Start tab,
   the Saves tab, tabs that group `Settings.ini`'s sections (Display: Display, Widescreen; Graphics: Picture, Textures,
-  Effects, Models, Shadows, Motion; Gameplay: Gameplay, AI, Difficulty, Battle pace, Fixes; Interface: General, Battle,
+  Effects, Models, Shadows, Motion; Gameplay: Tweaks, AI, Difficulty, Battle pace, Fixes; Interface: General, Battle,
   Inventory, Input, Developer; Audio: Audio, Soundtrack; Video: Video, Enhanced video; the settings file lists the
   sections in the same order; a tab's first section named as the tab shows as General, and Enhanced video as Enhanced)
   the Upscaler tab (section AI upscaler) and Replays. In all of these but Start, Saves and Upscaler, each section of settings is closed until a click on its heading (a

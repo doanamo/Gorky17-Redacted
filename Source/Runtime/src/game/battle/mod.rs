@@ -35,6 +35,7 @@ pub mod weapon_levels;
 pub mod hud_restore;
 pub mod immunity_messages;
 pub mod status_label;
+pub mod stinger_sides;
 pub mod stun_gun_recharge;
 pub mod stun_resistance;
 pub mod stun_turns;
