@@ -64,7 +64,7 @@ const ONE_FRAME: [(usize, usize); 2] = [(86, 90), (92, 85)];
 /// frames: their framing of the head, at 39×47's proportions (fitted to every hero's frames).
 const DETAIL_CROP: (usize, usize, usize, usize) = (8, 4, 63, 76);
 /// A hero's 39×47 frames: normal and greyed.
-const SMALL_FRAME: u32 = 2;
+pub const SMALL_FRAME: u32 = 2;
 const GREYED_FRAME: u32 = 3;
 
 /// Whether a frame `width` × `height` fades out at its sides: the large and 51×70 frames, cut

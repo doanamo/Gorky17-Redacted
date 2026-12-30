@@ -296,8 +296,9 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     From the start of a loading screen nothing of other locations is worked at until the new one is shown. Check: walk into a battle with
     an empty cache (`Battle.txt`, `--log-ai-upscaler`): the lines "a loading screen: N pictures wait" and "a tile given back", then the
     battle's map.
-  - **Before a location is shown** (`ahead.rs`): its loading screen stays up to `--ai-upscaler-loading-wait` seconds for what is needed now, not
-    for the map out of view. There is no game to leave anything to then, so the model gets the whole
+  - **Before a location is shown** (`ahead.rs`): its loading screen stays up to `--ai-upscaler-loading-wait` seconds for what is
+    seen at once: the map and its animations in view, the panel with the party's portraits, the models. Not for the map out of view, nor
+    for what the player has to open first (the inventory's icons). There is no game to leave anything to then, so the model gets the whole
     GPU. With `--no-ai-upscaler-while-playing` a picture is begun only then, before the main menu, during videos and in the run below.
   - **From the launch on** (`from_launch.rs`): the main menu's background first, for which the menu waits as a loading screen would, then what
     comes soon. The menu's background is `menu.msh`'s four textures, quarters of

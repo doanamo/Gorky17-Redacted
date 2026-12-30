@@ -203,9 +203,8 @@ const NOT_INTERFACE: [&str; 3] = ["mouse.spr", "fonts.spr", "intro.spr"];
 /// The set of the panel over a location.
 const PANEL: &str = "game_box.spr";
 
-/// The portraits, the items' icons and the interface's sprites; `soon`: only those a location shows at once, the heroes'
-/// portraits and the panel.
-pub fn small_pictures(soon: bool) -> Vec<(Kind, Source)> {
+/// The portraits, the items' icons and the interface's sprites; `panel`: only the panel's.
+pub fn small_pictures(panel: bool) -> Vec<(Kind, Source)> {
     if !runs() && ![Kind::Portraits, Kind::ItemIcons, Kind::Interface].into_iter().any(super::on) {
         return Vec::new();
     }
@@ -214,7 +213,7 @@ pub fn small_pictures(soon: bool) -> Vec<(Kind, Source)> {
     for file in sprites.names().iter().filter(|n| n.ends_with(".spr") && !NOT_INTERFACE.contains(&n.as_str())) {
         let Some(frames) = sprites.read(file).ok().and_then(|data| crate::platform::mac::cursor::file_frames(&data)) else { continue };
         let is_icon = file.starts_with("icons\\");
-        if soon && if is_icon { frames.len() != crate::render::portraits::HERO_FRAMES.len() } else { file != PANEL } {
+        if panel && file != PANEL {
             continue;
         }
         if !is_icon {

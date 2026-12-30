@@ -31,7 +31,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak, mpsc};
 use std::time::{Duration, Instant};
 
 const IDLE: Duration = Duration::from_secs(20);
-/// A loading screen holds the others up for no longer than this, should its end not be told.
+/// A loading screen holds the others up for no longer than this and the wait set, should its end not be told.
 const LOADING: Duration = Duration::from_secs(10);
 
 /// What a tile is needed for: **the order in which all is made**, the most important first.
@@ -333,13 +333,11 @@ pub fn plan_anew() {
 
 /// A loading screen appears: everything queued or being made waits.
 pub fn loading_begins() {
-    if super::settings().is_none() || every_picture::runs() {
-        return;
-    }
+    let Some(settings) = super::settings().filter(|_| !every_picture::runs()) else { return };
     super::from_launch::over();
     new_location();
     let mut s = state();
-    s.loading = Some(Instant::now() + LOADING);
+    s.loading = Some(Instant::now() + LOADING + settings.loading_wait);
     super::log(|| {
         let begun = s.making.iter().filter(|m| m.now().started.is_some()).count();
         format!("a loading screen: {} pictures wait, {begun} of them begun", s.making.len())

@@ -438,9 +438,9 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         section: "AI upscaler",
         name: "ai-upscaler-loading-wait",
-        default: "5",
+        default: "8",
         kind: Kind::Integer { min: 0, max: 120 },
-        description: "The most seconds a loading screen stays longer, so that the assets you see first in the location it loads are done when it is shown. It ends as soon as they are; with all of them kept from before it is no longer than usual. 0: it never waits. The main menu waits as long for its background, if the start-up videos leave it no time.",
+        description: "The most seconds a loading screen stays longer, so that the assets you see first in the location it loads are done when it is shown: nothing else is waited for. It ends as soon as they are; with all of them kept from before it is no longer than usual. 0: it never waits. The main menu waits as long for its background, if the start-up videos leave it no time.",
     },
     Setting {
         section: "AI upscaler",
