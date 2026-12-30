@@ -29,8 +29,7 @@ use std::rc::Rc;
 const TABS: &[(&str, &[&str])] = &[
     ("Start", &["Launcher"]),
     ("Saves", &[]),
-    ("Display", &["Display", "Widescreen"]),
-    ("Graphics", &["Picture", "Textures", "Effects", "Models", "Shadows", "Lighting", "Motion"]),
+    ("Display", &["Display", "Widescreen", "Picture", "Textures", "Effects", "Models", "Shadows", "Lighting", "Motion"]),
     ("Upscaler", &["AI upscaler"]),
     ("Gameplay", &["Tweaks", "AI", "Difficulty", "Battle pace", "Fixes"]),
     ("Interface", &["General", "Battle", "Inventory", "Input", "Developer"]),
@@ -39,8 +38,8 @@ const TABS: &[(&str, &[&str])] = &[
     ("Replays", &["Replays"]),
 ];
 
-/// The headings of sections whose name in Settings.ini isn't the one the tab shows: a tab's
-/// first section, named as the tab, is its General one.
+/// The headings of sections whose name in Settings.ini isn't the one the tab shows: the first
+/// section of these tabs, named as the tab, is its General one.
 const HEADINGS: &[(&str, &str)] = &[("Audio", "General"), ("Video", "General"), ("Enhanced video", "Enhanced"), ("Replays", "General")];
 
 /// The folders the Start tab shows first, each checked (`game.rs`).
@@ -702,7 +701,7 @@ impl Launcher {
         ui.label(UPSCALER.trim());
         heading(ui, "First pass");
         self.named_ui(ui, skin, &["filter"]);
-        ui.label(egui::RichText::new("The Graphics tab has this setting too, and those for the interface, the portraits and the textures.").weak());
+        ui.label(egui::RichText::new("The Display tab has this setting too, and those for the interface, the portraits and the textures.").weak());
         heading(ui, "Second pass");
         self.named_ui(ui, skin, &["ai-upscaler", "ai-upscaler-precision"]);
         let is_on = self.document.get("ai-upscaler") != "off";

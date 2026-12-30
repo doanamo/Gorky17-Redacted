@@ -65,10 +65,10 @@
   scrolling looked like 30 fps, and wgpu needs the objc2 0.6 family of Metal bindings beside the game's 0.5 ones (winit
   0.30's)): the window "Gorky 17 Redacted Launcher v" with the version (named "Gorky 17 Launcher" in the Dock and menu
   bar), drawn with the game's own frames and logo ("The launcher's look" below) and egui's fonts. It has the Start tab,
-  the Saves tab, tabs that group `Settings.ini`'s sections (Display: Display, Widescreen; Graphics: Picture, Textures,
-  Effects, Models, Shadows, Motion; Gameplay: Tweaks, AI, Difficulty, Battle pace, Fixes; Interface: General, Battle,
+  the Saves tab, tabs that group `Settings.ini`'s sections (Display: Display, Widescreen, Picture, Textures,
+  Effects, Models, Shadows, Lighting, Motion; Gameplay: Tweaks, AI, Difficulty, Battle pace, Fixes; Interface: General, Battle,
   Inventory, Input, Developer; Audio: Audio, Soundtrack; Video: Video, Enhanced video; the settings file lists the
-  sections in the same order; a tab's first section named as the tab shows as General, and Enhanced video as Enhanced)
+  sections in the same order; the first section of Audio, Video and Replays shows as General, and Enhanced video as Enhanced)
   the Upscaler tab (section AI upscaler) and Replays. In all of these but Start, Saves and Upscaler, each section of settings is closed until a click on its heading (a
   chevron on its left) opens it; which are open is not remembered once the launcher closes. A setting the
   player changed (even to its default's value, until it is reverted) has its name marked, the default shown and a Revert button; a section with changes has its heading marked,
@@ -179,7 +179,7 @@
   removes every replay listed. Open folder in the Saves, Replays and Upscaler tabs shows that folder in the system's file manager
   (`open`, `explorer` or `xdg-open`).
 - **The Upscaler tab** (`upscaler.rs`, and `settings::upscaler`, which it shares with the runtime) opens with an explanation for
-  players (`upscaler.txt`). It calls the drawing's own enlarging (`filter`, also in the Graphics tab) the first pass and the
+  players (`upscaler.txt`). It calls the drawing's own enlarging (`filter`, also in the Display tab) the first pass and the
   AI upscaler ("Upscaled by a model instead" in `Runtime/Direct3D.md`) the second, and what they enlarge assets. How many are upscaled is told
   from the cache's file names against its list, `Saves/Cache/Assets.txt`. A hidden run of the game (`--ai-upscaler-cache list`) writes that
   list when the tab is first shown without one that fits the settings. "Upscale everything now" starts the same run with

@@ -947,6 +947,13 @@ pub const SETTINGS: &[Setting] = &[
         description: "Weapon skills go past level 10 up to 20 (33 hits for level 11, 103 for 20), each level adding 5% of the weapon's damage (150% at 20); the aiming cards show it. Off: they stop at 10.",
     },
     Setting {
+        section: "Tweaks",
+        name: "split-double-hits",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Attacks that strike twice (Garcia's two slashes, the Sphinx's two bites, the Squeaker's double strike) deal half their damage at each strike, with a number for each. Off: as the original, all of it at the first.",
+    },
+    Setting {
         section: "AI",
         name: "soldier-best-shots",
         default: "true",
@@ -1246,13 +1253,6 @@ pub const SETTINGS: &[Setting] = &[
         default: "true",
         kind: Kind::Switch,
         description: "If the party already has a Stun Gun, the museum observatory's chest holds 5 darts instead of a second one; a party that missed the first still finds it. Off: always the Stun Gun.",
-    },
-    Setting {
-        section: "Fixes",
-        name: "split-double-hits",
-        default: "true",
-        kind: Kind::Switch,
-        description: "Attacks that strike twice (Garcia's two slashes, the Sphinx's two bites, the Squeaker's double strike) deal half their damage at each strike, with a number for each. Off: as the original, all of it at the first.",
     },
     Setting {
         section: "Fixes",
