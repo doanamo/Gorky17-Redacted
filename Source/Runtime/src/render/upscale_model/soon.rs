@@ -20,7 +20,7 @@
 use super::ahead::Counter;
 use super::queue::{self, Ahead, Need};
 use super::routes::{Routes, is_battle};
-use super::{Kind, every_picture, finer, history, originals, settings};
+use super::{Kind, every_picture, finer, history, originals, progress, settings};
 use settings::upscaler::{List, made_from};
 use std::collections::HashSet;
 use std::process::{Child, Command, Stdio};
@@ -212,7 +212,10 @@ pub fn work() {
     let of = made_from(&crate::game_files(), |setting| crate::on(&format!("--{setting}")));
     let read = || List::read(&cache).filter(|l| l.of == of);
     let mut list = read();
-    let tell = |list: &Option<List>| list.iter().for_each(|l| history::list(l.pictures.iter().map(|p| (p.stem.clone(), p.location.to_lowercase()))));
+    let tell = |list: &Option<List>| list.iter().for_each(|l| {
+        history::list(l.pictures.iter().map(|p| (p.stem.clone(), p.location.to_lowercase())));
+        progress::count(l);
+    });
     tell(&list);
     let has_all = |list: &List| list.pictures.iter().map(|p| &p.location).filter(|l| !l.is_empty()).collect::<HashSet<_>>().into_iter().all(|l| originals::are_there(&cache, l));
     let mut run = if list.as_ref().is_some_and(has_all) { None } else { list_beside() };

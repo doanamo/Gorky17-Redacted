@@ -3,7 +3,9 @@
 //! comparison_shots.rs; in the game's language, text_localization.txt) and the version ("v0.1") in the bottom
 //! right corner of the menu screen (the
 //! main menu, its submenus and the Escape menu), so the port and its version show in full screen
-//! too, where the window's title bar does not.
+//! too, where the window's title bar does not. In the main menu, not the Escape menu, a line above the look tells how much
+//! the AI upscaler has made ("upscaling assets - 610 of 1495", or "assets upscaled - …" while it rests), until all
+//! is made (upscale_model/progress.rs).
 //!
 //! Drawn as the menu draws its items: first the shadow (the text in white with blend mode 3,
 //! which darkens, at the point moved away from the mouse as `menu_shadow_offset`, `f_00416270`,
@@ -24,6 +26,7 @@
 use bridge::canvas::{MenuFont, draw_menu_text, menu_text_width};
 use bridge::input::{MOUSE_X, MOUSE_Y};
 use bridge::menu::{MENU_SHADOW_LIMIT, MENU_SHADOW_STRENGTH};
+use bridge::program::CURRENT_LEVEL;
 use bridge::renderer::{BLEND_ADD, BLEND_SHADOW, pop_blend_mode, renderer_is_software, push_blend_mode, set_blend_mode};
 use bridge::sprites::draw_sprite;
 use bridge::with_game_str;
@@ -37,6 +40,8 @@ const SCALE: f32 = 0.45;
 const MARGIN: f32 = 10.0;
 const Y: f32 = crate::game::widescreen::HEIGHT as f32 - MARGIN + 2.0;
 const GREY: u32 = 0xa0;
+/// From one line up to the next.
+const LINE: f32 = 18.0;
 /// A dot: the dot of the font's own "i" (the top `DOT_PART` of its letter), moved down by
 /// `DOT_DROP` of the letter's height onto the letters' line, with this much room each side.
 /// A dash: that dot `DASH_STRETCH` times as wide, moved down by `DASH_DROP`, with a word's space
@@ -184,12 +189,12 @@ fn shadow_offset(x: f32, y: f32) -> (f32, f32) {
     (away(x, MOUSE_X.get()), away(y, MOUSE_Y.get()))
 }
 
-/// Draws `text` (in the game's code page) from `left` (or, with `right`, ending at `left`): its
+/// Draws `text` (in the game's code page) on the line `y` from `left` (or, with `right`, ending at `left`): its
 /// shadow, then the text.
-fn draw_label(font: MenuFont, text: &[u8], left: f32, right: bool) {
+fn draw_label(font: MenuFont, text: &[u8], left: f32, y: f32, right: bool) {
     let (pieces, total) = layout(font, text);
     let left = if right { left - total } else { left };
-    let (dx, dy) = shadow_offset(left + total / 2.0, Y);
+    let (dx, dy) = shadow_offset(left + total / 2.0, y);
     // The Software Renderer's menu has no shadows (draw_main_menu skips them), nor do we.
     let shadow = renderer_is_software() == 0;
     for (mode, level, (sx, sy)) in [(BLEND_SHADOW, 0xff, (dx, dy)), (BLEND_ADD, GREY, (0.0, 0.0))] {
@@ -197,7 +202,7 @@ fn draw_label(font: MenuFont, text: &[u8], left: f32, right: bool) {
             continue;
         }
         set_blend_mode(mode);
-        let (x0, y) = (left + sx, Y + sy);
+        let (x0, y) = (left + sx, y + sy);
         for piece in &pieces {
             match piece {
                 Piece::Text(x, part) => {
@@ -211,19 +216,25 @@ fn draw_label(font: MenuFont, text: &[u8], left: f32, right: bool) {
     }
 }
 
-/// Draws the two labels (after the logo, each frame of the menu screen; in the window's original
+/// Draws the labels (after the logo, each frame of the menu screen; in the window's original
 /// look too, but not in a screenshot's picture of it, render/original_look.rs).
 pub fn draw() {
-    use crate::render::original_look;
+    use crate::game::texts;
+    use crate::render::{original_look, upscale_model};
     if original_look::drawing() && original_look::drawing_shot() {
         return;
     }
     let Some(font) = super::quick_save::font() else { return };
     let frame_width = crate::game::widescreen::wide_menu::frame_width();
     push_blend_mode();
-    let texts = &crate::state().texts;
-    let look = texts.get(original_look::drawn().text());
-    draw_label(font, &[look, b" - ", texts.get("look_key")].concat(), MARGIN, false);
-    draw_label(font, format!("v{}", settings::VERSION).as_bytes(), frame_width as f32 - MARGIN, true);
+    let words = &crate::state().texts;
+    let look = words.get(original_look::drawn().text());
+    draw_label(font, &[look, b" - ", words.get("look_key")].concat(), MARGIN, Y, false);
+    if let Some((made, all, works)) = upscale_model::progress::left().filter(|_| CURRENT_LEVEL.get().is_none()) {
+        let what = words.get(if works { texts::UPSCALING_ASSETS } else { texts::ASSETS_UPSCALED });
+        let count = [made.to_string().as_bytes(), b" ", words.get(texts::OF), b" ", all.to_string().as_bytes()].concat();
+        draw_label(font, &[what, b" - ", &count].concat(), MARGIN, Y - LINE, false);
+    }
+    draw_label(font, format!("v{}", settings::VERSION).as_bytes(), frame_width as f32 - MARGIN, Y, true);
     pop_blend_mode();
 }

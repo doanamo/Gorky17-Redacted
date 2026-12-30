@@ -724,6 +724,11 @@ fn run() {
     }
 }
 
+/// Whether pictures are being made.
+pub fn is_working() -> bool {
+    super::settings().is_some_and(may_begin) && !state().making.is_empty()
+}
+
 /// Whether a picture may be begun now: while the game is played only if the player lets it.
 fn may_begin(settings: &Settings) -> bool {
     settings.while_playing || headroom::is_free() || headroom::in_video()
@@ -853,6 +858,7 @@ fn put_together(results: mpsc::Receiver<Done>, uploader: &Uploader, settings: &S
             warn(format!("{}: {e}", making.file.display()));
             continue;
         }
+        super::progress::made(making.kind, &making.stem);
         let (wanted, started, lines) = {
             let mut now = making.now();
             let lines = if history::on() { stored(&making, &mut now) } else { Vec::new() };

@@ -46,7 +46,7 @@ heal_party  ru  Вылечить отряд
 # beside the game's 30 slots, and the name its saves get. The others are the toast after the keys
 # (comparison_saved: after F3; screenshot_saved: after F2; improved_look, software_look and hardware_look: after F1,
 # the looks' names; comparison_shots.rs). The looks' names and look_key also make the menu's label in its bottom left corner
-# (version_label.rs): its only capital is F, which it draws itself. "redacted" is the port's own name, never translated.
+# (version_label.rs), as do upscaling_assets, assets_upscaled and of ("upscaling assets - 610 of 1495"): its only capital is F, which it draws itself. "redacted" is the port's own name, never translated.
 quick_save  en  quick save
 quick_save  de  schnellspeicherung
 quick_save  es  guardado rápido
@@ -107,6 +107,24 @@ look_key  es  cambiar con F1
 look_key  fr  basculer avec F1
 look_key  pl  przełącz klawiszem F1
 look_key  ru  переключить клавишей F1
+upscaling_assets  en  upscaling assets
+upscaling_assets  de  grafik wird hochskaliert
+upscaling_assets  es  escalando gráficos
+upscaling_assets  fr  amélioration des graphismes
+upscaling_assets  pl  skalowanie grafiki
+upscaling_assets  ru  улучшение графики
+assets_upscaled  en  assets upscaled
+assets_upscaled  de  grafik hochskaliert
+assets_upscaled  es  gráficos escalados
+assets_upscaled  fr  graphismes améliorés
+assets_upscaled  pl  przeskalowana grafika
+assets_upscaled  ru  графика улучшена
+of  en  of
+of  de  von
+of  es  de
+of  fr  sur
+of  pl  z
+of  ru  из
 quick_cannot_load  en  cannot load here
 quick_cannot_load  de  laden hier nicht möglich
 quick_cannot_load  es  aquí no se puede cargar

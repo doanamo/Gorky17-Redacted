@@ -45,14 +45,18 @@ pub const QUICK_NONE: &str = "quick_none";
 /// The captions under the opening cinematic and on arrival in the port (render/caption.rs).
 pub const CAPTION_RUSSIA: &str = "caption_russia";
 pub const CAPTION_POLAND: &str = "caption_poland";
+/// The main menu's line on the AI upscaler: while it works, while it rests, and between the two numbers (version_label.rs).
+pub const UPSCALING_ASSETS: &str = "upscaling_assets";
+pub const ASSETS_UPSCALED: &str = "assets_upscaled";
+pub const OF: &str = "of";
 
 /// Every key the code uses.
 #[cfg(test)]
-const KEYS: [&str; 12] = [FROZEN, ATTACK_DAMAGE, ATTACK_HIT, HEAL_PARTY, QUICK_SAVE, QUICK_SAVED, QUICK_LOADED, QUICK_CANNOT_SAVE, QUICK_CANNOT_LOAD, QUICK_NONE, CAPTION_RUSSIA, CAPTION_POLAND];
+const KEYS: [&str; 15] = [FROZEN, ATTACK_DAMAGE, ATTACK_HIT, HEAL_PARTY, QUICK_SAVE, QUICK_SAVED, QUICK_LOADED, QUICK_CANNOT_SAVE, QUICK_CANNOT_LOAD, QUICK_NONE, CAPTION_RUSSIA, CAPTION_POLAND, UPSCALING_ASSETS, ASSETS_UPSCALED, OF];
 /// The keys drawn with the main menu's font, which has no capital letters (the menu's label draws
 /// its own F, version_label.rs).
 #[cfg(test)]
-const MENU_FONT_KEYS: [&str; 11] = [FROZEN, QUICK_SAVE, QUICK_SAVED, QUICK_LOADED, QUICK_CANNOT_SAVE, QUICK_CANNOT_LOAD, QUICK_NONE, "improved_look", "hardware_look", "software_look", "look_key"];
+const MENU_FONT_KEYS: [&str; 14] = [FROZEN, QUICK_SAVE, QUICK_SAVED, QUICK_LOADED, QUICK_CANNOT_SAVE, QUICK_CANNOT_LOAD, QUICK_NONE, "improved_look", "hardware_look", "software_look", "look_key", UPSCALING_ASSETS, ASSETS_UPSCALED, OF];
 
 /// The texts, built in.
 const FILE: &str = include_str!("../../../../Data/text_localization.txt");

@@ -34,6 +34,7 @@ mod network;
 mod originals;
 #[allow(unsafe_code)] // Metal
 mod partly;
+pub mod progress;
 mod queue;
 mod routes;
 pub mod soon;
