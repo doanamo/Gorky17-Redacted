@@ -320,7 +320,9 @@ own pose blending already is. Player view and switches: `Features.md`.
   brings it nearest to standing still on the screen: only his swinging limbs blur. That is not enough for the active hero:
   the camera sets off, turns and stops up to half a second after the hero, who moves on the screen meanwhile, by up to
   some 4 game pixels of blur, and a turn on the spot smears the head. So while the player walks with a hero, the hero's
-  way and turn are taken off whole, and the pose's motion alone is left.
+  way and turn are taken off whole, and the pose's motion alone is left. The game's cursor tells that (`cursor::visible`):
+  it draws none in a cutscene, where the active hero is one of the cast and blurs like the others. The panel's flag does
+  not, as only Space clears it.
 - **When:** after the bodies, the shadows and the mist, before the dust, the fire, the late pass's effects and the
   texts. Damage numbers over a moving body would be smeared with it otherwise. So flying rockets and grenades, which the
   late pass draws, and bodies fading out are not blurred, nor are shadows on the ground.

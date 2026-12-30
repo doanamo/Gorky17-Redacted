@@ -15,7 +15,8 @@
 //! added as brings the body nearest to standing still (`toward_still`): all of it for the followed
 //! one, whose swinging legs are still blurred, none for one that stands. The camera sets off, turns and
 //! stops later than whom the player walks with, though, and the eye stays on that one all the same: its
-//! whole way and turn are taken off, which leaves its pose's motion (`carried`).
+//! whole way and turn are taken off, which leaves its pose's motion (`carried`). Not in a cutscene,
+//! where the game draws no cursor (`cursor::visible`): the active hero is one of the cast there.
 //!
 //! **The draws:** at the part's draw (`note_draw`) every vertex, those the smoothing made too
 //! (`models::Source`), gets its motion. They are gathered, with the longest motion near each tile of the
@@ -24,12 +25,12 @@
 //! the game draws later (texts, effects, the interface) is not blurred.
 
 use crate::game::motion::characters;
+use crate::platform::mac::cursor;
 use crate::render::models::{Face, QuickMap, SmoothModel, Source, Transform, vertex_cache};
 use crate::render::renderer::Vertex;
 use crate::render::shadows::map::{SCREEN_DEPTH, inverse3, transform_values};
 use crate::render::zoom::View;
 use bridge::Place;
-use bridge::battle::PANEL_SHOWN;
 use bridge::models::{PERSPECTIVE, PERSPECTIVE_SCALE, WORLD_TRANSFORM, is_mesh_index_list};
 use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH};
 use bridge::windows::directx::D3DRENDERSTATE_ALPHABLENDENABLE;
@@ -303,7 +304,8 @@ pub fn note_part(object: Option<WorldObject>, list: Place, faces: &[Face], trans
             [x + last.shift[0], y + last.shift[1]]
         };
         let camera = Some(between(was, at)).filter(|c| length(*c) <= far).unwrap_or_default();
-        let followed = object.is_some() && object == characters::walker() && PANEL_SHOWN.get();
+        // In a cutscene (no cursor) the player walks with no one, and the camera may be on others.
+        let followed = object.is_some() && object == characters::walker() && cursor::visible();
         let carry = if followed { carried((&before.turn, before.origin), (&kept.turn, kept.origin)) } else { None };
         let share = if carry.is_some() { 0.0 } else { toward_still(own, camera) };
         let open = (SHUTTER / ticks) as f32 * crate::state().object_motion_blur_strength;
