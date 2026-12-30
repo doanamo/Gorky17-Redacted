@@ -1419,14 +1419,14 @@ pub const SETTINGS: &[Setting] = &[
         name: "background-sound",
         default: "false",
         kind: Kind::Switch,
-        description: "Keeps the music and all other sounds playing while you work in another app; the game then goes on even with its window hidden, so enemies can take their turns unseen. Off: the sound fades out, and a hidden window pauses the game.",
+        description: "Keeps the sound on while you work in another app. A hidden window still pauses the game: then only the music plays on. Off: all sound fades out until you return.",
     },
     Setting {
         section: "Audio",
         name: "pause-sound",
         default: "true",
         kind: Kind::Switch,
-        description: "Pauses speech, music and sounds while the game is paused with its window hidden, so they go on where they stopped. Off: as the original, they play on silently and a line of speech can be over by the time you return.",
+        description: "Pauses speech, music and sounds while the game is paused with its window hidden, so they go on where they stopped. Off: as the original, they play on (silently without background-sound) and a line of speech can be over by the time you return. The music plays on with background-sound.",
     },
     Setting {
         section: "Audio",

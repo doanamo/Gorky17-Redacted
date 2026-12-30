@@ -212,7 +212,7 @@ fn low_power() -> bool {
 
 /// The frame rate asked of the display link now (0: the display's own).
 static ASKED: AtomicU32 = AtomicU32::new(u32::MAX);
-/// Frames a second while the game runs but its window is not the active one.
+/// Frames a second while the window is visible but not the active one.
 const BACKGROUND_FPS: u32 = 10;
 /// `--no-background-limit`: no slowing down in the background.
 pub static NO_BACKGROUND_SLOWDOWN: AtomicBool = AtomicBool::new(false);

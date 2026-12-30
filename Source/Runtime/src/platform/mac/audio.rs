@@ -21,7 +21,8 @@
 //! each voice's place, fades out over PAUSE_FADE, puts the voices back at the noted places and
 //! stays silent; once the game goes on, they fade back in from there. miles.rs moves its sounds'
 //! start times on by the pause, so speech ends when the dialogue's timer, which counts the game's
-//! ticks, says it does.
+//! ticks, says it does. With the setting `background-sound` the music plays on through the pause
+//! and only the other voices are kept.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::{Arc, Mutex};
@@ -112,6 +113,8 @@ struct Mixer {
     pause: Option<Pause>,
     /// Frames left of the fade-in after a pause.
     fading_in: usize,
+    /// A pause leaves the music playing (the setting `background-sound`).
+    music_plays_on: bool,
 }
 
 impl Mixer {
@@ -135,12 +138,23 @@ impl Mixer {
         }
     }
 
+    /// The voices the pause kept go back to where it began; the music stays where it has got to if
+    /// it plays on.
+    fn put_back(&mut self, noted: Vec<Voice>) {
+        if self.music_plays_on {
+            self.voices.retain(|v| v.music);
+            self.voices.extend(noted.into_iter().filter(|v| !v.music));
+        } else {
+            self.voices = noted;
+        }
+    }
+
     /// Before the game changes a voice: a pause ends at once (the voices back where it began, if
     /// its fade-out is not over yet), so the change applies to the voices that go on.
     fn settle(&mut self) {
         if let Some(p) = self.pause.take() {
             if p.fading > 0 {
-                self.voices = p.noted;
+                self.put_back(p.noted);
             }
             self.fading_in = PAUSE_FADE;
         }
@@ -164,14 +178,27 @@ impl Mixer {
     /// `mix`, with the music fading towards off (`music_off`) or on.
     fn mix_music_off(&mut self, out: &mut [f32], music_off: bool) {
         out.fill(0.0);
-        if self.pause.as_ref().is_some_and(|p| p.fading == 0) {
+        let silent = self.pause.as_ref().is_some_and(|p| p.fading == 0);
+        let music_plays_on = self.music_plays_on;
+        if silent && !music_plays_on {
             return;
         }
+        // The volume of the voices a pause keeps, `frames` more frames on: its fade-out, or the
+        // fade-in after it.
+        let (falling, rising) = (self.pause.as_ref().map(|p| p.fading), self.fading_in);
+        let pause_gain = |frames: usize| match falling {
+            Some(left) => left.saturating_sub(frames) as f32 / PAUSE_FADE as f32,
+            None => 1.0 - rising.saturating_sub(frames) as f32 / PAUSE_FADE as f32,
+        };
         let (from, target) = (self.music_down, if music_off { 1.0 } else { 0.0 });
         let step = 1.0 / (MUSIC_FADE * crate::platform::mac::ffmpeg::MIX_RATE as f32);
         // How far down the music is after `frames` more frames.
         let down = |frames: usize| if from < target { (from + step * frames as f32).min(target) } else { (from - step * frames as f32).max(target) };
         self.voices.retain_mut(|v| {
+            let kept = !(music_plays_on && v.music);
+            if silent && kept {
+                return true;
+            }
             let frames = v.samples.len() / 2;
             for (k, frame) in out.chunks_mut(2).enumerate() {
                 let fade = match v.fading.as_mut() {
@@ -182,7 +209,8 @@ impl Mixer {
                     }
                     None => 1.0,
                 } * if v.music { 1.0 - down(k + 1) } else { 1.0 }
-                    * if v.rising > 0 { rise_gain(1.0 - v.rising as f32 / MUSIC_RISE as f32) } else { 1.0 };
+                    * if v.rising > 0 { rise_gain(1.0 - v.rising as f32 / MUSIC_RISE as f32) } else { 1.0 }
+                    * if kept { pause_gain(k + 1) } else { 1.0 };
                 v.rising = v.rising.saturating_sub(1);
                 if v.at >= frames {
                     if v.plays == 1 || frames == 0 {
@@ -201,25 +229,13 @@ impl Mixer {
             true
         });
         self.music_down = down(out.len() / 2);
-        // The pause's fade-out, then the voices put back and silence; or the fade-in after it.
-        for frame in out.chunks_mut(2) {
-            let gain = match self.pause.as_mut() {
-                Some(p) if p.fading == 0 => 0.0,
-                Some(p) => {
-                    p.fading -= 1;
-                    p.fading as f32 / PAUSE_FADE as f32
-                }
-                None if self.fading_in > 0 => {
-                    self.fading_in -= 1;
-                    1.0 - self.fading_in as f32 / PAUSE_FADE as f32
-                }
-                None => 1.0,
-            };
-            frame[0] *= gain;
-            frame[1] *= gain;
+        match self.pause.as_mut() {
+            Some(p) => p.fading = p.fading.saturating_sub(out.len() / 2),
+            None => self.fading_in = self.fading_in.saturating_sub(out.len() / 2),
         }
-        if let Some(p) = self.pause.take_if(|p| p.fading == 0) {
-            self.voices = p.noted;
+        // The fade-out is over: the voices put back, then silence, or the fade-in if the game went on.
+        if let Some(p) = self.pause.take_if(|p| !silent && p.fading == 0) {
+            self.put_back(p.noted);
             if p.resumed {
                 self.fading_in = PAUSE_FADE;
             } else {
@@ -352,13 +368,19 @@ impl Audio {
     }
 
     /// The game pauses (`true`, waiting in `WaitMessage`) or goes on (`false`): with the setting
-    /// `pause-sound`, its sounds stop where they are and go on from there.
+    /// `pause-sound`, its sounds (but the music with `background-sound`) stop where they are and
+    /// go on from there.
     pub fn set_paused(&mut self, paused: bool) {
         if !PAUSE_SOUND.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
         let mut m = self.voices();
-        if paused { m.pause() } else { m.resume() }
+        if paused {
+            m.music_plays_on = crate::platform::mac::window::BACKGROUND_SOUND.load(std::sync::atomic::Ordering::Relaxed);
+            m.pause()
+        } else {
+            m.resume()
+        }
     }
 }
 
@@ -567,6 +589,31 @@ mod tests {
         m3.settle();
         assert_eq!(m3.voices[0].at, 500);
         assert!(m3.pause.is_none());
+    }
+
+    #[test]
+    fn music_plays_on_through_a_pause() {
+        // Music on the left, an effect on the right, `background-sound` on: paused, the effect
+        // fades out and stays at its frame, while the music is heard in full and moves on; both
+        // go on when the game does, the music without a fade.
+        let steady = Arc::new(vec![16384i16; 2 * 20_000]);
+        let mut m = Mixer { music_plays_on: true, ..Default::default() };
+        m.voices.push(Voice { id: 1, samples: steady.clone(), at: 0, plays: 0, left: 1.0, right: 0.0, fading: None, rising: 0, music: true });
+        m.voices.push(Voice { id: 2, samples: steady, at: 500, plays: 1, left: 0.0, right: 1.0, fading: None, rising: 0, music: false });
+        let place = |m: &Mixer, id: u32| m.voices.iter().find(|v| v.id == id).unwrap().at;
+        let mut out = vec![0.0f32; 2 * (PAUSE_FADE + 50)];
+        m.pause();
+        m.mix_music_off(&mut out, false);
+        assert!(out.chunks(2).all(|f| f[0] == 0.5));
+        assert!(out[1] > 0.0 && out[2 * PAUSE_FADE..].chunks(2).all(|f| f[1] == 0.0));
+        m.mix_music_off(&mut out, false);
+        assert!(out.chunks(2).all(|f| f[0] == 0.5 && f[1] == 0.0));
+        assert_eq!((place(&m, 1), place(&m, 2)), (2 * (PAUSE_FADE + 50), 500));
+        m.resume();
+        m.mix_music_off(&mut out, false);
+        assert!(out.chunks(2).all(|f| f[0] == 0.5));
+        assert!(out[1] < 0.001 && out[2 * PAUSE_FADE + 1] == 0.5);
+        assert_eq!(place(&m, 2), 500 + PAUSE_FADE + 50);
     }
 
     /// What the conversion to 48 kHz adds to a tone at -6 dBFS, in dB below the tone: the

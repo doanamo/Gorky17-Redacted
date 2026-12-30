@@ -193,13 +193,14 @@ pub fn game_paused() {
 /// The game goes on after a pause of `paused` (`game_paused`): with the setting `pause-sound`,
 /// its sounds go on from where they were, and what it sees of them (`AIL_quick_status`, a
 /// video's time, amstream.rs) moves on by the pause, so a sound ends as long after its start as
-/// the game has run.
+/// the game has run. With `background-sound` the music played on, so its start stays.
 pub fn game_resumed(paused: Duration) {
     if !crate::platform::mac::audio::PAUSE_SOUND.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
+    let music_played_on = crate::platform::mac::window::BACKGROUND_SOUND.load(std::sync::atomic::Ordering::Relaxed);
     let s = crate::state();
-    for snd in s.miles.sounds.iter_mut().flatten() {
+    for snd in s.miles.sounds.iter_mut().flatten().filter(|snd| !(music_played_on && snd.music.is_some())) {
         if let Some((t, _)) = snd.started.as_mut() {
             *t += paused;
         }

@@ -74,10 +74,10 @@ Costs: `Performance.md`.
   game waits in `WaitMessage` and pauses; visible but unfocused draws 10 fps while logic stays at 30 ticks.
 - **Sound** fades to silence over 0.6 s whenever the window is not the active one. While the game runs (visible,
   unfocused) its voices play on, so music resumes where it has got to.
-- **Sound in the background** (`background-sound`, off by default): no fade, and a hidden window is not told inactive.
-  Leaving the mixer on alone would not do: a game waiting in `WaitMessage` starts no sound and changes no track, and
-  speech runs ahead of its dialogue (next point). The hidden game draws at the same 10 fps, paced by `background_pause`,
-  as the display link stops there. The log says at each hiding whether the game pauses or plays on.
+- **Sound in the background** (`background-sound`, off by default): no fade. It decides only what is heard, never whether the
+  game runs: a hidden window still pauses it, and through the pause only the music plays on, with the track the game
+  left playing; effects and speech keep their places (next point; with `--no-pause-sound` they play on too). The log
+  says when the window is hidden and visible again.
 - **Paused sound** (`pause-sound`): a hidden window pauses the game in `WaitMessage`, where nothing of it runs, the
   dialogue's timer included (it counts ticks, "Tests and repros" in `Runtime/Testing.md`). The game never stops its sounds
   there, so they play on (silently in the port) and a line's speech can be over before the player returns while the
