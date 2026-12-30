@@ -247,6 +247,18 @@ impl Attachment {
     }
 }
 
+/// One of the idle animations a character's script registers for an animation set
+/// (`Character::idles`): its name, then its weight.
+#[game_struct]
+pub struct IdleAnimation {}
+
+impl IdleAnimation {
+    /// Its name: one the model may not have.
+    pub fn name(self) -> GameStr {
+        GameStr(self.0)
+    }
+}
+
 /// The animation set (`Character::animation_names`) of a hero on guard.
 pub const GUARD_ANIMATIONS: u32 = 4;
 
@@ -254,6 +266,13 @@ impl Character {
     /// `character_pick_animation` would leave its animation alone or play a scriptlet's.
     pub fn keeps_animation(self) -> bool {
         self.action_playing().get() != 0 || self.no_picking().get() != 0 || self.script_idle().get() != 0
+    }
+    /// The idle animations its script registers for the animation set it uses, which
+    /// `character_pick_animation` picks from by weight.
+    pub fn idles(self) -> impl Iterator<Item = IdleAnimation> {
+        let set = self.0.get() + self.animation_names().get() * 0x4d8;
+        let count = crate::machine::rd32(set + 0x7a0) as i32;
+        (0..count.max(0) as u32).map(move |i| IdleAnimation(fixed(set + 0x6fc + i * 0x14)))
     }
     /// Plays its model's animation `name` once, blended in (`character_play_animation`); false when
     /// the model has none of that name.
@@ -406,8 +425,9 @@ pub fn character_play_walk();
 
 /// Thiscall on a character: plays an idle animation from its current animation set's weighted list,
 /// chosen with rand (`ANIMATION_PICK_RAND`), or the scriptlet's (`script_idle`); nothing while
-/// `action_playing` or `no_picking`. Called when an animation or the last queued step has ended and
-/// when the guard's set is chosen; hooked (guard_stance.rs).
+/// `action_playing` or `no_picking`. One the model doesn't have starts nothing: the animation
+/// before goes on to its last frame. Called when an animation or the last queued step has ended and when the
+/// guard's set is chosen; hooked (guard_stance.rs, missing_idles.rs).
 #[game_function(0x0042_2f90, thiscall, sure, hook = replace)]
 pub fn character_pick_animation(this: Character);
 

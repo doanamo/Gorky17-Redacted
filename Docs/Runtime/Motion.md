@@ -304,6 +304,23 @@ own pose blending already is. Player view and switches: `Features.md`.
 - **Checking:** a replay with a `defend` line and `--guard-transitions --log-animations`: a line per change of a
   character's animation, with its set, its frames and whether it blends.
 
+## Idle animations a model lacks
+`missing_idles.rs`; off with `--no-fix-missing-idles`.
+- **Original:** once a walk, an attack or a hit is over, and whenever an idle animation ends, `character_pick_animation`
+  picks one of the idle animations the character's script registers (`RegisterIdleAnimation`: set, name, weight). A name
+  that is no clip of the model starts nothing: the animation before goes on to its last frame and stays there, and each
+  tick from then on picks again, until a name is found. After an arrival that is up to a whole round of steps on the
+  spot (a second); after an attack or a hit, which have ended, a few ticks of standing frozen.
+- **Whose:** three of Jet Elmer's five (its script says `look_L`, `look_R` and `look_L&R`, the model's clips are
+  `idleL`, `idleR` and `idleRL`), so it happens at more than half of its arrivals; a smaller or larger share of some
+  others', mostly in scripts of single locations. The list: `Tools/Analysis/Scripts/MissingIdles.py`.
+- **Port:** after such a pick the first registered idle animation the model has starts. The battle doesn't wait for idle
+  animations, and in a replay their random numbers are apart: its turns stay the same.
+- **Left as it is:** a set without a single one of its names in the model. The Invisible has no clip of standing at all,
+  so it ends its round of steps and stays in the last; the heroes' sets for kneeling and picking up hold a pose this way.
+- **Checking:** a replay with a Jet Elmer and `--fix-missing-idles --log-animations`: no `chod` (its walk) goes on to its
+  last frame, 763, after the arrival.
+
 ## The motion blur
 `render/motion_blur.rs`, `render/renderer/motion_blur.rs`, `motion_blur.metal`; off with `--no-object-motion-blur`.
 

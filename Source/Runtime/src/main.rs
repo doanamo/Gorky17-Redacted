@@ -358,6 +358,10 @@ pub struct State {
     /// at the first of their animation's two strikes, as the original (double_hit.rs; by default
     /// half at each).
     pub double_hits: bool,
+    /// --no-fix-missing-idles: a character whose script names an idle animation its model lacks
+    /// goes on with the animation before, as the original (missing_idles.rs; Jet Elmer walks on
+    /// the spot where it has arrived).
+    pub missing_idles: bool,
     /// --no-fix-claw-lift: a character held up by the Cutter Pill or the Hornet rises and falls
     /// on a fixed ramp of ticks, as the original, not with the claw (claw_lift.rs).
     pub claw_lift: bool,
@@ -1470,6 +1474,7 @@ fn game() {
         loot: on("--dynamic-loot").then(|| setting("--loot-difficulty", game::items::dynamic_loot::difficulty)),
         spare_ammo: on("--spare-ammo"),
         double_hits: on("--split-double-hits"),
+        missing_idles: on("--fix-missing-idles"),
         claw_lift: on("--fix-claw-lift"),
         shots_from_the_gun: on("--fix-weapon-effects"),
         boss_attack_camera: on("--fix-boss-attack-camera"),

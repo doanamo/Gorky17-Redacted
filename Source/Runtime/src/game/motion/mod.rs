@@ -22,3 +22,4 @@ pub mod popup_slide;
 pub mod screen_rects;
 pub mod shock_fade;
 pub mod claw_lift;
+pub mod missing_idles;

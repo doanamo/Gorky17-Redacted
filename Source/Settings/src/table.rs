@@ -1249,6 +1249,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Fixes",
+        name: "fix-missing-idles",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Characters stand still once they have arrived. Off: as the original, some, most often Jet Elmer, take a few more steps on the spot.",
+    },
+    Setting {
+        section: "Fixes",
         name: "fix-claw-lift",
         default: "true",
         kind: Kind::Switch,

@@ -568,6 +568,10 @@ expect "attack kinds: the shotgun, the grenade, the barrel" "$(grep -cE '^14 cw_
 # The sounds of the death animations (render/mist/falls.rs: when a body hits the ground).
 $P/DeathSounds.py > "$logs/DeathSounds.txt"
 expect "death sounds: which have a fall's" "$(grep '^RESULT' "$logs/DeathSounds.txt")" "RESULT deaths=44 with-fall=34 silent=@#judgebslave,cripple,incubus,lucy,madsingingmutant,mess2,needle,sister,smokepilot,smokestrzelec"
+# Idle animations the scripts name and the models lack (Runtime/Motion.md).
+$P/MissingIdles.py > "$logs/MissingIdles.txt"
+expect "idle animations: scripts naming missing ones" "$(grep -oE 'short=[0-9]+' "$logs/MissingIdles.txt")" "short=17"
+expect "idle animations: Jet Elmer's missing picks" "$(grep 'act_jetelmer' "$logs/MissingIdles.txt" | grep -oE '[0-9]+% start nothing')" "60% start nothing"
 # The game's content and what is cut (Datamine.md).
 $P/GameContent.py > "$logs/GameContent.txt"
 L=$logs/GameContent.txt
