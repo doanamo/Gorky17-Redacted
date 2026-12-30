@@ -2,9 +2,13 @@
 
 // How bright the sky's and the light's part are, and the most both give a round body on the whole: about what the game's
 // own light and the shadows' shading of it (`shadow_light`) gave.
-constant float SKY_LEAST = 0.36, SKY = 0.42, SUN = 0.86, WHOLE = 1.0;
+constant float SKY_LEAST = 0.36, SKY = 0.42, SUN = 0.86, WHOLE = 1.05;
 // The same for wet flesh, which shines besides, and for a crate's or a gun's flat faces, each all lit or all dark.
-constant float WHOLE_WET = 0.90, WHOLE_FLAT = 0.72;
+constant float WHOLE_WET = 0.76, WHOLE_FLAT = 0.72;
+// How far light and relief may go, as logarithms, on the darkest and on the brightest paint: at most to 0.7 and 0.58
+// of the colour, and to 1.3 and 1.27 times it. Unlike by more, dark skins got brighter and pale ones darker on the whole.
+constant float SHINE_MOST = 0.7;
+constant float2 DARKER = float2(0.36, 0.55), BRIGHTER = float2(0.26, 0.24);
 // How far the light goes around a body, on cloth and more on skin and flesh; there the red goes furthest.
 constant float AROUND = 0.30;
 constant float3 AROUND_SOFT = float3(0.45, 0.16, 0.10);
@@ -51,6 +55,16 @@ static float cloth_grain(float2 p) {
     return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y) - 0.5;
 }
 
+// The light `t` on a colour as bright as `bright`, held between an ambient light and a limit: alone, light, limbs' shade, relief
+// and toned-down paint multiply to black in the folds and to a glare on the ridges. Dark paint is a fold's shadow
+// already, bright paint a highlight, so each can go less far that way. The hue of `t` stays, or the red goes last.
+static float3 held(float3 t, float bright, float strength) {
+    float whole = max(luminance(t), 1e-4), x = log(whole);
+    float low = strength * mix(DARKER.x, DARKER.y, smoothstep(0.04, 0.35, bright)), high = strength * mix(BRIGHTER.x, BRIGHTER.y, smoothstep(0.3, 0.75, bright));
+    x = x < 0.0 ? -low * (1.0 - exp(x / low)) : high * (1.0 - exp(-x / high));
+    return t / whole * exp(x);
+}
+
 // How much light a surface as rough as `rough` throws back from `to_light` toward the viewer (GGX, its
 // height-correlated shadowing joined with the division).
 static float glint(float3 n, float3 to_light, float rough) {
@@ -86,8 +100,6 @@ static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint>
         float turned = dot(across, r1) < 0.0 ? -1.0 : 1.0;
         float3 to_u = turned * (u.x * r1 + u.y * r2), to_v = turned * (v.x * r1 + v.y * r2);
         n = normalize(plain - m.slope.x * to_u / max(length(to_u), 1e-9) - m.slope.y * to_v / max(length(to_v), 1e-9));
-        // Light painted into the skin gives way to the light there is.
-        c *= pow(1.0 + m.painted, -0.75);
         // The cloth's grain, gone before it is finer than a pixel.
         float fine = 1.0 - smoothstep(0.35, 0.8, max(length(u), length(v)) * 640.0);
         if (m.grain * fine > 0.0) c *= 1.0 + 0.16 * m.grain * fine * (cloth_grain(in.uv * 640.0) + 0.6 * cloth_grain(in.uv * 290.0 + 7.3));
@@ -111,15 +123,19 @@ static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint>
     float3 lit = saturate((facing + around) / (1.0 + around));
     float3 form = (SKY_LEAST + SKY * sky) * open + SUN * lit * mix(open, 1.0, 0.5);
     // The mean over the side of a ball the viewer sees: a light behind the viewer is no reason to be brighter.
-    form *= min(1.15, ((uint(l.up.w) & 1) == 0 ? WHOLE_FLAT : l.place.w != 0.0 ? WHOLE_WET : WHOLE) / (SKY_LEAST + SKY * (0.5 + 0.33 * l.up.z) + SUN * (0.35 + 0.39 * l.light.z)));
+    form *= min(1.3, ((uint(l.up.w) & 1) == 0 ? WHOLE_FLAT : l.place.w != 0.0 ? WHOLE_WET : WHOLE) / (SKY_LEAST + SKY * (0.5 + 0.33 * l.up.z) + SUN * (0.35 + 0.39 * l.light.z)));
     if (debug == 2) return float3(open);
     if (debug == 3) c = float3(0.45);
     // The relief as a light from the side would show it, brighter on one slope as it is darker on the other: straight from
     // the front, light shows none.
-    if (materials > 0.0) c *= 1.0 + (l.place.w != 0.0 ? 1.1 : 0.45) * clamp(dot(n - plain, normalize(float3(l.light.xy + 0.7 * l.up.xy, 0.05))), -0.8, 0.8);
+    float3 total = 1.0;
+    if (materials > 0.0) total *= 1.0 + (l.place.w != 0.0 ? 1.1 : 0.45) * clamp(dot(n - plain, normalize(float3(l.light.xy + 0.7 * l.up.xy, 0.05))), -0.8, 0.8);
     // Without the light at each pixel the relief still shows, by how much it changes the light.
-    if (l.on.x > 0.0) c *= max(mix(float3(1.0), form, l.on.x * ((uint(l.up.w) & 1) != 0 ? 1.0 : 0.6)), 0.0);
-    else if (materials > 0.0) c *= (0.6 + 0.6 * saturate((facing + AROUND) / (1.0 + AROUND)) + 0.2 * sky) / (0.6 + 0.6 * saturate((dot(plain, l.light.xyz) + AROUND) / (1.0 + AROUND)) + 0.2 * (dot(plain, l.up.xyz) * 0.5 + 0.5));
+    if (l.on.x > 0.0) total *= max(mix(float3(1.0), form, l.on.x * ((uint(l.up.w) & 1) != 0 ? 1.0 : 0.6)), 0.0);
+    else if (materials > 0.0) total *= (0.6 + 0.6 * saturate((facing + AROUND) / (1.0 + AROUND)) + 0.2 * sky) / (0.6 + 0.6 * saturate((dot(plain, l.light.xyz) + AROUND) / (1.0 + AROUND)) + 0.2 * (dot(plain, l.up.xyz) * 0.5 + 0.5));
+    // Light painted into the skin gives way to the light there is.
+    total *= pow(1.0 + m.painted, -0.75);
+    c *= held(total, luminance(c), 0.4 + 0.6 * max(l.on.x, materials));
 
     if (m.shine > 0.0) {
         // Rougher where the relief turns within a pixel, or it sparkles as the body moves (Kaplanyan et al. 2016).
@@ -128,14 +144,14 @@ static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint>
         rough = pow(saturate(pow(rough, 4.0) + min(0.5 * bend, 0.18)), 0.25);
         float3 side = normalize(float3(s.rim_from.x, -s.rim_from.y, 0.35));
         // (Wet flesh catches more of both than a dry surface.)
-        float shine = (l.place.w != 0.0 ? 1.8 : 1.0) * (2.3 * glint(n, l.light.xyz, rough) + 1.4 * glint(n, side, rough));
+        float shine = (l.place.w != 0.0 ? 1.5 : 1.0) * (2.3 * glint(n, l.light.xyz, rough) + 1.4 * glint(n, side, rough));
         // The sky in wet flesh and metal, at their edges most.
         float3 back = reflect(float3(0.0, 0.0, -1.0), n);
         shine += smoothstep(0.1, 1.0, dot(back, l.up.xyz)) * (0.03 + 0.35 * pow(1.0 - saturate(n.z), 4.0)) * (1.0 - rough);
         float3 colour = mix(float3(1.0), l.place.rgb, 0.7 * step(0.001, l.on.z));
         float3 under = pow(saturate(c), 2.2);
-        colour *= mix(float3(1.0), under / max(luminance(under), 1e-3), l.place.w != 0.0 ? 0.45 : 0.85);
-        c = pow(1.0 - (1.0 - under) * exp(-shine * m.shine * materials * open * colour), 1.0 / 2.2);
+        colour *= mix(float3(1.0), under / max(luminance(under), 1e-3), l.place.w != 0.0 ? 0.65 : 0.85);
+        c = pow(1.0 - (1.0 - under) * exp(-SHINE_MOST * (1.0 - exp(-shine * m.shine * materials * open / SHINE_MOST)) * colour), 1.0 / 2.2);
     }
     return c;
 }

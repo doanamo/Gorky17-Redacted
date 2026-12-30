@@ -367,6 +367,11 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/model_light.rs
   their flat faces', from the pixels beside. Bodies with `--no-smooth-models` are left to the shadow pass's shading.
 - **As bright as before on the whole:** divided by what a ball would get on the side the viewer sees. Without that,
   bodies lit from the front were a third brighter and those lit from the side the same.
+- **Held between an ambient light and a limit** (`held`): light, limbs' shade, relief and toned-down paint multiplied
+  took nearly half the light from up to an eighth of a body, whose folds went black and lost their colour, while ridges
+  glared. The mean over a body doesn't show it: look at the share of its pixels under half their light, and at its
+  darkest tenth and brightest twentieth. Dark paint may get less dark than bright paint, being a fold's shadow already. The
+  limits differ little from dark to bright, or dark-skinned monsters get brighter and pale ones darker.
 - **Limbs and gear darken each other** by the bodies' outlines and their depths, which hold only bodies. The reach is in
   the models' own lengths (a person is about 27 tall): the world's differ from location to location. Every pixel looks at the same
   places around it; turned from pixel to pixel they left a checker pattern on the cloth.

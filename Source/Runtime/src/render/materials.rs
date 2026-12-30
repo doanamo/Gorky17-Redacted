@@ -121,10 +121,10 @@ const CLOTH: Surface = Surface { relief: [0.7, 0.7, 0.3], shine: 0.06, soft: 0.0
 const LEATHER: Surface = Surface { relief: [1.4, 1.6, 0.7], shine: 0.7, soft: 0.0, painted: 0.2, grain: 0.35 };
 const BARE: Surface = Surface { relief: [0.0, 0.15, 0.15], shine: 0.3, soft: 0.6, painted: 0.4, grain: 0.0 };
 const THING: Surface = Surface { relief: [0.5, 0.4, 0.1], shine: 0.45, soft: 0.0, painted: 0.4, grain: 0.0 };
-const FLESH: Surface = Surface { relief: [1.5, 2.2, 1.5], shine: 0.75, soft: 0.6, painted: 0.7, grain: 0.0 };
+const FLESH: Surface = Surface { relief: [1.5, 2.2, 1.5], shine: 0.75, soft: 0.6, painted: 0.4, grain: 0.0 };
 /// The monsters' raw meat, and their bones, shells and metal.
-const MEAT: Surface = Surface { relief: [1.7, 2.4, 1.6], shine: 1.0, soft: 0.8, painted: 0.5, grain: 0.0 };
-const BONE: Surface = Surface { relief: [1.5, 2.2, 1.5], shine: 0.85, soft: 0.1, painted: 0.7, grain: 0.0 };
+const MEAT: Surface = Surface { relief: [1.7, 2.4, 1.6], shine: 1.0, soft: 0.8, painted: 0.3, grain: 0.0 };
+const BONE: Surface = Surface { relief: [1.5, 2.2, 1.5], shine: 0.85, soft: 0.1, painted: 0.35, grain: 0.0 };
 
 impl Surface {
     fn toward(&self, to: &Surface, share: f32) -> Surface {

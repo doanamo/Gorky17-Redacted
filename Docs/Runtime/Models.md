@@ -255,7 +255,7 @@ Modules: `render/materials.rs` (what a skin is, its maps), `renderer/materials.r
   edges are ridges.
 - **Straight from the front light shows no relief,** so a raking light shows it besides, brighter on one slope as it is darker
   on the other.
-- **Painted highlights** are taken back in part, less on monsters and leather, whose folds they are.
+- **Painted highlights** are taken back in part, less on monsters and leather, whose folds they are: pale monsters went dull.
 - **Wet flesh** has small, strong highlights in part in its own colour; white ones on dark red leather were a pink haze.
   They widen where the relief turns within a pixel, or they would sparkle in motion.
 - **Made as a skin is first drawn,** beside the game (a deterministic run waits); until then it is drawn without. A changed
