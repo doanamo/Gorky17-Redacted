@@ -20,7 +20,7 @@ One file per topic, in `Docs/Runtime/`. Find a section with `grep -n '^#' Docs/R
 | `Motion.md` | Motion between the game's 30 ticks a second: camera, characters, projectiles, popups and zoom. |
 | `FramePacing.md` | The display link, Low Power Mode, background runs and the fps overlay. |
 | `Widescreen.md` | Locations, battles, panels, popups and menus in a wide frame. |
-| `Sound.md` | Miles, the mixer, volume and music. |
+| `Sound.md` | Miles, the mixer, volume, positional sounds and music. |
 | `Video.md` | The game's videos, the video layer, picture clean-up and FFmpeg. |
 | `Attacks.md` | Hit chance and damage, weapon levels, attacks on empty ground, delayed blasts, double attacks and aiming. |
 | `EnemyAI.md` | How enemies choose, how hard they hit and how much health they have. |

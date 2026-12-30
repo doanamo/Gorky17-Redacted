@@ -1318,6 +1318,7 @@ fn main() {
     platform::mac::window::BACKGROUND_SOUND.store(on("--background-sound"), Relaxed);
     platform::mac::audio::PAUSE_SOUND.store(on("--pause-sound"), Relaxed);
     platform::miles::FIX_MISSING.store(on("--fix-missing-sounds"), Relaxed);
+    game::battle::pain_god_shrieks::ENABLED.store(on("--quieter-pain-gods"), Relaxed);
     platform::mac::audio::SOFT_MUSIC_STOP.store(on("--resume-music"), Relaxed);
     game::menus::quick_save::ENABLED.store(on("--quick-save"), Relaxed);
     if setting("--start-look", |v| Some(v == "original")) {

@@ -89,8 +89,33 @@ pub fn positional_sound_start();
 #[game_function(0x0043_2720, untyped, sure)]
 pub fn positional_sound_update();
 
-/// Plays a sound by name at a place (x, y, z) at a volume, in the first free of the 16 sound slots; the slot, or -1 when all are busy.
-#[game_function(0x0043_27f0, cdecl, guess)]
+/// The 16 slots positional sounds play in.
+pub const SOUND_SLOTS: SoundSlots = SoundSlots(crate::value::fixed(0x0063_bd28));
+
+/// `SOUND_SLOTS`: all of them.
+#[game_struct]
+pub struct SoundSlots {
+    #[at(0x0, stride = 0x24)]
+    slot: [SoundSlot],
+}
+
+/// A positional sound's slot (`positional_sound_start` fills it).
+#[game_struct]
+pub struct SoundSlot {
+    /// Its sound object; 0: the slot is free.
+    #[at(0x0)]
+    sound: u32,
+    /// Where it plays in the location.
+    #[at(0x4, inline)]
+    place: Point,
+    /// The volume it was given. `sound_place_volume_pan` replaces it with the place's, at the start
+    /// and at every update, unless the place is (0, 0, 0): elsewhere it changes nothing.
+    #[at(0x14)]
+    volume: f32,
+}
+
+/// Plays a sound by name at a place (x, y, z) at a volume, in the first free of the 16 sound slots; the slot (also when the place is too far away to start it), or -1 when all are busy; hooked (pain_god_shrieks.rs).
+#[game_function(0x0043_27f0, cdecl, sure, hook = replace)]
 pub fn sound_slot_play(name: GameStr, place: Var<f32>, volume: f32) -> i32;
 
 /// A positional sound's volume and pan from its place: distance from the screen's centre (camera + 320.0, 240.0); full volume within 320 px, no pan within 320 px across.

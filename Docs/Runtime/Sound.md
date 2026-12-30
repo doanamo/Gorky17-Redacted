@@ -32,6 +32,22 @@ Entry points: `miles.rs`, `audio.rs`, `ffmpeg.rs`.
   level. The options screen can't open during a video, so reading the level at start suffices.
 - **Check:** `TestRuntime.sh golden` and `newgame` (all volumes 0: silence).
 
+## Positional sounds
+- **The volume a sound is given changes nothing:** the game stores it in the sound's slot, but the volume from the
+  sound's distance replaces it, at the start and at every update (`sound_place_volume_pan`, `f_00432a70`). To play one
+  sound more quietly, lower what that function returns.
+- **A sound too far away at its start never starts,** though `sound_slot_play` (`f_004327f0`) still returns the slot
+  that stayed free. How far sounds are heard: `Widescreen.md`, "Positional sounds".
+
+### The Pain Gods' shriek
+- **Original:** `pain_idle.wav` (0.76 s, at full scale, as loud as their cry when hit; their wing beats are about 25 dB
+  quieter) belongs to one of their three idle animations, `AMB2`, chosen one time in five. So each shrieks about every
+  6 to 7 seconds, and the nine of `03__museum_chopper` without a pause.
+- **Port** (`pain_god_shrieks.rs`): one shriek at a time, 8 seconds from one's start to the next one's, at half volume.
+  The animation plays on without its sound. One too far away to be heard doesn't count.
+- **Check:** `--level 03__museum_chopper --headless --deterministic --trace-game` prints each shriek with its tick and
+  whether it was heard.
+
 ## Menu sounds
 - **Two sounds, in `common/sound.dat`:** the main and Escape menus play `menu1.wav` when the marked item changes and
   `click.wav` when one is chosen or the menu goes back (Escape, a right click), both at full volume under the effects

@@ -26,6 +26,7 @@ pub mod gun_falloff;
 pub mod gun_height;
 pub mod hero_weapon_damage;
 pub mod incubus_blast;
+pub mod pain_god_shrieks;
 pub mod panel_hero;
 pub mod portrait;
 pub mod unit_cards;
