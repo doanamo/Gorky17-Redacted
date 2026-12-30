@@ -3,7 +3,7 @@
 # (--repair-items gives Sullivan 32 weapons at frame 190). Scroll amounts are the game's pixels;
 # negative: fingers up or left, toward the list's end.
 # Format: input.rs, parse_script. Frames are deterministic-run frames.
-50 move 320 264     # main menu: onto "load"
+50 move 320 287     # main menu: onto "load"
 60 click left
 90 move 320 308     # over the load list (rows 45 apart)
 95 scroll 0 -30     # two thirds of a row: one row, the rest carried

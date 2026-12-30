@@ -5,7 +5,7 @@
 # foot of hers moves more than some 12 in a drawing, and `long` stays under 1.05.
 # Run with: --background --deterministic --skip-videos --skip-dialogues --log-camera
 #   --saves <a copy of a save> --game-folder "$(Tools/GameFolder.sh)" --quit-after-script 100
-100 move 320 175         # onto "continue"
+100 move 320 198         # onto "continue"
 200 click left           # loads the newest save
 400 key backquote
 410 type control fadden  # testing/control.rs

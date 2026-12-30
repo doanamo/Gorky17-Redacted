@@ -1,5 +1,5 @@
 # The continue button's input (ReproContinue.sh; format: input.rs, parse_script): the main menu
-# shows from frame 22 with --skip-intro-videos; "continue" is its first item (y 175). The click
+# shows from frame 22 with --skip-intro-videos; "continue" is its first item (y 198). The click
 # loads the newest save (slot 1 in the repro's folder) and leaves the menu.
-100 move 320 175    # onto "continue"
+100 move 320 198    # onto "continue"
 200 click left      # loads the newest save

@@ -4,7 +4,7 @@
 # summary, up by frame 1600), then a click on the summary's Close button (420,413 in the 854
 # frame: the box centred; 313,413 with --no-centred-battle-summary or at 640), and the cross-fade
 # back to the location. Format: input.rs, parse_script.
-50 move 320 264     # main menu (with a save, "continue" is first): onto "load"
+50 move 320 287     # main menu (with a save, "continue" is first): onto "load"
 60 click left
 100 move 320 267    # onto slot 1 (the quick slot is first, y 222) ("new game")
 110 click left      # loads it

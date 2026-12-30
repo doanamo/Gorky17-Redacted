@@ -1,4 +1,4 @@
-# The load menu with the quick slot (ReproQuickSave.sh menu): "load" is the second item (y 264) of
+# The load menu with the quick slot (ReproQuickSave.sh menu): "load" is the second item (y 287) of
 # the main menu with a save.
-100 move 320 264
+100 move 320 287
 200 click left

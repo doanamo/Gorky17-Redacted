@@ -5,7 +5,7 @@
 # bandage (2 left); with --no-keep-item-picked the first use ends the mode and the second click
 # selects the third hero instead (3 left). The list is opened again at the end, for the first hero,
 # to show the count.
-50 move 320 264     # main menu (with a save, "continue" is first): onto "load"
+50 move 320 287     # main menu (with a save, "continue" is first): onto "load"
 60 click left
 100 move 320 267    # onto slot 1 ("new game")
 110 click left      # loads it

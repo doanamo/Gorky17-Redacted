@@ -3,7 +3,7 @@
 # Battle.txt does, then makes Cole Sullivan step: a click on him enters step mode, a click on the
 # tile next to him steps there, and the game moves the camera to him (f_004c8f40). Coordinates are
 # in the 854 frame. Format: input.rs, parse_script. Frames are deterministic-run frames.
-50 move 320 264     # main menu (with a save, "continue" is first): onto "load"
+50 move 320 287     # main menu (with a save, "continue" is first): onto "load"
 60 click left
 100 move 320 267    # onto slot 1 (the quick slot is first, y 222) ("new game")
 110 click left      # loads it

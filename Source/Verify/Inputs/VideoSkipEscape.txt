@@ -1,4 +1,4 @@
 # The new game's cutscene (introkon.asf) skipped with Escape (ReproVideoSkip.sh).
-100 move 320 175        # onto "new game" (NewGame.txt)
+100 move 320 222        # onto "new game" (NewGame.txt)
 200 click left          # starts a new game and its cutscene
 200 video key escape    # skips it

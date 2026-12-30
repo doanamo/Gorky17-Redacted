@@ -3,7 +3,7 @@
 # --game-over 1100 --widescreen-width 854 --no-wide-menu ...: the game over starts at frame 1100 in the
 # first battle and its picture is taken at 854 about 180 frames later; at 1400 the frame becomes
 # 640 and shows the picture's middle (widescreen.rs, game_over_picture).
-50 move 320 264     # main menu: onto "load"
+50 move 320 287     # main menu: onto "load"
 60 click left
 100 move 320 267    # onto slot 1 ("new game")
 110 click left      # loads it

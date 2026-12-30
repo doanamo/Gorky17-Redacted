@@ -5,7 +5,7 @@
 # INPUT=Source/Verify/Inputs/InventoryEscape.txt Source/Verify/Repro/ReproBattle.sh --background
 # --deterministic --quit-after-frames 420 --dump-items 415 [--no-return-held-item].
 # Format: input.rs, parse_script. Frames are deterministic-run frames.
-50 move 320 264     # main menu: onto "load"
+50 move 320 287     # main menu: onto "load"
 60 click left
 100 move 320 267    # slot 1 ("new game")
 110 click left      # loads it

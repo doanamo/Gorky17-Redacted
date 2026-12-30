@@ -14,13 +14,13 @@
 //! numbered slot (`SaveGame\1.sav`-`30.sav` by last-write time, as the game's own search for the
 //! newest, `f_00412f70`; `battle.sav` is not a slot) and does what a click on that slot does.
 //!
-//! All the menus are `UP` pixels higher than the original's: the last item of the Escape menu and the last slot of the load and save
-//! menus would touch our labels at the bottom (version_label.rs). A comparison picture of the original's look, which has no labels, has
-//! them in their place.
+//! Every menu is centred between the logo and our labels at the bottom (version_label.rs): one of `FULL_ROWS` rows (the Escape menu, the
+//! load and save menus) is `UP` pixels higher than the original's, where its last row would touch the labels, and a shorter one has the
+//! same middle. A comparison picture of the original's look, which has no labels, has them in their place.
 
 use bridge::crt::{fclose, fopen};
 use bridge::fades::{FADE_LEVEL, fade_to};
-use bridge::menu::{CURRENT_MENU, LOAD_MENU, MENUS, MenuItem, ROOT_MENU, SAVE_MENU, build_main_menu, load_game, menu_to_game};
+use bridge::menu::{CURRENT_MENU, LOAD_MENU, MENU_ROW_PITCH, MENUS, MenuItem, ROOT_MENU, SAVE_MENU, build_main_menu, load_game, menu_to_game};
 use bridge::program::{CURRENT_LEVEL, CURRENT_SCREEN, SCREEN_MENU, game_file_path};
 use bridge::sound::{INTERFACE_SOUND_PLACE, KEY_ACCEPT_SOUND, sound_slot_play};
 use bridge::{Flow, with_game_str};
@@ -36,8 +36,12 @@ const TEXT: &[u8] = b"continue";
 pub const SAVE_PATH: u32 = 9;
 /// The load slot's fade in from black: 0.05 a tick.
 const FADE_STEP: f32 = -0.05;
-/// How far the menus are moved up, in pixels.
+/// How far a menu of `FULL_ROWS` rows is moved up, in pixels.
 const UP: i32 = 32;
+/// The rows of the longest menus, a submenu's title included.
+const FULL_ROWS: i32 = 6;
+/// How far each of `MENUS` was moved up (down, when negative).
+static MOVED_UP: std::sync::Mutex<[i32; MENUS.len()]> = std::sync::Mutex::new([0; MENUS.len()]);
 
 /// The newest numbered save slot (1-30), by last-write time; None without saves.
 pub fn newest_slot() -> Option<u32> {
@@ -57,16 +61,28 @@ pub fn newest_slot() -> Option<u32> {
 pub fn build_menu() -> Flow {
     build_main_menu::original();
     crate::game::menus::quick_save::add_slots();
-    for menu in MENUS.iter().filter_map(|menu| menu.get()) {
-        menu.down().set(menu.down().get() - UP);
-    }
     if crate::state().continue_entry && CURRENT_LEVEL.get().is_none() {
         if let Some(slot) = newest_slot() {
             add_button();
             eprintln!("gorky17: main menu: continue button added (newest save: slot {slot})");
         }
     }
+    centre_menus();
     Flow::Done(())
+}
+
+/// Moves each menu to the middle of the room between the logo and our labels, by how many rows it shows.
+fn centre_menus() {
+    let pitch = MENU_ROW_PITCH.get();
+    for (menu, moved_up) in MENUS.iter().zip(MOVED_UP.lock().unwrap().iter_mut()) {
+        let Some(menu) = menu.get() else { continue };
+        let down = menu.down().get();
+        // A submenu's title is in the row above its items; the menus under the options leave another one free above it.
+        let title = i32::from(down > 0);
+        let rows = menu.count().get().min(menu.shown().get()) + title;
+        *moved_up = UP + (down - title * pitch) - (FULL_ROWS - rows).max(0) * pitch / 2;
+        menu.down().set(down - *moved_up);
+    }
 }
 
 /// The button last added (the menu is built anew each time it is entered).
@@ -92,7 +108,8 @@ pub fn as_original(draw: impl FnOnce()) {
     let moved = crate::render::original_look::drawing_shot();
     let down = menu.down().get();
     if moved {
-        menu.down().set(down + UP);
+        let index = MENUS.iter().position(|m| m.get() == Some(menu));
+        menu.down().set(down + index.map_or(0, |i| MOVED_UP.lock().unwrap()[i]));
     }
     if ours { menu.without_first(draw) } else { draw() }
     if moved {

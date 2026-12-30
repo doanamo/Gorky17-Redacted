@@ -19,7 +19,7 @@ pub struct Menu {
     #[at(0x1c)]
     selected: i32,
     /// How far its title and rows are moved down, for drawing, shadows and clicks alike (rows start at the setting MENU_START_Y, 220; a row's
-    /// height in the submenus, which have a title).
+    /// height in the submenus, which have a title, and two in the menus under the options, whose title has a free row above it).
     #[at(0x20)]
     down: i32,
     /// Its items (`count` of them).

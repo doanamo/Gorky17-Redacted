@@ -4,7 +4,7 @@
 # (widescreen.rs, level_up_draw). Then a click on Luck's "+" (533,258: the popup moved so its card is centred,
 # level_up_update moves the mouse back) gives Luck +1 (points 5 -> 4), and a click on
 # Accept (427,402) closes it.
-100 move 320 175    # onto "continue"
+100 move 320 198    # onto "continue"
 200 click left      # loads the newest save
 1000 move 533 258   # Luck's "+"
 1020 click left

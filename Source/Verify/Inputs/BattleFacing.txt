@@ -5,7 +5,7 @@
 # Usage: INPUT=Source/Verify/Inputs/BattleFacing.txt Source/Verify/Repro/ReproBattle.sh --background
 #   --deterministic --metal-scale 4 --save-screens DIR --screens-every 10 --screens-from 1170
 #   --quit-after-frames 1171 (the arrows at frame 1170; add --no-smooth-arrows for the game's texture)
-50 move 320 264     # main menu (with a save, "continue" is first): onto "load"
+50 move 320 287     # main menu (with a save, "continue" is first): onto "load"
 60 click left
 100 move 320 267    # onto slot 1 (the quick slot is first, y 222) ("new game")
 110 click left      # loads it

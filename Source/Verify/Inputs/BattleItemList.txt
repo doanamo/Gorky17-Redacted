@@ -1,7 +1,7 @@
 # The item list panel (item_list.rs, --trace-game; TestRuntime.sh): loads the new game save, walks
 # into the first battle as Battle.txt does and opens the item list.
 # Format: input.rs, parse_script (frames count from the last `wait`).
-50 move 320 264     # main menu (with a save, "continue" is first): onto "load"
+50 move 320 287     # main menu (with a save, "continue" is first): onto "load"
 60 click left
 100 move 320 267    # onto slot 1 (the quick slot is first, y 222) ("new game")
 110 click left      # loads it

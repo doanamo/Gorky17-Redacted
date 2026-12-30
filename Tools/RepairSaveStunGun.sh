@@ -21,7 +21,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cat > "$work/input.txt" <<'EOF'
-100 move 320 175    # onto "continue"
+100 move 320 198    # onto "continue"
 200 click left      # loads the newest save
 700 key f5          # quick save, after the repair at 600
 EOF

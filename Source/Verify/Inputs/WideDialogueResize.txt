@@ -4,7 +4,7 @@
 # Source/Verify/Repro/ReproBattle.sh --widescreen-width 854 --no-wide-menu ... (the menu clicks are at
 # 640 places); the dialogue shows from about frame 700
 # (Battle.txt's first lines).
-50 move 320 264     # main menu: onto "load"
+50 move 320 287     # main menu: onto "load"
 60 click left
 100 move 320 267    # onto slot 1 ("new game")
 110 click left      # loads it

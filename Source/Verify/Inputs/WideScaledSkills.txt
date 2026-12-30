@@ -4,7 +4,7 @@
 # (drawn apart from the panel, unscaled: widescreen.rs, draw_popups). Then a click on its scroll
 # bar's down arrow (128,342, the popup's own 640 place at the left) scrolls the list
 # (popup_update gives its update the frame's mouse); WideScaledSkillsNone.txt: the same without.
-100 move 320 175    # onto "continue"
+100 move 320 198    # onto "continue"
 200 click left      # loads the newest save
 600 move 787 434    # the weapon skills button of the scaled panel
 650 click left

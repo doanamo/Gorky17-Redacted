@@ -4,7 +4,7 @@
 # --log-camera his `feet:` lines tell: he isn't `sunk` while his legs need nothing (`of` 0) for some
 # ticks before and after. Clicks closer together (every 10 frames on) cut the walks short.
 # Run with the options in WalkClicks.txt.
-100 move 320 175
+100 move 320 198
 200 click left
 400 key backquote
 410 type control sul
