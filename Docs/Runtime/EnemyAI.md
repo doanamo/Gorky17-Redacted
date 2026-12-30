@@ -189,17 +189,22 @@
   lowest column and row). In `03__museum_stinger` (8 × 17 squares, row 16 nearest the camera) the heroes stand in rows
   2-4, the far end, and the Stinger, 3 × 3, from row 12, near the camera: the other way round than the way they come
   from and the fence it jumps from in the cutscene (`Stingermus.avi`). At the start the game turns each side toward the
-  other by itself, and the camera goes to the active hero.
+  other by itself.
+- **The opening camera:** `camera_centre_party` holds the camera on the party every tick from the battle's opening to the
+  end of its dialogue, and not again in the battle. From the original's places that shows the Stinger too, whose stare
+  and eyes the heroes talk about.
 - **Its Long Attack is unfinished:** its reach steps name a hit shape for each direction (0 up the rows, 1 right, 2
   down, 3 left), but only shape 0 has tiles, the 3 × 3 blast, so aimed any other way it hits nothing and the planner
   never picks it. The game's other blasts use shape 0 in every direction. From the original's place the heroes are up
   the rows, which hides it until they walk round the Stinger. `--dump-reach` shows it (`reach shapes`, `stingerlong`).
 - **Port** (`stinger_sides.rs`): the rows in the `.lev`'s lines are mirrored in the script text (the same lines in the
-  English and Polish releases), and before `weapon_reach` every step of the Long Attack gets shape 0. Off:
-  `--no-swap-stinger-sides`, both as the original.
+  English and Polish releases), and before `weapon_reach` every step of the Long Attack gets shape 0. The opening
+  camera is held higher, at the map's top, so that both sides are in the picture. Off: `--no-swap-stinger-sides`, all as
+  the original.
 - **Checking:** `--level 03__museum_stinger` logs `stinger sides: …`, and the replay it records has the squares
   (`base/`) and the plans (`replay.txt`). With the turns ended at once, the Stinger's plans mirror the original's turn
-  for turn: the Long Attack from the first turn on, from the same distance.
+  for turn: the Long Attack from the first turn on, from the same distance. `--log-camera` shows the opening camera's
+  place.
 
 ## Enemy health
 - **Health is script data:** a fighter's health and maximum are its script variables `hp` and `max_hp` (the fighter

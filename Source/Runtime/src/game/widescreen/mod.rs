@@ -776,7 +776,8 @@ pub fn camera_glide(this: CameraGlide, x: i32, y: i32) -> Flow<u32> {
 
 /// Replacement hook for `camera_move_to`: as `camera_glide`, only for the scriptlet runner's jump;
 /// in a room that keeps its floor in view (`floor_kept`), the follow's moves go down instead, and
-/// after a cutscene the follow brings the camera back to the hero (camera_return.rs).
+/// after a cutscene the follow brings the camera back to the hero (camera_return.rs); the
+/// Stinger's battle opens with the Stinger in the picture (stinger_sides.rs).
 pub fn camera_jump(this: Camera, x: i32, y: i32) -> Flow {
     let from = caller();
     if from != SCRIPTLET_CAMERA_JUMP {
@@ -787,6 +788,9 @@ pub fn camera_jump(this: Camera, x: i32, y: i32) -> Flow {
         let mut to = (x, y);
         if floor_kept(this.scale().get() as f64, this.map_height().get()) {
             to.1 = if follow { follow_down(this.y().get(), lowest_row(this)) } else { lowest_row(this) };
+        }
+        if from == CENTRE_PARTY_CAMERA_MOVE {
+            to = crate::game::battle::stinger_sides::opening(to);
         }
         if follow {
             to = camera_return::follow(this, to);

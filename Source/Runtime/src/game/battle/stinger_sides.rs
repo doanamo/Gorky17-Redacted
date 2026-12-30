@@ -13,6 +13,12 @@
 //! distance from the others. The game turns the two sides to face each other by itself. Prints
 //! `gorky17: stinger sides: …` with what it did.
 //!
+//! **The camera** (in `camera_centre_party`'s move, which holds it on the party every tick from the
+//! battle's opening to the end of its dialogue): from the original's places it shows the Stinger
+//! too. From the swapped ones the Stinger is above the picture while the heroes talk of its stare
+//! and its eyes, so the camera is held higher, at the Stinger's height or the map's top, which
+//! keeps the heroes in the picture. The first turn starts from there.
+//!
 //! **The Long Attack** (`Runtime/EnemyAI.md`, "The Stinger's battle"): the blast that tranquilizes
 //! has a hit shape for each of its four directions, and only the one up the rows, toward the
 //! original's heroes, has any tiles; aimed another way it hits nothing, so the planner never picks
@@ -20,8 +26,10 @@
 //! which the planner and the attack both go through, all its reach steps get that one shape, as
 //! the game's other blasts have it.
 
+use super::group_camera::CENTRE_Y;
 use bridge::items::{Item, STINGER_LONG_KIND};
 use bridge::script::{script_preprocess_file, script_text};
+use bridge::world::objects;
 use bridge::{Flow, GameStr};
 
 /// The battle's level script, as the hook gets it: a location's own file is named with its
@@ -78,6 +86,19 @@ pub fn preprocess(file: GameStr, found: u32) -> Flow {
         eprintln!("gorky17: stinger sides: no room in the script text, kept the battle's squares");
     }
     Flow::Done(())
+}
+
+/// The camera is held on the party, at the place `to`: where it goes instead, in this battle high
+/// enough to have the Stinger in the picture.
+pub fn opening(to: (i32, i32)) -> (i32, i32) {
+    if !crate::state().swap_stinger_sides {
+        return to;
+    }
+    let stinger = objects(5000).find(|object| object.is_named(b"stinger")).and_then(|object| object.as_character());
+    match stinger.and_then(|stinger| stinger.map_point()) {
+        Some((_, y)) => (to.0, to.1.min((y - CENTRE_Y as i32).max(0))),
+        None => to,
+    }
 }
 
 /// Before `weapon_reach`: every direction of the Stinger's Long Attack gets the hit shape that has
