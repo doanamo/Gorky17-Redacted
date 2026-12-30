@@ -416,17 +416,10 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "AI upscaler",
-        name: "ai-upscaler-runs-on",
-        default: "gpu",
-        kind: Kind::Choice(&["gpu", "cpu", "both"]),
-        description: "What does the work: gpu (the graphics chip, by far the fastest), cpu (the processor, which leaves the graphics chip to the game) or both (the graphics chip, helped by the processor while the game leaves it little time).",
-    },
-    Setting {
-        section: "AI upscaler",
         name: "ai-upscaler-precision",
         default: "half",
         kind: Kind::Choice(&["half", "full"]),
-        description: "How exactly the graphics chip calculates: half (16 bits) or full (32 bits, takes about three times as long). The difference can hardly be seen. The processor always works in full.",
+        description: "How exactly the graphics chip calculates: half (16 bits) or full (32 bits, takes about three times as long). The difference can hardly be seen.",
     },
     Setting {
         section: "AI upscaler",

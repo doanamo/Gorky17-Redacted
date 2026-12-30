@@ -232,8 +232,9 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     flicker. In the original's art `01_port`'s fire at 1504, 606 lies about 3 pixels beside the map: sharper pictures
     show the edges of its rectangle more.
   - **In the game itself** (the settings under "AI upscaler", `render/upscale_model/`; the launcher calls it the second pass): the network without a library, on the
-    GPU or the CPU (`--ai-upscaler-runs-on`), from the author's safetensors file in `Data/Upscalers/`, which `Source/Build.sh`
-    downloads. `network.rs` writes each network down as a list of layers, which both engines run. The three, all Philip Hofmann's:
+    GPU, from the author's safetensors file in `Data/Upscalers/`, which `Source/Build.sh`
+    downloads. `network.rs` writes each network down as a list of layers. A second engine runs it on the CPU (`cpu.rs`): the
+    reference for the GPU's, only in the tests. The three, all Philip Hofmann's:
     - **`nomos`** (4xNomosWebPhoto_RealPLKSR, CC-BY-4.0): the most detail, and the most invented.
     - **`nerve`** (4x_NERVE_OTF_gan, Apache-2.0): about a quarter of the work, as clean along edges, with fewer cracks on cobbles;
       grilles and gratings come out as slanted scratches.
@@ -247,7 +248,8 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     multiplications are then the smaller part and the order in memory decides: what neighbouring threads read has to
     lie together. Half precision is enough there (Winograd's points in full precision gain nothing). The CPU's result is
     that of Apple's engines to within 2 of 255 (NERVE's but for a tile's outermost pixels, which its margin covers), the GPU's in half
-    precision rarely 10 off. In full precision (`--ai-upscaler-precision full`, `layers.metal`'s `real`) it is the CPU's to within 1, for about three times the time.
+    precision a few off at most. In full precision (`--ai-upscaler-precision full`, `layers.metal`'s `real`) it is the CPU's to within 1, for about three times
+    the time. Check: `cargo test the_gpu_makes_what_the_cpu_does -- --nocapture`, needs the models' files.
   - **MetalFX first, then the model** (`finer.rs`): nothing waits for it. What is drawn shows MetalFX's upscale and asks for
     the model's; once that is there the shaders mix it in over two seconds, and it replaces MetalFX's. One kept from an
     earlier game only has to be read: a map while its location loads, the others faded in quickly. The model gives colours
@@ -274,9 +276,8 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
       frames take that long, so giving less for it leaves the model nothing at a steady 120 frames a second. Its share shrinks only
       where frames come close to the next refresh or miss it, and has a floor while the game holds its rate.
     - **Measure it alone:** another game on the same GPU (another agent's hidden run) makes both miss frames.
-    - **The CPU is no help beside the GPU** on Apple's chips: it takes many times as long for a tile and, sharing power and memory,
-      slows the GPU, so that a frame that nearly fills it comes late. `gpu` is the default; `both` lets the CPU join only
-      while the GPU has little time.
+    - **The CPU is no help beside the GPU** on Apple's chips, so it isn't used: it takes over ten times as long for a tile. Given the
+      small pictures at the far end of the order, on a quarter of the cores, it added about a twentieth to what the GPU made.
     - **A picture that nearly fills the GPU** (3200×2400 at 120 frames a second) leaves the queue little more than that floor: there a
       map takes minutes, or waits for a menu or a lower rate.
     - **Memory:** a location's animated scenery stays on the GPU at 4×, 64 bytes for each of the original's pixels: hundreds
@@ -299,8 +300,8 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
       from the museum's middle level to the city and to its balcony arrive at different places: the nearer one's is made first.
     - Check: `--ai-upscaler-cache plan` prints the plan of every location without loading any; `--log-ai-upscaler` has "the plan at",
       "begins <kind> <name>, <need>" and "all that comes soon is made".
-  - **What is needed now interrupts the rest:** the tile being made is given back within a step of the GPU or a layer of the CPU, whose
-    whole tile takes seconds. A picture's finished tiles are kept and it goes on from there later, with the same result to the bit.
+  - **What is needed now interrupts the rest:** the tile being made is given back within a step of the GPU, as
+    a whole one can take seconds while the game is played. A picture's finished tiles are kept and it goes on from there later, with the same result to the bit.
     From the start of a loading screen nothing of other locations is worked at until the new one is shown. Check: walk into a battle with
     an empty cache (`Battle.txt`, `--log-ai-upscaler`): the lines "a loading screen: N pictures wait" and "a tile given back", then the
     battle's map.

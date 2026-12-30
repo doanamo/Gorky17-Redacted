@@ -8,8 +8,6 @@ pub const FEATURES: usize = 64;
 pub const LARGE: usize = 16;
 /// The large convolution's side.
 pub const LARGE_SIDE: usize = 17;
-/// The groups the normalization works on, of `FEATURES / GROUPS` channels each.
-pub const GROUPS: usize = 4;
 /// Source pixels a side of a pixel becomes.
 pub const SCALE: usize = 4;
 /// The last convolution's channels: every fine pixel's red, then green, then blue.

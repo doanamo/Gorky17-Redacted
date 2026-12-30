@@ -1,4 +1,4 @@
-//! What the game leaves free of the GPU and the CPU at its frame rate, for work in the background (queue.rs).
+//! What the game leaves free of the GPU at its frame rate, for work in the background (queue.rs).
 //!
 //! **The frame's time** is the one the frames are paced at now: 120, 60 or 30 a second by the display and the Mac's power
 //! (vsync.rs).
@@ -12,17 +12,14 @@
 //! little to do the GPU slows down until its frames take that long. While the game holds its rate the turn is never less
 //! than `HELD`, or the background would stand still for minutes at 120 frames a second.
 //!
-//! **The CPU** gets low-priority threads, as many as the part of the frame the game's thread leaves free, fewer after late
-//! frames (`ease`), as its work also takes power and memory from the GPU.
-//!
 //! **A video** is the game's only work while it plays: a few pictures a second, decoded and drawn long before the next. So
-//! there the GPU is taken for all but a rest between the turns, and half of the cores.
+//! there the GPU is taken for all but a rest between the turns.
 //!
-//! Without frames (a load) both go on as at the last ones. With the window in the background other programs want
-//! the GPU: at most a quarter of the time, and two cores.
+//! Without frames (a load) it goes on as at the last ones. With the window in the background other programs want
+//! the GPU: at most a quarter of the time.
 
 use objc2_metal::MTLSharedEvent;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -39,18 +36,10 @@ const HELD: f64 = 0.1;
 const MISSED: f64 = 0.02;
 /// "Of late", in seconds.
 const LATELY: f64 = 2.0;
-/// A GPU's turn this short makes it no faster than the CPU.
-const SHORT: f64 = 0.08;
-/// What `ease` regains in a second without a late frame.
-const EASING: f64 = 0.05;
-/// The part of the CPU's time left alone.
-const RESERVE: f64 = 0.2;
 /// The longest a turn may be: beyond it other programs would wait for the GPU.
 const LONGEST: Duration = Duration::from_millis(34);
 /// A longer time between two frames is a load, not a late frame.
 const LOAD: Duration = Duration::from_millis(250);
-/// The cores never taken: the game's thread and the window's.
-const GAME_CORES: usize = 2;
 
 /// The milliseconds in one of the GPU's command buffers at most: it can show the game's window between two, and other programs' where
 /// it is free.
@@ -68,8 +57,6 @@ static LAUNCHING: AtomicBool = AtomicBool::new(false);
 static VIDEO: AtomicBool = AtomicBool::new(false);
 /// Whether anything works in the background: only then are the frames measured.
 static ON: AtomicBool = AtomicBool::new(false);
-/// The cores the background may use now.
-static CORES: AtomicUsize = AtomicUsize::new(0);
 /// The game's last frame (renderer.rs, `copy_for_window`), which the GPU signals `ready` for.
 static FRAME: AtomicU64 = AtomicU64::new(0);
 static STATE: Mutex<State> = Mutex::new(State::new());
@@ -85,11 +72,8 @@ struct State {
     period: Duration,
     /// The longest the game's thread worked for a frame of late, in seconds.
     work: f64,
-    /// The part of the free cores given.
-    ease: f64,
     /// The GPU's turn, as a part of the frame.
     room: f64,
-    window_late: bool,
     /// The parts of the frames of late that the GPU finished after `EARLY` and after `CLOSE`, and that missed their refresh.
     slow: f64,
     close: f64,
@@ -109,28 +93,18 @@ pub struct Seen {
     pub work: f64,
     pub finished: f64,
     pub room: f64,
-    pub cores: usize,
 }
 
 impl State {
     const fn new() -> State {
-        let seen = Seen { frames: 0, late: 0, gpu_late: 0, period: 0.0, work: 0.0, finished: 0.0, room: 0.0, cores: 0 };
-        State { frames: 0, at: None, period: Duration::from_nanos(16_666_667), work: 0.0, ease: 0.5, room: 0.1, window_late: false, slow: 0.0, close: 0.0, missed: 0.0, seen }
+        let seen = Seen { frames: 0, late: 0, gpu_late: 0, period: 0.0, work: 0.0, finished: 0.0, room: 0.0 };
+        State { frames: 0, at: None, period: Duration::from_nanos(16_666_667), work: 0.0, room: 0.1, slow: 0.0, close: 0.0, missed: 0.0, seen }
     }
 
     /// The milliseconds of the GPU's turn.
     fn turn(&self) -> f64 {
         let most = if crate::platform::mac::window::in_background() { 0.25 } else { END };
         self.period.min(LONGEST).as_secs_f64() * 1e3 * self.room.min(most)
-    }
-
-    fn cores(&self) -> usize {
-        if crate::platform::mac::window::in_background() {
-            return 2;
-        }
-        let all = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(GAME_CORES) as f64;
-        let free = (1.0 - RESERVE - self.work / self.period.as_secs_f64()).max(0.0);
-        (all * free * self.ease).round() as usize
     }
 
     /// The GPU's turn shrunk to `part`.
@@ -175,7 +149,7 @@ pub fn set_on(on: bool) {
     ON.store(on, Ordering::Relaxed);
 }
 
-/// All of the GPU and the CPU is free from now on, or no longer.
+/// All of the GPU is free from now on, or no longer.
 pub fn set_free(free: bool) {
     FREE.store(free, Ordering::Relaxed);
     CHANGED.notify_all();
@@ -211,12 +185,9 @@ pub fn on() -> bool {
     ON.load(Ordering::Relaxed)
 }
 
-/// The game's commands for frame `number` are committed; `done`: the last one the window has finished.
-pub fn committed(number: u64, done: u64) {
+/// The game's commands for frame `number` are committed.
+pub fn committed(number: u64) {
     FRAME.store(number, Ordering::Release);
-    if on() && done + 2 < number {
-        state().window_late = true;
-    }
 }
 
 /// The window's picture of frame `number` is about to be committed (display.rs): before that it may wait for the screen,
@@ -238,7 +209,6 @@ pub fn frame(waiting: Instant, waited: Duration, period: Duration) {
     let last = s.at.replace(at);
     s.frames += 1;
     s.period = if period.is_zero() { s.period } else { period };
-    let window_late = std::mem::take(&mut s.window_late);
     if let Some(since) = last.map(|l| at.saturating_duration_since(l)).filter(|d| *d < LOAD) {
         s.work = longest(s.work, since.saturating_sub(waited).min(s.period).as_secs_f64());
         if crate::platform::mac::window::in_background() {
@@ -246,18 +216,12 @@ pub fn frame(waiting: Instant, waited: Duration, period: Duration) {
         } else if since > s.period.mul_f64(1.5) {
             s.missed = lately(s.missed, true, since.as_secs_f64());
             s.seen.late += 1;
-            s.ease = (s.ease * 0.5).max(0.1);
             s.shrink(0.5);
-        } else if window_late {
-            s.missed = lately(s.missed, false, since.as_secs_f64());
-            s.ease = (s.ease * 0.5).max(0.1);
         } else {
             s.missed = lately(s.missed, false, since.as_secs_f64());
-            s.ease = (s.ease + since.as_secs_f64() * EASING).min(1.0);
         }
     }
     s.seen.frames += 1;
-    CORES.store(s.cores(), Ordering::Relaxed);
     drop(s);
     CHANGED.notify_all();
 }
@@ -276,7 +240,6 @@ pub fn gpu_turn(seen: &mut u64) -> (f64, Instant) {
     let period = s.period.min(LONGEST);
     let (s, timeout) = CHANGED.wait_timeout_while(s, period * 2, |s| s.frames == *seen).unwrap_or_else(|e| e.into_inner());
     if timeout.timed_out() {
-        CORES.store(s.cores().max(1), Ordering::Relaxed);
         return (s.turn(), Instant::now() + period);
     }
     *seen = s.frames;
@@ -314,38 +277,6 @@ fn finished(start: Instant, limit: Duration) -> Duration {
     }
 }
 
-/// Whether the GPU's turns are so short that the CPU is about as fast.
-pub fn gpu_is_short() -> bool {
-    !is_free() && !in_video() && state().room < SHORT
-}
-
-/// The cores the background may use now.
-pub fn cores() -> usize {
-    if is_free() {
-        return std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(1).max(1);
-    }
-    if in_video() {
-        return std::thread::available_parallelism().map_or(2, |n| n.get() / 2).max(1);
-    }
-    CORES.load(Ordering::Relaxed)
-}
-
-/// Waits until there is a core for the background: how many.
-pub fn wait_for_cores() -> usize {
-    loop {
-        let cores = cores();
-        if cores > 0 {
-            return cores;
-        }
-        let s = state();
-        let (s, timeout) = CHANGED.wait_timeout(s, LOAD).unwrap_or_else(|e| e.into_inner());
-        if timeout.timed_out() {
-            // No frames: a load, or the game is paused.
-            CORES.store(s.cores().max(1), Ordering::Relaxed);
-        }
-    }
-}
-
 /// The frames so far while the model worked, those the screen has room for a second, and the milliseconds of the GPU's turn in one.
 pub fn frames() -> u64 {
     state().frames
@@ -373,7 +304,7 @@ pub fn held_back() -> String {
 pub fn seen() -> Seen {
     let mut s = state();
     let ms = |s: f64| s * 1e3;
-    let seen = Seen { period: ms(s.period.as_secs_f64()), work: ms(s.work), room: s.turn(), cores: cores(), ..s.seen };
+    let seen = Seen { period: ms(s.period.as_secs_f64()), work: ms(s.work), room: s.turn(), ..s.seen };
     s.seen = Seen::default();
     seen
 }

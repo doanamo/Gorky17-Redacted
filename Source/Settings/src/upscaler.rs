@@ -18,14 +18,14 @@ pub struct Model {
     pub name: &'static str,
     /// Its file in `Data/Upscalers/` (Source/Build.sh, `UPSCALE_MODELS`).
     pub file: &'static str,
-    /// Milliseconds for a tile of `TILE`² pixels on an M6: the GPU in half and in full precision, the processor.
-    pub tile: [f64; 3],
+    /// Milliseconds for a tile of `TILE`² pixels on an M6: the GPU in half and in full precision.
+    pub tile: [f64; 2],
 }
 
 pub const MODELS: [Model; 3] = [
-    Model { name: "nomos", file: "4xNomosWebPhoto_RealPLKSR.safetensors", tile: [302.0, 822.0, 4023.0] },
-    Model { name: "nerve", file: "4x_NERVE_OTF_gan.safetensors", tile: [85.0, 283.0, 1307.0] },
-    Model { name: "span", file: "4xNomosUni_span_multijpg.safetensors", tile: [28.0, 78.0, 397.0] },
+    Model { name: "nomos", file: "4xNomosWebPhoto_RealPLKSR.safetensors", tile: [302.0, 822.0] },
+    Model { name: "nerve", file: "4x_NERVE_OTF_gan.safetensors", tile: [85.0, 283.0] },
+    Model { name: "span", file: "4xNomosUni_span_multijpg.safetensors", tile: [28.0, 78.0] },
 ];
 
 /// The side of the tiles `Model::tile` is for.
@@ -111,8 +111,8 @@ pub struct Picture {
 pub struct List {
     /// What the pictures were made from (`made_from`): of anything else the list is out of date.
     pub of: String,
-    /// How long this computer's GPU and its processor take against `Model::tile`; 0: not measured.
-    pub pace: [f64; 2],
+    /// How long this computer's GPU takes against `Model::tile`; 0: not measured.
+    pub pace: f64,
     pub pictures: Vec<Picture>,
 }
 
@@ -136,8 +136,7 @@ impl List {
         let text = std::fs::read_to_string(List::path(cache)).ok()?;
         let mut lines = text.lines();
         let of = lines.next()?.to_string();
-        let mut pace = lines.next()?.split(' ').map(|n| n.parse().ok());
-        let pace = [pace.next()??, pace.next()??];
+        let pace = lines.next()?.split(' ').next()?.parse().ok()?;
         let picture = |line: &str| {
             let mut fields = line.split('\t');
             let folder = fields.next()?;
@@ -150,7 +149,7 @@ impl List {
 
     /// Writes it (a temporary file renamed over it, so it is read whole).
     pub fn write(&self, cache: &Path) -> std::io::Result<()> {
-        let mut text = format!("{}\n{} {}\n", self.of, self.pace[0], self.pace[1]);
+        let mut text = format!("{}\n{}\n", self.of, self.pace);
         for p in &self.pictures {
             text += &format!("{}\t{}\t{}\t{}\t{}\n", p.kind.folder(), p.location, p.stem, p.tiles, p.side);
         }
@@ -166,7 +165,6 @@ impl List {
 pub struct Way<'a> {
     pub model: &'a str,
     pub precision: &'a str,
-    pub runs_on: &'a str,
 }
 
 /// How much of a kind of picture is made.
@@ -184,9 +182,8 @@ pub fn count(cache: &Path, list: &List, way: Way) -> [Count; Kind::ALL.len()] {
         let files = std::fs::read_dir(cache.join(kind.folder())).into_iter().flatten().flatten();
         files.map(|f| f.file_name().to_string_lossy().into_owned()).collect::<HashSet<_>>()
     });
-    let processor = way.runs_on == "cpu";
-    let tile = model(way.model).map_or(0.0, |m| m.tile[if processor { 2 } else { (way.precision == "full") as usize }]);
-    let pace = Some(list.pace[processor as usize]).filter(|p| *p > 0.0).unwrap_or(1.0);
+    let tile = model(way.model).map_or(0.0, |m| m.tile[(way.precision == "full") as usize]);
+    let pace = Some(list.pace).filter(|p| *p > 0.0).unwrap_or(1.0);
     let mut counts = [Count::default(); Kind::ALL.len()];
     for p in &list.pictures {
         let kind = p.kind as usize;
@@ -242,13 +239,13 @@ mod tests {
         let cache = std::env::temp_dir().join(format!("upscaler-count-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&cache);
         let picture = |kind, stem: &str| Picture { kind, location: "01_port".into(), stem: stem.into(), tiles: 2, side: TILE };
-        let list = List { of: "game".into(), pace: [2.0, 0.0], pictures: vec![picture(Kind::Backgrounds, "a"), picture(Kind::Backgrounds, "b"), picture(Kind::Portraits, "a")] };
+        let list = List { of: "game".into(), pace: 2.0, pictures: vec![picture(Kind::Backgrounds, "a"), picture(Kind::Backgrounds, "b"), picture(Kind::Portraits, "a")] };
         list.write(&cache).unwrap();
         assert_eq!(List::read(&cache), Some(list.clone()));
         let done = file(&cache, Kind::Backgrounds, "a", "span", "half");
         std::fs::create_dir_all(done.parent().unwrap()).unwrap();
         std::fs::write(&done, b"1234").unwrap();
-        let way = Way { model: "span", precision: "half", runs_on: "gpu" };
+        let way = Way { model: "span", precision: "half" };
         let counts = count(&cache, &list, way);
         let full_way = Way { precision: "full", ..way };
         let (full, bytes) = (count(&cache, &list, full_way), (size(&cache, way), size(&cache, full_way)));

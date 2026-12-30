@@ -6,18 +6,15 @@
 //! tiles in view come first, the others wait. What a location shows is its own (`Now::location`); what is made before
 //! it is needed carries its place in the plan of what comes soon (`Ahead`, soon.rs).
 //!
-//! **Pausing:** a tile of something not needed yet is given back as soon as there is one that is (`gives_way`): the engines ask between
-//! their steps. What the picture has of its other tiles is kept, and it goes on from there when its turn comes. From
-//! the start of a loading screen (`loading_begins`) nothing but the new location's is worked at: the GPU and the CPU are the
+//! **Pausing:** a tile of something not needed yet is given back as soon as there is one that is (`gives_way`): the worker asks between
+//! the steps. What the picture has of its other tiles is kept, and it goes on from there when its turn comes. From
+//! the start of a loading screen (`loading_begins`) nothing but the new location's is worked at: the GPU is the
 //! loading's, then the new location's (ahead.rs), until it is shown (`loading_ends`).
 //!
 //! **A map is shown as it grows:** the tiles done appear at once (partly.rs).
 //!
-//! **The work:** the GPU's
-//! worker, the CPU's or both take their tiles one by one (with both, the CPU only while the GPU has little time: otherwise
-//! it is much the slower and slows the GPU down); a third thread puts the results together and packs them strip by strip, so that
-//! a picture never lies in memory whole. The workers and the engines' memory are gone once there was nothing to do for
-//! `IDLE`.
+//! **The work:** a worker has the GPU make tile after tile; another thread puts the results together and packs them strip by strip,
+//! so that a picture never lies in memory whole. Both and the engine's memory are gone once there was nothing to do for `IDLE`.
 
 use super::finer::{Slot, Uploader};
 use super::partly::Partly;
@@ -25,9 +22,9 @@ use super::tiles::{Assembly, ROWS, Source, Tiles};
 use super::network::Network;
 use super::ahead::Left;
 use super::history::{self, Event, Line};
-use super::{Kind, On, Settings, cache, cpu, every_picture, gpu, headroom, soon, warn};
+use super::{Kind, Settings, cache, every_picture, gpu, headroom, soon, warn};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak, mpsc};
 use std::time::{Duration, Instant};
 
@@ -331,7 +328,6 @@ impl Making {
 struct Done {
     making: Arc<Making>,
     tile: usize,
-    on: On,
     fine: Vec<u32>,
 }
 
@@ -696,27 +692,21 @@ fn run() {
     let Some(network) = super::network(settings) else { return };
     loop {
         headroom::set_on(true);
-        let left = AtomicUsize::new(0);
+        let works = AtomicBool::new(true);
         // Two results at most wait to be put together.
         let (send, results) = mpsc::sync_channel(2);
         std::thread::scope(|s| {
-            let (network, left) = (&network, &left);
-            for on in [On::Gpu, On::Processor].into_iter().filter(|on| settings.on == On::Both || settings.on == *on) {
-                let send = send.clone();
-                left.fetch_add(1, Ordering::Relaxed);
-                s.spawn(move || {
-                    lower_priority();
-                    let worked = if on == On::Gpu { gpu_worker(network, settings, &send) } else { cpu_worker(network, settings, &send) };
-                    if let Err(e) = worked {
-                        warn(format!("the {on:?} worker stopped: {e}"));
-                    }
-                    left.fetch_sub(1, Ordering::Relaxed);
-                });
-            }
-            drop(send);
+            let (network, works) = (&network, &works);
+            s.spawn(move || {
+                lower_priority();
+                if let Err(e) = work(network, settings, send) {
+                    warn(format!("the worker stopped: {e}"));
+                }
+                works.store(false, Ordering::Relaxed);
+            });
             if settings.log {
                 s.spawn(move || {
-                    while left.load(Ordering::Relaxed) > 0 {
+                    while works.load(Ordering::Relaxed) {
                         log();
                     }
                 });
@@ -746,15 +736,14 @@ pub fn forget() {
     }
 }
 
-/// The next tile for the worker `on`. None when there was none for `IDLE`.
-fn take(on: On, settings: &Settings) -> Option<Taken> {
+/// The next tile. None when there was none for `IDLE`.
+fn take(settings: &Settings) -> Option<Taken> {
     let mut s = state();
     let mut since = Instant::now();
     loop {
         let begin = may_begin(settings);
         let left = s.making.iter().any(|m| m.waits(begin, Sight::now()).is_some());
-        let helps = on != On::Processor || settings.on != On::Both || headroom::gpu_is_short();
-        if let Some((rank, tile, making)) = s.first(begin, Sight::now()).filter(|_| helps) {
+        if let Some((rank, tile, making)) = s.first(begin, Sight::now()) {
             let mut now = making.now();
             now.left.retain(|t| *t != tile);
             now.open.push(tile);
@@ -775,12 +764,13 @@ fn take(on: On, settings: &Settings) -> Option<Taken> {
     }
 }
 
-fn gpu_worker(network: &Network, settings: &Settings, send: &mpsc::SyncSender<Done>) -> Result<(), String> {
+/// The worker: makes tiles on the GPU until there are no more.
+fn work(network: &Network, settings: &Settings, send: mpsc::SyncSender<Done>) -> Result<(), String> {
     let mut engine = gpu::Gpu::new(&crate::platform::mac::display::metal()?.device, network, settings.full)?;
     let mut frame = 0;
     // What the turns before left over, or took too much: milliseconds.
     let mut over = 0.0;
-    'tiles: while let Some(taken) = take(On::Gpu, settings) {
+    'tiles: while let Some(taken) = take(settings) {
         let (making, tile) = (&taken.making, taken.tile);
         engine.begin(&making.tiles.cut(&making.source, tile), making.tiles.side)?;
         while !engine.finished() {
@@ -802,23 +792,7 @@ fn gpu_worker(network: &Network, settings: &Settings, send: &mpsc::SyncSender<Do
             }
             over = left.clamp(-room, engine.next());
         }
-        if send.send(Done { making: making.clone(), tile, on: On::Gpu, fine: engine.result() }).is_err() {
-            break;
-        }
-    }
-    Ok(())
-}
-
-fn cpu_worker(network: &Network, settings: &Settings, send: &mpsc::SyncSender<Done>) -> Result<(), String> {
-    let mut engine = None;
-    while let Some(taken) = take(On::Processor, settings) {
-        let (making, tile) = (&taken.making, taken.tile);
-        let engine = engine.get_or_insert_with(|| cpu::Engine::new(network));
-        let Some(fine) = engine.run(&making.tiles.cut(&making.source, tile), making.tiles.side, || taken.gives_way(settings)) else {
-            taken.give_back(settings);
-            continue;
-        };
-        if send.send(Done { making: making.clone(), tile, on: On::Processor, fine }).is_err() {
+        if send.send(Done { making: making.clone(), tile, fine: engine.result() }).is_err() {
             break;
         }
     }
@@ -831,17 +805,17 @@ fn put_together(results: mpsc::Receiver<Done>, uploader: &Uploader, settings: &S
         making: Arc<Making>,
         assembly: Assembly,
         strips: Vec<Vec<u8>>,
-        /// The tiles made on the GPU and on the CPU.
-        made: [usize; 2],
+        /// The tiles made.
+        made: usize,
     }
     let mut parts: Vec<Part> = Vec::new();
-    for Done { making, tile, on, fine } in results {
+    for Done { making, tile, fine } in results {
         TILES_DONE.fetch_add(1, Ordering::Relaxed);
         let (w, h) = making.tiles.fine();
         let at = parts.iter().position(|p| Arc::ptr_eq(&p.making, &making)).unwrap_or_else(|| {
             let mut strips = vec![Vec::new(); cache::count(h)];
             let assembly = Assembly::new(&making.tiles, |i, strip| strips[i] = cache::pack_strip(w, &strip));
-            parts.push(Part { assembly, strips, made: [0; 2], making: making.clone() });
+            parts.push(Part { assembly, strips, made: 0, making: making.clone() });
             parts.len() - 1
         });
         let part = &mut parts[at];
@@ -867,8 +841,8 @@ fn put_together(results: mpsc::Receiver<Done>, uploader: &Uploader, settings: &S
                 now.wanted.iter().for_each(|w| if let Wanted::Shown(slot) = w { slot.upgrade().inspect(|s| s.grows(partly)); });
             }
         }
-        part.made[(on == On::Processor) as usize] += 1;
-        if part.made.iter().sum::<usize>() < making.tiles.count() {
+        part.made += 1;
+        if part.made < making.tiles.count() {
             continue;
         }
         let part = parts.swap_remove(at);
@@ -893,7 +867,7 @@ fn put_together(results: mpsc::Receiver<Done>, uploader: &Uploader, settings: &S
         if settings.log || making.kind == Kind::Backgrounds {
             let took = started.map_or(0.0, |t| t.elapsed().as_secs_f64());
             let (w, h) = making.source.asked();
-            eprintln!("gorky17: finer {:?} {} {w}x{h} made by {:?} in {took:.1} s: {} tiles of {} on the GPU, {} on the CPU", making.kind, making.name, settings.model, part.made[0], making.tiles.side, part.made[1]);
+            eprintln!("gorky17: finer {:?} {} {w}x{h} made by {:?} in {took:.1} s: {} tiles of {}", making.kind, making.name, settings.model, part.made, making.tiles.side);
         }
     }
 }
@@ -912,7 +886,7 @@ fn log() {
         return;
     }
     eprintln!(
-        "gorky17: finer pictures: {:.0} fps of {:.0}, {} late; the game's thread {:.1} ms, the GPU done after {:.1} at most, {} times too late; given: {:.1} ms a frame of the GPU, {} cores; used: {:.0} ms of the GPU; {done} tiles done, {tiles} left of {pictures} pictures",
+        "gorky17: finer pictures: {:.0} fps of {:.0}, {} late; the game's thread {:.1} ms, the GPU done after {:.1} at most, {} times too late; given: {:.1} ms a frame of the GPU; used: {:.0} ms of the GPU; {done} tiles done, {tiles} left of {pictures} pictures",
         s.frames as f64 / start.elapsed().as_secs_f64(),
         1e3 / s.period,
         s.late,
@@ -920,7 +894,6 @@ fn log() {
         s.finished,
         s.gpu_late,
         s.room,
-        s.cores,
         GPU_MICROSECONDS.swap(0, Ordering::Relaxed) as f64 / 1e3,
     );
 }

@@ -14,7 +14,7 @@
 
 use super::ahead::Counter;
 use super::tiles::{Source, Tiles};
-use super::{Kind, On, cache, finer, headroom, originals, settings};
+use super::{Kind, cache, finer, headroom, originals, settings};
 use settings::archive::Archive;
 use settings::upscaler::{List, Picture, TILE, made_from};
 use std::collections::HashSet;
@@ -290,7 +290,7 @@ pub fn run(load: impl Fn(&str)) {
     let on = |setting: &str| crate::on(&format!("--{setting}"));
     let (cache, of) = (crate::upscaler_cache(), made_from(&crate::game_files(), on));
     let known = List::read(&cache).filter(|l| l.of == of);
-    let mut pace = known.as_ref().map_or([0.0; 2], |l| l.pace);
+    let mut pace = known.as_ref().map_or(0.0, |l| l.pace);
     headroom::set_free(true);
     if let Err(e) = measure(&mut pace) {
         super::warn(format!("the speed can't be measured: {e}"));
@@ -342,39 +342,22 @@ pub fn run(load: impl Fn(&str)) {
     std::process::exit(0);
 }
 
-/// How long this computer takes for a tile against `settings::upscaler::Model::tile`, if it isn't known: of the GPU or the processor,
-/// as the settings say.
-fn measure(pace: &mut [f64; 2]) -> Result<(), String> {
-    let Some(settings) = settings() else { return Ok(()) };
-    let processor = settings.on == On::Processor;
-    if pace[processor as usize] > 0.0 {
-        return Ok(());
-    }
+/// How long this computer's GPU takes for a tile against `settings::upscaler::Model::tile`, if it isn't known.
+fn measure(pace: &mut f64) -> Result<(), String> {
+    let Some(settings) = settings().filter(|_| *pace <= 0.0) else { return Ok(()) };
     let network = super::network(settings).ok_or("no model")?;
-    // A quarter of a tile is enough for the processor.
-    let side = if processor { TILE / 2 } else { TILE };
-    let tile: Vec<u32> = (0..side * side).map(|i| (i as u32).wrapping_mul(0x9e37_79b9) & 0x3f_3f3f).collect();
-    let known = settings.model.known().tile;
-    let took = if processor {
-        let engine = super::cpu::Engine::new(&network);
+    let tile: Vec<u32> = (0..TILE * TILE).map(|i| (i as u32).wrapping_mul(0x9e37_79b9) & 0x3f_3f3f).collect();
+    let mut engine = super::gpu::Gpu::new(&crate::platform::mac::display::metal()?.device, &network, settings.full)?;
+    let mut took = Duration::ZERO;
+    // The first runs while the GPU still raises its clock.
+    for _ in 0..3 {
         let started = Instant::now();
-        engine.run(&tile, side, || false);
-        started.elapsed()
-    } else {
-        let mut engine = super::gpu::Gpu::new(&crate::platform::mac::display::metal()?.device, &network, settings.full)?;
-        let mut took = Duration::ZERO;
-        // The first runs while the GPU still raises its clock.
-        for _ in 0..3 {
-            let started = Instant::now();
-            engine.begin(&tile, side)?;
-            while !engine.finished() {
-                engine.advance(headroom::slice())?;
-            }
-            took = started.elapsed();
+        engine.begin(&tile, TILE)?;
+        while !engine.finished() {
+            engine.advance(headroom::slice())?;
         }
-        took
-    };
-    let expected = if processor { known[2] / 4.0 } else { known[settings.full as usize] };
-    pace[processor as usize] = took.as_secs_f64() * 1e3 / expected;
+        took = started.elapsed();
+    }
+    *pace = took.as_secs_f64() * 1e3 / settings.model.known().tile[settings.full as usize];
     Ok(())
 }

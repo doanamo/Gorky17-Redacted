@@ -1,8 +1,8 @@
 //! The AI upscaler (the settings `ai-upscaler` and those after it): the game's pictures made finer by a model. The locations'
 //! maps and their animated scenery, objects' and units' textures, items' icons and portraits, each kind with a switch of
-//! its own. There are three models to choose from (network.rs). Their networks are run here, without a library: on the GPU
-//! (gpu.rs, layers.metal) or on the processor's cores (cpu.rs). Both multiply by the same forms of the weights (weights.rs)
-//! and give the same picture but for rounding.
+//! its own. There are three models to choose from (network.rs). Their networks are run here, without a library, on the GPU
+//! (gpu.rs, layers.metal). The same on the processor (cpu.rs) is the reference the GPU's pictures are checked against
+//! (`tests`), in plain code: it is far slower, and only the tests have it.
 //!
 //! **Nothing waits for it.** What is drawn first shows its usual upscale (MetalFX's) and asks for the finer
 //! picture (finer.rs). That is made in the background, in the time the game's frames leave free (queue.rs, headroom.rs), in
@@ -15,6 +15,7 @@
 
 pub mod ahead;
 mod cache;
+#[cfg(test)]
 mod cpu;
 pub mod every_picture;
 #[allow(unsafe_code)] // Metal
@@ -26,6 +27,7 @@ mod gpu;
 #[allow(unsafe_code)] // Metal's events
 pub mod headroom;
 pub mod history;
+#[cfg(test)]
 #[allow(unsafe_code)] // the processor's vector instructions
 mod lanes;
 mod network;
@@ -46,19 +48,10 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use weights::SCALE;
 
-/// What runs the model. Both: the GPU, and the CPU too while the GPU has little time.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum On {
-    Gpu,
-    Processor,
-    Both,
-}
-
 pub struct Settings {
     pub model: Model,
     /// The folder of the models' files.
     pub models: PathBuf,
-    pub on: On,
     /// The GPU calculates in full precision instead of half.
     pub full: bool,
     /// The kinds of pictures made finer.
@@ -81,12 +74,7 @@ impl Settings {
     }
 
     fn way(&self) -> settings::upscaler::Way<'static> {
-        let runs_on = match self.on {
-            On::Gpu => "gpu",
-            On::Processor => "cpu",
-            On::Both => "both",
-        };
-        settings::upscaler::Way { model: self.model.known().name, precision: if self.full { "full" } else { "half" }, runs_on }
+        settings::upscaler::Way { model: self.model.known().name, precision: if self.full { "full" } else { "half" } }
     }
 
     /// Where the picture `stem` is kept.
@@ -178,4 +166,49 @@ pub fn log(line: impl FnOnce() -> String) {
 
 fn warn(e: String) {
     eprintln!("gorky17: warning: finer pictures: {e}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every model whose file is there (Source/Build.sh) makes the same of a picture on the GPU as on the CPU.
+    #[test]
+    fn the_gpu_makes_what_the_cpu_does() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Data/Upscalers");
+        let Ok(metal) = crate::platform::mac::display::metal() else {
+            return eprintln!("not checked: no GPU");
+        };
+        // Soft shapes, edges and noise.
+        let side = 128;
+        let value = |x: usize, y: usize, c: usize| {
+            let soft = 90.0 + 60.0 * ((x * (c + 1)) as f32 / 23.0).sin() + 40.0 * (y as f32 / 17.0).cos();
+            let edge = if (x / 9 + y / 14) % 3 == 0 { 45.0 } else { 0.0 };
+            let noise = ((x * 7919 + y * 104_729 + c * 31) % 17) as f32;
+            (soft + edge + noise).clamp(0.0, 255.0) as u32
+        };
+        let picture: Vec<u32> = (0..side * side).map(|p| (0..3).fold(0, |all, c| all << 8 | value(p % side, p / side, c))).collect();
+        for known in &settings::upscaler::MODELS {
+            let Ok(bytes) = std::fs::read(folder.join(known.file)) else {
+                eprintln!("not checked: {} is not there", known.file);
+                continue;
+            };
+            let network = Model::by_name(known.name).and_then(|m| m.read(&bytes)).expect(known.name);
+            let expected = cpu::Engine::new(&network).run(&picture, side);
+            for (full, mean, most) in [(true, 0.01, 1), (false, 0.5, 10)] {
+                let mut gpu = gpu::Gpu::new(&metal.device, &network, full).unwrap();
+                gpu.begin(&picture, side).unwrap();
+                while !gpu.finished() {
+                    gpu.advance(8.0).unwrap();
+                }
+                let made = gpu.result();
+                assert_eq!(made.len(), expected.len());
+                let off = |(a, b): (&u32, &u32)| [16, 8, 0].map(|s| (a >> s & 0xff).abs_diff(b >> s & 0xff));
+                let all: Vec<u32> = made.iter().zip(&expected).flat_map(off).collect();
+                let (average, worst) = (all.iter().sum::<u32>() as f64 / all.len() as f64, all.iter().max().copied().unwrap_or(0));
+                eprintln!("{} {}: {average:.3} off on average, {worst} at most", known.name, if full { "full" } else { "half" });
+                assert!(average <= mean && worst <= most, "{}, full precision {full}: {average} off on average, {worst} at most", known.name);
+            }
+        }
+    }
 }

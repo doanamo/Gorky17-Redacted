@@ -704,7 +704,7 @@ impl Launcher {
         self.named_ui(ui, skin, &["filter"]);
         ui.label(egui::RichText::new("The Graphics tab has this setting too, and those for the interface, the portraits and the textures.").weak());
         heading(ui, "Second pass");
-        self.named_ui(ui, skin, &["ai-upscaler", "ai-upscaler-runs-on", "ai-upscaler-precision"]);
+        self.named_ui(ui, skin, &["ai-upscaler", "ai-upscaler-precision"]);
         let is_on = self.document.get("ai-upscaler") != "off";
         let (counts, (size, unused)) = self.upscaler.counts(&self.document, &self.game_folder());
         if is_on && unused > 0 {

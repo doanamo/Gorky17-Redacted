@@ -1,14 +1,15 @@
-//! A model's network on the CPU, on the cores the game leaves free (headroom.rs). Pictures are rows of pixels, a pixel's channels together, so
+//! A model's network on the CPU: the reference for the GPU's (`tests` in mod.rs), not part of the game. Pictures are rows of pixels, a pixel's channels together, so
 //! that the loops over channels become vector instructions; the hot loops work on arrays of a fixed
 //! length for that.
 
-use super::headroom;
 use super::fourier::{Complex, LANES, SIDE, transform_square};
 use super::lanes::{COUNT as LANES4, Lanes};
 use super::network::{Base, CUBIC, Finish, Layer, Network, SHIFTS};
 use super::weights::*;
 use std::sync::Mutex;
 
+/// The groups the normalization works on, of `FEATURES / GROUPS` channels each.
+const GROUPS: usize = 4;
 /// The channels a loop takes at once.
 const WIDE: usize = 16;
 /// Winograd's squares transformed together, few enough to stay in the core's cache.
@@ -80,17 +81,13 @@ impl Engine {
         Engine { channels, mean: network.mean, shifted: network.shifted, layers: layers.into_iter().flatten().collect(), base: network.base }
     }
 
-    /// `picture` (`n` × `n`, 0xRRGGBB, `n` a multiple of `STEP`) `SCALE` times as large each way. None if `stop`, asked before
-    /// each layer, says so.
-    pub fn run(&self, picture: &[u32], n: usize, stop: impl Fn() -> bool) -> Option<Vec<u32>> {
+    /// `picture` (`n` × `n`, 0xRRGGBB, `n` a multiple of `STEP`) `SCALE` times as large each way.
+    pub fn run(&self, picture: &[u32], n: usize) -> Vec<u32> {
         let mut between: Vec<Vec<f32>> = self.channels.iter().map(|c| vec![0.0f32; n * n * c]).collect();
         self.picture_in(picture, n, &mut between[0]);
         // Takes the place of a picture whose old values are still needed while the new ones are made.
         let mut spare = Vec::new();
         for layer in &self.layers {
-            if stop() {
-                return None;
-            }
             match layer {
                 Ready::Convolve { conv, from, to, finish } => {
                     let in_place = matches!(finish, Finish::Attention(with) | Finish::Add(with) | Finish::Gate(with) if with == to);
@@ -136,7 +133,7 @@ impl Engine {
                 *o = value(0) << 16 | value(1) << 8 | value(2);
             }
         });
-        Some(fine)
+        fine
     }
 
     /// The source as the first layer takes it.
@@ -204,7 +201,7 @@ fn convolve_and_finish(conv: &Winograd, between: &[Vec<f32>], from: usize, n: us
     }
 }
 
-/// Runs `f` on each `chunk` of `data`, with its number, on the cores the game leaves free.
+/// Runs `f` on each `chunk` of `data`, with its number, on all cores.
 fn parallel<T: Send>(data: &mut [T], chunk: usize, f: impl Fn(usize, &mut [T]) + Sync) {
     parallel_with(data, chunk, || (), |(), i, part| f(i, part));
 }
@@ -214,13 +211,10 @@ fn parallel_with<T: Send, R>(data: &mut [T], chunk: usize, room: impl Fn() -> R 
     let work = Mutex::new(data.chunks_mut(chunk).enumerate());
     let next = || work.lock().unwrap_or_else(|e| e.into_inner()).next();
     std::thread::scope(|s| {
-        for thread in 0..headroom::wait_for_cores() {
-            let (room, f, next) = (&room, &f, &next);
-            s.spawn(move || {
-                crate::render::text_edges::utility_priority();
+        for _ in 0..std::thread::available_parallelism().map_or(4, |n| n.get()) {
+            s.spawn(|| {
                 let mut room = room();
-                while thread == 0 || thread < headroom::cores() {
-                    let Some((i, part)) = next() else { break };
+                while let Some((i, part)) = next() {
                     f(&mut room, i, part);
                 }
             });

@@ -4734,7 +4734,7 @@ impl Renderer {
         self.encode_copy(&commands, &source, &shown);
         commands.encodeSignalEvent_value(ProtocolObject::from_ref(&*metal.ready), frame);
         commands.commit();
-        crate::render::upscale_model::headroom::committed(frame, done);
+        crate::render::upscale_model::headroom::committed(frame);
         self.committed("flip", &commands);
         (shown, frame)
     }
