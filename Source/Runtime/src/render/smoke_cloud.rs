@@ -20,7 +20,7 @@ use bridge::models::WORLD_TRANSFORM;
 use bridge::world::{WorldObject, objects};
 use bridge::{Flow, GameStr, Place, place};
 
-use crate::render::fire::{Burn, Frame, Fuel, METRES_TALL, PUFFS, Pace, Puff, STEP, Vector, Ways, length, sub, times, wanted};
+use crate::render::fire::{Burn, Frame, Fuel, METRES_TALL, PUFFS, Pace, Puff, STEP, Vector, Ways, length, sub, times, wanted, followed};
 use crate::render::fire_burst::{Dice, tall, world};
 use crate::render::shadows::map::{point_values, transform_values};
 
@@ -213,7 +213,7 @@ pub fn made(sprite: SpriteEffect, name: GameStr, colour: Vector) {
 
 /// Hook on `sprite_particle_draw`: the smoke of a cloud instead of its sprite.
 pub fn draw(sprite: SpriteEffect) -> Flow<()> {
-    if !wanted() {
+    if !followed() {
         return Flow::RunOriginal;
     }
     STATE.with_borrow_mut(|s| {
@@ -232,7 +232,7 @@ pub fn draw(sprite: SpriteEffect) -> Flow<()> {
             }
             cloud.age = Some(0.0);
         }
-        if s.passed { Flow::Done(()) } else { Flow::RunOriginal }
+        if s.passed && wanted() { Flow::Done(()) } else { Flow::RunOriginal }
     })
 }
 

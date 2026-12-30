@@ -21,7 +21,7 @@ use bridge::battle::{GRID_ORIGIN, GRID_X_AXIS, GRID_Y_AXIS};
 use bridge::effects::{BURNING_GROUND_SIDE, BurningGround};
 use bridge::models::WORLD_TRANSFORM;
 
-use crate::render::fire::{Burn, Frame, Fuel, METRES_TALL, Pace, STEP, Vector, Ways, length, times, wanted};
+use crate::render::fire::{Burn, Frame, Fuel, METRES_TALL, Pace, STEP, Vector, Ways, length, times, wanted, followed};
 use crate::render::shadows::map::{point_values, transform_values};
 
 /// The tiles a side of the map of what burns, the battle's grid (fire.metal, `FIRE_FIELD`), and all of them.
@@ -64,7 +64,7 @@ pub fn new_location() {
 
 /// Hook on `burning_ground_draw`: which tiles burn, and none of the game's sprites on them.
 pub fn draw(ground: BurningGround) -> Flow<()> {
-    if !wanted() {
+    if !followed() {
         return Flow::RunOriginal;
     }
     STATE.with_borrow_mut(|s| {
@@ -72,7 +72,7 @@ pub fn draw(ground: BurningGround) -> Flow<()> {
         for (i, burns) in s.burning.iter_mut().enumerate() {
             *burns = ground.cell(i as u32).get() != 0;
         }
-        if s.passed { Flow::Done(()) } else { Flow::RunOriginal }
+        if s.passed && wanted() { Flow::Done(()) } else { Flow::RunOriginal }
     })
 }
 

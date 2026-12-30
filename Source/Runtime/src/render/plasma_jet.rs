@@ -19,7 +19,7 @@ use bridge::Flow;
 use bridge::characters::{Character, WEAPON_DRAW, character_draw};
 use bridge::models::{MESH_TRANSFORM, Model};
 
-use crate::render::fire::{Burn, Frame, Fuel, METRES_TALL, PUFFS, Pace, Puff, STEP, Vector, Ways, follow, length, wanted};
+use crate::render::fire::{Burn, Frame, Fuel, METRES_TALL, PUFFS, Pace, Puff, STEP, Vector, Ways, follow, length, wanted, followed};
 use crate::render::fire_burst::{Dice, tall};
 use crate::render::lights::{self, Flash};
 use crate::render::shadows::map::transform_values;
@@ -133,7 +133,7 @@ pub fn passed(done: bool) {
 
 /// Hook on `character_draw`, around `draw`, all else that hooks it: notes the Medusa's flash, for `flash`.
 pub fn around(this: Character, draw: impl FnOnce() -> Flow<()>) -> Flow<()> {
-    let Some(flash) = this.hung_gas().filter(|_| wanted()) else { return draw() };
+    let Some(flash) = this.hung_gas().filter(|_| followed()) else { return draw() };
     DRAWN.set(flash.model().get().map(|model| (this, model)));
     if matches!(draw(), Flow::RunOriginal) {
         character_draw::original(this);
@@ -163,7 +163,7 @@ pub fn flash(model: Model) -> bool {
         } else {
             return false;
         }
-        s.passed
+        s.passed && wanted()
     })
 }
 

@@ -22,7 +22,7 @@ use bridge::battle::{GRID_X_AXIS, GRID_Y_AXIS};
 use bridge::effects::{HAND_SPRAY_LIFE, HAND_SPRAY_MOST, HAND_STREAM_LIFE, HAND_STREAM_MOST, HandSpray, HandStream, StreamMouth, StreamParticle};
 use bridge::models::WORLD_TRANSFORM;
 
-use crate::render::fire::{Burn, Frame, Fuel, METRES_TALL, PUFFS, Pace, Puff, STEP, Vector, Ways, follow, length, sub, times, wanted};
+use crate::render::fire::{Burn, Frame, Fuel, METRES_TALL, PUFFS, Pace, Puff, STEP, Vector, Ways, follow, length, sub, times, wanted, followed};
 use crate::render::shadows::map::{point_values, transform_values};
 
 /// The first of the flames' numbers among the fires' (`Burn::number`).
@@ -132,7 +132,7 @@ fn drawn(particles: impl Iterator<Item = StreamParticle>, mouth: Option<StreamMo
     let life = life.max(1);
     let flying = flying(particles, mouth, life);
     crate::render::embers::shed(stream, &flying, life as f32);
-    if !wanted() {
+    if !followed() {
         return Flow::RunOriginal;
     }
     crate::render::blast_fire::flame_passes(&flying);
@@ -153,7 +153,7 @@ fn drawn(particles: impl Iterator<Item = StreamParticle>, mouth: Option<StreamMo
         if let Some(first) = flame.flying.first().filter(|f| f.age < 0.1) {
             flame.muzzle = first.at;
         }
-        if s.passed { Flow::Done(()) } else { Flow::RunOriginal }
+        if s.passed && wanted() { Flow::Done(()) } else { Flow::RunOriginal }
     })
 }
 

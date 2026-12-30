@@ -260,9 +260,10 @@ impl State {
     }
 }
 
-fn wanted() -> bool {
-    let s = crate::state();
-    s.direct3d && !crate::render::original_look::drawing() && PERSPECTIVE.get()
+/// Whether embers are thrown: where they are drawn, and in the window's frames in the original's look, in which they
+/// burn on unseen (`go_on`).
+fn followed() -> bool {
+    crate::render::original_look::followed() && PERSPECTIVE.get()
 }
 
 /// A location was loaded (depth_calibration.rs).
@@ -287,7 +288,7 @@ pub fn made(sprite: SpriteEffect, name: GameStr) {
 
 /// Hook on `sprite_particle_draw`, before it: an explosion drawn for the first time throws its embers.
 pub fn drawn(sprite: SpriteEffect) {
-    if !wanted() {
+    if !followed() {
         return;
     }
     STATE.with_borrow_mut(|s| {
@@ -305,7 +306,7 @@ pub fn drawn(sprite: SpriteEffect) {
 /// Napalm hit the square `to` (hook on `weapon_hit`): the next frame throws its embers, as the world's place is
 /// known only while the game draws.
 pub fn napalm(to: Square) {
-    if crate::state().fire_embers && wanted() {
+    if crate::state().fire_embers && followed() {
         STATE.with_borrow_mut(|s| s.napalm.push(to));
     }
 }
@@ -313,7 +314,7 @@ pub fn napalm(to: Square) {
 /// A flame thrower's flame is drawn (flame_jet.rs): its particles in the world, of the `whole` it has at most. It sheds
 /// embers for the time since it was last drawn.
 pub fn shed(stream: Place, flying: &[Flying], whole: f32) {
-    if !crate::state().fire_embers || !wanted() || flying.is_empty() {
+    if !crate::state().fire_embers || !followed() || flying.is_empty() {
         return;
     }
     let now = crate::state().frame_time().as_secs_f64();
@@ -408,30 +409,20 @@ fn squares(left: &Left, metre: f32, ways: &Ways, all: &mut Vec<Corner>) {
 
 /// The frame's embers, after the 3D scene's bodies (render/shadows/penumbra.rs, `upload`), under the fires' smoke.
 pub fn pass() {
+    if crate::render::original_look::drawing() {
+        return;
+    }
+    go_on();
     let state = crate::state();
-    let now = state.frame_time().as_secs_f64();
-    let corners = STATE.with_borrow_mut(|s| {
-        // After a pause of the picture they burn on from where they were.
-        let gone = s.last.map_or(0.0, |last| (now - last).clamp(0.0, 0.25) as f32);
-        s.last = Some(now);
-        s.left.iter_mut().for_each(|l| l.age += gone);
-        s.left.retain(|l| l.embers.iter().any(|e| l.age < e.burns));
+    if !state.direct3d || !PERSPECTIVE.get() {
+        return;
+    }
+    let corners = STATE.with_borrow(|s| {
         let mut all = Vec::new();
-        let hit = std::mem::take(&mut s.napalm);
-        if !hit.is_empty() && wanted() {
-            let (corner, sides) = squares_in_world();
-            for (x, y) in hit {
-                let at = std::array::from_fn(|k| corner[k] + (x as f32 + 0.5) * sides[0][k] + (y as f32 + 0.5) * sides[1][k]);
-                let embers = thrown(NAPALM, s.seed(), NAPALM_HIGH);
-                s.leave(at, embers);
-            }
+        if let (false, Some(ways)) = (s.left.is_empty(), Ways::now()) {
+            let metre = tall() / METRES_TALL;
+            s.left.iter().for_each(|l| squares(l, metre, &ways, &mut all));
         }
-        if s.left.is_empty() || !wanted() {
-            return all;
-        }
-        let Some(ways) = Ways::now() else { return all };
-        let metre = tall() / METRES_TALL;
-        s.left.iter().for_each(|l| squares(l, metre, &ways, &mut all));
         all
     });
     if corners.is_empty() {
@@ -441,6 +432,28 @@ pub fn pass() {
     if let Some(m) = state.ddraw.metal.as_mut() {
         m.embers_pass(target, depth, &corners);
     }
+}
+
+/// The embers a frame on: those thrown since the last one start, and all burn down; also before each frame of the
+/// window in the original's look (original_look.rs, `live_frame`), which does not show them.
+pub fn go_on() {
+    let now = crate::state().frame_time().as_secs_f64();
+    STATE.with_borrow_mut(|s| {
+        // After a pause of the picture they burn on from where they were.
+        let gone = s.last.map_or(0.0, |last| (now - last).clamp(0.0, 0.25) as f32);
+        s.last = Some(now);
+        s.left.iter_mut().for_each(|l| l.age += gone);
+        s.left.retain(|l| l.embers.iter().any(|e| l.age < e.burns));
+        let hit = std::mem::take(&mut s.napalm);
+        if !hit.is_empty() && followed() {
+            let (corner, sides) = squares_in_world();
+            for (x, y) in hit {
+                let at = std::array::from_fn(|k| corner[k] + (x as f32 + 0.5) * sides[0][k] + (y as f32 + 0.5) * sides[1][k]);
+                let embers = thrown(NAPALM, s.seed(), NAPALM_HIGH);
+                s.leave(at, embers);
+            }
+        }
+    });
 }
 
 #[cfg(test)]

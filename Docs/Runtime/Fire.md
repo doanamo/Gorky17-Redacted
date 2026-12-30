@@ -227,6 +227,13 @@ Module: `render/scorch.rs`, `scorch.metal`; the original leaves none. They need 
   What burns is worked out on the CPU and the box moved only for a step. A step is taken up to a quarter early, or
   frames as long as a step would have none and then two.
 - **Off the screen** a fluid rests: a body's starts anew, already burning, as it comes into view, the ground's goes on.
+- **In the original's look in the window** (F1) the fluids go on without pictures (`fire::go_on`, before each such frame), so
+  the fires are at their full strength as F1 goes back, and one that starts, moves or ends meanwhile is as far on as the game.
+  What burns is noted from the original's drawing too (`followed`), and the game's own flames are drawn. What the
+  port's wide frame shows beside the 640 one counts as on the screen. The game's Direct3D draws reach the pass's hook in that
+  look, the Software Renderer's never do, so the pass itself can't do it. The original's picture drawn over the port's
+  frame in a fade, or for a screenshot, is no frame of a fire's: counted as one, the bodies' flames seem not asked
+  for and die down. The embers go on the same way.
 - **Nothing feeds back into the game,** and none of it uses the game's `rand`.
 
 ## The picture
@@ -279,7 +286,8 @@ Module: `render/scorch.rs`, `scorch.metal`; the original leaves none. They need 
   the whole fire some 4 to 7 % less, as two thirds of its time are the pictures.
 - **Memory:** Metal rounds a volume's width and height up (80 × 96 × 80 cells take the room of 128 × 128 × 80), so count
   with `allocatedSize`, not with cells.
-- `--log-fire` prints a line per fire and frame (0 is the ground, numbers from 4294967296 on are flame throwers, from 8589934592 on Molotovs and explosions, from 12884901888 on what these leave burning, from 17179869184 on rockets' trails, from 21474836480 on smoke without fire, from 25769803776 on the Medusa's plasma): what feeds it, its box, its move, its strength and its place on screen.
+- `--log-fire` prints a line per fire and frame (0 is the ground, numbers from 4294967296 on are flame throwers, from 8589934592 on Molotovs and explosions, from 12884901888 on what these leave burning, from 17179869184 on rockets' trails, from 21474836480 on smoke without fire, from 25769803776 on the Medusa's plasma): what feeds it, its box, its move, its strength and its place on screen, and `unseen` in the original's look.
+- F1 with a fire: an `--input` file with two `<frame> key f1` lines and a run without them; from the way back on, the log's points and strengths are the same frame for frame.
 - A burning hero: `Build/Game --background --deterministic --skip-videos --level 01__port_trabant --repair-items
   "1200;state Sullivan 1" --save-screens DIR --screens-from 1230 --screens-every 10 --quit-after-frames 1290` (with
   `--saves` and `--game-folder`; `Source/Verify/Inputs/BattleStatusScroll.txt` as `--input` scrolls the camera). Other names for

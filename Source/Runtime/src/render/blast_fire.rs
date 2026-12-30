@@ -21,7 +21,7 @@ use bridge::items::Item;
 use bridge::models::WORLD_TRANSFORM;
 use bridge::GameStr;
 
-use crate::render::fire::{Burn, Frame, Fuel, METRES_TALL, PUFFS, Pace, Puff, STEP, Vector, Ways, length, sub, times, wanted};
+use crate::render::fire::{Burn, Frame, Fuel, METRES_TALL, PUFFS, Pace, Puff, STEP, Vector, Ways, length, sub, times, followed};
 use crate::render::fire_burst::{Dice, tall, world};
 use crate::render::flame_jet::Flying;
 use crate::render::shadows::map::{point_values, transform_values};
@@ -143,11 +143,11 @@ thread_local! {
 }
 
 fn here() -> bool {
-    crate::state().explosion_fires && wanted()
+    crate::state().explosion_fires && followed()
 }
 
 fn flames_here() -> bool {
-    crate::state().flamethrower_fires && wanted()
+    crate::state().flamethrower_fires && followed()
 }
 
 pub fn new_location() {

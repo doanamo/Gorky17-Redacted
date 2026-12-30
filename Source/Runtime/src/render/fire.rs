@@ -29,6 +29,7 @@ use bridge::models::{DRAWN_PART, MESH_TRANSFORM, MeshFaces, ModelPart, PERSPECTI
 use bridge::renderer::{PROJECTION_HEIGHT, PROJECTION_WIDTH};
 
 use crate::render::{blast_fire, fire_burst, flame_jet, ground_fire, plasma_jet, rocket_trail, smoke_cloud};
+use crate::render::renderer::Mem;
 use crate::render::shadows::map::{SCREEN_DEPTH, point_values, transform_values};
 
 /// How finely the fires are worked out and drawn (`--fire-quality`): everything goes by the cells,
@@ -322,9 +323,15 @@ thread_local! {
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
+/// Whether the fires are drawn.
 pub fn wanted() -> bool {
-    let s = crate::state();
-    s.volumetric_fire && s.direct3d && !crate::render::original_look::drawing() && PERSPECTIVE.get()
+    crate::state().direct3d && !crate::render::original_look::drawing() && followed()
+}
+
+/// Whether what burns is noted: where the fires are drawn, and while the window shows the original's look, in which
+/// they burn on unseen (`go_on`).
+pub fn followed() -> bool {
+    crate::state().volumetric_fire && crate::render::original_look::followed() && PERSPECTIVE.get()
 }
 
 /// A location was loaded (depth_calibration.rs).
@@ -346,7 +353,7 @@ pub fn new_location() {
 /// For the hook on `draw_sprite` at the flame's call: the fire of `who` instead of the game's
 /// sprite; false where the sprite is to be drawn.
 pub fn draw(who: Character) -> bool {
-    if !wanted() {
+    if !followed() {
         return false;
     }
     let now = crate::state().frame_time().as_secs_f64();
@@ -368,12 +375,12 @@ pub fn draw(who: Character) -> bool {
         s.fires.push(Fire { who, number: s.numbers, asked: frame, burned: now, drawn: false, fading: false, strength: if in_view { 0.0 } else { 1.0 }, pace: Pace::new(s.numbers % 2 == 1), unseen: false, faces: Vec::new(), surface: Vec::new(), points: Vec::new(), head: None, cell: 0.0, corner: None, middle: [0.0; 3], size: 0.0 });
         Some(s.numbers)
     });
-    number.is_some()
+    number.is_some() && wanted()
 }
 
 /// After a character's status is drawn: its fire over the scene, also while it burns down.
 pub fn status_drawn(who: Character) {
-    if !wanted() {
+    if !followed() {
         return;
     }
     beneath_drawn(None);
@@ -384,6 +391,9 @@ pub fn status_drawn(who: Character) {
         s.seen.insert(who, s.frame);
         s.fires.iter().find(|f| f.who == who && f.drawn).map(|f| f.number)
     });
+    if !wanted() {
+        return;
+    }
     let state = crate::state();
     if let (Some(number), Some((target, depth))) = (number, state.ddraw.target_and_depth()) {
         if let Some(m) = state.ddraw.metal.as_mut() {
@@ -425,7 +435,7 @@ fn head_share(part: ModelPart, point: u32, head: &[u32]) -> f32 {
 /// From the hook on the mesh faces routines (hooks.rs), after scenery_light.rs has noted the part:
 /// the faces of a burning body, all of them, put in the world.
 pub fn note_part(faces: Option<MeshFaces>, count: i32) {
-    if !wanted() || !(1..=100_000).contains(&count) || STATE.with_borrow(|s| s.fires.is_empty()) {
+    if !followed() || !(1..=100_000).contains(&count) || STATE.with_borrow(|s| s.fires.is_empty()) {
         return;
     }
     let (Some(who), Some(faces)) = (crate::render::scenery_light::body_part(), faces) else { return };
@@ -617,6 +627,8 @@ pub struct Ways {
     size: [f32; 2],
     /// Without perspective (one battle's camera): what is far is seen as large as what is near.
     flat: bool,
+    /// How far beside the screen counts as on it (`Burn::reach`; game pixels).
+    beside: f32,
 }
 
 impl Ways {
@@ -640,7 +652,7 @@ impl Ways {
         if !(whole.abs() > 1e-12) || !(scale.abs() > 1e-6) {
             return None;
         }
-        Some(Ways { matrix, translation, back: std::array::from_fn(|i| columns[i % 3][i / 3] / whole), scale: scale * SCREEN_DEPTH, size, flat: false })
+        Some(Ways { matrix, translation, back: std::array::from_fn(|i| columns[i % 3][i / 3] / whole), scale: scale * SCREEN_DEPTH, size, flat: false, beside: 0.0 })
     }
 
     /// Where a point of the world is on screen (game pixels) and its depth there; none behind the camera.
@@ -832,7 +844,7 @@ impl Burn {
     /// The rectangle on screen its fire and light can reach (game pixels), if any of it is in front of the camera.
     pub fn reach(&self, ways: &Ways) -> Option<[f32; 4]> {
         let rect = self.corners(ways)?.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |r, [x, y]| [r[0].min(*x), r[1].min(*y), r[2].max(*x), r[3].max(*y)]);
-        (rect[2] > 0.0 && rect[3] > 0.0 && rect[0] < ways.size[0] && rect[1] < ways.size[1]).then_some(rect)
+        (rect[2] > -ways.beside && rect[3] > 0.0 && rect[0] < ways.size[0] + ways.beside && rect[1] < ways.size[1]).then_some(rect)
     }
 
     /// Where the corners of the box its fire and light can reach are on screen (game pixels); none
@@ -916,15 +928,42 @@ pub fn outline(points: &[[f32; 2]], room: f32) -> Vec<[f32; 2]> {
 /// The frame's fires, after the 3D scene's bodies (render/shadows/penumbra.rs, `upload`): what burns
 /// goes to the renderer, for `status_drawn`.
 pub fn pass() {
+    // (A second drawing of the moment is no frame: counted, the bodies' flames seemed not asked for and died down.)
+    if crate::render::original_look::drawing() {
+        return;
+    }
     STATE.with_borrow_mut(|s| s.frame += 1);
     if !wanted() {
         return;
     }
+    let (Some(ways), Some(target)) = (Ways::now(), crate::state().ddraw.target_and_depth()) else { return };
+    burn_on(&ways, Some(target));
+}
+
+/// Before a frame in the original's look is drawn in the window (original_look.rs, `live_frame`): the fires burn
+/// on without a picture, by what the frame before drew, so they are there as F1 goes back to the port's look.
+pub fn go_on() {
+    STATE.with_borrow_mut(|s| s.frame += 1);
+    if !wanted() {
+        return;
+    }
+    let Some(ways) = Ways::now() else { return };
+    // What the port's wide frame shows beside the original's burns too.
+    let beside = 0.5 * crate::game::widescreen::width().saturating_sub(crate::game::widescreen::NARROW) as f32;
+    burn_on(&Ways { beside, ..ways }, None);
+}
+
+/// The window goes back to the port's look (original_look.rs, `switch`): the bodies are drawn again before the next pass.
+pub fn look_returned() {
+    STATE.with_borrow_mut(|s| s.fires.iter_mut().for_each(|f| f.faces.clear()));
+}
+
+/// The fires of a frame: their fluids moved on, and their pictures made for the `target` and its depths; without one
+/// the fluids alone.
+fn burn_on(ways: &Ways, target: Option<(Mem, Option<Mem>)>) {
     let state = crate::state();
     let grid = state.fire_quality.grid();
     let now = state.frame_time().as_secs_f64();
-    let Some(ways) = Ways::now() else { return };
-    let Some((target, depth)) = state.ddraw.target_and_depth() else { return };
     let Some(m) = state.ddraw.metal.as_mut() else { return };
     STATE.with_borrow_mut(|s| {
         let gone = s.last.map_or(0.0, |last| (now - last).clamp(0.0, 0.25) as f32);
@@ -963,7 +1002,7 @@ pub fn pass() {
                 seen: [[0.0; 3], grid.low.map(|n| n as f32)],
             };
             // Off the screen the fluid rests.
-            if burn.reach(&ways).is_none() {
+            if burn.reach(ways).is_none() {
                 f.unseen = true;
                 continue;
             }
@@ -984,15 +1023,19 @@ pub fn pass() {
             };
             burns.push(Burn { new, steps, ..burn });
         }
-        burns.extend(ground_fire::burn(now, gone, &ways));
+        burns.extend(ground_fire::burn(now, gone, ways));
         // (Before the bursts: a rocket's explosion covers the end of its trail.)
-        burns.extend(rocket_trail::burns(now, gone, &ways));
-        burns.extend(smoke_cloud::burns(now, gone, &ways));
-        burns.extend(flame_jet::burns(now, gone, &ways));
-        burns.extend(plasma_jet::burns(now, gone, &ways));
-        burns.extend(fire_burst::burns(now, gone, &ways));
-        burns.extend(blast_fire::burns(now, gone, &ways));
-        s.passed = m.fire_pass(target, &burns, &ways).then_some(frame);
+        burns.extend(rocket_trail::burns(now, gone, ways));
+        burns.extend(smoke_cloud::burns(now, gone, ways));
+        burns.extend(flame_jet::burns(now, gone, ways));
+        burns.extend(plasma_jet::burns(now, gone, ways));
+        burns.extend(fire_burst::burns(now, gone, ways));
+        burns.extend(blast_fire::burns(now, gone, ways));
+        let done = match target {
+            Some((target, _)) => m.fire_pass(target, &burns, ways),
+            None => m.fire_steps(&burns),
+        };
+        s.passed = done.then_some(frame);
         if s.passed.is_none() {
             s.fires.iter_mut().for_each(|f| f.drawn = false);
         }
@@ -1005,9 +1048,9 @@ pub fn pass() {
         // The ground's, the flame throwers' and the bursts' are laid over the scene at once, also while they burn down with
         // nothing left of the game's; the bodies' where their status is drawn. But the blood and the rockets'
         // trails, which the late pass draws first (blood.rs), lie under them.
-        s.over = burns.iter().filter(|b| b.grid.shape != Shape::Body && s.passed.is_some()).map(|b| b.number).collect();
+        s.over = burns.iter().filter(|b| b.grid.shape != Shape::Body && s.passed.is_some() && target.is_some()).map(|b| b.number).collect();
         s.after = if state.original_blood || s.over.is_empty() { None } else { bridge::world::objects(MOST_BENEATH).take_while(|o| crate::game::motion::blood::beneath(*o)).last().map(place) };
-        if s.after.is_none() {
+        if let (None, Some((target, depth))) = (s.after, target) {
             s.over.drain(..).for_each(|n| m.fire_over(target, depth, n));
         }
         if state.log_fire {
@@ -1017,7 +1060,7 @@ pub fn pass() {
                     Fuel::Plasma { puffs, .. } | Fuel::Jet { puffs, .. } | Fuel::Burst { puffs, .. } | Fuel::Trail { puffs, .. } | Fuel::Cloud { puffs, .. } => format!("{} puffs", puffs.len()),
                     Fuel::Ground(tiles) => format!("{} tiles", tiles.iter().filter(|t| **t > 0).count()),
                 };
-                eprintln!("gorky17: fire {}: {fed}, cell {:.6}, box at {:?} moved {:?}, {} steps, strength {:.2}, on screen {:.0?}", b.number, length(b.frame.sides[0]), b.origin, b.shift, b.steps, b.strength, b.reach(&ways));
+                eprintln!("gorky17: fire {}: {fed}, cell {:.6}, box at {:?} moved {:?}, {} steps, strength {:.2}, on screen {:.0?}{}", b.number, length(b.frame.sides[0]), b.origin, b.shift, b.steps, b.strength, b.reach(ways), if target.is_none() { ", unseen" } else { "" });
             }
         }
         for f in s.fires.iter().filter(|f| f.drawn && f.strength > 0.0) {

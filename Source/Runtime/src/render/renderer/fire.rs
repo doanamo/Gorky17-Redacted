@@ -655,6 +655,31 @@ impl Renderer {
         if !self.depth_ready || self.plain || !self.fire.ready() {
             return false;
         }
+        if !burns.is_empty() {
+            // The pictures read the depth twin.
+            self.end_pass_for_depths();
+        }
+        let Some(fluid) = self.move_fires(burns) else { return false };
+        fluid.is_none_or(|fluid| self.fire_pictures(index, burns, ways, fluid))
+    }
+
+    /// The fires' fluids moved on without a picture (render/fire.rs, `go_on`). False when they can't be.
+    pub fn fire_steps(&mut self, burns: &[Burn]) -> bool {
+        if self.plain || !self.fire.ready() {
+            return false;
+        }
+        let Some(fluid) = self.move_fires(burns) else { return false };
+        if let Some(fluid) = fluid {
+            self.committed("fire fluid", &fluid);
+        }
+        // What was drawn before shows an older fluid.
+        self.fire.volumes.values_mut().for_each(|v| v.drawn = None);
+        true
+    }
+
+    /// Moves the fluids of `burns` on by their steps, and lets go of those of fires gone out: the
+    /// command buffer (committed), none without a fire; None when it can't be done.
+    fn move_fires(&mut self, burns: &[Burn]) -> Option<Option<CommandBuffer>> {
         let gone: Vec<u64> = self.fire.volumes.keys().copied().filter(|n| burns.iter().all(|b| b.number != *n)).collect();
         for number in gone {
             let volume = self.fire.volumes.remove(&number);
@@ -663,7 +688,7 @@ impl Renderer {
             }
         }
         if burns.is_empty() {
-            return true;
+            return Some(None);
         }
         let device = self.device.clone();
         if self.fire.noise.is_none() {
@@ -674,16 +699,10 @@ impl Renderer {
                 unsafe { t.replaceRegion_mipmapLevel_slice_withBytes_bytesPerRow_bytesPerImage(region, 0, 0, NonNull::new(bytes.as_ptr() as *mut std::ffi::c_void).unwrap(), 4 * NOISE, 4 * NOISE * NOISE) };
             });
         }
-        let Some(noise) = self.fire.noise.clone() else { return false };
-        // The pictures read the depth twin.
-        self.end_pass_for_depths();
-        let Some(commands) = command_buffer(&self.queue) else { return false };
-        let shift = self.world_shift.unwrap_or([0.0; 2]);
-        let fit = self.shifted_fit(shift);
-        let (w, h) = (self.targets[index].color.width(), self.targets[index].color.height());
-        let bodies = self.outlines.clone().unwrap_or_else(|| self.white.clone());
-        let Some(pipelines) = self.fire.pipelines.as_ref() else { return false };
-        let Some(encoder) = commands.computeCommandEncoderWithDispatchType(MTLDispatchType::Concurrent) else { return false };
+        let noise = self.fire.noise.clone()?;
+        let commands = command_buffer(&self.queue)?;
+        let pipelines = self.fire.pipelines.as_ref()?;
+        let encoder = commands.computeCommandEncoderWithDispatchType(MTLDispatchType::Concurrent)?;
         let steps = Steps { encoder };
         for burn in burns {
             if !self.fire.volumes.contains_key(&burn.number) {
@@ -724,9 +743,19 @@ impl Renderer {
         }
         step_all(&steps, &mut fires, &noise);
         steps.encoder.endEncoding();
-        // Two command buffers, so that `--log-frame-timing` tells the fluid from the pictures.
         commands.commit();
-        let fluid = commands;
+        Some(Some(commands))
+    }
+
+    /// The pictures of `burns` as `ways` sees them, after their `fluid`'s steps.
+    fn fire_pictures(&mut self, index: usize, burns: &[Burn], ways: &Ways, fluid: CommandBuffer) -> bool {
+        let device = self.device.clone();
+        let shift = self.world_shift.unwrap_or([0.0; 2]);
+        let fit = self.shifted_fit(shift);
+        let (w, h) = (self.targets[index].color.width(), self.targets[index].color.height());
+        let bodies = self.outlines.clone().unwrap_or_else(|| self.white.clone());
+        let (Some(noise), Some(pipelines)) = (self.fire.noise.clone(), self.fire.pipelines.as_ref()) else { return false };
+        // A command buffer of their own, so that `--log-frame-timing` tells the fluid from the pictures.
         let Some(commands) = command_buffer(&self.queue) else { return false };
         // How many of the twin's pixels a small picture's is wide.
         let per = |grid: Grid| ((w as f32 / cols() as f32 * grid.pixel).round() as usize).clamp(1, 6);

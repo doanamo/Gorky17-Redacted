@@ -24,7 +24,7 @@ use bridge::models::WORLD_TRANSFORM;
 use bridge::world::Point;
 use bridge::{Flow, GameStr};
 
-use crate::render::fire::{Burn, Frame, Fuel, METRES_TALL, Pace, Puff, STEP, Vector, Ways, length, times, wanted};
+use crate::render::fire::{Burn, Frame, Fuel, METRES_TALL, Pace, Puff, STEP, Vector, Ways, length, times, wanted, followed};
 use crate::render::shadows::map::{point_values, transform_values};
 
 /// The first of the bursts' numbers among the fires' (`Burn::number`).
@@ -224,7 +224,7 @@ pub fn tall() -> f32 {
 
 /// Hook on `sprite_particle_draw`: the fire of a burst instead of its sprite.
 pub fn draw(sprite: SpriteEffect) -> Flow<()> {
-    if !wanted() {
+    if !followed() {
         return Flow::RunOriginal;
     }
     STATE.with_borrow_mut(|s| {
@@ -243,7 +243,7 @@ pub fn draw(sprite: SpriteEffect) -> Flow<()> {
             };
             burst.age = Some(0.0);
         }
-        if s.passed { Flow::Done(()) } else { Flow::RunOriginal }
+        if s.passed && wanted() { Flow::Done(()) } else { Flow::RunOriginal }
     })
 }
 

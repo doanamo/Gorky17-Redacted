@@ -312,6 +312,13 @@ pub fn twin_picture(look: Look, path: std::path::PathBuf) -> bool {
     drawn
 }
 
+/// Whether what this drawing shows is noted for the port's effects that last (the fires, the embers): in the
+/// port's own frames, and in the original's look in the window, where they go on unseen (`live_frame`). Not
+/// in a second drawing of a moment (`draw_twin`).
+pub fn followed() -> bool {
+    if drawing() { !drawing_twin() && hardware_possible() } else { crate::state().direct3d }
+}
+
 /// Set while the moment is drawn again for a screenshot (F2, F3, `twin_picture`): only then do the
 /// battle's squares take the steady pattern; in the window they pulse, as in the original.
 static SHOT: AtomicBool = AtomicBool::new(false);
@@ -523,6 +530,7 @@ pub fn switch() -> Look {
         crate::game::widescreen::look_switched(false);
         crate::game::motion::camera::cut_next_drawing();
         crate::render::scenery_light::look_returned();
+        crate::render::fire::look_returned();
         start += RETURN_HOLD;
     }
     // The original draws the camera on the game's whole pixel, the port's look up to a pixel off
@@ -564,8 +572,14 @@ pub fn live_frame() -> bool {
     if software && !prepare() {
         return false;
     }
+    // As in the port's frames, before what burns is drawn: it tells the next frame.
+    if crate::render::scenery_light::in_location() {
+        crate::render::fire::go_on();
+        crate::render::embers::go_on();
+    }
     crate::platform::ddraw::draw_as(!software, || at_narrow_mouse(|| draw_screen_as_original(look)))
 }
+
 /// Hook on `battle_square_draw` (the battle's see-through squares: the move range, the overlays,
 /// the battle modes'): in the original's look for a screenshot drawn in one steady pattern
 /// (`stipple_opacity`).
