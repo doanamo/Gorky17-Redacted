@@ -37,8 +37,11 @@ pub fn background_loaded(name: &[u8]) {
     let name = String::from_utf8_lossy(name);
     // Names are plain file names; anything else stays out of the paths made from them.
     let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "_-'".contains(*c)).collect();
-    *NAME.lock().unwrap_or_else(|e| e.into_inner()) = name;
-    crate::render::upscale_model::new_location();
+    let before = std::mem::replace(&mut *NAME.lock().unwrap_or_else(|e| e.into_inner()), name.clone());
+    // The game loads it once more as the loading screen goes: what was asked for meanwhile is still this location's.
+    if before != name {
+        crate::render::upscale_model::new_location();
+    }
 }
 
 /// The name of the background loaded last.

@@ -298,7 +298,8 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     battle's map.
   - **Before a location is shown** (`ahead.rs`): its loading screen stays up to `--ai-upscaler-loading-wait` seconds for what is
     seen at once: the map and its animations in view, the panel with the party's portraits, the models. Not for the map out of view, nor
-    for what the player has to open first (the inventory's icons). There is no game to leave anything to then, so the model gets the whole
+    for what the player has to open first (the inventory's icons). The game loads the location's background once more
+    as the screen goes; that is no new location, or all asked for meanwhile would count as an earlier one's. There is no game to leave anything to then, so the model gets the whole
     GPU. With `--no-ai-upscaler-while-playing` a picture is begun only then, before the main menu, during videos and in the run below.
   - **From the launch on** (`from_launch.rs`): the main menu's background first, for which the menu waits as a loading screen would, then what
     comes soon. The menu's background is `menu.msh`'s four textures, quarters of
