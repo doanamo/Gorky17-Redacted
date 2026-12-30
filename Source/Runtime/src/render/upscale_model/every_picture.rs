@@ -5,8 +5,8 @@
 //! game asks for later, to the last bit, or they wouldn't be found:
 //! - **Locations:** each is loaded as the console's `level` does, all in one run, and gives its map and its animated scenery
 //!   where its scripts put it (background_plane.rs, `model_sources`).
-//! - **Textures:** the solid ones of the models' files (`gfx_3d\*.msh` name them), decoded here from their `.3df`. The other
-//!   textures are drawn blended and stay as they are.
+//! - **Textures:** the solid ones of the models' files (`gfx_3d\*.msh` name them), and the main menu's logo and letters
+//!   (`menu_lettering`), decoded here from their `.3df`. The other textures are drawn blended and stay as they are.
 //! - **Portraits and icons:** from the sprite sets in `icons\`, through the looks the window draws.
 //!
 //! It writes only into the cache: its game's saves folder is `Run` in there. It tells how far it is on its output, a line
@@ -137,9 +137,26 @@ fn model_textures(other: &mut Archive, wanted: impl Fn(&str) -> bool) -> HashSet
     names
 }
 
-/// The names of every model's textures.
-pub fn all_model_textures() -> HashSet<String> {
-    archive("common", "other.dat").map(|mut a| model_textures(&mut a, |_| true)).unwrap_or_default()
+/// The names of every model's textures, and of `menu_lettering`.
+pub fn all_textures() -> HashSet<String> {
+    let of = |mut a: Archive| model_textures(&mut a, |_| true).into_iter().chain(menu_lettering(&a)).collect();
+    archive("common", "other.dat").map(of).unwrap_or_default()
+}
+
+/// The main menu's logo.
+const LOGO: &str = "gorky.3df";
+
+/// The names of the main menu's logo and its font's textures, which are no model's: the letters and their glow (the selected
+/// item's), each with the letters of the release's language in a second file, which only the plain ones have in English.
+pub fn menu_lettering(other: &Archive) -> Vec<String> {
+    let names: HashSet<String> = other.names().iter().map(|n| base(n)).collect();
+    let language = settings::release::language(&crate::game_files()).unwrap_or_default();
+    // The game's name for Spanish is its own.
+    let ending = format!("_{}.3df", if language == "es" { "sp" } else { &language });
+    let own: Vec<String> = names.iter().filter(|n| n.starts_with("3d_menu") && n.ends_with(&ending)).cloned().collect();
+    let second = if own.is_empty() { vec!["3d_menu_1_1.3df".to_string()] } else { own };
+    let all = [LOGO, "3d_menu_1.3df", "3d_menug_1.3df"].map(String::from).into_iter().chain(second);
+    all.filter(|n| names.contains(n)).collect()
 }
 
 /// The textures of the models of these names.
@@ -156,7 +173,7 @@ pub fn stem(name: &str, source: &Source) -> String {
     cache::stem(name, source.asked(), key)
 }
 
-/// Those of the textures `names` that are a model's and made finer, with their names.
+/// Those of the textures `names` that are a model's or `menu_lettering`, and made finer, with their names.
 pub fn textures(names: HashSet<String>) -> Vec<(String, Source)> {
     static OF_MODELS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
     if names.is_empty() || !super::on(Kind::Textures) && !runs() {
@@ -164,7 +181,7 @@ pub fn textures(names: HashSet<String>) -> Vec<(String, Source)> {
     }
     let Some(mut other) = archive("common", "other.dat") else { return Vec::new() };
     let mut of_models = OF_MODELS.lock().unwrap_or_else(|e| e.into_inner());
-    let of_models = of_models.get_or_insert_with(|| model_textures(&mut other, |_| true));
+    let of_models = of_models.get_or_insert_with(|| model_textures(&mut other, |_| true).into_iter().chain(menu_lettering(&other)).collect());
     let files: Vec<_> = other.names().into_iter().filter(|n| n.ends_with(".3df")).filter(|n| of_models.contains(&base(n)) && names.contains(&base(n))).collect();
     let source = |file: String| {
         let (size, texels) = solid_texture(&other.read(&file).ok()?)?;
@@ -172,6 +189,14 @@ pub fn textures(names: HashSet<String>) -> Vec<(String, Source)> {
     };
     let mut all: Vec<_> = files.into_iter().filter_map(source).collect();
     join_menu(&mut all);
+    all
+}
+
+/// The main menu's textures: its background's first, then `menu_lettering`.
+pub fn menu_textures() -> Vec<(String, Source)> {
+    let lettering = archive("common", "other.dat").map(|a| menu_lettering(&a)).unwrap_or_default();
+    let mut all = textures(MENU.map(String::from).into_iter().chain(lettering).collect());
+    all.sort_by_key(|(name, _)| !MENU.contains(&name.as_str()));
     all
 }
 
@@ -308,7 +333,7 @@ pub fn run(load: impl Fn(&str)) {
     }
     let locations = locations();
     if !run.is_done("") {
-        for (_, source) in textures(all_model_textures()) {
+        for (_, source) in textures(all_textures()) {
             run.add(Kind::Textures, "", TEXTURE.into(), source, 0);
         }
         for (kind, source) in small_pictures(false) {

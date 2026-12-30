@@ -269,7 +269,7 @@
 
 ## Sharp edges for the 3D text
 - **Scope:** only the 3D battle text (`3d_msg`: a 256×256 ARGB 4444 texture, white letters ~25 texels tall in a grey
-  outline, shape in alpha). `3d_menu` has no alpha and is left to MetalFX; the pixel fonts are the next section's.
+  outline, shape in alpha). `3d_menu` has no alpha and is left to MetalFX and the AI upscaler (`Direct3D.md`, "From the launch on"); the pixel fonts are the next section's.
 - **Method** (`text_edges.rs`): signed distance fields for fill and outline, drawn one screen pixel sharp at any size;
   letters read bolder than the original's blurred ones. Traced from the texels, the letters kept the texel grid's steps
   on diagonals and curves ("z", "w"), so by default the shape is Oswald's letter (OFL, weight 700) in each character's

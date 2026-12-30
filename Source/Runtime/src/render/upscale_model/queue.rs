@@ -879,7 +879,13 @@ fn put_together(results: mpsc::Receiver<Done>, uploader: &Uploader, settings: &S
                 partly.add(uploader, rect, colours);
             }
         };
-        part.assembly.add(&making.tiles, tile, &fine, partly.is_some(), shown, |i, strip| strips[i] = cache::pack_strip(w, &strip));
+        part.assembly.add(&making.tiles, tile, &fine, partly.is_some(), shown, |i, mut strip| {
+            // Some are drawn added to what is under them: there noise in the black would show as a box.
+            if making.kind == Kind::Textures {
+                making.tiles.keep_black(&making.source, i, &mut strip);
+            }
+            strips[i] = cache::pack_strip(w, &strip);
+        });
         {
             let mut now = making.now();
             now.open.retain(|t| *t != tile);

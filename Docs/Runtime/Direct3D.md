@@ -313,10 +313,14 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     for what the player has to open first (the inventory's icons). The game loads the location's background once more
     as the screen goes; that is no new location, or all asked for meanwhile would count as an earlier one's. There is no game to leave anything to then, so the model gets the whole
     GPU. With `--no-ai-upscaler-while-playing` a picture is begun only then, before the main menu, during videos and in the run below.
-  - **From the launch on** (`from_launch.rs`): the main menu's background first, for which the menu waits as a loading screen would, then what
+  - **From the launch on** (`from_launch.rs`): the main menu's background, logo and letters first, for which the menu waits as a loading screen would, then what
     comes soon. The menu's background is `menu.msh`'s four textures, quarters of
     one 512×256 painting stretched to 4:3, multiplied onto grey; made apart they show the joins, so each is made as a
-    part of the whole. (Single bright pixels on the joins are gaps in the mesh, there without the model too.) A location's pictures
+    part of the whole. (Single bright pixels on the joins are gaps in the mesh, there without the model too.) The logo
+    (`gorky.3df`) and the letters are no model's textures: `3d_menu_1` and their glow `3d_menug_1`, each with a second file for the
+    language (`_2_pl`, `_7_sp`), which in English only the plain ones have (`3d_menu_1_1`). They are added to what is under them, and
+    a model turns black into noise of a few 255ths, which would show as a box: a texture's black stays black where no colour is
+    within 2 texels (`Tiles::keep_black`). A location's pictures
     can be made before it is loaded only from copies: the game's own JPEG code makes them, and another decoder's would differ in
     the last bit and so in their key. The listing run below keeps them (`originals.rs`, `Saves/Cache/Originals`); without them the
     game starts that run beside itself.

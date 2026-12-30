@@ -319,7 +319,7 @@ fn feed(goal: &Goal, list: &List, settings: &super::Settings, routes: &Routes, c
     if goal.what == What::AllModels {
         let missing: HashSet<&str> = list.pictures.iter().filter(|p| p.kind == Kind::Textures && !settings.kept(p.kind, &p.stem).exists()).map(|p| p.stem.as_str()).collect();
         if !missing.is_empty() {
-            let all = every_picture::textures(every_picture::all_model_textures());
+            let all = every_picture::textures(every_picture::all_textures());
             for (_, source) in all.into_iter().filter(|(_, source)| missing.contains(every_picture::stem(every_picture::TEXTURE, source).as_str())) {
                 ask(Kind::Textures, every_picture::TEXTURE.into(), source, 0, None);
             }

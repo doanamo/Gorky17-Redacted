@@ -9,6 +9,8 @@ use super::weights::SCALE;
 /// The largest side of a tile and its margin to each side, in the picture's pixels.
 pub const LARGEST: usize = 512;
 const EDGE: usize = 32;
+/// How far from any colour a black pixel stays black (`Tiles::keep_black`).
+const BLACK: isize = 2;
 /// The rows of the result put together, and kept (cache.rs), as one.
 pub const ROWS: usize = 64;
 
@@ -264,6 +266,22 @@ impl Tiles {
         ((right - left) as usize * SCALE, (bottom - top) as usize * SCALE)
     }
 
+    /// Makes the result's strip `number` black where `source` is black for `BLACK` pixels around: a model leaves some noise there.
+    pub fn keep_black(&self, source: &Source, number: usize, strip: &mut [u32]) {
+        let [left, top, ..] = self.region;
+        let width = self.fine().0;
+        let near = |at: isize, length: usize| (at - BLACK).max(0) as usize..(at + BLACK + 1).clamp(0, length as isize) as usize;
+        for (row, line) in strip.chunks_mut(width * SCALE).enumerate() {
+            let rows = near(top + (number * ROWS / SCALE + row) as isize, self.size.1);
+            for column in 0..width / SCALE {
+                let mut columns = near(left + column as isize, self.size.0);
+                if columns.all(|x| rows.clone().all(|y| source.at(x, y) & 0xff_ffff == 0)) {
+                    line.chunks_mut(width).for_each(|fine| fine[column * SCALE..][..SCALE].fill(0xff00_0000));
+                }
+            }
+        }
+    }
+
     /// The result's strips the tiles of row `y` count in.
     fn strips(&self, y: usize) -> std::ops::Range<usize> {
         let rows = counts(&self.y, y, self.size.1);
@@ -303,5 +321,21 @@ mod tests {
             });
         }
         assert!(grown == whole && whole.iter().all(|v| *v != 0));
+    }
+
+    #[test]
+    fn black_stays_black_away_from_colours() {
+        let (w, h) = (40, 40);
+        let mut picture = vec![0xff00_0000; w * h];
+        picture[20 * w + 10] = 0xffff_ffff;
+        let source = Source { picture: std::sync::Arc::new(picture), size: (w, h), part: None };
+        let tiles = Tiles::new(&source);
+        let noise = 0xff03_0303;
+        // The second strip: the rows from 16 on.
+        let mut strip = vec![noise; w * SCALE * ROWS];
+        tiles.keep_black(&source, 1, &mut strip);
+        let at = |x: usize, y: usize| strip[(y - 16) * SCALE * w * SCALE + x * SCALE];
+        assert_eq!([at(10, 20), at(8, 18), at(12, 22)], [noise; 3]);
+        assert_eq!([at(7, 20), at(13, 20), at(10, 17), at(10, 23), at(39, 31)], [0xff00_0000; 5]);
     }
 }

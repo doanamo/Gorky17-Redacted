@@ -3019,7 +3019,7 @@ impl Renderer {
         }
         let finer = texture_surface.filter(|_| texture.is_some()).and_then(|s| match blend.enabled {
             false => self.finer_texture(s),
-            true if CURRENT_SCREEN.get() == MENU_SCREEN => self.menu_texture(s),
+            true if CURRENT_SCREEN.get() == MENU_SCREEN || crate::render::text_edges::drawing_char() => self.menu_texture(s),
             true => None,
         });
         let pipeline = self.pipeline(blend);
@@ -3438,7 +3438,7 @@ impl Renderer {
         now.map(|now| e.shows(now))
     }
 
-    /// The same for the main menu's background, which the game doesn't draw solid: asked for at the launch (from_launch.rs), so it is
+    /// The same for the main menu's background, logo and letters, which the game doesn't draw solid: asked for at the launch (from_launch.rs), so it is
     /// normally there at its first draw.
     fn menu_texture(&mut self, surface: u32) -> Option<(Texture, f32)> {
         self.texture_upscaler.as_ref()?;
