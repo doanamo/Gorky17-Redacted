@@ -231,21 +231,31 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     picture where it changes nothing; how far it differs is its shape. That way unchanged parts neither show a seam nor
     flicker. In the original's art `01_port`'s fire at 1504, 606 lies about 3 pixels beside the map: sharper pictures
     show the edges of its rectangle more.
-  - **In the game itself** (`--scenery-model FILE`, `render/nomos/`): the same network without a library, the first time
-    a location loads, on the GPU or the CPU (`--scenery-model-on`), from the author's safetensors file. Nearly all its work
+  - **In the game itself** (`--upscale-model FILE`, `render/nomos/`): the same network without a library, on the GPU or
+    the CPU (`--upscale-model-on`), from the author's safetensors file. Nearly all its work
     is convolutions, and both engines take the same two exact shortcuts: Winograd's F(4×4, 3×3) for the 3×3 ones, a
     quarter of the multiplications, and the Fourier transform for the 17×17 ones, about an eightieth. On the GPU the
     multiplications are then the smaller part and the order in memory decides: what neighbouring threads read has to
     lie together. Half precision is enough there (Winograd's points in full precision gain nothing). The CPU's result is
     Core ML's to within 2 of 255, the GPU's rarely 10 off.
-  - **What it made is kept** in `Saves/Cache/Scenery/`, a file a map, named by its colours, the model's file and `MADE`
-    (`cache.rs`): raise `MADE` when the engines change the picture. Packed without loss to about half of 3 bytes a pixel,
-    a file is read far faster than its map is upscaled, and a damaged one is made again. Nothing removes files no
-    longer used.
-  - **In the background** (`--scenery-queue FOLDER`, `queue.rs`): a queue of maps upscaled while the game runs, at 120, 60 or
-    30 frames a second, in what each frame leaves free (`headroom.rs`; its state each second: `--log-scenery-queue`). The GPU's work is cut
-    into steps of a few tenths of a millisecond, a few of them a frame. No load waits then: a map not made yet
-    is upscaled by MetalFX. Which maps to queue is not decided: the option takes those in a folder, for trying it out.
+  - **MetalFX first, then the model** (`finer.rs`): nothing waits for it. What is drawn shows MetalFX's upscale and asks for
+    the model's; once that is there the shaders mix it in over two seconds, and it replaces MetalFX's. One kept from an
+    earlier game only has to be read: a map while its location loads, the others faded in quickly. The model gives colours
+    only, so shapes, outlines and the depths' cut stay MetalFX's.
+    - **Maps**, and **their animated scenery** (`finer_frames.rs`), each frame on the map's own tiles. An object's frames
+      change over together, once all are there and the map's is shown: one by one, the animation would flicker between
+      the two looks.
+    - **Objects' and units' textures**: those without alpha, up to 256 pixels a side, drawn solid, once they no longer change.
+    - **Items' icons and portraits**, where the window draws them enlarged.
+  - **What it made is kept** in `Saves/Cache/`, a folder for each kind and a file a picture, named by its colours, the
+    model's file and `MADE` (`cache.rs`): raise `MADE` when the engines change the picture. Packed without loss to about
+    half of 3 bytes a pixel, a file is read far faster than its picture is made, and a damaged one is made again. Nothing
+    removes files no longer used.
+  - **In the background** (`queue.rs`): the pictures are made while the game runs, at 120, 60 or 30 frames a second, in what
+    each frame leaves free (`headroom.rs`; `--log-upscale-model` tells its state each second). The GPU's work is cut into steps
+    of a few tenths of a millisecond, a few of them a frame. The location loaded last comes first, and in it what was asked for
+    first, with the animated scenery at the end, one object after the other. A small picture takes a smaller tile. `--save-screens`
+    takes the time the queue would get: to see a fade, save few pictures.
     - **How much of the GPU is free can't be read off.** Metal's start and end times count a command buffer's waits, so the
       game looks busy for longer than its frame lasts. What tells is when the window's picture is finished
       after the refresh (`done`): with too much extra work it falls whole frames behind while the game thread still
@@ -254,7 +264,9 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
       slows the GPU, so that a frame that nearly fills it comes late. `gpu` is the default; `both` lets the CPU join only
       while the GPU has little time.
     - **A picture that nearly fills the GPU** (3200×2400 at 120 frames a second) leaves the queue almost nothing: there a
-      map takes minutes, or waits for a load, a menu or a lower rate.
+      map takes minutes, or waits for a menu or a lower rate.
+    - **Memory:** a location's animated scenery stays on the GPU at 4×, 64 bytes for each of the original's pixels: hundreds
+      of megabytes in `01_port`.
   - **General libraries don't do this:** Burn computes the convolutions plainly and took four times as long as our GPU
     engine, and Core ML is only about a quarter faster than it.
   - **A tile's size and place change its result** a little, as the group normalization works on the whole tile: a part made

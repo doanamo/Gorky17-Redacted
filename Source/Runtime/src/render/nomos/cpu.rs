@@ -1,8 +1,8 @@
-//! The model on the CPU, on every core. Pictures are rows of pixels, a pixel's channels together, so
+//! The model on the CPU, on the cores the game leaves free (headroom.rs). Pictures are rows of pixels, a pixel's channels together, so
 //! that the loops over channels become vector instructions; the hot loops work on arrays of a fixed
 //! length for that.
 
-use super::Crew;
+use super::headroom;
 use super::fourier::{Complex, LANES, SIDE, transform_square};
 use super::lanes::{COUNT as LANES4, Lanes};
 use super::weights::*;
@@ -38,9 +38,8 @@ struct Block {
     norm_bias: Vec<f32>,
 }
 
-/// The model, ready to run on the CPU, by `crew`.
-pub struct Cpu {
-    crew: Crew,
+/// The model, ready to run on the CPU.
+pub struct Engine {
     first: Winograd,
     blocks: Vec<Block>,
     last: Winograd,
@@ -60,10 +59,10 @@ impl Winograd {
     }
 }
 
-impl Cpu {
-    pub fn new(weights: &Weights, crew: Crew) -> Cpu {
+impl Engine {
+    pub fn new(weights: &Weights) -> Engine {
         let mut blocks: Vec<Option<Block>> = weights.blocks.iter().map(|_| None).collect();
-        parallel(crew, &mut blocks, 1, |i, out| {
+        parallel(&mut blocks, 1, |i, out| {
             let b = &weights.blocks[i];
             out[0] = Some(Block {
                 widen: Winograd::new(&b.widen),
@@ -77,40 +76,39 @@ impl Cpu {
                 norm_bias: b.norm_bias.clone(),
             });
         });
-        Cpu { crew, first: Winograd::new(&weights.first), blocks: blocks.into_iter().flatten().collect(), last: Winograd::new(&weights.last) }
+        Engine { first: Winograd::new(&weights.first), blocks: blocks.into_iter().flatten().collect(), last: Winograd::new(&weights.last) }
     }
 
     /// `picture` (`n` × `n`, 0xRRGGBB, `n` a multiple of `STEP`) `SCALE` times as large each way.
     pub fn run(&self, picture: &[u32], n: usize) -> Vec<u32> {
-        let crew = self.crew;
         let rgb = |v: u32| [16, 8, 0].map(|s| (v >> s & 0xff) as f32 / 255.0);
         let mut input = vec![0.0f32; n * n * WIDE];
         input.as_chunks_mut::<WIDE>().0.iter_mut().zip(picture).for_each(|(p, v)| p[..3].copy_from_slice(&rgb(*v)));
         let new = |channels: usize| vec![0.0f32; n * n * channels];
         let (mut x, mut wide, mut y, mut z) = (new(FEATURES), new(2 * FEATURES), new(FEATURES), new(FEATURES));
         let mut large = new(LARGE);
-        convolve(crew, &self.first, &input, n, &mut x, |_, _| {});
+        convolve(&self.first, &input, n, &mut x, |_, _| {});
         for b in &self.blocks {
-            convolve(crew, &b.widen, &x, n, &mut wide, |_, out| each(out, mish));
-            convolve(crew, &b.narrow, &wide, n, &mut y, |_, _| {});
-            convolve_large(crew, b, &y, n, &mut large);
-            parallel(crew, &mut y, n * FEATURES, |row, out| {
+            convolve(&b.widen, &x, n, &mut wide, |_, out| each(out, mish));
+            convolve(&b.narrow, &wide, n, &mut y, |_, _| {});
+            convolve_large(b, &y, n, &mut large);
+            parallel(&mut y, n * FEATURES, |row, out| {
                 let from = large[row * n * LARGE..].as_chunks::<LARGE>().0;
                 out.as_chunks_mut::<FEATURES>().0.iter_mut().zip(from).for_each(|(o, f)| o[..LARGE].copy_from_slice(f));
             });
-            convolve(crew, &b.attention, &y, n, &mut z, |at, out| {
+            convolve(&b.attention, &y, n, &mut z, |at, out| {
                 for (o, y) in out.as_chunks_mut::<WIDE>().0.iter_mut().zip(y[at..].as_chunks::<WIDE>().0) {
                     let e = exp(o.map(|v| -v));
                     *o = std::array::from_fn(|i| y[i] / (1.0 + e[i]));
                 }
             });
-            refine(crew, b, &z, n, &mut y);
-            normalize_onto(crew, b, &y, n, &mut x);
+            refine(b, &z, n, &mut y);
+            normalize_onto(b, &y, n, &mut x);
         }
         let mut last = new(OUTPUTS);
-        convolve(crew, &self.last, &x, n, &mut last, |_, _| {});
+        convolve(&self.last, &x, n, &mut last, |_, _| {});
         let mut fine = vec![0u32; n * n * SCALE * SCALE];
-        parallel(crew, &mut fine, n * SCALE, |row, out| {
+        parallel(&mut fine, n * SCALE, |row, out| {
             for (i, o) in out.iter_mut().enumerate() {
                 let (at, within) = (row / SCALE * n + i / SCALE, row % SCALE * SCALE + i % SCALE);
                 let near = rgb(picture[at]);
@@ -122,22 +120,22 @@ impl Cpu {
     }
 }
 
-/// Runs `f` on each `chunk` of `data`, with its number, on the crew's cores.
-fn parallel<T: Send>(crew: Crew, data: &mut [T], chunk: usize, f: impl Fn(usize, &mut [T]) + Sync) {
-    parallel_with(crew, data, chunk, || (), |(), i, part| f(i, part));
+/// Runs `f` on each `chunk` of `data`, with its number, on the cores the game leaves free.
+fn parallel<T: Send>(data: &mut [T], chunk: usize, f: impl Fn(usize, &mut [T]) + Sync) {
+    parallel_with(data, chunk, || (), |(), i, part| f(i, part));
 }
 
 /// `parallel`, with what `room` makes for each core to work in.
-fn parallel_with<T: Send, R>(crew: Crew, data: &mut [T], chunk: usize, room: impl Fn() -> R + Sync, f: impl Fn(&mut R, usize, &mut [T]) + Sync) {
+fn parallel_with<T: Send, R>(data: &mut [T], chunk: usize, room: impl Fn() -> R + Sync, f: impl Fn(&mut R, usize, &mut [T]) + Sync) {
     let work = Mutex::new(data.chunks_mut(chunk).enumerate());
     let next = || work.lock().unwrap_or_else(|e| e.into_inner()).next();
     std::thread::scope(|s| {
-        for thread in 0..crew.wait() {
+        for thread in 0..headroom::wait_for_cores() {
             let (room, f, next) = (&room, &f, &next);
             s.spawn(move || {
-                crew.join();
+                crate::render::text_edges::utility_priority();
                 let mut room = room();
-                while thread == 0 || thread < crew.threads() {
+                while thread == 0 || thread < headroom::cores() {
                     let Some((i, part)) = next() else { break };
                     f(&mut room, i, part);
                 }
@@ -217,13 +215,13 @@ fn product(input: &[f32], matrix: &Panels, (from, to): (usize, usize), rows: usi
 
 /// A 3×3 convolution of `input` (`n` × `n`), nothing outside it, into `out`. `finish` then gets each
 /// strip of the result and where it starts, on the core that made it.
-fn convolve(crew: Crew, conv: &Winograd, input: &[f32], n: usize, out: &mut [f32], finish: impl Fn(usize, &mut [f32]) + Sync) {
+fn convolve(conv: &Winograd, input: &[f32], n: usize, out: &mut [f32], finish: impl Fn(usize, &mut [f32]) + Sync) {
     let (from, to) = (conv.from, conv.to);
     let across = n / STEP;
     let strip = STEP * n * to;
     let nothing = vec![0.0f32; from];
     let room = || (vec![0.0f32; POINTS * POINTS * SQUARES * from], vec![0.0f32; POINTS * POINTS * SQUARES * to]);
-    parallel_with(crew, out, strip, room, |(squares, products), row, out| {
+    parallel_with(out, strip, room, |(squares, products), row, out| {
         for start in (0..across).step_by(SQUARES) {
             let count = SQUARES.min(across - start);
             for s in 0..count {
@@ -317,13 +315,13 @@ fn from_points(t: &mut [Lanes; POINTS * POINTS], at: usize, apart: usize) {
 
 /// The large convolution of the first `LARGE` channels of `input` (`n` × `n` of `FEATURES`) into `out`, in
 /// overlapping squares of the Fourier transform: each gives the part no wrapping around reaches.
-fn convolve_large(crew: Crew, block: &Block, input: &[f32], n: usize, out: &mut [f32]) {
+fn convolve_large(block: &Block, input: &[f32], n: usize, out: &mut [f32]) {
     const MARGIN: usize = LARGE_SIDE / 2;
     const PART: usize = SIDE - 2 * MARGIN;
     const PAIRS: usize = LARGE / 2;
     let (straight, mirrored) = (block.large.straight.as_chunks::<PAIRS>().0, block.large.mirrored.as_chunks::<PAIRS>().0);
     let room = || [0, 1].map(|_| vec![Complex::ZERO; SIDE * SIDE]);
-    parallel_with(crew, out, PART * n * LARGE, room, |[square, result], row, out| {
+    parallel_with(out, PART * n * LARGE, room, |[square, result], row, out| {
         for left in (0..n).step_by(PART) {
             for y in 0..SIDE {
                 for x in 0..SIDE {
@@ -366,8 +364,8 @@ fn convolve_large(crew: Crew, block: &Block, input: &[f32], n: usize, out: &mut 
 }
 
 /// The 1×1 convolution.
-fn refine(crew: Crew, block: &Block, input: &[f32], n: usize, out: &mut [f32]) {
-    parallel(crew, out, n * FEATURES, |row, out| {
+fn refine(block: &Block, input: &[f32], n: usize, out: &mut [f32]) {
+    parallel(out, n * FEATURES, |row, out| {
         product(&input[row * n * FEATURES..], &block.refine, (FEATURES, FEATURES), n, out);
         for pixel in out.as_chunks_mut::<FEATURES>().0 {
             pixel.iter_mut().zip(&block.refine_bias).for_each(|(o, b)| *o += b);
@@ -377,10 +375,10 @@ fn refine(crew: Crew, block: &Block, input: &[f32], n: usize, out: &mut [f32]) {
 
 /// Adds `input`, each group of channels brought to mean 0 and variance 1 over the whole picture, then
 /// scaled and moved per channel, to `out`.
-fn normalize_onto(crew: Crew, block: &Block, input: &[f32], n: usize, out: &mut [f32]) {
+fn normalize_onto(block: &Block, input: &[f32], n: usize, out: &mut [f32]) {
     const CHANNELS: usize = FEATURES / GROUPS;
     let mut rows = vec![[[0.0f32; FEATURES]; 2]; n];
-    parallel(crew, &mut rows, 1, |row, sums| {
+    parallel(&mut rows, 1, |row, sums| {
         for pixel in input[row * n * FEATURES..][..n * FEATURES].as_chunks::<FEATURES>().0 {
             for c in 0..FEATURES {
                 sums[0][0][c] += pixel[c];
@@ -397,7 +395,7 @@ fn normalize_onto(crew: Crew, block: &Block, input: &[f32], n: usize, out: &mut 
         let part = block.norm_weight[c] as f64 / (squares - m * m + 1e-5).sqrt();
         (scale[c], offset[c]) = (part as f32, (block.norm_bias[c] as f64 - m * part) as f32);
     }
-    parallel(crew, out, n * FEATURES, |row, out| {
+    parallel(out, n * FEATURES, |row, out| {
         let from = input[row * n * FEATURES..].as_chunks::<FEATURES>().0;
         for (o, i) in out.as_chunks_mut::<FEATURES>().0.iter_mut().zip(from) {
             for c in 0..FEATURES {

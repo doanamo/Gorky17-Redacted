@@ -93,7 +93,7 @@ fn frame() -> Option<(Frame, &'static mut Renderer)> {
     };
     let renderer = s.ddraw.metal.as_mut().filter(|r| r.plane_wanted())?;
     let size = (w as usize, h as usize);
-    let colours = || map_colours(camera, w, h).map(|m| m.values.clone()).unwrap_or_else(|| picture(camera, w, h, Layer::Colours).iter().map(|&p| 0xff00_0000 | widen565(p)).collect());
+    let colours = || map_colours(camera, w, h).map(|m| m.values.clone()).unwrap_or_else(|| Arc::new(picture(camera, w, h, Layer::Colours).iter().map(|&p| 0xff00_0000 | widen565(p)).collect()));
     if !renderer.background_map(key, size, colours, || Some(picture(camera, w, h, Layer::Depths))) {
         return None;
     }
@@ -185,7 +185,7 @@ pub fn skip_colour_lock() -> bool {
 struct Animation {
     index: u32,
     now: Shown,
-    before: Option<Shown>,
+    before: Option<(u32, Shown)>,
     /// Draws since its frame changed, and the draws the frame before lasted (0: not known).
     since: u32,
     period: u32,
@@ -226,7 +226,7 @@ fn draw_sprite(sprite: BackgroundSprite, renderer: &mut Renderer, (t, z): (Mem, 
         let a = all.entry((sprite, set)).or_insert_with(|| Animation { index, now: now.clone(), before: None, since: 0, period: 0 });
         if a.index != index {
             let last = std::mem::replace(&mut a.now, now.clone());
-            a.before = Some(last);
+            a.before = Some((a.index, last));
             a.index = index;
             a.period = a.since;
             a.since = 0;
@@ -238,8 +238,26 @@ fn draw_sprite(sprite: BackgroundSprite, renderer: &mut Renderer, (t, z): (Mem, 
     } else {
         (None, 1.0)
     };
-    let before = before.unwrap_or_else(|| now.clone());
-    renderer.plane_sprite(t, Some(z), [layer(&now), layer(&before)], weight, f.view, f.clip);
+    let (index_before, before) = before.unwrap_or_else(|| (index, now.clone()));
+    let finer = finer_frames(sprite, set, [index, index_before], at, renderer.map_is_finer());
+    renderer.plane_sprite(t, Some(z), [layer(&now), layer(&before)], weight, finer, f.view, f.clip);
+}
+
+/// The model's pictures of a background sprite's frames `numbers`, and their weight (finer_frames.rs).
+fn finer_frames(sprite: BackgroundSprite, set: SpriteSet, numbers: [u32; 2], at: [i32; 2], map_ready: bool) -> Option<([crate::render::nomos::finer::Texture; 2], f32)> {
+    if !crate::render::nomos::on() {
+        return None;
+    }
+    let camera = CAMERA;
+    let size = (camera.map_width().get(), camera.map_height().get());
+    let map = map_colours(camera, size.0, size.1)?;
+    let frame = |number: u32| {
+        let frame = crate::platform::mac::cursor::guest_frame(set, number)?;
+        let (_, colours) = sprite_colours(&frame, crate::render::pictures::plain(&frame).key, at)?;
+        Some(((frame.width, frame.height), colours))
+    };
+    let on = crate::render::finer_frames::Map { key: map.key, size: (map.width, map.values.len() / map.width.max(1)), colours: &map.values };
+    crate::render::finer_frames::textures((sprite, set), numbers, at, on, map_ready, frame)
 }
 
 /// A frame shown, as the renderer takes it.
@@ -414,7 +432,7 @@ pub struct MapColours {
     key: u64,
     width: usize,
     pixels: Vec<u16>,
-    values: Vec<u32>,
+    values: Arc<Vec<u32>>,
 }
 
 impl MapColours {
@@ -448,7 +466,7 @@ fn map_colours(camera: Camera, w: i32, h: i32) -> Option<Arc<MapColours>> {
     *cache = None;
     let pixels = picture(camera, w, h, Layer::Colours);
     let values = colours(camera, w, h, &pixels);
-    let m = Arc::new(MapColours { key, width: w as usize, pixels, values });
+    let m = Arc::new(MapColours { key, width: w as usize, pixels, values: Arc::new(values) });
     *cache = Some(m.clone());
     Some(m)
 }

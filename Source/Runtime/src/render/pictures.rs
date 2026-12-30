@@ -63,6 +63,8 @@ pub struct Look {
     pub alpha: Option<Vec<u8>>,
     /// A finer picture of the whole frame, drawn instead where the window has the pixels.
     pub detail: Option<Detail>,
+    /// A portrait or an item's icon: the model makes it finer still (nomos/finer.rs).
+    pub by_model: bool,
 }
 
 /// A look's finer picture: a hero's small frame cut from the dialogue frame (portraits.rs), an
@@ -84,19 +86,35 @@ impl Look {
         let alpha_key = |alpha: &Option<Vec<u8>>| alpha.as_ref().map_or(0, |a| a.iter().fold(0u64, |h, &v| (h ^ v as u64).wrapping_mul(0x100_0000_01b3)));
         let detail_key = detail.as_ref().map_or(0, |d| (frame_key(&d.frame, false) ^ alpha_key(&d.alpha)).rotate_left(1));
         let key = frame_key(&frame, fade) ^ alpha_key(&alpha) ^ detail_key;
-        Look { frame, key, fade, alpha, detail }
+        Look { frame, key, fade, alpha, detail, by_model: false }
+    }
+
+    /// The same look, made finer by the model.
+    pub fn by_model(self) -> Look {
+        Look { by_model: true, ..self }
     }
 
     /// What the window makes the look's textures of at `out` pixels, its finer picture or its
     /// own: the size, and the colours and shape (`upscaler_input`).
     pub fn source(&self, out: (usize, usize)) -> ((usize, usize), (Vec<u8>, Vec<u8>)) {
-        let enlarged = out.0 > self.frame.width && out.1 > self.frame.height;
-        let (frame, alpha, ready) = match &self.detail {
-            Some(d) if (d.reduces && enlarged) || (out.0 >= d.frame.width && out.1 >= d.frame.height) => (&d.frame, &d.alpha, d.ready.as_ref()),
-            _ => (&self.frame, &self.alpha, None),
-        };
+        let (frame, alpha, ready) = self.chosen(out);
         let input = ready.cloned().unwrap_or_else(|| upscaler_input(frame, self.fade, alpha.as_deref()));
         ((frame.width, frame.height), input)
+    }
+
+    /// The size `source` gives, without its pictures.
+    pub fn source_size(&self, out: (usize, usize)) -> (usize, usize) {
+        let frame = self.chosen(out).0;
+        (frame.width, frame.height)
+    }
+
+    /// The frame `source` takes, its alpha, and its colours and shape if it has them ready.
+    fn chosen(&self, out: (usize, usize)) -> (&Arc<Frame>, &Option<Vec<u8>>, Option<&(Vec<u8>, Vec<u8>)>) {
+        let enlarged = out.0 > self.frame.width && out.1 > self.frame.height;
+        match &self.detail {
+            Some(d) if (d.reduces && enlarged) || (out.0 >= d.frame.width && out.1 >= d.frame.height) => (&d.frame, &d.alpha, d.ready.as_ref()),
+            _ => (&self.frame, &self.alpha, None),
+        }
     }
 }
 

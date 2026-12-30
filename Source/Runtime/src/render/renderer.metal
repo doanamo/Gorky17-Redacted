@@ -50,14 +50,15 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 // `flame_along`: a pixel's place on the ground, its depth times these times (x, y, 1);
 // `flame_line`: the burning body's there (`flame_left`). `mist`: x the layer (`Renderer::mist_layer`); on
 // a body drawn after the frame's light and mist (renderer.rs, `Own`) y 1 to put its light on it, z 1
-// its mist, and w 1 where the clouds' rays stand before that; `flame_fades.y` 1 to put the fires on it.
+// its mist, and w 1 where the clouds' rays stand before that; `flame_fades.y` 1 to put the fires on it. `finer.x`: the weight of the model's picture
+// of the texture, fading in (`Renderer::finer_texture`).
 #define LEG_COLUMNS 3
 #define LEG_ROWS 4
 #define RIM_SHEEN 0.22
 #define RIM_DARKEST 0.42
 #define RIM_ROOT 12.0
 #define RIM_LEGS 0.5
-struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; uint4 flame; uint4 flame_fades; float4 flame_across; float4 flame_along; float4 flame_line; uint4 mist; };
+struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; uint4 flame; uint4 flame_fades; float4 flame_across; float4 flame_along; float4 flame_line; uint4 mist; float4 finer; };
 static float3 fire_laid(float3 behind, float3 glow, float2 through);    // fire.metal
 // The moon's, of the clouds' rays (`fragment_apply_light`).
 constant float3 RAY_COLOUR = float3(0.62, 0.78, 1.0);
@@ -188,10 +189,12 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
                             sampler smp [[sampler(0)]], constant Shading &s [[buffer(0)]],
                             texture2d<float> alpha_tex [[texture(1)]], texture2d<uint> outlines [[texture(2)]],
                             texture2d<float> mist [[texture(3)]], texture2d<float> own_light [[texture(4)]],
-                            texture2d<float> own_fire [[texture(5)]], texture2d<float> own_rest [[texture(6)]]) {
+                            texture2d<float> own_fire [[texture(5)]], texture2d<float> own_rest [[texture(6)]],
+                            texture2d<float> finer [[texture(7)]]) {
     float4 c = in.diffuse;
     if (s.textured != 0) {
         float4 t = tex.sample(smp, in.uv);
+        if (s.finer.x > 0.0) t.rgb = mix(t.rgb, finer.sample(smp, in.uv).rgb, s.finer.x);
         if (s.texture_alpha == 2) t.a = alpha_tex.sample(smp, in.uv).a;
         if (s.texture_alpha >= 3) {
             float4 f = alpha_tex.sample(smp, in.uv);
@@ -385,36 +388,43 @@ static float2 map_point(constant Plane &p, float2 game) { return p.camera + game
 static bool on_map(constant Plane &p, float2 at) { return all(at >= -p.past) && all(at <= p.map_size + p.past); }
 
 fragment float4 fragment_background_plane(Plain in [[stage_in]], constant Plane &p [[buffer(1)]],
-                                          texture2d<float> map [[texture(0)]]) {
+                                          constant float &finer_weight [[buffer(2)]],
+                                          texture2d<float> map [[texture(0)]], texture2d<float> finer [[texture(1)]]) {
     float2 game = in.position.xy * float2(GAME_W, 480.0) / p.size - p.shift;
     float2 at = map_point(p, game);
     if (any(game < p.clip_from) || any(game >= p.clip_to) || !on_map(p, at)) discard_fragment();
     constexpr sampler linear(filter::linear, address::clamp_to_edge);
-    return float4(map.sample(linear, at / p.map_size).rgb, 1.0);
+    float3 c = map.sample(linear, at / p.map_size).rgb;
+    // The model's picture fading in (renderer.rs, `map_textures`).
+    if (finer_weight > 0.0) c = mix(c, finer.sample(linear, at / p.map_size).rgb, finer_weight);
+    return float4(c, 1.0);
 }
 
 // A background sprite over the plane (background_plane.rs): its frame now and the frame before
 // it (each `size` map pixels, its corner at map point `at`), upscaled as the map
 // is, sampled bilinear, each premultiplied by its upscaled shape and crossfaded (`t`: the frame
-// now's weight); moved with the world and clipped as the plane.
-struct PlaneSprite { Plane plane; float2 at; float2 size; float2 before_at; float2 before_size; float t; float unused; };
+// now's weight); moved with the world and clipped as the plane. The model's colours of both are mixed in by `finer`.
+struct PlaneSprite { Plane plane; float2 at; float2 size; float2 before_at; float2 before_size; float t; float finer; };
 
-float4 sprite_layer(texture2d<float> colour, texture2d<float> shape, float2 map, float2 at, float2 size) {
+float4 sprite_layer(texture2d<float> colour, texture2d<float> shape, texture2d<float> finer, float finer_weight, float2 map, float2 at, float2 size) {
     float2 uv = (map - at) / size;
     if (any(uv < 0.0) || any(uv >= 1.0)) return float4(0.0);
     constexpr sampler linear(filter::linear, address::clamp_to_edge);
     float a = shape.sample(linear, uv).r;
-    return float4(colour.sample(linear, uv).rgb * a, a);
+    float3 c = colour.sample(linear, uv).rgb;
+    if (finer_weight > 0.0) c = mix(c, finer.sample(linear, uv).rgb, finer_weight);
+    return float4(c * a, a);
 }
 
 fragment float4 fragment_plane_sprite(Plain in [[stage_in]], constant PlaneSprite &s [[buffer(1)]],
                                       texture2d<float> colour [[texture(0)]], texture2d<float> shape [[texture(1)]],
-                                      texture2d<float> before_colour [[texture(2)]], texture2d<float> before_shape [[texture(3)]]) {
+                                      texture2d<float> before_colour [[texture(2)]], texture2d<float> before_shape [[texture(3)]],
+                                      texture2d<float> finer [[texture(4)]], texture2d<float> before_finer [[texture(5)]]) {
     float2 game = in.position.xy * float2(GAME_W, 480.0) / s.plane.size - s.plane.shift;
     if (any(game < s.plane.clip_from) || any(game >= s.plane.clip_to)) discard_fragment();
     float2 map = map_point(s.plane, game);
-    float4 now = sprite_layer(colour, shape, map, s.at, s.size);
-    float4 before = s.t < 1.0 ? sprite_layer(before_colour, before_shape, map, s.before_at, s.before_size) : float4(0.0);
+    float4 now = sprite_layer(colour, shape, finer, s.finer, map, s.at, s.size);
+    float4 before = s.t < 1.0 ? sprite_layer(before_colour, before_shape, before_finer, s.finer, map, s.before_at, s.before_size) : float4(0.0);
     float4 o = mix(before, now, s.t);
     if (o.a <= 0.0) discard_fragment();
     return o;

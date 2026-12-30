@@ -47,6 +47,8 @@ use std::ptr::NonNull;
 
 use crate::render::scenery_detail::SceneryDetail;
 use crate::render::scenery_pictures;
+use crate::render::nomos::finer::{self, Finer};
+use crate::render::nomos::tiles::Source;
 use crate::render::textures::shirt;
 use crate::render::zoom::View;
 use crate::platform::mac::cursor::Frame;
@@ -241,6 +243,9 @@ struct TextureCopies {
     stale: bool,
     /// `current` upscaled by MetalFX, with mipmaps (render/textures/upscale.rs); dropped at a change.
     upscaled: Option<Texture>,
+    /// The model's picture of `current`, asked for (nomos/finer.rs); `upscaled` becomes it once it has faded in.
+    finer: Option<Finer>,
+    is_finer: bool,
     /// The flip at which the content last changed.
     changed_at: u64,
     /// A 3D font's (drawn by `draw_menu_char`): `current`'s distance fields and its fill and
@@ -462,7 +467,7 @@ const LEGS: usize = crate::render::scenery_light::LEG_COLUMNS * crate::render::s
 
 /// The shader's `Shading`, field by field.
 #[repr(C)]
-struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [[f32; 4]; LEGS], [f32; 4], [f32; 4], [[u32; 2]; 2], [u32; 4], [[f32; 4]; 3], [u32; 4]);
+struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [[f32; 4]; LEGS], [f32; 4], [f32; 4], [[u32; 2]; 2], [u32; 4], [[f32; 4]; 3], [u32; 4], [f32; 4]);
 
 /// The outlines' number of what no light tells apart (a thrown thing), kept for `smaa` alone.
 const NOBODY: u32 = 254;
@@ -655,6 +660,12 @@ struct BackgroundMap {
     size: (usize, usize),
     twins: (u32, u32),
     texture: Texture,
+    /// How many times as large as the map the animated scenery is upscaled.
+    scale: usize,
+    /// The model's picture of it, asked for (nomos/finer.rs); `texture` becomes it once it has faded in.
+    finer: Option<Finer>,
+    /// `texture` is the model's.
+    is_finer: bool,
     /// The depth picture as the game's 16-bit values (R16 unorm, the map's size), and a copy for
     /// the CPU's few readers (`scenery_depth`). None: the location has none of the map's size.
     depths: Option<(Texture, Vec<u16>)>,
@@ -786,6 +797,8 @@ pub struct Renderer {
     samplers: HashMap<(u32, u32, u32, u32), Retained<ProtocolObject<dyn MTLSamplerState>>>,
     /// `--texture-scale` above 1: textures upscaled by MetalFX (render/textures/upscale.rs).
     texture_upscaler: Option<crate::render::textures::upscale::TextureUpscaler>,
+    /// The frame a finer texture was asked for last (`finer_texture`).
+    finer_asked_at: u64,
     /// Our facing arrow's texture with its mipmaps (render/textures/arrow.rs), made at its first draw.
     arrow: Option<Texture>,
     /// The 3D fonts' fields by their texels' hash (`font_key`): started ahead by `precache_font`
@@ -1359,6 +1372,7 @@ impl Renderer {
             depth_states: HashMap::new(),
             samplers: HashMap::new(),
             texture_dump: crate::state().dump_textures.clone().map(crate::testing::texture_study::TextureDump::new),
+            finer_asked_at: 0,
             texture_upscaler: Some(crate::state().texture_scale).filter(|&s| s > 1 && !plain).map(crate::render::textures::upscale::TextureUpscaler::new),
             arrow: None,
             fonts: HashMap::new(),
@@ -2955,6 +2969,7 @@ impl Renderer {
         if blend.enabled && primitive == MTLPrimitiveType::Triangle && crate::render::lights::gathering() && !self.mist.again {
             crate::render::lights::note(blend.source, blend.destination, vertices, indices.as_deref(), glow_texels);
         }
+        let finer = texture_surface.filter(|_| !blend.enabled && texture.is_some()).and_then(|s| self.finer_texture(s));
         let pipeline = self.pipeline(blend);
         let (function, write) = if state(D3DRENDERSTATE_ZENABLE, 1) != 0 { (state(D3DRENDERSTATE_ZFUNC, 4), state(D3DRENDERSTATE_ZWRITEENABLE, 1) != 0) } else { (8, false) };
         // A model faded as a whole: its nearest depths first, then its colours only there.
@@ -3037,7 +3052,7 @@ impl Renderer {
         let (own_light, own_mist) = (self.own.light.clone().filter(|_| own && self.own.lit), self.own.mist.clone().filter(|_| own && self.own.misty));
         let own_fire = self.own.fire.clone().filter(|_| own && self.own.burnt);
         let own = [own_light.is_some() as u32, own_mist.is_some() as u32, self.mist_rays() as u32];
-        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, [r, g, b, 0.0], [right, down, rim.width, rim.tall], sides, [fades, own_fire.is_some() as u32, 0, 0], ground, [mist_layer, own[0], own[1], own[2]]);
+        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, [r, g, b, 0.0], [right, down, rim.width, rim.tall], sides, [fades, own_fire.is_some() as u32, 0, 0], ground, [mist_layer, own[0], own[1], own[2]], [finer.as_ref().map_or(0.0, |f| f.1), 0.0, 0.0, 0.0]);
         let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
         // Where a smooth model's surface lies, which goes past the game's vertices.
         let bounds = model.map(|m| {
@@ -3077,6 +3092,9 @@ impl Renderer {
             encoder.setFragmentSamplerState_atIndex(Some(&sampler), 0);
             encoder.setFragmentTexture_atIndex(Some(font.as_ref().map(|f| &f.fields).or(texture.as_ref().and_then(|t| t.2.as_ref())).unwrap_or(&self.white)), 1);
             encoder.setFragmentTexture_atIndex(Some(own_mist.as_ref().or(self.mist.full.as_ref().filter(|_| mist_layer != 0)).unwrap_or(&self.white)), 3);
+            if let Some((t, _)) = &finer {
+                encoder.setFragmentTexture_atIndex(Some(t), 7);
+            }
             if own_light.is_some() {
                 encoder.setFragmentTexture_atIndex(own_light.as_deref(), 4);
             }
@@ -3338,6 +3356,34 @@ impl Renderer {
         (copy, e.alpha, None)
     }
 
+    /// The model's picture of a surface's texture and its weight while that fades in, for a solid draw: asked for once the texture is
+    /// upscaled, one a frame, as its texels are read back.
+    fn finer_texture(&mut self, surface: u32) -> Option<(Texture, f32)> {
+        const LARGEST: usize = 256;
+        let e = self.textures.get_mut(&surface)?;
+        if !crate::render::nomos::on() || e.alpha || e.is_finer || e.upscaled.is_none() || e.width.max(e.height) > LARGEST {
+            return None;
+        }
+        let Some(finer) = &e.finer else {
+            if self.finer_asked_at != self.frames {
+                self.finer_asked_at = self.frames;
+                let (w, h) = (e.width, e.height);
+                let mut texels = vec![0u32; w * h];
+                let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
+                // SAFETY: the copy is a shared BGRA 8 texture of w × h, `texels` as many words; the GPU only reads it.
+                unsafe { e.copies[e.current].texture.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::from(&mut texels[..]).cast(), w * 4, region, 0) };
+                e.finer = finer::ask(finer::Kind::Texture, "texture".into(), Source { picture: std::sync::Arc::new(texels), size: (w, h), part: None }, 0);
+            }
+            return None;
+        };
+        let (texture, weight) = finer.now().map(|(t, weight)| (t.clone(), weight))?;
+        if weight >= 1.0 {
+            // Whoever draws it from now on takes this one alone.
+            (e.upscaled, e.finer, e.is_finer) = (Some(texture.clone()), None, true);
+        }
+        Some((texture, weight))
+    }
+
     /// Our facing arrow's texture (render/textures/arrow.rs), with all its mipmap levels; made once.
     fn arrow_texture(&mut self) -> Option<Texture> {
         if self.arrow.is_none() {
@@ -3458,15 +3504,16 @@ impl Renderer {
         }
         // Guest memory as it is now.
         let now = guest_texels(&t);
-        let entry = self.textures.entry(t.surface).or_insert_with(|| TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, changed_at: frames, font: None, font_key: None });
+        let entry = self.textures.entry(t.surface).or_insert_with(|| TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, finer: None, is_finer: false, changed_at: frames, font: None, font_key: None });
         if (entry.width, entry.height, entry.masks) != (w, h, masks) {
-            *entry = TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, changed_at: frames, font: None, font_key: None };
+            *entry = TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, finer: None, is_finer: false, changed_at: frames, font: None, font_key: None };
         }
         entry.stale = false;
         if entry.copies.get(entry.current).is_some_and(|c| c.held == now) {
             return;
         }
         entry.upscaled = None;
+        (entry.finer, entry.is_finer) = (None, false);
         entry.font = None;
         entry.font_key = None;
         entry.changed_at = frames;
@@ -3564,7 +3611,7 @@ impl Renderer {
     /// on the GPU, made now from `colours` (0xAARRGGBB, as drawn: background_plane.rs, `colours`)
     /// and `depths` (the game's 16-bit depths, the same size; None: none) if not there yet. False
     /// if it can't be (no MetalFX).
-    pub fn background_map(&mut self, key: u64, size: (usize, usize), colours: impl FnOnce() -> Vec<u32>, depths: impl FnOnce() -> Option<Vec<u16>>) -> bool {
+    pub fn background_map(&mut self, key: u64, size: (usize, usize), colours: impl FnOnce() -> std::sync::Arc<Vec<u32>>, depths: impl FnOnce() -> Option<Vec<u16>>) -> bool {
         if self.background_map.as_ref().is_none_or(|m| m.key != key || m.size != size || m.twins != self.size) {
             // The old one goes first: a big map's upscale is hundreds of megabytes.
             self.background_map = None;
@@ -3606,6 +3653,24 @@ impl Renderer {
         covers(w, cols(), dx, [left, right], x, cx, map_w) && covers(h, H, dy, [top, bottom], y, cy, map_h)
     }
 
+    /// The map's colours, and the model's picture of them with its weight while that fades in.
+    fn map_textures(&mut self) -> Option<(Texture, Option<(Texture, f32)>)> {
+        let map = self.background_map.as_mut()?;
+        let finer = map.finer.as_ref().and_then(Finer::now).map(|(t, weight)| (t.clone(), weight));
+        match finer {
+            Some((t, 1.0..)) => {
+                (map.texture, map.finer, map.is_finer) = (t, None, true);
+                Some((map.texture.clone(), None))
+            }
+            finer => Some((map.texture.clone(), finer)),
+        }
+    }
+
+    /// Whether the map is shown as the model made it.
+    pub fn map_is_finer(&self) -> bool {
+        self.background_map.as_ref().is_some_and(|m| m.is_finer)
+    }
+
     /// background_plane.rs, instead of the game's blit of the background's colours: draws the
     /// map (`background_map`) into the render target's twin (`target`, its Z-buffer `depth`),
     /// as seen in `view` inside `clip` (`plane_params`). Guest memory, which then holds no
@@ -3613,7 +3678,7 @@ impl Renderer {
     /// it finds, always finds the same.
     pub fn plane_colours(&mut self, target: Mem, depth: Option<Mem>, view: View, clip: [i32; 4]) -> bool {
         let Some(index) = self.target_index(target.surface) else { return false };
-        let Some(map) = self.background_map.as_ref().map(|m| m.texture.clone()) else { return false };
+        let Some((map, finer)) = self.map_textures() else { return false };
         let Some(params) = self.plane_params(view, clip) else { return false };
         fill_picture(target.pixels, target.pitch, PLANE_FILL);
         // The plane covers the picture but for the panel's rows: every pixel the game writes over
@@ -3633,6 +3698,12 @@ impl Renderer {
         }
         let covers = Covers { colours: self.plane_covers(&params), depths: false };
         let encoder = self.open_pass(target, depth, covers);
+        let weight = finer.as_ref().map_or(0.0, |f| f.1);
+        // SAFETY: texture 1 and buffer 2 are the shader's finer map and its weight.
+        unsafe {
+            encoder.setFragmentTexture_atIndex(Some(finer.as_ref().map_or(&map, |f| &f.0)), 1);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&weight).cast(), 4, 2);
+        }
         self.encode_plane(&encoder, self.plane.of(&self.pass), &map, &params, self.depth_state(8, false));
         self.targets[index].covered = covers.colours;
         if let Some(p) = &mut self.pass {
@@ -3715,13 +3786,14 @@ impl Renderer {
     /// at), and `layers[1]`, the frame before it, crossfaded: the frame now weighs
     /// `t` (0-1), the one before the rest; in `view`, inside `clip` (inclusive). Each is upscaled as the map
     /// is (MetalFX; its shape upscaled the same way into the alpha, as the interface's pictures),
-    /// moved with the world. Over the plane just drawn into `target` (`plane_colours`).
-    pub fn plane_sprite(&mut self, target: Mem, depth: Option<Mem>, layers: [(&Frame, u64, [i32; 2], Option<&[u32]>); 2], t: f32, view: View, clip: [i32; 4]) {
+    /// moved with the world. Over the plane just drawn into `target` (`plane_colours`). `finer`: the model's pictures of both
+    /// (finer_frames.rs) and their weight; the shapes stay.
+    pub fn plane_sprite(&mut self, target: Mem, depth: Option<Mem>, layers: [(&Frame, u64, [i32; 2], Option<&[u32]>); 2], t: f32, finer: Option<([Texture; 2], f32)>, view: View, clip: [i32; 4]) {
         if layers.iter().any(|l| l.0.width == 0 || l.0.height == 0) {
             return;
         }
         let Some(map) = self.background_map.as_ref() else { return };
-        let scale = (map.texture.width() / map.size.0.max(1)).max(1);
+        let scale = map.scale;
         let Some(plane) = self.plane_params(view, clip) else { return };
         let rect = |(f, _, at, _): (&Frame, u64, [i32; 2], Option<&[u32]>)| [at[0] as f32, at[1] as f32, at[0] as f32 + f.width as f32, at[1] as f32 + f.height as f32];
         let (now, before) = (rect(layers[0]), rect(layers[1]));
@@ -3734,16 +3806,18 @@ impl Renderer {
         params[18..22].copy_from_slice(&[now[0], now[1], now[2] - now[0], now[3] - now[1]]);
         params[22..26].copy_from_slice(&[before[0], before[1], before[2] - before[0], before[3] - before[1]]);
         params[26] = t.clamp(0.0, 1.0);
+        params[27] = finer.as_ref().map_or(0.0, |f| f.1);
+        let [finer_now, finer_before] = finer.map_or_else(|| [colour.clone(), colour_before.clone()], |f| f.0);
         let depth_state = self.depth_state(8, false);
         let encoder = self.encoder(target, depth);
         encoder.setRenderPipelineState(self.plane_sprite.of(&self.pass));
         encoder.setDepthStencilState(Some(&depth_state));
         encoder.setTriangleFillMode(MTLTriangleFillMode::Fill);
         encoder.setScissorRect(scissor);
-        // SAFETY: textures 0 to 3 are the shader's colours and shapes (the frame now, then the
-        // one before), buffer 1 its `PlaneSprite` (28 floats).
+        // SAFETY: textures 0 to 5 are the shader's colours and shapes (the frame now, then the
+        // one before) and the model's colours, buffer 1 its `PlaneSprite` (28 floats).
         unsafe {
-            for (i, t) in [&colour, &shape, &colour_before, &shape_before].into_iter().enumerate() {
+            for (i, t) in [&colour, &shape, &colour_before, &shape_before, &finer_now, &finer_before].into_iter().enumerate() {
                 encoder.setFragmentTexture_atIndex(Some(t), i);
             }
             encoder.setFragmentBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of_val(&params), 1);
@@ -3921,13 +3995,18 @@ impl Renderer {
     /// MetalFX to about the twins' scale (the next whole number up, kept under `PLANE_LIMIT`
     /// pixels a side), in a command buffer committed now, before the pass that samples it. None
     /// if MetalFX can't.
-    fn make_background_map(&mut self, key: u64, size: (usize, usize), values: &[u32], depths: Option<Vec<u16>>) -> Option<BackgroundMap> {
+    fn make_background_map(&mut self, key: u64, size: (usize, usize), values: &std::sync::Arc<Vec<u32>>, depths: Option<Vec<u16>>) -> Option<BackgroundMap> {
         let (w, h) = size;
         let ratio = self.size.1 as f32 / H as f32;
         let largest = PLANE_LIMIT / w.max(h);
-        // A picture upscaled outside the game (`--scenery-pictures`) comes at its own scale.
-        let picture = if largest >= scenery_pictures::SCALE { scenery_pictures::picture(&self.device, size, values) } else { None };
-        let scale = if picture.is_some() { scenery_pictures::SCALE } else { (ratio.ceil() as usize).min(largest).max(1) };
+        // A picture upscaled outside the game (`--scenery-pictures`), or by the model in an earlier one, comes at its own scale.
+        let large = largest >= scenery_pictures::SCALE;
+        let outside = if large { scenery_pictures::picture(size, values) } else { None };
+        let kept = if large && outside.is_none() { crate::render::nomos::kept_map(&scenery_pictures::map_name(), size, values) } else { None };
+        let is_finer = kept.is_some();
+        let asked = large && outside.is_none() && !is_finer;
+        let made = outside.is_some() || is_finer;
+        let scale = if made { scenery_pictures::SCALE } else { (ratio.ceil() as usize).min(largest).max(1) };
         let started = std::time::Instant::now();
         let input = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
         replace(&input, w, h, values);
@@ -3935,13 +4014,17 @@ impl Renderer {
             .map_err(|e| eprintln!("gorky17: warning: the background drawn as before: {e}"))
             .ok()?;
         let source = private_texture(&self.device, w, h, upscaler.input_usage, false).ok()?;
-        let output = private_texture(&self.device, w * scale, h * scale, upscaler.output_usage, false).ok()?;
+        let output = match kept {
+            Some(kept) => kept,
+            None => private_texture(&self.device, w * scale, h * scale, upscaler.output_usage, false).ok()?,
+        };
         let commands = self.queue.commandBuffer()?;
         let blit = commands.blitCommandEncoder()?;
         // SAFETY: same sizes and format (BGRA 8).
         unsafe { blit.copyFromTexture_toTexture(&input, &source) };
         blit.endEncoding();
-        match &picture {
+        match &outside {
+            _ if is_finer => {}
             Some(values) => {
                 let picture = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w * scale, h * scale, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
                 replace(&picture, w * scale, h * scale, values);
@@ -3967,14 +4050,15 @@ impl Renderer {
         };
         // After the depths, which follow the colours' own edges.
         let detail = crate::state().scenery_detail;
-        let detailed = self.scenery_detail.as_ref().filter(|_| picture.is_none()).and_then(|d| d.add(&self.device, &commands, &source, &output, [0, 0], scale, detail));
+        let detailed = self.scenery_detail.as_ref().filter(|_| !made).and_then(|d| d.add(&self.device, &commands, &source, &output, [0, 0], scale, detail));
         let texture = detailed.unwrap_or(output);
         commands.commit();
         if self.log {
             eprintln!("bridge: background map {w}x{h} upscaled {scale}x for twins {}x{} ({:.1?} on the CPU)", self.size.0, self.size.1, started.elapsed());
         }
         self.committed("background map", &commands);
-        Some(BackgroundMap { key, size, twins: self.size, texture, depths, fine_depths, fine_edges })
+        let finer = if asked { finer::ask(finer::Kind::Scenery, scenery_pictures::map_name(), Source { picture: values.clone(), size, part: None }, 0) } else { None };
+        Some(BackgroundMap { key, size, twins: self.size, texture, scale, finer, is_finer, depths, fine_depths, fine_edges })
     }
 
     /// Lock of a surface: if it has a twin (or is the Z-buffer) that the GPU drew into since,

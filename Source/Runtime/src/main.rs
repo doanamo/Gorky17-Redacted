@@ -73,15 +73,14 @@
 //!   --scenery-pictures <folder>  Metal (a study): the locations' scenery, animated too, from
 //!                      pictures upscaled outside the game, where the folder has one; where not, the scenery's own
 //!                      colours are written there to make it from (render/scenery_pictures.rs)
-//!   --scenery-model <file>  Metal (a study): the locations' scenery upscaled by the model
-//!                      4xNomosWebPhoto_RealPLKSR, its safetensors file, the first time a location
-//!                      loads, which waits for it; then kept in Saves/Cache/Scenery (render/nomos/)
-//!   --scenery-model-on <gpu|cpu|both>  what runs that model (default gpu); the picture is the same. both: the
-//!                      GPU, and for --scenery-queue the CPU too while the GPU has little time
-//!   --scenery-queue <folder>  with --scenery-model (a study): the maps NAME-WxH.bgra in the folder
-//!                      (--scenery-pictures writes them) upscaled while the game runs, in the time its
-//!                      frames leave free, and kept; no load waits (render/nomos/queue.rs)
-//!   --log-scenery-queue  a line a second: the frames, what they leave free and what the queue made of it
+//!   --upscale-model <file>  Metal (a study): the locations' maps and animated scenery, the objects' and
+//!                      units' textures, the items' icons and the portraits made finer by the model
+//!                      4xNomosWebPhoto_RealPLKSR, its safetensors file, in the time the game's frames
+//!                      leave free, and faded in when done; kept in Saves/Cache (render/nomos/)
+//!   --upscale-model-on <gpu|cpu|both>  what runs that model (default gpu); the picture is the same. both: the
+//!                      GPU, and the CPU too while the GPU has little time
+//!   --log-upscale-model  a line for each picture made, and one a second: the game's frames, what they leave free
+//!                      and what was made of it
 //!   --headless         a --background run that leaves the 3D models out of the picture, by far the
 //!                      most of its work (the Software Renderer draws the rest): for what the log
 //!                      answers. The game plays the same, frame for frame (testing/light_picture.rs)
@@ -506,13 +505,10 @@ pub struct State {
     pub dump_textures: Option<std::path::PathBuf>,
     /// --scenery-pictures FOLDER: a study (render/scenery_pictures.rs): scenery upscaled outside the game.
     pub scenery_pictures: Option<std::path::PathBuf>,
-    /// --scenery-model FILE: a study (render/nomos/): scenery upscaled by a model while a location loads;
-    /// --scenery-model-on: on the GPU, the processor or both.
-    pub scenery_model: Option<std::path::PathBuf>,
-    pub scenery_model_on: render::nomos::On,
-    /// --scenery-queue FOLDER: a study: this folder's maps upscaled while the game runs; --log-scenery-queue.
-    pub scenery_queue: Option<std::path::PathBuf>,
-    pub log_scenery_queue: bool,
+    /// --upscale-model FILE: a study (render/nomos/): the pictures made finer by a model while the game runs, on the GPU, the
+    /// processor or both (--upscale-model-on).
+    pub upscale_model: Option<std::path::PathBuf>,
+    pub upscale_model_on: render::nomos::On,
     /// --log-objects FIRST-LAST: a study, the objects' changed fields per drawing (testing/studies.rs).
     pub log_objects: Option<(u64, u64)>,
     /// --no-keep-chest-ammo: ammo taken from a chest is lost when the hero has no stack of it, as in
@@ -944,7 +940,7 @@ fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::Pat
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--vignette-strength", "--film-grain-strength", "--effect-light-strength", "--bloom-strength", "--colour-grade-strength", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--walk-speed", "--stun-gun-recharge", "--medusa-stun-recharge", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--refresh-rate", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--scenery-pictures", "--scenery-model", "--scenery-model-on", "--scenery-queue", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--quit-after-script", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-detail-strength", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--cloud-shadow-debug", "--ground-mist-debug", "--rim-light-strength", "--cloud-shadow-strength", "--god-ray-strength", "--ground-mist-strength", "--fire-quality", "--floating-dust-strength", "--object-motion-blur-strength", "--object-motion-blur-debug", "--depth-of-field-strength", "--depth-of-field-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--original-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--vignette-strength", "--film-grain-strength", "--effect-light-strength", "--bloom-strength", "--colour-grade-strength", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--walk-speed", "--stun-gun-recharge", "--medusa-stun-recharge", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--refresh-rate", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--scenery-pictures", "--upscale-model", "--upscale-model-on", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--quit-after-script", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-detail-strength", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--cloud-shadow-debug", "--ground-mist-debug", "--rim-light-strength", "--cloud-shadow-strength", "--god-ray-strength", "--ground-mist-strength", "--fire-quality", "--floating-dust-strength", "--object-motion-blur-strength", "--object-motion-blur-debug", "--depth-of-field-strength", "--depth-of-field-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--original-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !option_values.contains(i)).map(|(_, a)| a.clone());
     let root = match &exe {
         Some(exe) => {
@@ -1419,14 +1415,12 @@ fn game() {
         log_slivers: flag("--log-slivers"),
         dump_textures: value("--dump-textures").map(std::path::PathBuf::from),
         scenery_pictures: value("--scenery-pictures").map(std::path::PathBuf::from),
-        scenery_model: value("--scenery-model").map(std::path::PathBuf::from),
-        scenery_model_on: match value("--scenery-model-on").as_deref() {
-            Some("cpu") => render::nomos::On::Cpu,
+        upscale_model: value("--upscale-model").map(std::path::PathBuf::from),
+        upscale_model_on: match value("--upscale-model-on").as_deref() {
+            Some("cpu") => render::nomos::On::Processor,
             Some("both") => render::nomos::On::Both,
             _ => render::nomos::On::Gpu,
         },
-        scenery_queue: value("--scenery-queue").map(std::path::PathBuf::from),
-        log_scenery_queue: flag("--log-scenery-queue"),
         log_objects: value("--log-objects").and_then(|v| testing::studies::parse_range(&v)),
         original_chests: !on("--keep-chest-ammo"),
         pulsing_empty_chests: !on("--steady-empty-chests"),
@@ -1589,7 +1583,9 @@ fn game() {
 
     game::menus::console::check_level(flag("--level"));
 
-    render::scenery_pictures::start_queue();
+    if let Some(model) = &state().upscale_model {
+        render::nomos::set_up(model, state().upscale_model_on, &state().files.saves_folder().join("Cache"), flag("--log-upscale-model"));
+    }
 
     // The first thread: data block and stack; then the entry point, as if called.
     let result = bridge::windows::run_program(entry, bridge::windows::memory::MAIN_THREAD);

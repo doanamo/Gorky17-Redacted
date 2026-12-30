@@ -56,7 +56,7 @@ pub fn look(set: SpriteSet, frame: u32, f: &Arc<Frame>) -> Option<Arc<Look>> {
     }
     Some(crate::render::pictures::look(f, || {
         let detail = large(set, f).map(|frame| Detail { frame: Arc::new(frame), alpha: None, reduces: true, ready: None });
-        Look::new(f.clone(), false, None, detail)
+        Look::new(f.clone(), false, None, detail).by_model()
     }))
 }
 

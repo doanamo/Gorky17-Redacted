@@ -1,7 +1,7 @@
 //! The model on the GPU, through Metal (nomos.metal). Another system's GPU needs this file and the
 //! shaders again in its own language; the weights' forms (weights.rs) stay.
 
-use super::Crew;
+use super::tiles::LARGEST;
 use super::fourier::SIDE;
 use super::weights::*;
 use objc2::rc::Retained;
@@ -16,14 +16,11 @@ type Buffer = Retained<ProtocolObject<dyn MTLBuffer>>;
 type Pipeline = Retained<ProtocolObject<dyn MTLComputePipelineState>>;
 type Encoder = ProtocolObject<dyn MTLComputeCommandEncoder>;
 
-/// The rows of Winograd's squares made in one pass.
-const BAND: usize = 8;
+/// Winograd's squares made in one pass, at most: eight rows of the largest tile's.
+const SQUARES: usize = 8 * LARGEST / STEP;
 /// The parts of a picture the steps over whole pixels are cut into.
 const PARTS: usize = 2;
-/// The milliseconds in one command buffer where nothing else needs the GPU: it can show the game's window
-/// between two.
-const AT_ONCE: f64 = 50.0;
-/// And in the background (queue.rs), at most.
+/// The milliseconds in one command buffer at most: the GPU can show the game's window between two.
 pub const SLICE: f64 = 3.0;
 /// What the large convolution's squares move on by, and the channel pairs.
 const PART: usize = SIDE - (LARGE_SIDE - 1);
@@ -87,9 +84,14 @@ enum Step {
 }
 
 impl Step {
+    /// How long it takes for a side of `n`: `cost` by its pixels, and a little to begin at all.
+    fn cost(self, n: usize) -> f64 {
+        self.largest_cost() * (n * n) as f64 / (LARGEST * LARGEST) as f64 + 0.01
+    }
+
     /// How long it takes against the others: milliseconds for a side of 512 on an M6's GPU (12 cores) at its full
     /// clock. `Gpu::pace` is what this GPU makes of them.
-    fn cost(self) -> f64 {
+    fn largest_cost(self) -> f64 {
         match self {
             Step::PictureIn | Step::First(_) => 0.15,
             Step::Widen(..) | Step::Narrow(..) => 0.29,
@@ -105,7 +107,7 @@ impl Step {
 
     /// All of them for a picture of side `n`, in order.
     fn all(n: usize, blocks: usize) -> Vec<Step> {
-        let bands = || (0..n / STEP).step_by(BAND);
+        let bands = || (0..n / STEP).step_by(band(n));
         let squares = 0..n.div_ceil(PART);
         let mut steps = vec![Step::PictureIn];
         steps.extend(bands().map(Step::First));
@@ -125,9 +127,13 @@ impl Step {
     }
 }
 
-/// The pictures between the layers, for one picture's side.
+/// The rows of Winograd's squares made in one pass, for a side of `n`.
+fn band(n: usize) -> usize {
+    (SQUARES / (n / STEP)).min(n / STEP)
+}
+
+/// The pictures between the layers, as large as the largest tile's.
 struct Room {
-    side: usize,
     picture: Buffer,
     input: Buffer,
     x: Buffer,
@@ -153,7 +159,8 @@ pub struct Gpu {
     blocks: Vec<Block>,
     last: Winograd,
     room: Option<Room>,
-    /// The picture's steps, and how many are done.
+    /// The picture's side, its steps, and how many are done.
+    side: usize,
     steps: Vec<Step>,
     done: usize,
     /// The milliseconds a step takes here for each of its `cost`, as measured last.
@@ -172,7 +179,7 @@ struct Layer {
 }
 
 impl Gpu {
-    pub fn new(device: &Retained<Device>, weights: &Weights, crew: Crew) -> Result<Gpu, String> {
+    pub fn new(device: &Retained<Device>, weights: &Weights) -> Result<Gpu, String> {
         let library = device.newLibraryWithSource_options_error(&NSString::from_str(include_str!("nomos.metal")), None).map_err(|e| format!("the shader doesn't compile: {e}"))?;
         let pipeline = |name: &str, finish: u32| -> Result<Pipeline, String> {
             let constants = MTLFunctionConstantValues::new();
@@ -212,7 +219,7 @@ impl Gpu {
         // Working out the weights takes a while: all blocks at once.
         let prepared: Vec<[Vec<u16>; 5]> = std::thread::scope(|s| {
             let threads: Vec<_> = weights.blocks.iter().map(|b| s.spawn(|| {
-                crew.join();
+                crate::render::text_edges::utility_priority();
                 [winograd_points(&b.widen), winograd_points(&b.narrow), large_weights(&b.large), winograd_points(&b.attention), refine_weights(&b.refine)]
             })).collect();
             threads.into_iter().map(|t| t.join().map_err(|_| "preparing the weights failed".to_string())).collect::<Result<_, _>>()
@@ -238,6 +245,7 @@ impl Gpu {
             blocks: weights.blocks.iter().zip(&prepared).map(block).collect::<Result<_, _>>()?,
             last: winograd(&weights.last, &winograd_points(&weights.last))?,
             room: None,
+            side: 0,
             steps: Vec::new(),
             done: 0,
             pace: 1.5,
@@ -245,20 +253,15 @@ impl Gpu {
         })
     }
 
-    /// `picture` (`n` × `n`, 0xRRGGBB, `n` a multiple of 64) `SCALE` times as large each way, at once.
-    pub fn run(&mut self, picture: &[u32], n: usize) -> Result<Vec<u32>, String> {
-        self.begin(picture, n)?;
-        while !self.finished() {
-            self.advance(AT_ONCE)?;
-        }
-        Ok(self.result())
-    }
-
-    /// Starts on `picture`, as for `run`: `advance` until `finished`, then `result`.
+    /// Starts on `picture` (`n` × `n`, 0xRRGGBB, `n` a multiple of 64 up to `LARGEST`), to make it `SCALE` times as large each
+    /// way: `advance` until `finished`, then `result`.
     pub fn begin(&mut self, picture: &[u32], n: usize) -> Result<(), String> {
-        assert!(picture.len() == n * n && n.is_multiple_of(64));
-        if self.room.as_ref().is_none_or(|r| r.side != n) {
-            self.room = Some(Room::new(&self.device, n)?);
+        assert!(picture.len() == n * n && n.is_multiple_of(64) && n <= LARGEST);
+        if self.room.is_none() {
+            self.room = Some(Room::new(&self.device)?);
+        }
+        if self.side != n {
+            self.side = n;
             self.steps = Step::all(n, self.blocks.len());
         }
         self.done = 0;
@@ -274,7 +277,7 @@ impl Gpu {
 
     /// The milliseconds the next step should take.
     pub fn next(&self) -> f64 {
-        self.steps.get(self.done).map_or(0.0, |s| s.cost() * self.pace)
+        self.steps.get(self.done).map_or(0.0, |s| s.cost(self.side) * self.pace)
     }
 
     /// Does the next steps, as many as should fit into `room` milliseconds but at least one, and waits for them.
@@ -284,11 +287,11 @@ impl Gpu {
         let encoder = commands.computeCommandEncoder().ok_or("no encoder")?;
         let mut cost = 0.0;
         while let Some(step) = self.steps.get(self.done) {
-            if cost > 0.0 && (cost + step.cost()) * self.pace > room {
+            if cost > 0.0 && (cost + step.cost(self.side)) * self.pace > room {
                 break;
             }
             self.step(&encoder, *step);
-            cost += step.cost();
+            cost += step.cost(self.side);
             self.done += 1;
         }
         encoder.endEncoding();
@@ -310,12 +313,12 @@ impl Gpu {
     pub fn result(&self) -> Vec<u32> {
         let room = self.room.as_ref().expect("begun");
         // SAFETY: the buffer is shared and holds as many values, written by commands now done.
-        unsafe { std::slice::from_raw_parts(room.fine.contents().as_ptr().cast::<u32>(), room.side * room.side * SCALE * SCALE) }.to_vec()
+        unsafe { std::slice::from_raw_parts(room.fine.contents().as_ptr().cast::<u32>(), self.side * self.side * SCALE * SCALE) }.to_vec()
     }
 
     fn step(&self, e: &Encoder, step: Step) {
         let room = self.room.as_ref().expect("begun");
-        let n = room.side;
+        let n = self.side;
         let p = &self.pipelines;
         // Where a part of a picture of 64 half-precision channels starts.
         let part = |i: usize| i * (n * n / PARTS) * FEATURES * 2;
@@ -346,9 +349,9 @@ impl Gpu {
 
     /// A band of a 3×3 convolution's rows of squares from `first`, then what `finish` says (nomos.metal, `FINISH`).
     fn convolve(&self, e: &Encoder, room: &Room, conv: &Winograd, (input, output): (&Buffer, &Buffer), first: usize, finish: usize) {
-        let across = room.side / STEP;
-        let rows = BAND.min(across - first);
-        let layer = [Layer { side: room.side as u32, from: conv.from as u32, to: conv.to as u32, across: across as u32, first: first as u32, rows: rows as u32 }];
+        let across = self.side / STEP;
+        let rows = band(self.side).min(across - first);
+        let layer = [Layer { side: self.side as u32, from: conv.from as u32, to: conv.to as u32, across: across as u32, first: first as u32, rows: rows as u32 }];
         set(e, 2, &layer);
         self.dispatch(e, &self.pipelines.squares_in, &[input, &room.points], None, [4 * conv.from, across * rows / 4, 1]);
         buffer(e, 3, &conv.weights, 0);
@@ -361,7 +364,7 @@ impl Gpu {
     /// A row of squares of the 17×17 convolution of `y`'s first `LARGE` channels: into frequencies, or multiplied and
     /// `back` in the channels' place.
     fn large(&self, e: &Encoder, room: &Room, b: &Block, row: usize, back: bool) {
-        let across = room.side.div_ceil(PART);
+        let across = self.side.div_ceil(PART);
         let groups = MTLSize { width: across, height: 1, depth: PAIRS };
         // A thread for every eight of the square's values.
         let threads = MTLSize { width: SIDE * SIDE / 8, height: 1, depth: 1 };
@@ -371,7 +374,7 @@ impl Gpu {
             e.setComputePipelineState(pipeline);
             buffer(e, 0, from, 0);
             buffer(e, 1, to, 0);
-            set(e, 2, &[room.side as u32, across as u32, row as u32]);
+            set(e, 2, &[self.side as u32, across as u32, row as u32]);
             set(e, 3, &self.roots);
             buffer(e, 4, &b.large_bias, 0);
             e.dispatchThreadgroups_threadsPerThreadgroup(groups, threads);
@@ -405,16 +408,16 @@ impl Gpu {
 }
 
 impl Room {
-    fn new(device: &Device, n: usize) -> Result<Room, String> {
+    fn new(device: &Device) -> Result<Room, String> {
+        let n = LARGEST;
         let make = |bytes: usize, options| device.newBufferWithLength_options(bytes, options).ok_or_else(|| "no memory on the GPU".to_string());
         let private = |bytes: usize| make(bytes, MTLResourceOptions::MTLResourceStorageModePrivate);
         let shared = |bytes: usize| make(bytes, MTLResourceOptions::MTLResourceStorageModeShared);
         let picture = |channels: usize| private(n * n * channels * 2);
-        let points = |channels: usize| private(POINTS * POINTS * (n / STEP) * BAND * channels * 2);
+        let points = |channels: usize| private(POINTS * POINTS * SQUARES * channels * 2);
         let squares = n.div_ceil(PART);
         let spectrum = || private(squares * squares * SIDE * SIDE * PAIRS * 8);
         Ok(Room {
-            side: n,
             picture: shared(n * n * 4)?,
             input: picture(4)?,
             x: picture(FEATURES)?,
@@ -482,6 +485,6 @@ fn half(v: f32) -> u16 {
     }
     // 13 bits fewer, rounded, and the exponent's zero moved from 127 to 15.
     let bits = v.to_bits();
-    let rounded = (bits + 0xfff + (bits >> 13 & 1)) >> 13;
+    let rounded = (0xfff + bits + (bits >> 13 & 1)) >> 13;
     sign | (rounded.saturating_sub(112 << 10)).min(0x7bff) as u16
 }

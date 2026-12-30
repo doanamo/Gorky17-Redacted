@@ -1,6 +1,6 @@
-//! The upscaled pictures kept in `Saves/Cache/Scenery/`, so that a location is upscaled only once.
+//! The finer pictures kept in `Saves/Cache/`, a folder for each kind, so that each is made only once.
 //!
-//! `NAME-WxH-KEY.g17p`: the map's name and size, and `key` of its colours, the model's file and `MADE`. So a
+//! `NAME-WxH-KEY.g17p`: the picture's name and size, and `key` of its colours, the model's file and `MADE`. So a
 //! picture is made anew where any of them differs, and nothing in the file has to be compared. The file:
 //! `MAGIC`, the picture's width and height, each strip's length (4 bytes each), the strips. A strip is
 //! `ROWS` rows, packed on its own so that every core takes some: the difference of each value from the one
@@ -20,29 +20,19 @@ fn step(h: u64, v: u64) -> u64 {
     (h ^ v).wrapping_mul(0x100_0000_01b3).rotate_left(23)
 }
 
-/// What the pictures depend on whatever the map, the model's file and `MADE`: FNV-1a, eight bytes at a time.
+/// What the pictures depend on whatever their colours, the model's file and `MADE`: FNV-1a, eight bytes at a time.
 pub fn model_key(model: &[u8]) -> u64 {
     model.as_chunks::<8>().0.iter().map(|b| u64::from_le_bytes(*b)).fold(step(0xcbf2_9ce4_8422_2325, MADE), step)
 }
 
-/// The same with the map's colours.
+/// The same with a picture's colours.
 pub fn key(model: u64, values: &[u32]) -> u64 {
     values.iter().fold(model, |h, v| step(h, *v as u64))
 }
 
-/// The file in the folder `kept` for the map `name`, `w` × `h`.
+/// The file in the folder `kept` for the picture `name`, `w` × `h`.
 pub fn file(kept: &Path, name: &str, (w, h): (usize, usize), key: u64) -> PathBuf {
     kept.join(format!("{name}-{w}x{h}-{key:016x}.g17p"))
-}
-
-/// The picture in `file`, `w` × `h`, 0xAARRGGBB. None without the file, or, with a warning, if it is damaged.
-pub fn read(file: &Path, (w, h): (usize, usize)) -> Option<Vec<u32>> {
-    let bytes = std::fs::read(file).ok()?;
-    let picture = unpack(&bytes, (w, h));
-    if picture.is_none() {
-        eprintln!("gorky17: warning: {} is damaged: made again", file.display());
-    }
-    picture
 }
 
 /// Writes a packed picture to `file`: under another name first, so that a file is whole or not there.
@@ -55,16 +45,8 @@ pub fn write(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&part, file)
 }
 
-/// `picture` (`w` pixels a row) packed, on every core.
-pub fn pack(w: usize, picture: &[u32]) -> Vec<u8> {
-    let mut strips: Vec<(&[u32], Vec<u8>)> = picture.chunks(ROWS * w).map(|s| (s, Vec::new())).collect();
-    each(&mut strips, |(strip, packed)| *packed = pack_strip(w, strip));
-    let strips: Vec<Vec<u8>> = strips.into_iter().map(|(_, packed)| packed).collect();
-    join((w, picture.len() / w), &strips)
-}
-
 /// The strips of a picture of `h` rows.
-pub fn strips(h: usize) -> usize {
+pub fn count(h: usize) -> usize {
     h.div_ceil(ROWS)
 }
 
@@ -92,42 +74,68 @@ pub fn pack_strip(w: usize, strip: &[u32]) -> Vec<u8> {
     miniz_oxide::deflate::compress_to_vec_zlib(&differences, LEVEL)
 }
 
-fn unpack(bytes: &[u8], (w, h): (usize, usize)) -> Option<Vec<u32>> {
+/// The packed strips in a file of a picture `w` × `h`.
+fn packed(bytes: &[u8], (w, h): (usize, usize)) -> Option<Vec<&[u8]>> {
     let number = |i: usize| Some(u32::from_le_bytes(bytes.get(4 + 4 * i..8 + 4 * i)?.try_into().ok()?) as usize);
     if !bytes.starts_with(&MAGIC) || number(0)? != w || number(1)? != h {
         return None;
     }
-    let mut picture = vec![0xff00_0000u32; w * h];
-    let mut at = 4 + 4 * (2 + h.div_ceil(ROWS));
-    let mut strips = Vec::new();
-    for (i, strip) in picture.chunks_mut(ROWS * w).enumerate() {
-        let length = number(2 + i)?;
-        strips.push((strip, bytes.get(at..at.checked_add(length)?)?, false));
-        at += length;
+    let mut at = 4 + 4 * (2 + count(h));
+    (0..count(h)).map(|i| {
+        let start = at;
+        at = at.checked_add(number(2 + i)?)?;
+        bytes.get(start..at)
+    }).collect()
+}
+
+/// The picture in a file, `BAND` strips at a time, on every core: `f` gets each band's first row and its rows. None if it is
+/// damaged, or `f` gives up.
+pub fn bands(bytes: &[u8], (w, h): (usize, usize), mut f: impl FnMut(usize, &[u32]) -> Option<()>) -> Option<()> {
+    const BAND: usize = 8;
+    let mut band = vec![0u32; BAND * ROWS * w];
+    for (i, packed) in packed(bytes, (w, h))?.chunks(BAND).enumerate() {
+        let first = i * BAND * ROWS;
+        let band = &mut band[..w * (BAND * ROWS).min(h - first)];
+        let mut strips: Vec<_> = band.chunks_mut(ROWS * w).zip(packed).map(|(strip, packed)| (strip, *packed, false)).collect();
+        each(&mut strips, |(strip, packed, whole)| *whole = unpack_strip(w, packed, strip).is_some());
+        strips.iter().all(|s| s.2).then_some(())?;
+        drop(strips);
+        f(first, band)?;
     }
-    each(&mut strips, |(strip, packed, whole)| {
-        let Ok(differences) = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(packed, strip.len() * 3) else { return };
-        if differences.len() != strip.len() * 3 {
-            return;
-        }
-        for (plane, shift) in differences.chunks_exact(strip.len()).zip(SHIFTS) {
-            for (y, plane) in plane.chunks_exact(w).enumerate() {
-                let (done, row) = strip.split_at_mut(y * w);
-                let above = (y > 0).then(|| &done[(y - 1) * w..]);
-                let (mut left, mut corner) = (0, 0);
-                for (x, (o, d)) in row.iter_mut().zip(plane).enumerate() {
-                    let up = above.map_or(left, |a| part(a[x], shift));
-                    let v = d.wrapping_add(foretold(left, up, if above.is_some() { corner } else { left }));
-                    *o |= whole_of(v, *o, shift);
-                    (left, corner) = (v, up);
-                }
+    Some(())
+}
+
+/// The picture in a file strip by strip, on this core. None if it is damaged, or `f` gives up.
+pub fn strips(bytes: &[u8], (w, h): (usize, usize), mut f: impl FnMut(usize, &[u32]) -> Option<()>) -> Option<()> {
+    let mut strip = vec![0u32; ROWS * w];
+    for (i, packed) in packed(bytes, (w, h))?.into_iter().enumerate() {
+        let strip = &mut strip[..w * ROWS.min(h - i * ROWS)];
+        unpack_strip(w, packed, strip)?;
+        f(i, strip)?;
+    }
+    Some(())
+}
+
+fn unpack_strip(w: usize, packed: &[u8], strip: &mut [u32]) -> Option<()> {
+    let differences = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(packed, strip.len() * 3).ok()?;
+    if differences.len() != strip.len() * 3 {
+        return None;
+    }
+    strip.fill(0xff00_0000);
+    for (plane, shift) in differences.chunks_exact(strip.len()).zip(SHIFTS) {
+        for (y, plane) in plane.chunks_exact(w).enumerate() {
+            let (done, row) = strip.split_at_mut(y * w);
+            let above = (y > 0).then(|| &done[(y - 1) * w..]);
+            let (mut left, mut corner) = (0, 0);
+            for (x, (o, d)) in row.iter_mut().zip(plane).enumerate() {
+                let up = above.map_or(left, |a| part(a[x], shift));
+                let v = d.wrapping_add(foretold(left, up, if above.is_some() { corner } else { left }));
+                *o |= whole_of(v, *o, shift);
+                (left, corner) = (v, up);
             }
         }
-        *whole = true;
-    });
-    strips.iter().all(|s| s.2).then_some(())?;
-    drop(strips);
-    Some(picture)
+    }
+    Some(())
 }
 
 /// Green first: red and blue are kept as their distance from it, mostly small.

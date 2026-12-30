@@ -1,49 +1,92 @@
-//! A map cut into the tiles the network is given, and their results put together.
+//! A picture cut into the tiles the network is given, and their results put together.
 //!
 //! The network's group normalization works on the whole picture it gets, so a tile overlaps its
-//! neighbours by twice `EDGE`, faded over the middle half.
+//! neighbours by twice `EDGE`, faded over the middle half. A part of a picture made again (a frame of the
+//! animated scenery on its map) takes the picture's own tiles: only then it meets the rest.
 
 use super::weights::SCALE;
 
-/// A tile's side and its margin to each side, in map pixels.
-pub const TILE: usize = 512;
+/// The largest side of a tile and its margin to each side, in the picture's pixels.
+pub const LARGEST: usize = 512;
 const EDGE: usize = 32;
 /// The rows of the result put together, and kept (cache.rs), as one.
 pub const ROWS: usize = 64;
 
-/// A map's tiles.
+/// What the network makes larger: a picture, or a part of one with other colours in it.
+pub struct Source {
+    pub picture: std::sync::Arc<Vec<u32>>,
+    /// The picture's width and height.
+    pub size: (usize, usize),
+    /// Where the part's corner lies, its size and its colours; it may go over the picture's sides.
+    pub part: Option<([i32; 2], (usize, usize), std::sync::Arc<Vec<u32>>)>,
+}
+
+impl Source {
+    /// The size of what is made larger.
+    pub fn asked(&self) -> (usize, usize) {
+        self.part.as_ref().map_or(self.size, |p| p.1)
+    }
+
+    fn at(&self, x: usize, y: usize) -> u32 {
+        if let Some(([left, top], (w, h), colours)) = &self.part {
+            let (px, py) = (x as i32 - left, y as i32 - top);
+            if (0..*w as i32).contains(&px) && (0..*h as i32).contains(&py) {
+                return colours[py as usize * w + px as usize];
+            }
+        }
+        self.picture[y * self.size.0 + x]
+    }
+}
+
+/// A source's tiles.
 pub struct Tiles {
     size: (usize, usize),
-    /// Where their columns and rows start.
+    /// What is made larger: left, top, right, bottom in the picture.
+    region: [isize; 4],
+    pub side: usize,
+    /// Where the picture's tiles' columns and rows start.
     x: Vec<isize>,
     y: Vec<isize>,
+    /// Those the region needs: column, row.
+    needed: Vec<(usize, usize)>,
 }
 
 impl Tiles {
-    /// For a map of `w` × `h`.
-    pub fn new((w, h): (usize, usize)) -> Tiles {
-        let along = |length: usize| (-(EDGE as isize)..length as isize - EDGE as isize).step_by(TILE - 2 * EDGE).collect();
-        Tiles { size: (w, h), x: along(w), y: along(h) }
+    pub fn new(source: &Source) -> Tiles {
+        let (w, h) = source.size;
+        // One tile no larger than needed for a small picture.
+        let side = (w.max(h) + 2 * EDGE).next_multiple_of(64).clamp(128, LARGEST);
+        let along = |length: usize| (-(EDGE as isize)..length as isize - EDGE as isize).step_by(side - 2 * EDGE).collect();
+        let [left, top] = source.part.as_ref().map_or([0; 2], |p| p.0).map(|v| v as isize);
+        let (rw, rh) = source.asked();
+        let mut tiles = Tiles { size: (w, h), region: [left, top, left + rw as isize, top + rh as isize], side, x: along(w), y: along(h), needed: Vec::new() };
+        let within = |starts: &[isize], length: usize, from: isize, to: isize| -> Vec<usize> {
+            (0..starts.len()).filter(|&i| counts(starts, i, length).start < to * SCALE as isize && counts(starts, i, length).end > from * SCALE as isize).collect()
+        };
+        let columns = within(&tiles.x, w, tiles.region[0], tiles.region[2]);
+        let rows = within(&tiles.y, h, tiles.region[1], tiles.region[3]);
+        tiles.needed = rows.iter().flat_map(|&y| columns.iter().map(move |&x| (x, y))).collect();
+        tiles
     }
 
     pub fn count(&self) -> usize {
-        self.x.len() * self.y.len()
+        self.needed.len()
     }
 
-    /// Tile `i` of the map's colours `values`, mirrored at its sides.
-    pub fn cut(&self, values: &[u32], i: usize) -> Vec<u32> {
+    /// Tile `i` of `source`, mirrored at the picture's sides.
+    pub fn cut(&self, source: &Source, i: usize) -> Vec<u32> {
         let (w, h) = self.size;
-        let (x0, y0) = (self.x[i % self.x.len()], self.y[i / self.x.len()]);
-        (0..TILE * TILE).map(|p| values[mirror(y0 + (p / TILE) as isize, h) * w + mirror(x0 + (p % TILE) as isize, w)]).collect()
+        let (x0, y0) = (self.x[self.needed[i].0], self.y[self.needed[i].1]);
+        (0..self.side * self.side).map(|p| source.at(mirror(x0 + (p % self.side) as isize, w), mirror(y0 + (p / self.side) as isize, h))).collect()
     }
+}
 
-    /// The fine rows tile row `iy` counts in.
-    fn rows(&self, iy: usize) -> std::ops::Range<usize> {
-        let from = |iy: usize| (self.y[iy] + EDGE as isize / 2) as usize * SCALE;
-        let start = if iy > 0 { from(iy) } else { 0 };
-        let all = self.size.1 * SCALE;
-        start..if iy + 1 < self.y.len() { all.min(from(iy + 1) + EDGE * SCALE) } else { all }
-    }
+/// The fine pixels tile `i` of those starting at `starts` counts in, along a side of `length`.
+fn counts(starts: &[isize], i: usize, length: usize) -> std::ops::Range<isize> {
+    let from = |i: usize| (starts[i] + EDGE as isize / 2) * SCALE as isize;
+    let all = (length * SCALE) as isize;
+    let start = if i > 0 { from(i) } else { 0 };
+    start..if i + 1 < starts.len() { all.min(from(i + 1) + (EDGE * SCALE) as isize) } else { all }
 }
 
 /// The pixel `i` of a side of `length`, mirrored at its ends.
@@ -57,8 +100,8 @@ fn mirror(mut i: isize, length: usize) -> usize {
 
 /// How much tile `i` of `count` along a side counts at each of its fine pixels: faded to nothing toward
 /// a neighbour, whose weight there makes it up to 1.
-fn weights_along(i: usize, count: usize) -> Vec<f32> {
-    let side = TILE * SCALE;
+fn weights_along(i: usize, count: usize, side: usize) -> Vec<f32> {
+    let side = side * SCALE;
     let fade = (EDGE * SCALE) as f32;
     let ramp = |d: usize| ((d as f32 + 0.5 - fade / 2.0) / fade).clamp(0.0, 1.0);
     (0..side).map(|f| (if i > 0 { ramp(f) } else { 1.0 }) * (if i + 1 < count { ramp(side - 1 - f) } else { 1.0 })).collect()
@@ -77,41 +120,53 @@ pub struct Assembly {
 }
 
 impl Assembly {
-    pub fn new(tiles: &Tiles) -> Assembly {
-        let strips = (0..(tiles.size.1 * SCALE).div_ceil(ROWS)).map(|s| {
-            let rows = (0..tiles.y.len()).map(|iy| tiles.rows(iy)).filter(|r| r.start < (s + 1) * ROWS && r.end > s * ROWS).count();
-            Strip { sum: Vec::new(), missing: rows * tiles.x.len() }
+    /// Strips no tile reaches (a part's beyond the picture) go to `done` at once, black.
+    pub fn new(tiles: &Tiles, mut done: impl FnMut(usize, Vec<u32>)) -> Assembly {
+        let (w, h) = tiles.fine();
+        let strips = (0..h.div_ceil(ROWS)).map(|s| {
+            let missing = tiles.needed.iter().filter(|(_, y)| tiles.strips(*y).contains(&s)).count();
+            if missing == 0 {
+                done(s, vec![0xff00_0000; w * ROWS.min(h - s * ROWS)]);
+            }
+            Strip { sum: Vec::new(), missing }
         });
         Assembly { strips: strips.collect() }
     }
 
     /// Adds tile `i`'s result. The strips it completes, 0xAARRGGBB, go to `done` with their number.
     pub fn add(&mut self, tiles: &Tiles, i: usize, fine: &[u32], mut done: impl FnMut(usize, Vec<u32>)) {
-        let (ix, iy) = (i % tiles.x.len(), i / tiles.x.len());
-        let (w, h) = (tiles.size.0 * SCALE, tiles.size.1 * SCALE);
-        let (x0, y0) = (tiles.x[ix] * SCALE as isize, tiles.y[iy] * SCALE as isize);
-        let (across, down) = (weights_along(ix, tiles.x.len()), weights_along(iy, tiles.y.len()));
-        // The tile's columns that lie on the map and count.
-        let columns: Vec<usize> = (0..TILE * SCALE).filter(|c| across[*c] > 0.0 && (0..w as isize).contains(&(x0 + *c as isize))).collect();
-        let (Some(first), Some(last)) = (columns.first(), columns.last()) else { return };
-        let rows = tiles.rows(iy);
-        for number in rows.start / ROWS..rows.end.div_ceil(ROWS) {
+        let (ix, iy) = tiles.needed[i];
+        let (w, h) = tiles.fine();
+        let side = tiles.side * SCALE;
+        let scale = SCALE as isize;
+        // The tile's corner in the result.
+        let (x0, y0) = ((tiles.x[ix] - tiles.region[0]) * scale, (tiles.y[iy] - tiles.region[1]) * scale);
+        let (across, down) = (weights_along(ix, tiles.x.len(), tiles.side), weights_along(iy, tiles.y.len(), tiles.side));
+        // Its columns that lie in the picture and the result, and count.
+        let on = |c: usize, weights: &[f32], start: isize, corner: isize, length: usize, size: usize| {
+            let (picture, result) = (start * scale + c as isize, corner + c as isize);
+            weights[c] > 0.0 && (0..(length * SCALE) as isize).contains(&picture) && (0..size as isize).contains(&result)
+        };
+        let columns: Vec<usize> = (0..side).filter(|&c| on(c, &across, tiles.x[ix], x0, tiles.size.0, w)).collect();
+        for number in tiles.strips(iy) {
             let strip = &mut self.strips[number];
             let height = ROWS.min(h - number * ROWS);
             if strip.sum.is_empty() {
                 strip.sum = vec![[0; 3]; w * height];
             }
-            for (y, out) in (number * ROWS..).zip(strip.sum.chunks_exact_mut(w)) {
-                let row = y as isize - y0;
-                if !(0..(TILE * SCALE) as isize).contains(&row) || down[row as usize] == 0.0 {
-                    continue;
-                }
-                let from = &fine[row as usize * TILE * SCALE..][*first..=*last];
-                let out = &mut out[(x0 + *first as isize) as usize..];
-                for ((o, v), wx) in out.iter_mut().zip(from).zip(&across[*first..]) {
-                    let weight = wx * down[row as usize] * 256.0;
-                    for (o, shift) in o.iter_mut().zip([16, 8, 0]) {
-                        *o = o.saturating_add(((v >> shift & 0xff) as f32 * weight).round() as u16);
+            if let (Some(first), Some(last)) = (columns.first(), columns.last()) {
+                for (y, out) in (number * ROWS..).zip(strip.sum.chunks_exact_mut(w)) {
+                    let row = y as isize - y0;
+                    if !(0..side as isize).contains(&row) || !on(row as usize, &down, tiles.y[iy], y0, tiles.size.1, h) {
+                        continue;
+                    }
+                    let from = &fine[row as usize * side..][*first..=*last];
+                    let out = &mut out[(x0 + *first as isize) as usize..];
+                    for ((o, v), wx) in out.iter_mut().zip(from).zip(&across[*first..]) {
+                        let weight = wx * down[row as usize] * 256.0;
+                        for (o, shift) in o.iter_mut().zip([16, 8, 0]) {
+                            *o = o.saturating_add(((v >> shift & 0xff) as f32 * weight).round() as u16);
+                        }
                     }
                 }
             }
@@ -121,5 +176,21 @@ impl Assembly {
                 done(number, std::mem::take(&mut strip.sum).into_iter().map(|[r, g, b]| 0xff00_0000 | eight(r) << 16 | eight(g) << 8 | eight(b)).collect());
             }
         }
+    }
+}
+
+impl Tiles {
+    /// The result's size.
+    pub fn fine(&self) -> (usize, usize) {
+        let [left, top, right, bottom] = self.region;
+        ((right - left) as usize * SCALE, (bottom - top) as usize * SCALE)
+    }
+
+    /// The result's strips the tiles of row `y` count in.
+    fn strips(&self, y: usize) -> std::ops::Range<usize> {
+        let rows = counts(&self.y, y, self.size.1);
+        let top = self.region[1] * SCALE as isize;
+        let (from, to) = ((rows.start - top).max(0) as usize, (rows.end - top).clamp(0, self.fine().1 as isize) as usize);
+        from / ROWS..to.div_ceil(ROWS)
     }
 }

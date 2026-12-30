@@ -16,14 +16,7 @@
 //! it without a seam, and only used with the map's own picture. For that every frame of every animated object is written
 //! to `X_Y-wxh-HASH.bgra` when the map is made and has none: the game's 565 values widened, the
 //! fourth byte 255, or 0 where transparent.
-//!
-//! With `--scenery-model` the map's picture is made by the model itself the first time the location
-//! loads (nomos/), its animated scenery upscaled as usual. With `--scenery-queue FOLDER` it is made
-//! in the background instead, for the maps whose colours the folder holds (`NAME-WxH.bgra`, above).
 
-use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
-use objc2_metal::MTLDevice;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -45,34 +38,19 @@ pub fn background_loaded(name: &[u8]) {
     // Names are plain file names; anything else stays out of the paths made from them.
     let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "_-'".contains(*c)).collect();
     *NAME.lock().unwrap_or_else(|e| e.into_inner()) = name;
+    crate::render::nomos::new_location();
 }
 
-/// The game starts: with `--scenery-queue` its folder's maps are queued.
-pub fn start_queue() {
-    let s = crate::state();
-    if let (Some(model), Some(folder)) = (&s.scenery_model, &s.scenery_queue) {
-        crate::render::nomos::queue::set_up(model, s.scenery_model_on, &kept(), s.log_scenery_queue);
-        crate::render::nomos::queue::add_folder(folder.clone());
-    }
-}
-
-/// Where the model's pictures are kept.
-fn kept() -> PathBuf {
-    crate::state().files.saves_folder().join("Cache").join("Scenery")
+/// The name of the background loaded last.
+pub fn map_name() -> String {
+    NAME.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// The picture for the map loaded now (`w` × `h`, its colours `values`), 0xAARRGGBB, `SCALE` times
 /// as large each way. None without the option, or where the folder has none.
-pub fn picture(device: &Retained<ProtocolObject<dyn MTLDevice>>, (w, h): (usize, usize), values: &[u32]) -> Option<Vec<u32>> {
-    let name = NAME.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let s = crate::state();
-    if let Some(model) = s.scenery_model.as_ref() {
-        let kept = kept();
-        // With a queue no load waits: what it hasn't made yet is upscaled as usual.
-        let make = s.scenery_queue.is_none().then_some(s.scenery_model_on);
-        return crate::render::nomos::picture(&name, &kept, model, make, device, (w, h), values);
-    }
-    let folder = s.scenery_pictures.as_ref()?;
+pub fn picture((w, h): (usize, usize), values: &[u32]) -> Option<Vec<u32>> {
+    let folder = crate::state().scenery_pictures.as_ref()?;
+    let name = map_name();
     let frames = folder.join(format!("{name}-{w}x{h}"));
     write_frames(&frames);
     *FRAMES.lock().unwrap_or_else(|e| e.into_inner()) = None;

@@ -1,15 +1,19 @@
-//! The locations' scenery upscaled by a model (`--scenery-model FILE`, a study):
+//! The game's pictures made finer by a model (`--upscale-model FILE`, a study): the locations' maps and their
+//! animated scenery, objects' and units' textures, items' icons and portraits. The model is
 //! 4xNomosWebPhoto_RealPLKSR (Philip Hofmann, CC-BY-4.0), from the author's safetensors file, which holds
 //! only names and numbers. Its network is run here, without a library: on the GPU (gpu.rs, nomos.metal) or
-//! on the processor's cores (cpu.rs), as `--scenery-model-on` says. Both multiply by the same forms of
+//! on the processor's cores (cpu.rs), as `--upscale-model-on` says. Both multiply by the same forms of
 //! the weights (weights.rs) and give the same picture but for rounding.
 //!
-//! A map is upscaled in overlapping tiles (tiles.rs), once: the picture is then kept in
-//! `Saves/Cache/Scenery/` (cache.rs). Either loading the location waits for it (`picture`), or a queue
-//! makes it in the background, in the time the game's frames leave free (queue.rs, headroom.rs).
+//! **Nothing waits for it.** What is drawn first shows its usual upscale (MetalFX's) and asks for the finer
+//! picture (finer.rs). That is made in the background, in the time the game's frames leave free (queue.rs, headroom.rs), in
+//! overlapping tiles (tiles.rs), and kept in `Saves/Cache/` (cache.rs), so it is made only once. When
+//! it is there, whoever asked mixes it in over two seconds.
 
 mod cache;
 mod cpu;
+#[allow(unsafe_code)] // Metal
+pub mod finer;
 mod fourier;
 #[allow(unsafe_code)] // Metal
 mod gpu;
@@ -17,117 +21,88 @@ mod gpu;
 pub mod headroom;
 #[allow(unsafe_code)] // the processor's vector instructions
 mod lanes;
-pub mod queue;
-mod tiles;
+mod queue;
+pub mod tiles;
 mod weights;
 
-use objc2::rc::Retained;
-use objc2::runtime::ProtocolObject;
-use objc2_metal::MTLDevice;
-use std::path::Path;
-use tiles::{Assembly, TILE, Tiles};
+pub use queue::new_location;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use weights::{SCALE, Weights};
 
-type Device = Retained<ProtocolObject<dyn MTLDevice>>;
-
-/// What runs the model. Both: the GPU, and in the queue the CPU too while the GPU has little time.
+/// What runs the model. Both: the GPU, and the CPU too while the GPU has little time.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum On {
     Gpu,
-    Cpu,
+    Processor,
     Both,
 }
 
-/// The threads the CPU's work is shared by.
-#[derive(Clone, Copy)]
-enum Crew {
-    /// Every core: the game waits.
-    All,
-    /// The cores the game leaves free, at a lower priority than its threads.
-    Spare,
+struct Settings {
+    model: PathBuf,
+    on: On,
+    kept: PathBuf,
+    log: bool,
 }
 
-impl Crew {
-    /// How many there may be now.
-    fn threads(self) -> usize {
-        match self {
-            Crew::All => std::thread::available_parallelism().map_or(4, |n| n.get()),
-            Crew::Spare => headroom::cores(),
-        }
-    }
+static SETTINGS: OnceLock<Settings> = OnceLock::new();
 
-    /// The same, once there is at least one.
-    fn wait(self) -> usize {
-        match self {
-            Crew::All => self.threads(),
-            Crew::Spare => headroom::wait_for_cores(),
-        }
-    }
-
-    /// The calling thread joins.
-    fn join(self) {
-        if let Crew::Spare = self {
-            crate::render::text_edges::utility_priority();
-        }
-    }
+/// At the start: the model's file, what runs it, the folder its pictures are kept in, and whether to log a line a second.
+pub fn set_up(model: &Path, on: On, kept: &Path, log: bool) {
+    let _ = SETTINGS.set(Settings { model: model.into(), on, kept: kept.into(), log });
 }
 
-enum Engine {
-    Cpu(cpu::Cpu),
-    Gpu(Box<gpu::Gpu>),
+/// Whether there is a model.
+pub fn on() -> bool {
+    SETTINGS.get().is_some()
 }
 
-/// The map `name` (`w` × `h`, 0xAARRGGBB) `SCALE` times as large each way: as kept in the folder `kept`, or,
-/// with `make`, made by the model in `file` and kept there. None, with a warning, if the file isn't the
-/// model's or the GPU fails.
-pub fn picture(name: &str, kept: &Path, file: &Path, make: Option<On>, device: &Device, size: (usize, usize), values: &[u32]) -> Option<Vec<u32>> {
+fn settings() -> Option<&'static Settings> {
+    SETTINGS.get()
+}
+
+/// What the kept pictures' names take from the model's file, read once. None, with a warning, if it isn't the model's.
+fn model_key() -> Option<u64> {
+    static KEY: OnceLock<Option<u64>> = OnceLock::new();
+    let file = &settings()?.model;
+    *KEY.get_or_init(|| {
+        let bytes = std::fs::read(file).map_err(|e| warn(format!("{}: {e}", file.display()))).ok()?;
+        if Weights::read(&bytes).is_none() {
+            warn(format!("{} is not 4xNomosWebPhoto_RealPLKSR", file.display()));
+            return None;
+        }
+        Some(cache::model_key(&bytes))
+    })
+}
+
+/// The location's map `name` (`size`, 0xAARRGGBB) as kept, `SCALE` times as large each way: read at once, while the
+/// location loads, so that it is there from its first frame. In bands: whole, it is hundreds of megabytes.
+pub fn kept_map(name: &str, size: (usize, usize), values: &[u32]) -> Option<finer::Texture> {
     let started = std::time::Instant::now();
-    let bytes = std::fs::read(file).map_err(|e| warn(format!("{}: {e}", file.display()))).ok()?;
-    let (w, h) = size;
-    let kept = cache::file(kept, name, size, cache::key(cache::model_key(&bytes), values));
-    if let Some(picture) = cache::read(&kept, (w * SCALE, h * SCALE)) {
-        eprintln!("gorky17: scenery model: {} loaded in {:.2} s", kept.display(), started.elapsed().as_secs_f64());
-        return Some(picture);
+    let file = cache::file(&settings()?.kept.join("Scenery"), name, size, cache::key(model_key()?, values));
+    let bytes = std::fs::read(&file).ok()?;
+    let uploader = finer::Uploader::new()?;
+    let upload = uploader.begin(fine(size), false)?;
+    if cache::bands(&bytes, fine(size), |y, rows| upload.rows(y, rows)).is_none() {
+        warn(format!("{} is damaged: made again", file.display()));
+        return None;
     }
-    let on = make?;
-    let weights = Weights::read(&bytes).or_else(|| wrong_file(file))?;
-    let picture = upscale(&weights, on, device, size, values)?;
-    match cache::write(&kept, &cache::pack(w * SCALE, &picture)) {
-        Ok(()) => eprintln!("gorky17: scenery model: kept as {}", kept.display()),
-        Err(e) => warn(format!("{}: {e}", kept.display())),
-    }
-    Some(picture)
+    eprintln!("gorky17: finer map {name} read in {:.2} s", started.elapsed().as_secs_f64());
+    Some(upload.texture())
 }
 
-fn wrong_file<T>(file: &Path) -> Option<T> {
-    warn(format!("{} is not 4xNomosWebPhoto_RealPLKSR", file.display()));
-    None
+/// The size of a picture `w` × `h` made larger.
+fn fine((w, h): (usize, usize)) -> (usize, usize) {
+    (w * SCALE, h * SCALE)
+}
+
+/// A line for `--log-upscale-model`.
+pub fn log(line: impl FnOnce() -> String) {
+    if settings().is_some_and(|s| s.log) {
+        eprintln!("gorky17: finer pictures: {}", line());
+    }
 }
 
 fn warn(e: String) {
-    eprintln!("gorky17: warning: scenery model: {e}");
-}
-
-/// The map upscaled while the game waits.
-fn upscale(weights: &Weights, on: On, device: &Device, (w, h): (usize, usize), values: &[u32]) -> Option<Vec<u32>> {
-    let started = std::time::Instant::now();
-    let mut engine = match on {
-        On::Cpu => Engine::Cpu(cpu::Cpu::new(weights, Crew::All)),
-        On::Gpu | On::Both => Engine::Gpu(Box::new(gpu::Gpu::new(device, weights, Crew::All).map_err(warn).ok()?)),
-    };
-    let ready = started.elapsed().as_secs_f64();
-    let tiles = Tiles::new((w, h));
-    let mut assembly = Assembly::new(&tiles);
-    let mut picture = vec![0u32; w * h * SCALE * SCALE];
-    for i in 0..tiles.count() {
-        let tile = tiles.cut(values, i);
-        let fine = match &mut engine {
-            Engine::Cpu(cpu) => cpu.run(&tile, TILE),
-            Engine::Gpu(gpu) => gpu.run(&tile, TILE).map_err(warn).ok()?,
-        };
-        assembly.add(&tiles, i, &fine, |s, strip| picture[s * tiles::ROWS * w * SCALE..][..strip.len()].copy_from_slice(&strip));
-    }
-    let place = if on == On::Cpu { "CPU" } else { "GPU" };
-    eprintln!("gorky17: scenery model on the {place}: {w}x{h} in {} tiles, {:.1} s ({ready:.1} s to get ready)", tiles.count(), started.elapsed().as_secs_f64());
-    Some(picture)
+    eprintln!("gorky17: warning: finer pictures: {e}");
 }

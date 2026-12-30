@@ -218,9 +218,13 @@ fragment float4 fragment_text(TextCorner c [[stage_in]], texture2d<float> atlas 
 // The sprites drawn again (render/pictures.rs): the same quads on whole pixels, their texels
 // the share of the picture's textures, its colours and its shape (into alpha) upscaled to the
 // pixels drawn (bilinear only where MetalFX made none: at pixel centres it reads texels as they are),
-// times the picture's tint (the vertices' colour).
+// times the picture's tint (the vertices' colour). The model's colours are mixed in by their weight.
 fragment float4 fragment_picture(TextCorner c [[stage_in]], texture2d<float> colour [[texture(0)]],
-                                 texture2d<float> shape [[texture(1)]]) {
+                                 texture2d<float> shape [[texture(1)]], texture2d<float> finer [[texture(2)]],
+                                 constant float &finer_weight [[buffer(0)]]) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);
-    return float4(colour.sample(s, c.texel).rgb * c.colour.rgb, saturate(shape.sample(s, c.texel).r) * c.colour.a);
+    // Larger than drawn: from its smaller levels.
+    constexpr sampler levels(filter::linear, mip_filter::linear, address::clamp_to_edge);
+    float3 rgb = colour.sample(s, c.texel).rgb, fine = finer.sample(levels, c.texel).rgb;
+    return float4(mix(rgb, fine, finer_weight) * c.colour.rgb, saturate(shape.sample(s, c.texel).r) * c.colour.a);
 }

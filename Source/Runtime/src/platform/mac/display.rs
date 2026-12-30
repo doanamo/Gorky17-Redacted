@@ -60,6 +60,8 @@ use objc2_metal::{
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use crate::render::fonts::Shown;
+use crate::render::nomos::finer::{self, Finer};
+use crate::render::nomos::tiles::Source;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -1456,11 +1458,17 @@ struct Portraits {
     white: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
 }
 
+/// The model's pictures of the portraits and items' icons, asked for, by their look's key and what they are made of: the
+/// window's and those of the pictures saved (`save_picture_window`).
+static FINER: Mutex<std::collections::BTreeMap<(u64, (usize, usize)), Option<Finer>>> = Mutex::new(std::collections::BTreeMap::new());
+
 /// Pictures drawn in one draw (`picture_quads`): the first one's place in the drawing order,
 /// their textures (colours and shape) and their vertices.
 struct PictureRun {
     order: u64,
     textures: (Retained<ProtocolObject<dyn MTLTexture>>, Retained<ProtocolObject<dyn MTLTexture>>),
+    /// The model's colours, and their weight.
+    finer: Option<(Retained<ProtocolObject<dyn MTLTexture>>, f32)>,
     vertices: std::ops::Range<usize>,
 }
 
@@ -1902,13 +1910,17 @@ impl Gpu {
                 encoder.setRenderPipelineState(&self.picture);
                 encoder.setViewport(MTLViewport { originX: 0.0, originY: 0.0, width: size[0] as f64, height: size[1] as f64, znear: 0.0, zfar: 1.0 });
                 // SAFETY: buffer 0 is the shader's `TextVertex` array (8 floats each), buffer 1
-                // its `size` (8 bytes), textures 0 and 1 the colours and the shape; 6 vertices a
+                // its `size` (8 bytes), textures 0 to 2 the colours, the shape and the model's
+                // colours, the fragments' buffer 0 their weight; 6 vertices a
                 // rectangle.
                 unsafe {
                     encoder.setVertexBuffer_offset_atIndex(Some(buffer), 0, 0);
                     encoder.setVertexBytes_length_atIndex(std::ptr::NonNull::from(&size).cast(), 8, 1);
                     encoder.setFragmentTexture_atIndex(Some(&run.textures.0), 0);
                     encoder.setFragmentTexture_atIndex(Some(&run.textures.1), 1);
+                    let weight = run.finer.as_ref().map_or(0.0, |f| f.1);
+                    encoder.setFragmentTexture_atIndex(Some(run.finer.as_ref().map_or(&run.textures.0, |f| &f.0)), 2);
+                    encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&weight).cast(), 4, 0);
                     encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, run.vertices.start, run.vertices.len());
                 }
             }
@@ -1928,6 +1940,7 @@ impl Gpu {
         for p in pictures {
             let Some(r) = p.rect() else { continue };
             let t = p.tint;
+            let mut finer = None;
             let (textures, quad) = match &p.look {
                 None => {
                     let at = |gx: i32, gy: i32| ((x + gx as f32 * scale).round(), (y + gy as f32 * scale).round());
@@ -1938,6 +1951,7 @@ impl Gpu {
                     let (w, h) = (look.frame.width, look.frame.height);
                     let out = (((w as f32 * scale).round() as usize).max(1), ((h as f32 * scale).round() as usize).max(1));
                     let Some(textures) = self.textures(look, out) else { continue };
+                    finer = Self::finer(look, out);
                     // The frame's corner on whole pixels, a frame column or row's edge there.
                     let (fx, fy) = (p.x - p.part[0], p.y - p.part[1]);
                     let (left, top) = ((x + fx as f32 * scale).round(), (y + fy as f32 * scale).round());
@@ -1954,8 +1968,8 @@ impl Gpu {
             vertices.extend_from_slice(&[a, b, c, b, d, c]);
             let letters = letters_before(p.order);
             match runs.last_mut() {
-                Some((run, l)) if *l == letters && Retained::as_ptr(&run.textures.0) == Retained::as_ptr(&textures.0) && Retained::as_ptr(&run.textures.1) == Retained::as_ptr(&textures.1) => run.vertices.end = vertices.len(),
-                _ => runs.push((PictureRun { order: p.order, textures, vertices: start..vertices.len() }, letters)),
+                Some((run, l)) if *l == letters && Retained::as_ptr(&run.textures.0) == Retained::as_ptr(&textures.0) && Retained::as_ptr(&run.textures.1) == Retained::as_ptr(&textures.1) && run.finer.is_some() == finer.is_some() => run.vertices.end = vertices.len(),
+                _ => runs.push((PictureRun { order: p.order, textures, finer, vertices: start..vertices.len() }, letters)),
             }
         }
         if vertices.is_empty() {
@@ -2034,6 +2048,27 @@ impl Gpu {
         });
         cache.textures.insert((look.key, out.0, out.1), made.clone());
         made
+    }
+
+    /// The model's picture of a look drawn enlarged at `out` pixels, and its weight, once it is there: asked for at its first drawing.
+    fn finer(look: &crate::render::pictures::Look, out: (usize, usize)) -> Option<(Retained<ProtocolObject<dyn MTLTexture>>, f32)> {
+        if !look.by_model || !crate::render::nomos::on() {
+            return None;
+        }
+        let size = look.source_size(out);
+        if out.0 <= size.0 || out.1 <= size.1 {
+            return None;
+        }
+        let mut all = FINER.lock().unwrap_or_else(|e| e.into_inner());
+        if all.len() >= PORTRAITS_KEPT {
+            all.clear();
+        }
+        let asked = all.entry((look.key, size)).or_insert_with(|| {
+            let (_, (colour, _)) = look.source(out);
+            let colours = colour.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
+            finer::ask(finer::Kind::Picture, "picture".into(), Source { picture: Arc::new(colours), size, part: None }, 0)
+        });
+        asked.as_ref()?.now().map(|(t, weight)| (t.clone(), weight))
     }
 
     /// The pixel fonts' letters drawn again (render/fonts.rs), as the window draws them: their
