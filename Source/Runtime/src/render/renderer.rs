@@ -47,8 +47,8 @@ use std::ptr::NonNull;
 
 use crate::render::scenery_detail::SceneryDetail;
 use crate::render::scenery_pictures;
-use crate::render::nomos::finer::{self, Finer};
-use crate::render::nomos::tiles::Source;
+use crate::render::upscale_model::finer::{self, Finer};
+use crate::render::upscale_model::tiles::Source;
 use crate::render::textures::shirt;
 use crate::render::zoom::View;
 use crate::platform::mac::cursor::Frame;
@@ -243,7 +243,7 @@ struct TextureCopies {
     stale: bool,
     /// `current` upscaled by MetalFX, with mipmaps (render/textures/upscale.rs); dropped at a change.
     upscaled: Option<Texture>,
-    /// The model's picture of `current`, asked for (nomos/finer.rs); `upscaled` becomes it once it has faded in.
+    /// The model's picture of `current`, asked for (upscale_model/finer.rs); `upscaled` becomes it once it has faded in.
     finer: Option<Finer>,
     is_finer: bool,
     /// The flip at which the content last changed.
@@ -662,7 +662,7 @@ struct BackgroundMap {
     texture: Texture,
     /// How many times as large as the map the animated scenery is upscaled.
     scale: usize,
-    /// The model's picture of it, asked for (nomos/finer.rs); `texture` becomes it once it has faded in.
+    /// The model's picture of it, asked for (upscale_model/finer.rs); `texture` becomes it once it has faded in.
     finer: Option<Finer>,
     /// `texture` is the model's.
     is_finer: bool,
@@ -3361,7 +3361,7 @@ impl Renderer {
     fn finer_texture(&mut self, surface: u32) -> Option<(Texture, f32)> {
         const LARGEST: usize = 256;
         let e = self.textures.get_mut(&surface)?;
-        if !crate::render::nomos::on() || e.alpha || e.is_finer || e.upscaled.is_none() || e.width.max(e.height) > LARGEST {
+        if !crate::render::upscale_model::on() || e.alpha || e.is_finer || e.upscaled.is_none() || e.width.max(e.height) > LARGEST {
             return None;
         }
         let Some(finer) = &e.finer else {
@@ -4002,7 +4002,7 @@ impl Renderer {
         // A picture upscaled outside the game (`--scenery-pictures`), or by the model in an earlier one, comes at its own scale.
         let large = largest >= scenery_pictures::SCALE;
         let outside = if large { scenery_pictures::picture(size, values) } else { None };
-        let kept = if large && outside.is_none() { crate::render::nomos::kept_map(&scenery_pictures::map_name(), size, values) } else { None };
+        let kept = if large && outside.is_none() { crate::render::upscale_model::kept_map(&scenery_pictures::map_name(), size, values) } else { None };
         let is_finer = kept.is_some();
         let asked = large && outside.is_none() && !is_finer;
         let made = outside.is_some() || is_finer;
@@ -4655,7 +4655,7 @@ impl Renderer {
         self.encode_copy(&commands, &source, &shown);
         commands.encodeSignalEvent_value(ProtocolObject::from_ref(&*metal.ready), frame);
         commands.commit();
-        crate::render::nomos::headroom::committed(frame, done);
+        crate::render::upscale_model::headroom::committed(frame, done);
         self.committed("flip", &commands);
         (shown, frame)
     }

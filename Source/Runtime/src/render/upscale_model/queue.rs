@@ -10,7 +10,7 @@
 
 use super::finer::{Kind, Slot, Uploader};
 use super::tiles::{Assembly, ROWS, Source, Tiles};
-use super::weights::Weights;
+use super::network::Network;
 use super::{On, Settings, cache, cpu, gpu, headroom, warn};
 use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
@@ -121,7 +121,7 @@ pub fn look_up(asked: mpsc::Receiver<Asked>) {
             Some(([x, y], _, colours)) => cache::key(picture.1 ^ (*x as u32 as u64) << 32 ^ *y as u32 as u64, colours),
             None => picture.1,
         };
-        let file = cache::file(&settings.kept.join(format!("{kind:?}")), &name, source.asked(), key);
+        let file = cache::file(&settings.kept_in(kind), &name, source.asked(), key);
         if hand_out(&uploader, &file, &source, kind, &[slot.clone()], true) {
             continue;
         }
@@ -172,21 +172,21 @@ fn hand_out(uploader: &Uploader, file: &Path, source: &Source, kind: Kind, slots
 /// Works until there was nothing to do for `IDLE`.
 fn run() {
     let (Some(settings), Some(uploader)) = (super::settings(), Uploader::new()) else { return };
-    let weights = std::fs::read(&settings.model).ok().and_then(|bytes| Weights::read(&bytes));
-    let Some(weights) = weights else { return };
+    let network = std::fs::read(&settings.file).ok().and_then(|bytes| settings.model.read(&bytes));
+    let Some(network) = network else { return };
     loop {
         headroom::set_on(true);
         let left = AtomicUsize::new(0);
         // Two results at most wait to be put together.
         let (send, results) = mpsc::sync_channel(2);
         std::thread::scope(|s| {
-            let (weights, left) = (&weights, &left);
+            let (network, left) = (&network, &left);
             for on in [On::Gpu, On::Processor].into_iter().filter(|on| settings.on == On::Both || settings.on == *on) {
                 let send = send.clone();
                 left.fetch_add(1, Ordering::Relaxed);
                 s.spawn(move || {
                     crate::render::text_edges::utility_priority();
-                    let worked = if on == On::Gpu { gpu_worker(weights, settings, &send) } else { cpu_worker(weights, settings, &send) };
+                    let worked = if on == On::Gpu { gpu_worker(network, settings, &send) } else { cpu_worker(network, settings, &send) };
                     if let Err(e) = worked {
                         warn(format!("the {on:?} worker stopped: {e}"));
                     }
@@ -201,7 +201,7 @@ fn run() {
                     }
                 });
             }
-            put_together(results, &uploader, settings.log);
+            put_together(results, &uploader, settings);
         });
         headroom::set_on(false);
         let mut s = state();
@@ -237,8 +237,8 @@ fn take(on: On, settings: &Settings) -> Option<Taken> {
     }
 }
 
-fn gpu_worker(weights: &Weights, settings: &Settings, send: &mpsc::SyncSender<Done>) -> Result<(), String> {
-    let mut engine = gpu::Gpu::new(&crate::platform::mac::display::metal()?.device, weights)?;
+fn gpu_worker(network: &Network, settings: &Settings, send: &mpsc::SyncSender<Done>) -> Result<(), String> {
+    let mut engine = gpu::Gpu::new(&crate::platform::mac::display::metal()?.device, network)?;
     let mut frame = 0;
     // What the turns before left over, or took too much: milliseconds.
     let mut over = 0.0;
@@ -263,11 +263,11 @@ fn gpu_worker(weights: &Weights, settings: &Settings, send: &mpsc::SyncSender<Do
     Ok(())
 }
 
-fn cpu_worker(weights: &Weights, settings: &Settings, send: &mpsc::SyncSender<Done>) -> Result<(), String> {
+fn cpu_worker(network: &Network, settings: &Settings, send: &mpsc::SyncSender<Done>) -> Result<(), String> {
     let mut engine = None;
     while let Some(taken) = take(On::Processor, settings) {
         let (making, tile) = (&taken.making, taken.tile);
-        let engine = engine.get_or_insert_with(|| cpu::Engine::new(weights));
+        let engine = engine.get_or_insert_with(|| cpu::Engine::new(network));
         let fine = engine.run(&making.tiles.cut(&making.source, tile), making.tiles.side);
         if send.send(Done { making: making.clone(), tile, on: On::Processor, fine }).is_err() {
             break;
@@ -277,7 +277,7 @@ fn cpu_worker(weights: &Weights, settings: &Settings, send: &mpsc::SyncSender<Do
 }
 
 /// Puts the results together, writes each finished picture and hands it out, until the workers are gone.
-fn put_together(results: mpsc::Receiver<Done>, uploader: &Uploader, log: bool) {
+fn put_together(results: mpsc::Receiver<Done>, uploader: &Uploader, settings: &Settings) {
     struct Part {
         making: Arc<Making>,
         assembly: Assembly,
@@ -312,10 +312,10 @@ fn put_together(results: mpsc::Receiver<Done>, uploader: &Uploader, log: bool) {
         }
         let slots = std::mem::take(&mut *making.slots.lock().unwrap_or_else(|e| e.into_inner()));
         hand_out(uploader, &making.file, &making.source, making.kind, &slots, false);
-        if log || making.source.part.is_none() && making.kind == Kind::Scenery {
+        if settings.log || making.source.part.is_none() && making.kind == Kind::Scenery {
             let took = making.started.lock().unwrap_or_else(|e| e.into_inner()).map_or(0.0, |t| t.elapsed().as_secs_f64());
             let (w, h) = making.source.asked();
-            eprintln!("gorky17: finer {:?} {} {w}x{h} made in {took:.1} s: {} tiles of {} on the GPU, {} on the CPU", making.kind, making.name, part.made[0], making.tiles.side, part.made[1]);
+            eprintln!("gorky17: finer {:?} {} {w}x{h} made by {:?} in {took:.1} s: {} tiles of {} on the GPU, {} on the CPU", making.kind, making.name, settings.model, part.made[0], making.tiles.side, part.made[1]);
         }
     }
 }

@@ -1,4 +1,4 @@
-// The model's layers on the GPU (gpu.rs), in half precision. Pictures are buffers of pixels in rows, a
+// The networks' layers on the GPU (gpu.rs), in half precision. Pictures are buffers of pixels in rows, a
 // pixel's channels together, four to a half4. The 3x3 convolutions are Winograd's, the 17x17 ones
 // multiplications of Fourier transforms, as on the CPU (cpu.rs, weights.rs).
 #include <metal_stdlib>
@@ -78,12 +78,29 @@ kernel void multiply(device const half4 *points [[buffer(0)]], device half4 *pro
     out[4] = t0; out[5] = t1; out[6] = t2; out[7] = t3;
 }
 
-// What follows a convolution at once: 0 nothing, 1 mish, 2 the sigmoid times the convolution's input.
+// What a convolution's result becomes at once, some with what another picture holds there: network.rs, `Finish`.
 constant uint FINISH [[function_constant(0)]];
+constant uint MISH = 1, RELU = 2, SILU = 3, ATTENTION = 4, ADD = 5, GATE = 6;
+
+half4 sigmoid(half4 v) { return half4(1.0 / (1.0 + exp(-float4(v)))); }
+
+half4 finished(half4 v, half4 other) {
+    if (FINISH == MISH) {
+        float4 e = exp(min(float4(v), 20.0));
+        e = e * (e + 2.0);
+        return v * half4(e / (e + 2.0));
+    }
+    if (FINISH == RELU) return max(v, 0.0h);
+    if (FINISH == SILU) return v * sigmoid(v);
+    if (FINISH == ATTENTION) return other * sigmoid(v);
+    if (FINISH == ADD) return v + other;
+    if (FINISH == GATE) return (other + v) * (sigmoid(v) - 0.5h);
+    return v;
+}
 
 kernel void squares_out(device const half4 *products [[buffer(0)]], device half4 *picture [[buffer(1)]],
                         constant Layer &l [[buffer(2)]], device const half4 *bias [[buffer(3)]],
-                        device const half4 *input [[buffer(4)]], uint2 at [[thread_position_in_grid]]) {
+                        device const half4 *other [[buffer(4)]], uint2 at [[thread_position_in_grid]]) {
     half4 t[POINTS * POINTS];
     Square s = square_of(at, l);
     for (uint p = 0; p < POINTS * POINTS; p++) t[p] = products[place(p, s.number, s.channel, l.to, l)];
@@ -92,15 +109,7 @@ kernel void squares_out(device const half4 *products [[buffer(0)]], device half4
         from_points(t, y * POINTS, 1);
         for (uint x = 0; x < STEP; x++) {
             uint o = (((s.at.y + l.first) * STEP + y) * l.side + s.at.x * STEP + x) * l.to + s.channel;
-            half4 v = t[y * POINTS + x] + bias[s.channel];
-            if (FINISH == 1) {
-                float4 e = exp(min(float4(v), 20.0));
-                e = e * (e + 2.0);
-                v *= half4(e / (e + 2.0));
-            } else if (FINISH == 2) {
-                v = input[o] * half4(1.0 / (1.0 + exp(-float4(v))));
-            }
-            picture[o] = v;
+            picture[o] = finished(t[y * POINTS + x] + bias[s.channel], FINISH >= ATTENTION ? other[o] : half4(0.0h));
         }
     }
 }
@@ -223,26 +232,29 @@ kernel void large_out(device const float2 *products [[buffer(0)]], device half2 
     }
 }
 
-// The 1x1 convolution. at: eight output channels, four pixels.
-kernel void refine(device const half4 *input [[buffer(0)]], device half4 *output [[buffer(1)]],
-                   device const half4x4 *weights [[buffer(2)]], device const half4 *bias [[buffer(3)]],
-                   uint2 at [[thread_position_in_grid]]) {
+// The 1x1 convolution. FOURS: the input's channels in fours; ONTO: added to what is there. at: eight output channels, four pixels.
+constant uint FOURS [[function_constant(1)]];
+constant bool ONTO [[function_constant(2)]];
+
+kernel void mix_channels(device const half4 *input [[buffer(0)]], device half4 *output [[buffer(1)]],
+                         device const half4x4 *weights [[buffer(2)]], device const half4 *bias [[buffer(3)]],
+                         uint2 at [[thread_position_in_grid]]) {
     uint o = at.x * 2;
-    device const half4 *v = input + at.y * 4 * 16;
-    device const half4x4 *a = weights + o * 16, *b = a + 16;
+    device const half4 *v = input + at.y * 4 * FOURS;
+    device const half4x4 *a = weights + o * FOURS, *b = a + FOURS;
     half4 s[4] = {}, t[4] = {};
-    for (uint i = 0; i < 16; i++) {
+    for (uint i = 0; i < FOURS; i++) {
         half4x4 m = a[i], n = b[i];
         for (uint p = 0; p < 4; p++) {
-            half4 w = v[p * 16 + i];
+            half4 w = v[p * FOURS + i];
             s[p] += m * w;
             t[p] += n * w;
         }
     }
     for (uint p = 0; p < 4; p++) {
-        device half4 *out = output + (at.y * 4 + p) * 16 + o;
-        out[0] = s[p] + bias[o];
-        out[1] = t[p] + bias[o + 1];
+        device half4 *out = output + (at.y * 4 + p) * FOURS + o;
+        out[0] = s[p] + bias[o] + (ONTO ? out[0] : 0.0h);
+        out[1] = t[p] + bias[o + 1] + (ONTO ? out[1] : 0.0h);
     }
 }
 
@@ -288,15 +300,43 @@ kernel void normalize_onto(device const half4 *input [[buffer(0)]], device half4
 
 float3 colour(uint v) { return float3(v >> 16 & 255, v >> 8 & 255, v & 255) / 255.0; }
 
-kernel void picture_in(device const uint *picture [[buffer(0)]], device half4 *output [[buffer(1)]], uint at [[thread_position_in_grid]]) {
-    output[at] = half4(half3(colour(picture[at])), 0.0h);
+// `shifts`: how many times the source is there, moved (network.rs, `SHIFTS`), its channels one after the other; none: once, unmoved,
+// with a fourth channel of nothing. `base`: network.rs, `Base`.
+struct Ends { float3 mean; uint side; uint shifts; uint base; };
+
+kernel void picture_in(device const uint *picture [[buffer(0)]], device half *output [[buffer(1)]],
+                       constant Ends &e [[buffer(3)]], constant int2 *shifts [[buffer(4)]], uint2 at [[thread_position_in_grid]]) {
+    uint pixel = at.y * e.side + at.x;
+    if (e.shifts == 0) {
+        half3 c = half3(colour(picture[pixel]) - e.mean);
+        for (uint i = 0; i < 4; i++) output[pixel * 4 + i] = i < 3 ? c[i] : 0.0h;
+    }
+    for (uint s = 0; s < e.shifts; s++) {
+        int2 q = int2(at) + shifts[s];
+        bool inside = all(q >= 0) && all(q < int(e.side));
+        half3 c = inside ? half3(colour(picture[uint(q.y) * e.side + uint(q.x)]) - e.mean) : half3(0.0h);
+        for (uint i = 0; i < 3; i++) output[(pixel * e.shifts + s) * 3 + i] = c[i];
+    }
 }
 
-// The fine pixels, four each way for a pixel: the network's 48 outputs added to the pixel's colour.
+// The fine pixels, four each way for a pixel: the network's 48 outputs added to its base.
 kernel void picture_out(device const uint *picture [[buffer(0)]], device const half *last [[buffer(1)]],
-                        device uint *fine [[buffer(2)]], constant uint &side [[buffer(3)]], uint2 at [[thread_position_in_grid]]) {
-    uint pixel = at.y / 4 * side + at.x / 4, within = at.y % 4 * 4 + at.x % 4;
-    device const half *v = last + pixel * 48 + within;
-    uint3 c = uint3(round(saturate(float3(v[0], v[16], v[32]) + colour(picture[pixel])) * 255.0));
-    fine[at.y * side * 4 + at.x] = c.x << 16 | c.y << 8 | c.z;
+                        device uint *fine [[buffer(2)]], constant Ends &e [[buffer(3)]], constant float4 *cubic [[buffer(4)]],
+                        uint2 at [[thread_position_in_grid]]) {
+    uint2 pixel = at / 4, within = at % 4;
+    float3 base = 0.0;
+    if (e.base == 1) {
+        base = colour(picture[pixel.y * e.side + pixel.x]);
+    } else if (e.base == 2) {
+        int2 first = int2(pixel) - select(int2(1), int2(2), within < 2);
+        for (int y = 0; y < 4; y++) {
+            for (int x = 0; x < 4; x++) {
+                int2 q = clamp(first + int2(x, y), 0, int(e.side) - 1);
+                base += cubic[within.x][x] * cubic[within.y][y] * colour(picture[uint(q.y) * e.side + uint(q.x)]);
+            }
+        }
+    }
+    device const half *v = last + (pixel.y * e.side + pixel.x) * 48 + within.y * 4 + within.x;
+    uint3 c = uint3(round(saturate(float3(v[0], v[16], v[32]) + base) * 255.0));
+    fine[at.y * e.side * 4 + at.x] = c.x << 16 | c.y << 8 | c.z;
 }

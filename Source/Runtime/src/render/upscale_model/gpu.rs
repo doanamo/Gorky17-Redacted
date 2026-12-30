@@ -1,8 +1,9 @@
-//! The model on the GPU, through Metal (nomos.metal). Another system's GPU needs this file and the
+//! A model's network on the GPU, through Metal (layers.metal). Another system's GPU needs this file and the
 //! shaders again in its own language; the weights' forms (weights.rs) stay.
 
 use super::tiles::LARGEST;
 use super::fourier::SIDE;
+use super::network::{Base, CUBIC, Finish, Layer, Network, SHIFTS};
 use super::weights::*;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -27,33 +28,29 @@ const PART: usize = SIDE - (LARGE_SIDE - 1);
 const PAIRS: usize = LARGE / 2;
 
 struct Winograd {
+    /// The channels in fours.
     from: usize,
     to: usize,
     weights: Buffer,
     bias: Buffer,
 }
 
-struct Block {
-    widen: Winograd,
-    narrow: Winograd,
-    large: Buffer,
-    large_bias: Buffer,
-    attention: Winograd,
-    refine: Buffer,
-    refine_bias: Buffer,
-    norm_weight: Vec<f32>,
-    norm_bias: Vec<f32>,
+/// A layer (network.rs) with its weights on the GPU.
+enum Ready {
+    Convolve { conv: Winograd, from: usize, to: usize, finish: Finish },
+    Large { weights: Buffer, bias: Buffer, on: usize },
+    Mix { weights: Buffer, bias: Buffer, from: usize, to: usize, channels: usize, pipeline: Pipeline },
+    Normalize { weight: Vec<f32>, bias: Vec<f32>, from: usize, onto: usize },
 }
 
 struct Pipelines {
     squares_in: Pipeline,
     multiply: Pipeline,
-    /// By what follows the convolution: nothing, mish, the attention.
-    squares_out: [Pipeline; 3],
+    /// By `Finish`.
+    squares_out: Vec<Pipeline>,
     large_in: Pipeline,
     large_multiply: Pipeline,
     large_out: Pipeline,
-    refine: Pipeline,
     sum_pixels: Pipeline,
     sum_sums: Pipeline,
     norm_values: Pipeline,
@@ -62,69 +59,64 @@ struct Pipelines {
     picture_out: Pipeline,
 }
 
-/// A step of the work, short enough to fit into what a frame of the game leaves of the GPU.
+/// The shader's number of a finish, and the other picture it takes.
+fn number(finish: Finish) -> (u32, Option<usize>) {
+    match finish {
+        Finish::Nothing => (0, None),
+        Finish::Mish => (1, None),
+        Finish::Relu => (2, None),
+        Finish::Silu => (3, None),
+        Finish::Attention(with) => (4, Some(with)),
+        Finish::Add(with) => (5, Some(with)),
+        Finish::Gate(with) => (6, Some(with)),
+    }
+}
+
+/// A step of the work, short enough to fit into what a frame of the game leaves of the GPU. The first number is the layer's.
 #[derive(Clone, Copy)]
 enum Step {
     PictureIn,
     /// A band of a 3×3 convolution's rows, from this one.
-    First(usize),
-    Widen(usize, usize),
-    Narrow(usize, usize),
-    Attention(usize, usize),
-    Last(usize),
+    Convolve(usize, usize),
     /// A row of the large convolution's squares: into frequencies (all rows before the first comes back,
     /// as the result takes the input's place), multiplied and back.
     LargeIn(usize, usize),
     LargeOut(usize, usize),
     /// One of `PARTS`.
-    Refine(usize, usize),
+    Mix(usize, usize),
     Sums(usize),
-    Normalize(usize),
+    Normalize(usize, usize),
     PictureOut,
 }
 
-impl Step {
-    /// How long it takes for a side of `n`: `cost` by its pixels, and a little to begin at all.
-    fn cost(self, n: usize) -> f64 {
-        self.largest_cost() * (n * n) as f64 / (LARGEST * LARGEST) as f64 + 0.01
-    }
-
-    /// How long it takes against the others: milliseconds for a side of 512 on an M6's GPU (12 cores) at its full
-    /// clock. `Gpu::pace` is what this GPU makes of them.
-    fn largest_cost(self) -> f64 {
-        match self {
-            Step::PictureIn | Step::First(_) => 0.15,
-            Step::Widen(..) | Step::Narrow(..) => 0.29,
-            Step::Attention(..) | Step::Last(_) => 0.18,
-            Step::LargeIn(..) => 0.07,
-            Step::LargeOut(..) => 0.16,
-            Step::Refine(..) => 0.26,
-            Step::Sums(_) => 0.31,
-            Step::Normalize(..) => 0.37,
-            Step::PictureOut => 0.4,
+/// All steps for a picture of side `n`, in order, and how long each takes against the others: milliseconds on an M6's GPU (12
+/// cores) at its full clock. `Gpu::pace` is what this GPU makes of them.
+fn steps(layers: &[Ready], n: usize) -> Vec<(Step, f64)> {
+    let squares = 0..n.div_ceil(PART);
+    let mut steps = vec![(Step::PictureIn, 0.15)];
+    for (i, layer) in layers.iter().enumerate() {
+        match layer {
+            Ready::Convolve { conv, .. } => {
+                // Its transforms go by the channels, its multiplications by both.
+                let (from, to) = (4.0 * conv.from as f64, 4.0 * conv.to as f64);
+                let cost = 0.02 + 5.9e-4 * (from + to) + 1.9e-5 * from * to;
+                steps.extend((0..n / STEP).step_by(band(n)).map(|row| (Step::Convolve(i, row), cost)));
+            }
+            Ready::Large { .. } => {
+                steps.extend(squares.clone().map(|row| (Step::LargeIn(i, row), 0.07)));
+                steps.extend(squares.clone().map(|row| (Step::LargeOut(i, row), 0.16)));
+            }
+            Ready::Mix { .. } => steps.extend((0..PARTS).map(|p| (Step::Mix(i, p), 0.26))),
+            Ready::Normalize { .. } => {
+                steps.push((Step::Sums(i), 0.31));
+                steps.extend((0..PARTS).map(|p| (Step::Normalize(i, p), 0.37)));
+            }
         }
     }
-
-    /// All of them for a picture of side `n`, in order.
-    fn all(n: usize, blocks: usize) -> Vec<Step> {
-        let bands = || (0..n / STEP).step_by(band(n));
-        let squares = 0..n.div_ceil(PART);
-        let mut steps = vec![Step::PictureIn];
-        steps.extend(bands().map(Step::First));
-        for b in 0..blocks {
-            steps.extend(bands().map(|r| Step::Widen(b, r)));
-            steps.extend(bands().map(|r| Step::Narrow(b, r)));
-            steps.extend(squares.clone().map(|r| Step::LargeIn(b, r)));
-            steps.extend(squares.clone().map(|r| Step::LargeOut(b, r)));
-            steps.extend(bands().map(|r| Step::Attention(b, r)));
-            steps.extend((0..PARTS).map(|p| Step::Refine(b, p)));
-            steps.push(Step::Sums(b));
-            steps.extend((0..PARTS).map(Step::Normalize));
-        }
-        steps.extend(bands().map(Step::Last));
-        steps.push(Step::PictureOut);
-        steps
-    }
+    steps.push((Step::PictureOut, 0.4));
+    // By the pixels, and a little to begin at all.
+    steps.iter_mut().for_each(|(_, cost)| *cost = *cost * (n * n) as f64 / (LARGEST * LARGEST) as f64 + 0.01);
+    steps
 }
 
 /// The rows of Winograd's squares made in one pass, for a side of `n`.
@@ -132,44 +124,41 @@ fn band(n: usize) -> usize {
     (SQUARES / (n / STEP)).min(n / STEP)
 }
 
-/// The pictures between the layers, as large as the largest tile's.
+/// What the work is done in, as large as the largest tile needs it.
 struct Room {
     picture: Buffer,
-    input: Buffer,
-    x: Buffer,
-    wide: Buffer,
-    y: Buffer,
-    z: Buffer,
-    last: Buffer,
+    /// The pictures between the layers.
+    between: Vec<Buffer>,
     points: Buffer,
     products: Buffer,
-    spectra: [Buffer; 2],
+    /// With a large convolution only.
+    spectra: Option<[Buffer; 2]>,
     sums: [Buffer; 2],
     norm: Buffer,
     fine: Buffer,
 }
 
-/// The model, ready to run on the GPU.
+/// A model, ready to run on the GPU.
 pub struct Gpu {
     device: Retained<Device>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     pipelines: Pipelines,
     roots: Vec<f32>,
-    first: Winograd,
-    blocks: Vec<Block>,
-    last: Winograd,
+    channels: Vec<usize>,
+    layers: Vec<Ready>,
+    ends: Ends,
     room: Option<Room>,
-    /// The picture's side, its steps, and how many are done.
+    /// The picture's side, its steps with their costs, and how many are done.
     side: usize,
-    steps: Vec<Step>,
+    steps: Vec<(Step, f64)>,
     done: usize,
-    /// The milliseconds a step takes here for each of its `cost`, as measured last.
+    /// The milliseconds a step takes here for each of its cost, as measured last.
     pace: f64,
 }
 
-/// nomos.metal, `Layer`.
+/// layers.metal, `Layer`.
 #[repr(C)]
-struct Layer {
+struct Pass {
     side: u32,
     from: u32,
     to: u32,
@@ -178,30 +167,46 @@ struct Layer {
     rows: u32,
 }
 
+/// layers.metal, `Ends`: `mean` is as long as four.
+#[repr(C, align(16))]
+#[derive(Clone, Copy)]
+struct Ends {
+    mean: [f32; 4],
+    side: u32,
+    shifts: u32,
+    base: u32,
+}
+
 impl Gpu {
-    pub fn new(device: &Retained<Device>, weights: &Weights) -> Result<Gpu, String> {
-        let library = device.newLibraryWithSource_options_error(&NSString::from_str(include_str!("nomos.metal")), None).map_err(|e| format!("the shader doesn't compile: {e}"))?;
-        let pipeline = |name: &str, finish: u32| -> Result<Pipeline, String> {
+    pub fn new(device: &Retained<Device>, network: &Network) -> Result<Gpu, String> {
+        let library = device.newLibraryWithSource_options_error(&NSString::from_str(include_str!("layers.metal")), None).map_err(|e| format!("the shader doesn't compile: {e}"))?;
+        // The shader's function constants: FINISH, FOURS, ONTO.
+        let pipeline_for = |name: &str, finish: u32, fours: usize, onto: bool| -> Result<Pipeline, String> {
             let constants = MTLFunctionConstantValues::new();
-            // SAFETY: function constant 0 is the shader's FINISH, a uint; the value is copied.
-            unsafe { constants.setConstantValue_type_atIndex(NonNull::from(&finish).cast(), MTLDataType::UInt, 0) };
+            let fours = fours as u32;
+            // SAFETY: function constants 0 and 1 are uints, 2 a bool; the values are copied.
+            unsafe {
+                constants.setConstantValue_type_atIndex(NonNull::from(&finish).cast(), MTLDataType::UInt, 0);
+                constants.setConstantValue_type_atIndex(NonNull::from(&fours).cast(), MTLDataType::UInt, 1);
+                constants.setConstantValue_type_atIndex(NonNull::from(&onto).cast(), MTLDataType::Bool, 2);
+            }
             let function = library.newFunctionWithName_constantValues_error(&NSString::from_str(name), &constants).map_err(|e| format!("no {name}: {e}"))?;
             device.newComputePipelineStateWithFunction_error(&function).map_err(|e| format!("no pipeline {name}: {e}"))
         };
+        let pipeline = |name: &str| pipeline_for(name, 0, 1, false);
         let pipelines = Pipelines {
-            squares_in: pipeline("squares_in", 0)?,
-            multiply: pipeline("multiply", 0)?,
-            squares_out: [pipeline("squares_out", 0)?, pipeline("squares_out", 1)?, pipeline("squares_out", 2)?],
-            large_in: pipeline("large_in", 0)?,
-            large_multiply: pipeline("large_multiply", 0)?,
-            large_out: pipeline("large_out", 0)?,
-            refine: pipeline("refine", 0)?,
-            sum_pixels: pipeline("sum_pixels", 0)?,
-            sum_sums: pipeline("sum_sums", 0)?,
-            norm_values: pipeline("norm_values", 0)?,
-            normalize_onto: pipeline("normalize_onto", 0)?,
-            picture_in: pipeline("picture_in", 0)?,
-            picture_out: pipeline("picture_out", 0)?,
+            squares_in: pipeline("squares_in")?,
+            multiply: pipeline("multiply")?,
+            squares_out: (0..7).map(|finish| pipeline_for("squares_out", finish, 1, false)).collect::<Result<_, _>>()?,
+            large_in: pipeline("large_in")?,
+            large_multiply: pipeline("large_multiply")?,
+            large_out: pipeline("large_out")?,
+            sum_pixels: pipeline("sum_pixels")?,
+            sum_sums: pipeline("sum_sums")?,
+            norm_values: pipeline("norm_values")?,
+            normalize_onto: pipeline("normalize_onto")?,
+            picture_in: pipeline("picture_in")?,
+            picture_out: pipeline("picture_out")?,
         };
         let halves = |values: &[u16]| {
             // SAFETY: the bytes are `values`, copied into the buffer.
@@ -209,41 +214,58 @@ impl Gpu {
                 .ok_or_else(|| "no memory on the GPU".to_string())
         };
         let bias = |conv: &Conv| halves(&conv.bias.iter().copied().map(half).collect::<Vec<_>>());
-        let winograd = |conv: &Conv, points: &[u16]| -> Result<Winograd, String> {
-            Ok(Winograd { from: conv.from.div_ceil(4), to: conv.to / 4, weights: halves(points)?, bias: bias(conv)? })
-        };
         let roots = (0..SIDE).flat_map(|k| {
             let angle = -std::f64::consts::TAU * k as f64 / SIDE as f64;
             [angle.cos() as f32, angle.sin() as f32]
         });
-        // Working out the weights takes a while: all blocks at once.
-        let prepared: Vec<[Vec<u16>; 5]> = std::thread::scope(|s| {
-            let threads: Vec<_> = weights.blocks.iter().map(|b| s.spawn(|| {
+        // Working out the weights takes a while: several layers at once.
+        let prepared: Vec<Vec<u16>> = std::thread::scope(|s| {
+            let threads: Vec<_> = network.layers.chunks(network.layers.len().div_ceil(24)).map(|layers| s.spawn(|| {
                 crate::render::text_edges::utility_priority();
-                [winograd_points(&b.widen), winograd_points(&b.narrow), large_weights(&b.large), winograd_points(&b.attention), refine_weights(&b.refine)]
+                layers.iter().map(|layer| match layer {
+                    Layer::Convolve { conv, .. } => winograd_points(conv),
+                    Layer::Large { conv, .. } => large_weights(conv),
+                    Layer::Mix { conv, .. } => mix_weights(conv),
+                    Layer::Normalize { .. } => Vec::new(),
+                }).collect::<Vec<_>>()
             })).collect();
-            threads.into_iter().map(|t| t.join().map_err(|_| "preparing the weights failed".to_string())).collect::<Result<_, _>>()
-        })?;
-        let block = |(b, [widen, narrow, large, attention, refine]): (&super::weights::Block, &[Vec<u16>; 5])| -> Result<Block, String> {
-            Ok(Block {
-                widen: winograd(&b.widen, widen)?,
-                narrow: winograd(&b.narrow, narrow)?,
-                large: halves(large)?,
-                large_bias: bias(&b.large)?,
-                attention: winograd(&b.attention, attention)?,
-                refine: halves(refine)?,
-                refine_bias: bias(&b.refine)?,
-                norm_weight: b.norm_weight.clone(),
-                norm_bias: b.norm_bias.clone(),
-            })
-        };
+            threads.into_iter().map(|t| t.join().map_err(|_| "preparing the weights failed".to_string())).collect::<Result<Vec<_>, _>>()
+        })?.into_iter().flatten().collect();
+        let layers = network.layers.iter().zip(&prepared).map(|(layer, weights)| Ok(match layer {
+            Layer::Convolve { conv, from, to, finish } => Ready::Convolve {
+                conv: Winograd { from: conv.from.div_ceil(4), to: conv.to / 4, weights: halves(weights)?, bias: bias(conv)? },
+                from: *from,
+                to: *to,
+                finish: *finish,
+            },
+            Layer::Large { conv, on } => Ready::Large { weights: halves(weights)?, bias: bias(conv)?, on: *on },
+            Layer::Mix { conv, from, to, add } => Ready::Mix {
+                weights: halves(weights)?,
+                bias: bias(conv)?,
+                from: *from,
+                to: *to,
+                channels: conv.to,
+                pipeline: pipeline_for("mix_channels", 0, conv.from / 4, *add)?,
+            },
+            Layer::Normalize { weight, bias, from, onto } => Ready::Normalize { weight: weight.clone(), bias: bias.clone(), from: *from, onto: *onto },
+        })).collect::<Result<_, String>>()?;
+        let [r, g, b] = network.mean;
         Ok(Gpu {
             queue: device.newCommandQueue().ok_or("no command queue")?,
             pipelines,
             roots: roots.collect(),
-            first: winograd(&weights.first, &winograd_points(&weights.first))?,
-            blocks: weights.blocks.iter().zip(&prepared).map(block).collect::<Result<_, _>>()?,
-            last: winograd(&weights.last, &winograd_points(&weights.last))?,
+            channels: network.channels.clone(),
+            layers,
+            ends: Ends {
+                mean: [r, g, b, 0.0],
+                side: 0,
+                shifts: if network.shifted { SHIFTS.len() as u32 } else { 0 },
+                base: match network.base {
+                    Base::Nothing => 0,
+                    Base::Nearest => 1,
+                    Base::Bicubic => 2,
+                },
+            },
             room: None,
             side: 0,
             steps: Vec::new(),
@@ -258,11 +280,12 @@ impl Gpu {
     pub fn begin(&mut self, picture: &[u32], n: usize) -> Result<(), String> {
         assert!(picture.len() == n * n && n.is_multiple_of(64) && n <= LARGEST);
         if self.room.is_none() {
-            self.room = Some(Room::new(&self.device)?);
+            self.room = Some(Room::new(&self.device, &self.channels, &self.layers)?);
         }
         if self.side != n {
             self.side = n;
-            self.steps = Step::all(n, self.blocks.len());
+            self.ends.side = n as u32;
+            self.steps = steps(&self.layers, n);
         }
         self.done = 0;
         let room = self.room.as_ref().expect("made above");
@@ -277,7 +300,7 @@ impl Gpu {
 
     /// The milliseconds the next step should take.
     pub fn next(&self) -> f64 {
-        self.steps.get(self.done).map_or(0.0, |s| s.cost(self.side) * self.pace)
+        self.steps.get(self.done).map_or(0.0, |(_, cost)| cost * self.pace)
     }
 
     /// Does the next steps, as many as should fit into `room` milliseconds but at least one, and waits for them.
@@ -286,12 +309,12 @@ impl Gpu {
         let commands = self.queue.commandBuffer().ok_or("no command buffer")?;
         let encoder = commands.computeCommandEncoder().ok_or("no encoder")?;
         let mut cost = 0.0;
-        while let Some(step) = self.steps.get(self.done) {
-            if cost > 0.0 && (cost + step.cost(self.side)) * self.pace > room {
+        while let Some((step, one)) = self.steps.get(self.done) {
+            if cost > 0.0 && (cost + one) * self.pace > room {
                 break;
             }
             self.step(&encoder, *step);
-            cost += step.cost(self.side);
+            cost += one;
             self.done += 1;
         }
         encoder.endEncoding();
@@ -320,50 +343,64 @@ impl Gpu {
         let room = self.room.as_ref().expect("begun");
         let n = self.side;
         let p = &self.pipelines;
-        // Where a part of a picture of 64 half-precision channels starts.
-        let part = |i: usize| i * (n * n / PARTS) * FEATURES * 2;
+        // Where a part of a picture of so many half-precision channels starts.
+        let part = |i: usize, channels: usize| i * (n * n / PARTS) * channels * 2;
         match step {
-            Step::PictureIn => self.dispatch(e, &p.picture_in, &[&room.picture, &room.input], None, [n * n, 1, 1]),
-            Step::First(row) => self.convolve(e, room, &self.first, (&room.input, &room.x), row, 0),
-            Step::Widen(b, row) => self.convolve(e, room, &self.blocks[b].widen, (&room.x, &room.wide), row, 1),
-            Step::Narrow(b, row) => self.convolve(e, room, &self.blocks[b].narrow, (&room.wide, &room.y), row, 0),
-            Step::LargeIn(b, row) => self.large(e, room, &self.blocks[b], row, false),
-            Step::LargeOut(b, row) => self.large(e, room, &self.blocks[b], row, true),
-            Step::Attention(b, row) => self.convolve(e, room, &self.blocks[b].attention, (&room.y, &room.z), row, 2),
-            Step::Refine(b, i) => {
-                let b = &self.blocks[b];
-                self.dispatch_at(e, &p.refine, &[(&room.z, part(i)), (&room.y, part(i)), (&b.refine, 0), (&b.refine_bias, 0)], None, [FEATURES / 8, n * n / 4 / PARTS, 1]);
+            Step::PictureIn => {
+                set(e, 3, &[self.ends]);
+                set(e, 4, &SHIFTS);
+                self.dispatch(e, &p.picture_in, &[&room.picture, &room.between[0]], None, [n, n, 1]);
             }
-            Step::Sums(b) => {
-                self.dispatch(e, &p.sum_pixels, &[&room.y, &room.sums[0]], None, [n * n / 64, 1, 1]);
+            Step::Convolve(i, row) => self.convolve(e, room, &self.layers[i], row),
+            Step::LargeIn(i, row) => self.large(e, room, &self.layers[i], row, false),
+            Step::LargeOut(i, row) => self.large(e, room, &self.layers[i], row, true),
+            Step::Mix(i, number) => {
+                let Ready::Mix { weights, bias, from, to, channels, pipeline } = &self.layers[i] else { return };
+                let at = part(number, *channels);
+                self.dispatch_at(e, pipeline, &[(&room.between[*from], at), (&room.between[*to], at), (weights, 0), (bias, 0)], None, [channels / 8, n * n / 4 / PARTS, 1]);
+            }
+            Step::Sums(i) => {
+                let Ready::Normalize { weight, bias, from, .. } = &self.layers[i] else { return };
+                self.dispatch(e, &p.sum_pixels, &[&room.between[*from], &room.sums[0]], None, [n * n / 64, 1, 1]);
                 self.dispatch(e, &p.sum_sums, &[&room.sums[0], &room.sums[1]], None, [n * n / 4096, 1, 1]);
-                set(e, 4, &self.blocks[b].norm_weight);
-                set(e, 5, &self.blocks[b].norm_bias);
+                set(e, 4, weight);
+                set(e, 5, bias);
                 self.dispatch(e, &p.norm_values, &[&room.sums[1], &room.norm], Some((3, &[n as u32])), [FEATURES / 4, 1, 1]);
             }
-            Step::Normalize(i) => self.dispatch_at(e, &p.normalize_onto, &[(&room.y, part(i)), (&room.x, part(i)), (&room.norm, 0)], None, [FEATURES / 4, n * n / PARTS, 1]),
-            Step::Last(row) => self.convolve(e, room, &self.last, (&room.x, &room.last), row, 0),
-            Step::PictureOut => self.dispatch(e, &p.picture_out, &[&room.picture, &room.last, &room.fine], Some((3, &[n as u32])), [n * SCALE, n * SCALE, 1]),
+            Step::Normalize(i, number) => {
+                let Ready::Normalize { from, onto, .. } = &self.layers[i] else { return };
+                let at = part(number, FEATURES);
+                self.dispatch_at(e, &p.normalize_onto, &[(&room.between[*from], at), (&room.between[*onto], at), (&room.norm, 0)], None, [FEATURES / 4, n * n / PARTS, 1]);
+            }
+            Step::PictureOut => {
+                set(e, 3, &[self.ends]);
+                set(e, 4, &CUBIC);
+                self.dispatch(e, &p.picture_out, &[&room.picture, &room.between[self.channels.len() - 1], &room.fine], None, [n * SCALE, n * SCALE, 1]);
+            }
         }
     }
 
-    /// A band of a 3×3 convolution's rows of squares from `first`, then what `finish` says (nomos.metal, `FINISH`).
-    fn convolve(&self, e: &Encoder, room: &Room, conv: &Winograd, (input, output): (&Buffer, &Buffer), first: usize, finish: usize) {
+    /// A band of a 3×3 convolution's rows of squares from `first`, then its finish.
+    fn convolve(&self, e: &Encoder, room: &Room, layer: &Ready, first: usize) {
+        let Ready::Convolve { conv, from, to, finish } = layer else { return };
+        let (finish, with) = number(*finish);
+        let (input, output) = (&room.between[*from], &room.between[*to]);
         let across = self.side / STEP;
         let rows = band(self.side).min(across - first);
-        let layer = [Layer { side: self.side as u32, from: conv.from as u32, to: conv.to as u32, across: across as u32, first: first as u32, rows: rows as u32 }];
-        set(e, 2, &layer);
+        set(e, 2, &[Pass { side: self.side as u32, from: conv.from as u32, to: conv.to as u32, across: across as u32, first: first as u32, rows: rows as u32 }]);
         self.dispatch(e, &self.pipelines.squares_in, &[input, &room.points], None, [4 * conv.from, across * rows / 4, 1]);
         buffer(e, 3, &conv.weights, 0);
         self.dispatch(e, &self.pipelines.multiply, &[&room.points, &room.products], None, [conv.to / 2, across * rows / 4, POINTS * POINTS]);
         buffer(e, 3, &conv.bias, 0);
-        buffer(e, 4, input, 0);
-        self.dispatch(e, &self.pipelines.squares_out[finish], &[&room.products, output], None, [4 * conv.to, across * rows / 4, 1]);
+        buffer(e, 4, with.map_or(input, |with| &room.between[with]), 0);
+        self.dispatch(e, &self.pipelines.squares_out[finish as usize], &[&room.products, output], None, [4 * conv.to, across * rows / 4, 1]);
     }
 
-    /// A row of squares of the 17×17 convolution of `y`'s first `LARGE` channels: into frequencies, or multiplied and
+    /// A row of squares of the 17×17 convolution of a picture's first `LARGE` channels: into frequencies, or multiplied and
     /// `back` in the channels' place.
-    fn large(&self, e: &Encoder, room: &Room, b: &Block, row: usize, back: bool) {
+    fn large(&self, e: &Encoder, room: &Room, layer: &Ready, row: usize, back: bool) {
+        let (Ready::Large { weights, bias, on }, Some(spectra)) = (layer, &room.spectra) else { return };
+        let picture = &room.between[*on];
         let across = self.side.div_ceil(PART);
         let groups = MTLSize { width: across, height: 1, depth: PAIRS };
         // A thread for every eight of the square's values.
@@ -376,14 +413,14 @@ impl Gpu {
             buffer(e, 1, to, 0);
             set(e, 2, &[self.side as u32, across as u32, row as u32]);
             set(e, 3, &self.roots);
-            buffer(e, 4, &b.large_bias, 0);
+            buffer(e, 4, bias, 0);
             e.dispatchThreadgroups_threadsPerThreadgroup(groups, threads);
         };
         if back {
-            self.dispatch(e, &self.pipelines.large_multiply, &[&room.spectra[0], &room.spectra[1], &b.large], Some((3, &[(row * across) as u32])), [SIDE * SIDE, across, 1]);
-            square(&self.pipelines.large_out, &room.spectra[1], &room.y);
+            self.dispatch(e, &self.pipelines.large_multiply, &[&spectra[0], &spectra[1], weights], Some((3, &[(row * across) as u32])), [SIDE * SIDE, across, 1]);
+            square(&self.pipelines.large_out, &spectra[1], picture);
         } else {
-            square(&self.pipelines.large_in, &room.y, &room.spectra[0]);
+            square(&self.pipelines.large_in, picture, &spectra[0]);
         }
     }
 
@@ -408,26 +445,21 @@ impl Gpu {
 }
 
 impl Room {
-    fn new(device: &Device) -> Result<Room, String> {
+    fn new(device: &Device, channels: &[usize], layers: &[Ready]) -> Result<Room, String> {
         let n = LARGEST;
         let make = |bytes: usize, options| device.newBufferWithLength_options(bytes, options).ok_or_else(|| "no memory on the GPU".to_string());
         let private = |bytes: usize| make(bytes, MTLResourceOptions::MTLResourceStorageModePrivate);
         let shared = |bytes: usize| make(bytes, MTLResourceOptions::MTLResourceStorageModeShared);
-        let picture = |channels: usize| private(n * n * channels * 2);
-        let points = |channels: usize| private(POINTS * POINTS * SQUARES * channels * 2);
+        let most = channels.iter().max().copied().unwrap_or(0);
+        let points = || private(POINTS * POINTS * SQUARES * most * 2);
         let squares = n.div_ceil(PART);
         let spectrum = || private(squares * squares * SIDE * SIDE * PAIRS * 8);
         Ok(Room {
             picture: shared(n * n * 4)?,
-            input: picture(4)?,
-            x: picture(FEATURES)?,
-            wide: picture(2 * FEATURES)?,
-            y: picture(FEATURES)?,
-            z: picture(FEATURES)?,
-            last: picture(OUTPUTS)?,
-            points: points(2 * FEATURES)?,
-            products: points(2 * FEATURES)?,
-            spectra: [spectrum()?, spectrum()?],
+            between: channels.iter().map(|c| private(n * n * c * 2)).collect::<Result<_, _>>()?,
+            points: points()?,
+            products: points()?,
+            spectra: if layers.iter().any(|l| matches!(l, Ready::Large { .. })) { Some([spectrum()?, spectrum()?]) } else { None },
             sums: [private(n * n / 64 * 32)?, private(n * n / 4096 * 32)?],
             norm: private(FEATURES * 2 * 4)?,
             fine: shared(n * n * SCALE * SCALE * 4)?,
@@ -445,7 +477,7 @@ fn set<T>(e: &Encoder, index: usize, values: &[T]) {
     unsafe { e.setBytes_length_atIndex(NonNull::from(values).cast::<c_void>(), std::mem::size_of_val(values), index) };
 }
 
-/// A 3×3 convolution's weights in nomos.metal's order: by point, four outputs, four inputs, a matrix whose
+/// A 3×3 convolution's weights in layers.metal's order: by point, four outputs, four inputs, a matrix whose
 /// columns are the inputs.
 fn winograd_points(conv: &Conv) -> Vec<u16> {
     let kernels: Vec<_> = (0..conv.to * conv.from).map(|i| winograd(conv, i / conv.from, i % conv.from)).collect();
@@ -471,7 +503,7 @@ fn large_weights(conv: &Conv) -> Vec<u16> {
 }
 
 /// The 1×1 convolution's, as `winograd_points` for one point.
-fn refine_weights(conv: &Conv) -> Vec<u16> {
+fn mix_weights(conv: &Conv) -> Vec<u16> {
     (0..conv.from * conv.to).map(|i| matrix_place(i, conv.from / 4)).map(|(o, c)| half(conv.weight[o * conv.from + c])).collect()
 }
 

@@ -40,7 +40,7 @@ Make a legally bought copy of **Gorky 17** (1999, Metropolis Software; GOG relea
 | `Source/Launcher/`, `Source/Settings/`, `Source/SaveFile/` | The launcher, every setting (`table.rs`), the save archives |
 | `Source/Verify/` | Runtime tests, input scripts, repros, measurement runs |
 | `Tools/Recompiler/`, `Tools/Analysis/`, `Tools/Bindings/` | The recompiler, the exe's analysis, the FFmpeg bindings' generator |
-| `Data/` | Texts, tables and fonts built into the program |
+| `Data/` | Texts, tables and fonts built into the program; `Upscalers/`: the models the build downloads, never committed |
 | `Game/`, `Installer/`, `Soundtrack/` | The user's own files. Never published |
 | `Saves/`, `Replays/` | What the running game writes. Never published |
 | `Build/` | Generated C, objects, `Game`, `Launcher`, test output, `Logs/`. Never published |

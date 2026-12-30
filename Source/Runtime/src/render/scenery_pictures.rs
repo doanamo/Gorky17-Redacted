@@ -38,7 +38,7 @@ pub fn background_loaded(name: &[u8]) {
     // Names are plain file names; anything else stays out of the paths made from them.
     let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || "_-'".contains(*c)).collect();
     *NAME.lock().unwrap_or_else(|e| e.into_inner()) = name;
-    crate::render::nomos::new_location();
+    crate::render::upscale_model::new_location();
 }
 
 /// The name of the background loaded last.

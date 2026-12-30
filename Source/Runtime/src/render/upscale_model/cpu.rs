@@ -1,10 +1,11 @@
-//! The model on the CPU, on the cores the game leaves free (headroom.rs). Pictures are rows of pixels, a pixel's channels together, so
+//! A model's network on the CPU, on the cores the game leaves free (headroom.rs). Pictures are rows of pixels, a pixel's channels together, so
 //! that the loops over channels become vector instructions; the hot loops work on arrays of a fixed
 //! length for that.
 
 use super::headroom;
 use super::fourier::{Complex, LANES, SIDE, transform_square};
 use super::lanes::{COUNT as LANES4, Lanes};
+use super::network::{Base, CUBIC, Finish, Layer, Network, SHIFTS};
 use super::weights::*;
 use std::sync::Mutex;
 
@@ -26,23 +27,21 @@ struct Winograd {
     bias: Vec<f32>,
 }
 
-struct Block {
-    widen: Winograd,
-    narrow: Winograd,
-    large: Spectrum,
-    large_bias: Vec<f32>,
-    attention: Winograd,
-    refine: Panels,
-    refine_bias: Vec<f32>,
-    norm_weight: Vec<f32>,
-    norm_bias: Vec<f32>,
+/// A layer (network.rs) with its weights as they are multiplied by.
+enum Ready {
+    Convolve { conv: Winograd, from: usize, to: usize, finish: Finish },
+    Large { spectrum: Spectrum, bias: Vec<f32>, on: usize },
+    Mix { weights: Panels, bias: Vec<f32>, from: usize, to: usize, add: bool },
+    Normalize { weight: Vec<f32>, bias: Vec<f32>, from: usize, onto: usize },
 }
 
-/// The model, ready to run on the CPU.
+/// A model, ready to run on the CPU.
 pub struct Engine {
-    first: Winograd,
-    blocks: Vec<Block>,
-    last: Winograd,
+    channels: Vec<usize>,
+    mean: [f32; 3],
+    shifted: bool,
+    layers: Vec<Ready>,
+    base: Base,
 }
 
 fn panels(from: usize, to: usize, weight: impl Fn(usize, usize) -> f32) -> Panels {
@@ -52,7 +51,7 @@ fn panels(from: usize, to: usize, weight: impl Fn(usize, usize) -> f32) -> Panel
 impl Winograd {
     fn new(conv: &Conv) -> Winograd {
         let kernels: Vec<_> = (0..conv.to * conv.from).map(|i| winograd(conv, i / conv.from, i % conv.from)).collect();
-        // The first layer's red, green and blue are filled up to `WIDE` channels with nothing.
+        // As the source's channels are.
         let from = conv.from.next_multiple_of(WIDE);
         let points = (0..POINTS * POINTS).map(|p| panels(from, conv.to, |o, i| if i < conv.from { kernels[o * conv.from + i][p] } else { 0.0 })).collect();
         Winograd { from, to: conv.to, points, bias: conv.bias.clone() }
@@ -60,63 +59,144 @@ impl Winograd {
 }
 
 impl Engine {
-    pub fn new(weights: &Weights) -> Engine {
-        let mut blocks: Vec<Option<Block>> = weights.blocks.iter().map(|_| None).collect();
-        parallel(&mut blocks, 1, |i, out| {
-            let b = &weights.blocks[i];
-            out[0] = Some(Block {
-                widen: Winograd::new(&b.widen),
-                narrow: Winograd::new(&b.narrow),
-                large: spectrum(&b.large),
-                large_bias: b.large.bias.clone(),
-                attention: Winograd::new(&b.attention),
-                refine: panels(FEATURES, FEATURES, |o, i| b.refine.weight[o * FEATURES + i]),
-                refine_bias: b.refine.bias.clone(),
-                norm_weight: b.norm_weight.clone(),
-                norm_bias: b.norm_bias.clone(),
+    pub fn new(network: &Network) -> Engine {
+        let mut layers: Vec<Option<Ready>> = network.layers.iter().map(|_| None).collect();
+        parallel(&mut layers, 1, |i, out| {
+            out[0] = Some(match &network.layers[i] {
+                Layer::Convolve { conv, from, to, finish } => Ready::Convolve { conv: Winograd::new(conv), from: *from, to: *to, finish: *finish },
+                Layer::Large { conv, on } => Ready::Large { spectrum: spectrum(conv), bias: conv.bias.clone(), on: *on },
+                Layer::Mix { conv, from, to, add } => Ready::Mix {
+                    weights: panels(conv.from, conv.to, |o, i| conv.weight[o * conv.from + i]),
+                    bias: conv.bias.clone(),
+                    from: *from,
+                    to: *to,
+                    add: *add,
+                },
+                Layer::Normalize { weight, bias, from, onto } => Ready::Normalize { weight: weight.clone(), bias: bias.clone(), from: *from, onto: *onto },
             });
         });
-        Engine { first: Winograd::new(&weights.first), blocks: blocks.into_iter().flatten().collect(), last: Winograd::new(&weights.last) }
+        // The source's few channels are filled up to `WIDE` with nothing.
+        let channels = network.channels.iter().map(|c| c.next_multiple_of(WIDE)).collect();
+        Engine { channels, mean: network.mean, shifted: network.shifted, layers: layers.into_iter().flatten().collect(), base: network.base }
     }
 
     /// `picture` (`n` × `n`, 0xRRGGBB, `n` a multiple of `STEP`) `SCALE` times as large each way.
     pub fn run(&self, picture: &[u32], n: usize) -> Vec<u32> {
-        let rgb = |v: u32| [16, 8, 0].map(|s| (v >> s & 0xff) as f32 / 255.0);
-        let mut input = vec![0.0f32; n * n * WIDE];
-        input.as_chunks_mut::<WIDE>().0.iter_mut().zip(picture).for_each(|(p, v)| p[..3].copy_from_slice(&rgb(*v)));
-        let new = |channels: usize| vec![0.0f32; n * n * channels];
-        let (mut x, mut wide, mut y, mut z) = (new(FEATURES), new(2 * FEATURES), new(FEATURES), new(FEATURES));
-        let mut large = new(LARGE);
-        convolve(&self.first, &input, n, &mut x, |_, _| {});
-        for b in &self.blocks {
-            convolve(&b.widen, &x, n, &mut wide, |_, out| each(out, mish));
-            convolve(&b.narrow, &wide, n, &mut y, |_, _| {});
-            convolve_large(b, &y, n, &mut large);
-            parallel(&mut y, n * FEATURES, |row, out| {
-                let from = large[row * n * LARGE..].as_chunks::<LARGE>().0;
-                out.as_chunks_mut::<FEATURES>().0.iter_mut().zip(from).for_each(|(o, f)| o[..LARGE].copy_from_slice(f));
-            });
-            convolve(&b.attention, &y, n, &mut z, |at, out| {
-                for (o, y) in out.as_chunks_mut::<WIDE>().0.iter_mut().zip(y[at..].as_chunks::<WIDE>().0) {
-                    let e = exp(o.map(|v| -v));
-                    *o = std::array::from_fn(|i| y[i] / (1.0 + e[i]));
+        let mut between: Vec<Vec<f32>> = self.channels.iter().map(|c| vec![0.0f32; n * n * c]).collect();
+        self.picture_in(picture, n, &mut between[0]);
+        // Takes the place of a picture whose old values are still needed while the new ones are made.
+        let mut spare = Vec::new();
+        for layer in &self.layers {
+            match layer {
+                Ready::Convolve { conv, from, to, finish } => {
+                    let in_place = matches!(finish, Finish::Attention(with) | Finish::Add(with) | Finish::Gate(with) if with == to);
+                    let mut out = std::mem::take(if in_place { &mut spare } else { &mut between[*to] });
+                    out.resize(n * n * conv.to, 0.0);
+                    convolve_and_finish(conv, &between, *from, n, &mut out, *finish);
+                    let before = std::mem::replace(&mut between[*to], out);
+                    if in_place {
+                        spare = before;
+                    }
                 }
-            });
-            refine(b, &z, n, &mut y);
-            normalize_onto(b, &y, n, &mut x);
+                Ready::Large { spectrum, bias, on } => {
+                    let mut large = vec![0.0f32; n * n * LARGE];
+                    convolve_large(spectrum, bias, &between[*on], n, &mut large);
+                    parallel(&mut between[*on], n * FEATURES, |row, out| {
+                        let from = large[row * n * LARGE..].as_chunks::<LARGE>().0;
+                        out.as_chunks_mut::<FEATURES>().0.iter_mut().zip(from).for_each(|(o, f)| o[..LARGE].copy_from_slice(f));
+                    });
+                }
+                Ready::Mix { weights, bias, from, to, add } => {
+                    let mut out = std::mem::take(&mut between[*to]);
+                    mix(weights, bias, &between[*from], n, &mut out, *add);
+                    between[*to] = out;
+                }
+                Ready::Normalize { weight, bias, from, onto } => {
+                    let mut out = std::mem::take(&mut between[*onto]);
+                    normalize_onto(weight, bias, &between[*from], n, &mut out);
+                    between[*onto] = out;
+                }
+            }
         }
-        let mut last = new(OUTPUTS);
-        convolve(&self.last, &x, n, &mut last, |_, _| {});
+        let last = between.last().map_or(&[][..], |l| l);
         let mut fine = vec![0u32; n * n * SCALE * SCALE];
         parallel(&mut fine, n * SCALE, |row, out| {
             for (i, o) in out.iter_mut().enumerate() {
                 let (at, within) = (row / SCALE * n + i / SCALE, row % SCALE * SCALE + i % SCALE);
-                let near = rgb(picture[at]);
-                let value = |c: usize| ((last[at * OUTPUTS + c * SCALE * SCALE + within] + near[c]).clamp(0.0, 1.0) * 255.0).round() as u32;
+                let base = match self.base {
+                    Base::Nothing => [0.0; 3],
+                    Base::Nearest => rgb(picture[at]),
+                    Base::Bicubic => bicubic(picture, n, [i, row]),
+                };
+                let value = |c: usize| ((last[at * OUTPUTS + c * SCALE * SCALE + within] + base[c]).clamp(0.0, 1.0) * 255.0).round() as u32;
                 *o = value(0) << 16 | value(1) << 8 | value(2);
             }
         });
         fine
+    }
+
+    /// The source as the first layer takes it.
+    fn picture_in(&self, picture: &[u32], n: usize, input: &mut [f32]) {
+        let colour = |at: usize| {
+            let c = rgb(picture[at]);
+            std::array::from_fn::<f32, 3, _>(|i| c[i] - self.mean[i])
+        };
+        for (at, out) in input.chunks_exact_mut(self.channels[0]).enumerate() {
+            if !self.shifted {
+                out[..3].copy_from_slice(&colour(at));
+                continue;
+            }
+            for ([x, y], out) in SHIFTS.iter().zip(out.as_chunks_mut::<3>().0) {
+                let (x, y) = ((at % n).wrapping_add_signed(*x as isize), (at / n).wrapping_add_signed(*y as isize));
+                if x < n && y < n {
+                    *out = colour(y * n + x);
+                }
+            }
+        }
+    }
+}
+
+fn rgb(v: u32) -> [f32; 3] {
+    [16, 8, 0].map(|s| (v >> s & 0xff) as f32 / 255.0)
+}
+
+/// The colour of a fine pixel in `picture` enlarged by `CUBIC`; the sides' pixels go on outside.
+fn bicubic(picture: &[u32], n: usize, fine: [usize; 2]) -> [f32; 3] {
+    let [x, y] = fine.map(|v| {
+        let first = (v / SCALE + 2) as isize - if v % SCALE < 2 { 4 } else { 3 };
+        std::array::from_fn::<_, 4, _>(|i| ((first + i as isize).clamp(0, n as isize - 1) as usize, CUBIC[v % SCALE][i]))
+    });
+    let mut sum = [0.0; 3];
+    for (y, down) in y {
+        for (x, across) in x {
+            let c = rgb(picture[y * n + x]);
+            sum.iter_mut().zip(c).for_each(|(s, c)| *s += c * down * across);
+        }
+    }
+    sum
+}
+
+/// A 3×3 convolution of picture `from` into `out`, each strip finished on the core that made it.
+fn convolve_and_finish(conv: &Winograd, between: &[Vec<f32>], from: usize, n: usize, out: &mut [f32], finish: Finish) {
+    let input = &between[from];
+    let sigmoid = |v: [f32; WIDE]| exp(v.map(|v| -v)).map(|e| 1.0 / (1.0 + e));
+    match finish {
+        Finish::Nothing => convolve(conv, input, n, out, |_, _| {}),
+        Finish::Mish => convolve(conv, input, n, out, |_, out| each(out, mish)),
+        Finish::Relu => convolve(conv, input, n, out, |_, out| each(out, |v| v.map(|v| v.max(0.0)))),
+        Finish::Silu => convolve(conv, input, n, out, |_, out| each(out, |v| {
+            let s = sigmoid(v);
+            std::array::from_fn(|i| v[i] * s[i])
+        })),
+        Finish::Attention(with) => convolve(conv, input, n, out, |at, out| each_with(out, &between[with][at..], |v, w| {
+            let e = exp(v.map(|v| -v));
+            std::array::from_fn(|i| w[i] / (1.0 + e[i]))
+        })),
+        Finish::Add(with) => convolve(conv, input, n, out, |at, out| each_with(out, &between[with][at..], |v, w| std::array::from_fn(|i| w[i] + v[i]))),
+        Finish::Gate(with) => convolve(conv, input, n, out, |at, out| each_with(out, &between[with][at..], |v, w| {
+            let s = sigmoid(v);
+            std::array::from_fn(|i| (w[i] + v[i]) * (s[i] - 0.5))
+        })),
     }
 }
 
@@ -174,6 +254,11 @@ fn mish(x: [f32; WIDE]) -> [f32; WIDE] {
 
 fn each(values: &mut [f32], f: impl Fn([f32; WIDE]) -> [f32; WIDE]) {
     values.as_chunks_mut::<WIDE>().0.iter_mut().for_each(|v| *v = f(*v));
+}
+
+/// `each`, with what another picture holds there.
+fn each_with(values: &mut [f32], other: &[f32], f: impl Fn([f32; WIDE], [f32; WIDE]) -> [f32; WIDE]) {
+    values.as_chunks_mut::<WIDE>().0.iter_mut().zip(other.as_chunks::<WIDE>().0).for_each(|(v, w)| *v = f(*v, *w));
 }
 
 /// `ROWS` rows of input channels, a channel's six values together, times a panel: `ROWS` rows of `WIDE` outputs,
@@ -315,11 +400,11 @@ fn from_points(t: &mut [Lanes; POINTS * POINTS], at: usize, apart: usize) {
 
 /// The large convolution of the first `LARGE` channels of `input` (`n` × `n` of `FEATURES`) into `out`, in
 /// overlapping squares of the Fourier transform: each gives the part no wrapping around reaches.
-fn convolve_large(block: &Block, input: &[f32], n: usize, out: &mut [f32]) {
+fn convolve_large(spectrum: &Spectrum, bias: &[f32], input: &[f32], n: usize, out: &mut [f32]) {
     const MARGIN: usize = LARGE_SIDE / 2;
     const PART: usize = SIDE - 2 * MARGIN;
     const PAIRS: usize = LARGE / 2;
-    let (straight, mirrored) = (block.large.straight.as_chunks::<PAIRS>().0, block.large.mirrored.as_chunks::<PAIRS>().0);
+    let (straight, mirrored) = (spectrum.straight.as_chunks::<PAIRS>().0, spectrum.mirrored.as_chunks::<PAIRS>().0);
     let room = || [0, 1].map(|_| vec![Complex::ZERO; SIDE * SIDE]);
     parallel_with(out, PART * n * LARGE, room, |[square, result], row, out| {
         for left in (0..n).step_by(PART) {
@@ -356,26 +441,27 @@ fn convolve_large(block: &Block, input: &[f32], n: usize, out: &mut [f32]) {
                     let v = &result[y * SIDE + x];
                     let o: &mut [f32; LARGE] = out[(y * n + left + x) * LARGE..].first_chunk_mut().unwrap();
                     let part = 1.0 / (SIDE * SIDE) as f32;
-                    *o = std::array::from_fn(|c| if c % 2 == 0 { v.re[c / 2] } else { v.im[c / 2] } * part + block.large_bias[c]);
+                    *o = std::array::from_fn(|c| if c % 2 == 0 { v.re[c / 2] } else { v.im[c / 2] } * part + bias[c]);
                 }
             }
         }
     });
 }
 
-/// The 1×1 convolution.
-fn refine(block: &Block, input: &[f32], n: usize, out: &mut [f32]) {
-    parallel(out, n * FEATURES, |row, out| {
-        product(&input[row * n * FEATURES..], &block.refine, (FEATURES, FEATURES), n, out);
-        for pixel in out.as_chunks_mut::<FEATURES>().0 {
-            pixel.iter_mut().zip(&block.refine_bias).for_each(|(o, b)| *o += b);
+/// The 1×1 convolution, in the place of what `out` holds or added to it.
+fn mix(weights: &Panels, bias: &[f32], input: &[f32], n: usize, out: &mut [f32], add: bool) {
+    let (from, to) = (input.len() / (n * n), bias.len());
+    parallel_with(out, n * to, || vec![0.0f32; n * to], |made, row, out| {
+        product(&input[row * n * from..], weights, (from, to), n, made);
+        for (out, made) in out.chunks_exact_mut(to).zip(made.chunks_exact(to)) {
+            out.iter_mut().zip(made).zip(bias).for_each(|((o, m), b)| *o = m + b + if add { *o } else { 0.0 });
         }
     });
 }
 
 /// Adds `input`, each group of channels brought to mean 0 and variance 1 over the whole picture, then
 /// scaled and moved per channel, to `out`.
-fn normalize_onto(block: &Block, input: &[f32], n: usize, out: &mut [f32]) {
+fn normalize_onto(weight: &[f32], bias: &[f32], input: &[f32], n: usize, out: &mut [f32]) {
     const CHANNELS: usize = FEATURES / GROUPS;
     let mut rows = vec![[[0.0f32; FEATURES]; 2]; n];
     parallel(&mut rows, 1, |row, sums| {
@@ -392,8 +478,8 @@ fn normalize_onto(block: &Block, input: &[f32], n: usize, out: &mut [f32]) {
     let mut offset = [0.0f32; FEATURES];
     for c in 0..FEATURES {
         let (m, squares) = (mean(0, c / CHANNELS), mean(1, c / CHANNELS));
-        let part = block.norm_weight[c] as f64 / (squares - m * m + 1e-5).sqrt();
-        (scale[c], offset[c]) = (part as f32, (block.norm_bias[c] as f64 - m * part) as f32);
+        let part = weight[c] as f64 / (squares - m * m + 1e-5).sqrt();
+        (scale[c], offset[c]) = (part as f32, (bias[c] as f64 - m * part) as f32);
     }
     parallel(out, n * FEATURES, |row, out| {
         let from = input[row * n * FEATURES..].as_chunks::<FEATURES>().0;

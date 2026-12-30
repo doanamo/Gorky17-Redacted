@@ -63,7 +63,7 @@ pub struct Look {
     pub alpha: Option<Vec<u8>>,
     /// A finer picture of the whole frame, drawn instead where the window has the pixels.
     pub detail: Option<Detail>,
-    /// A portrait or an item's icon: the model makes it finer still (nomos/finer.rs).
+    /// A portrait or an item's icon: the model makes it finer still (upscale_model/finer.rs).
     pub by_model: bool,
 }
 

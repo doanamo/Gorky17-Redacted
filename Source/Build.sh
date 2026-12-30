@@ -6,9 +6,10 @@
 #   3. the objects are combined into one                    -> <BuildDir>/Objects/game.o
 #   4. our own C (Source/Native/src: exceptions...) is compiled    -> <BuildDir>/Objects/native.o
 #   5. FFmpeg, for the videos (below: downloads and builds it once)  -> <BuildDir>/FFmpeg/
-#   6. the Rust runtime (Source/Runtime) links them all into the program  -> <BuildDir>/Game
+#   6. the upscaling models (below: downloads them once)    -> Data/Upscalers/
+#   7. the Rust runtime (Source/Runtime) links them all into the program  -> <BuildDir>/Game
 #      (FFmpeg's libraries stay separate files, found next to the program: <BuildDir>/FFmpeg/lib)
-#   7. the launcher (Source/Launcher), which edits the settings and starts the program  -> <BuildDir>/Launcher
+#   8. the launcher (Source/Launcher), which edits the settings and starts the program  -> <BuildDir>/Launcher
 # Run it from the project folder: <BuildDir>/Game [--trace] [--stop-at-winmain]
 # Each step skips what is up to date (by contents, see "Compile"): with nothing changed, a run
 # takes a second or two. To build everything again from nothing, delete <BuildDir>/Objects.
@@ -20,10 +21,10 @@
 #            compiles them whole at every change. Without it both are compiled incrementally, only
 #            what changed (cargo's profiles `final` and `release`, in their Cargo.toml). It has a
 #            folder of its own, so it never replaces the program everyday work uses.
-#   --launcher-only: only step 7 (RunLauncher.sh, while no game folder is chosen yet)
+#   --launcher-only: only step 8 (RunLauncher.sh, while no game folder is chosen yet)
 # Needs the game folder chosen in the launcher (the setting game-folder, Tools/GameFolder.sh).
 # Needs Tools/Analysis/Data (committed: Functions.json and Exceptions.json, made by Ghidra from GOG's
-# gorky17.exe, which the chosen game must be; Tools/Analysis/Scripts/AnalysisData.sh) and clang; for FFmpeg's first build curl, shasum, tar and make (all part of macOS
+# gorky17.exe, which the chosen game must be; Tools/Analysis/Scripts/AnalysisData.sh) and clang; for the downloads and FFmpeg's first build curl, shasum, tar and make (all part of macOS
 # and its command line tools).
 #
 # FFmpeg: the minimal, LGPL-only FFmpeg the game's videos need (Decisions.md, "Runtime"):
@@ -50,6 +51,11 @@
 #
 # The libraries' install name is @rpath/<name>, so the program finds them wherever it ships them
 # (they stay separate files the user can replace with their own FFmpeg build, as the LGPL asks).
+#
+# The upscaling models (`--upscale-model`; Source/Runtime/src/render/upscale_model/network.rs) are files of weights
+# by Philip Hofmann, from his pages on huggingface.co, each from one revision and checked against the SHA-256 recorded
+# below. They are safetensors files, which hold only names and numbers and no code; his .pth files can run code when
+# loaded and are never used. The game runs without them, so a failed download only leaves the model out.
 set -euo pipefail
 
 FFMPEG_VERSION=9.0.2
@@ -71,6 +77,16 @@ FFMPEG_CONFIGURE=(
     --install-name-dir=@rpath
 )
 
+# File, its page and revision, its path there, SHA-256.
+UPSCALE_MODELS=(
+    # CC-BY-4.0
+    "4xNomosWebPhoto_RealPLKSR.safetensors 4xNomosWebPhoto_RealPLKSR 49d5da19489e645e870eb076ea84815471f27ef4 4xNomosWebPhoto_RealPLKSR.safetensors 9be0228f98156a100d6636d99b373ed2785b999723f9adc4cca504329ab157f2"
+    # Apache-2.0
+    "4x_NERVE_OTF_gan.safetensors NERVE f61758b67f7fd14b778f4ce93fc2694d2295b3a9 models/4x_NERVE_OTF_gan.safetensors b1c0c041293ec0d327ee3b59253cd27177190c403760fe1f0e8f88084e6a2faf"
+    # CC-BY-4.0
+    "4xNomosUni_span_multijpg.safetensors 4xNomosUni_span_multijpg eb7c9845fb088203dcc9b5d94735c2a5f6b6213a 4xNomosUni_span_multijpg.safetensors 3bedff643a1ba51b12e0174ebca62649a930ae3e7b0868be9706d8659d4d32a2"
+)
+
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 launcher_only=false
@@ -87,7 +103,7 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$build" ] || { build=Build; [ $profile = release ] || build=Build/Final; }
 
-build_launcher() {  # step 7, alone with --launcher-only (the launcher needs no game folder)
+build_launcher() {  # step 8, alone with --launcher-only (the launcher needs no game folder)
     mkdir -p "$build"
     echo "== The launcher (Source/Launcher)"
     cargo build --profile "$profile" --offline --manifest-path Source/Launcher/Cargo.toml
@@ -276,6 +292,31 @@ build_ffmpeg() (
 
 echo "== FFmpeg (for the videos)"
 build_ffmpeg "$build"
+
+echo "== The upscaling models"
+sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
+mkdir -p Data/Upscalers
+for model in "${UPSCALE_MODELS[@]}"; do
+    read -r file page revision path expected <<< "$model"
+    file="Data/Upscalers/$file"
+    if [ -f "$file" ] && [ "$(sha "$file")" = "$expected" ]; then
+        echo "$file: up to date"
+        continue
+    fi
+    if ! curl --fail --location --proto '=https' --silent --show-error --output "$file.part" "https://huggingface.co/Phips/$page/resolve/$revision/$path"; then
+        rm -f "$file.part"
+        echo "warning: $file: not downloaded; the game runs without this model" >&2
+        continue
+    fi
+    actual="$(sha "$file.part")"
+    if [ "$actual" != "$expected" ]; then
+        rm -f "$file.part"
+        echo "SHA-256 mismatch for $file: $actual, expected $expected" >&2
+        exit 1
+    fi
+    mv -f "$file.part" "$file"
+    echo "$file: downloaded, SHA-256 ok"
+done
 
 echo "== The program: the Rust runtime linked with game.o, native.o and FFmpeg"
 # "Compiling runtime" covers both compiling the changed Rust code and linking the program.

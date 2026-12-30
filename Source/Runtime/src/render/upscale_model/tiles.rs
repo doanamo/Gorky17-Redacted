@@ -1,6 +1,6 @@
 //! A picture cut into the tiles the network is given, and their results put together.
 //!
-//! The network's group normalization works on the whole picture it gets, so a tile overlaps its
+//! A network knows nothing beyond the picture it gets, and Nomos's group normalization works on all of it, so a tile overlaps its
 //! neighbours by twice `EDGE`, faded over the middle half. A part of a picture made again (a frame of the
 //! animated scenery on its map) takes the picture's own tiles: only then it meets the rest.
 

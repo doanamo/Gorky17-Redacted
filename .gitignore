@@ -18,6 +18,9 @@
 # Battle replays the running game records (testing/battle_replay): the player's, never tracked
 /Replays
 
+# The upscaling models the build downloads (Source/Build.sh)
+/Data/Upscalers/
+
 # Generated C and binaries
 /Build/
 

@@ -73,10 +73,11 @@
 //!   --scenery-pictures <folder>  Metal (a study): the locations' scenery, animated too, from
 //!                      pictures upscaled outside the game, where the folder has one; where not, the scenery's own
 //!                      colours are written there to make it from (render/scenery_pictures.rs)
-//!   --upscale-model <file>  Metal (a study): the locations' maps and animated scenery, the objects' and
-//!                      units' textures, the items' icons and the portraits made finer by the model
-//!                      4xNomosWebPhoto_RealPLKSR, its safetensors file, in the time the game's frames
-//!                      leave free, and faded in when done; kept in Saves/Cache (render/nomos/)
+//!   --upscale-model <nomos|nerve|span>  Metal (a study): the locations' maps and animated scenery, the
+//!                      objects' and units' textures, the items' icons and the portraits made finer by
+//!                      this model, in the time the game's frames leave free, and faded in when done; kept in
+//!                      Saves/Cache, each model's apart. nomos: the most detail; nerve: near it for about a
+//!                      quarter of the time; span: softer, by far the fastest (render/upscale_model/)
 //!   --upscale-model-on <gpu|cpu|both>  what runs that model (default gpu); the picture is the same. both: the
 //!                      GPU, and the CPU too while the GPU has little time
 //!   --log-upscale-model  a line for each picture made, and one a second: the game's frames, what they leave free
@@ -505,10 +506,10 @@ pub struct State {
     pub dump_textures: Option<std::path::PathBuf>,
     /// --scenery-pictures FOLDER: a study (render/scenery_pictures.rs): scenery upscaled outside the game.
     pub scenery_pictures: Option<std::path::PathBuf>,
-    /// --upscale-model FILE: a study (render/nomos/): the pictures made finer by a model while the game runs, on the GPU, the
+    /// --upscale-model NAME: a study (render/upscale_model/): the pictures made finer by a model while the game runs, on the GPU, the
     /// processor or both (--upscale-model-on).
-    pub upscale_model: Option<std::path::PathBuf>,
-    pub upscale_model_on: render::nomos::On,
+    pub upscale_model: Option<render::upscale_model::Model>,
+    pub upscale_model_on: render::upscale_model::On,
     /// --log-objects FIRST-LAST: a study, the objects' changed fields per drawing (testing/studies.rs).
     pub log_objects: Option<(u64, u64)>,
     /// --no-keep-chest-ammo: ammo taken from a chest is lost when the hero has no stack of it, as in
@@ -1415,11 +1416,17 @@ fn game() {
         log_slivers: flag("--log-slivers"),
         dump_textures: value("--dump-textures").map(std::path::PathBuf::from),
         scenery_pictures: value("--scenery-pictures").map(std::path::PathBuf::from),
-        upscale_model: value("--upscale-model").map(std::path::PathBuf::from),
+        upscale_model: value("--upscale-model").and_then(|name| {
+            let model = render::upscale_model::Model::by_name(&name);
+            if model.is_none() {
+                eprintln!("gorky17: warning: --upscale-model {name}: not one of {}", render::upscale_model::Model::ALL.map(|m| m.name()).join(", "));
+            }
+            model
+        }),
         upscale_model_on: match value("--upscale-model-on").as_deref() {
-            Some("cpu") => render::nomos::On::Processor,
-            Some("both") => render::nomos::On::Both,
-            _ => render::nomos::On::Gpu,
+            Some("cpu") => render::upscale_model::On::Processor,
+            Some("both") => render::upscale_model::On::Both,
+            _ => render::upscale_model::On::Gpu,
         },
         log_objects: value("--log-objects").and_then(|v| testing::studies::parse_range(&v)),
         original_chests: !on("--keep-chest-ammo"),
@@ -1583,8 +1590,8 @@ fn game() {
 
     game::menus::console::check_level(flag("--level"));
 
-    if let Some(model) = &state().upscale_model {
-        render::nomos::set_up(model, state().upscale_model_on, &state().files.saves_folder().join("Cache"), flag("--log-upscale-model"));
+    if let Some(model) = state().upscale_model {
+        render::upscale_model::set_up(model, &port_folder().join("Data/Upscalers"), state().upscale_model_on, &state().files.saves_folder().join("Cache"), flag("--log-upscale-model"));
     }
 
     // The first thread: data block and stack; then the entry point, as if called.

@@ -17,6 +17,7 @@
 # space until one side changes; the worktree's copy is its own, never shared). Only what the build
 # checks before reusing is cloned, so a stale or different clone is simply rebuilt:
 #   Build/Downloads               the FFmpeg tarball (checked by its SHA-256)
+#   Data/Upscalers                the upscaling models (checked by their SHA-256)
 #   Build/FFmpeg                  FFmpeg's libraries (reused only if BuildSettings.txt matches)
 #   Build/Objects                 compiled objects (reused only if each one's content key matches)
 #   */target                      cargo's build folders of the runtime, launcher, recompiler and bindings
@@ -86,6 +87,7 @@ clone_one() {  # clones $main/$1 to $1 (APFS clone, file dates kept) if it exist
     fi
 }
 clone_one Build/Downloads
+clone_one Data/Upscalers
 clone_one Build/FFmpeg
 clone_one Build/Objects
 clone_one Source/Runtime/target

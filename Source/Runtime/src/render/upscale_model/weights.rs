@@ -1,9 +1,9 @@
-//! The model's weights: read from the author's safetensors file, and brought into the forms the
+//! A network's weights: read from the author's safetensors file, and brought into the forms the
 //! engines multiply by (Winograd's for the 3×3 convolutions, the Fourier transform's for the 17×17).
 
 use super::fourier::{Complex, LANES, SIDE, transform_square};
 
-/// The channels the features have, and those the large convolution takes of them.
+/// The channels Nomos's features have, and those its large convolution takes of them.
 pub const FEATURES: usize = 64;
 pub const LARGE: usize = 16;
 /// The large convolution's side.
@@ -14,9 +14,9 @@ pub const GROUPS: usize = 4;
 pub const SCALE: usize = 4;
 /// The last convolution's channels: every fine pixel's red, then green, then blue.
 pub const OUTPUTS: usize = 3 * SCALE * SCALE;
-const BLOCKS: usize = 28;
 
 /// A convolution: `weight` by output, then input channel, then the kernel's rows.
+#[derive(Clone)]
 pub struct Conv {
     pub from: usize,
     pub to: usize,
@@ -24,62 +24,55 @@ pub struct Conv {
     pub bias: Vec<f32>,
 }
 
-/// One of the network's blocks: its layers in their order.
-pub struct Block {
-    pub widen: Conv,
-    pub narrow: Conv,
-    pub large: Conv,
-    pub attention: Conv,
-    pub refine: Conv,
-    pub norm_weight: Vec<f32>,
-    pub norm_bias: Vec<f32>,
+/// A safetensors file: the header's length, the header (JSON: each name's type, shape and place), the numbers.
+pub struct File<'a> {
+    header: &'a str,
+    data: &'a [u8],
 }
 
-pub struct Weights {
-    pub first: Conv,
-    pub blocks: Vec<Block>,
-    pub last: Conv,
-}
-
-impl Weights {
-    /// From the file's bytes: the header's length, the header (JSON: each name's type, shape and place),
-    /// the numbers. None if it is not this model's.
-    pub fn read(file: &[u8]) -> Option<Weights> {
-        let length = usize::try_from(u64::from_le_bytes(file.get(..8)?.try_into().ok()?)).ok()?;
-        let header = std::str::from_utf8(file.get(8..length.checked_add(8)?)?).ok()?;
-        let data = &file[8 + length..];
-        let values = |name: String, shape: &[usize]| -> Option<Vec<f32>> {
-            let entry = header.split_once(&format!("\"{name}\":{{"))?.1.split_once('}')?.0;
-            let numbers = |key: &str| -> Option<Vec<usize>> {
-                entry.split_once(&format!("\"{key}\":["))?.1.split_once(']')?.0.split(',').map(|v| v.trim().parse().ok()).collect()
-            };
-            let place = numbers("data_offsets")?;
-            if !entry.contains("\"dtype\":\"F32\"") || numbers("shape")? != shape || place.len() != 2 {
-                return None;
-            }
-            let bytes = data.get(place[0]..place[1])?;
-            (bytes.len() == shape.iter().product::<usize>() * 4).then(|| bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect())
-        };
-        let conv = |name: String, from: usize, to: usize, side: usize| {
-            Some(Conv { from, to, weight: values(format!("{name}.weight"), &[to, from, side, side])?, bias: values(format!("{name}.bias"), &[to])? })
-        };
-        let block = |i: usize| {
-            Some(Block {
-                widen: conv(format!("feats.{i}.channel_mixer.0"), FEATURES, 2 * FEATURES, 3)?,
-                narrow: conv(format!("feats.{i}.channel_mixer.2"), 2 * FEATURES, FEATURES, 3)?,
-                large: conv(format!("feats.{i}.lk.conv"), LARGE, LARGE, LARGE_SIDE)?,
-                attention: conv(format!("feats.{i}.attn.f.0"), FEATURES, FEATURES, 3)?,
-                refine: conv(format!("feats.{i}.refine"), FEATURES, FEATURES, 1)?,
-                norm_weight: values(format!("feats.{i}.norm.weight"), &[FEATURES])?,
-                norm_bias: values(format!("feats.{i}.norm.bias"), &[FEATURES])?,
-            })
-        };
-        Some(Weights {
-            first: conv("feats.0".into(), 3, FEATURES, 3)?,
-            blocks: (1..=BLOCKS).map(block).collect::<Option<_>>()?,
-            last: conv("feats.30".into(), FEATURES, OUTPUTS, 3)?,
-        })
+impl File<'_> {
+    pub fn open(bytes: &[u8]) -> Option<File<'_>> {
+        let length = usize::try_from(u64::from_le_bytes(bytes.get(..8)?.try_into().ok()?)).ok()?;
+        let end = length.checked_add(8)?;
+        Some(File { header: std::str::from_utf8(bytes.get(8..end)?).ok()?, data: bytes.get(end..)? })
     }
+
+    fn entry(&self, name: &str) -> Option<&str> {
+        Some(self.header.split_once(&format!("\"{name}\":{{"))?.1.split_once('}')?.0)
+    }
+
+    /// The numbers called `name`, in single or half precision. None if they aren't there in this shape.
+    pub fn values(&self, name: &str, shape: &[usize]) -> Option<Vec<f32>> {
+        let entry = self.entry(name)?;
+        let numbers = |key: &str| -> Option<Vec<usize>> {
+            entry.split_once(&format!("\"{key}\":["))?.1.split_once(']')?.0.split(',').map(|v| v.trim().parse().ok()).collect()
+        };
+        let &[from, to] = numbers("data_offsets")?.as_slice() else { return None };
+        let bytes = self.data.get(from..to)?;
+        let values: Vec<f32> = if entry.contains("\"dtype\":\"F32\"") {
+            bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
+        } else if entry.contains("\"dtype\":\"F16\"") {
+            bytes.as_chunks::<2>().0.iter().map(|b| from_half(u16::from_le_bytes(*b))).collect()
+        } else {
+            return None;
+        };
+        (numbers("shape")? == shape && values.len() == shape.iter().product::<usize>()).then_some(values)
+    }
+
+    /// A convolution; without a bias in the file it is nothing.
+    pub fn conv(&self, name: &str, from: usize, to: usize, side: usize) -> Option<Conv> {
+        let bias = format!("{name}.bias");
+        let bias = if self.entry(&bias).is_some() { self.values(&bias, &[to])? } else { vec![0.0; to] };
+        Some(Conv { from, to, weight: self.values(&format!("{name}.weight"), &[to, from, side, side])?, bias })
+    }
+}
+
+/// A half-precision number.
+fn from_half(v: u16) -> f32 {
+    let size = (v & 0x7fff) as u32;
+    // The exponent's zero moved from 15 to 127; below the smallest normal number, steps of 2⁻²⁴.
+    let size = if size < 0x400 { size as f32 / 16_777_216.0 } else { f32::from_bits((size << 13) + (112 << 23)) };
+    if v & 0x8000 != 0 { -size } else { size }
 }
 
 /// Winograd's convolution F(4×4, 3×3): a square of `POINTS`×`POINTS` pixels gives `STEP`×`STEP` of the

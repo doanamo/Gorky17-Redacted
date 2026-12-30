@@ -231,13 +231,22 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     picture where it changes nothing; how far it differs is its shape. That way unchanged parts neither show a seam nor
     flicker. In the original's art `01_port`'s fire at 1504, 606 lies about 3 pixels beside the map: sharper pictures
     show the edges of its rectangle more.
-  - **In the game itself** (`--upscale-model FILE`, `render/nomos/`): the same network without a library, on the GPU or
-    the CPU (`--upscale-model-on`), from the author's safetensors file. Nearly all its work
+  - **In the game itself** (`--upscale-model <nomos|nerve|span>`, `render/upscale_model/`): the network without a library, on the
+    GPU or the CPU (`--upscale-model-on`), from the author's safetensors file in `Data/Upscalers/`, which `Source/Build.sh`
+    downloads. `network.rs` writes each network down as a list of layers, which both engines run. The three, all Philip Hofmann's:
+    - **`nomos`** (4xNomosWebPhoto_RealPLKSR, CC-BY-4.0): the most detail, and the most invented.
+    - **`nerve`** (4x_NERVE_OTF_gan, Apache-2.0): about a quarter of the work, as clean along edges, with fewer cracks on cobbles;
+      grilles and gratings come out as slanted scratches.
+    - **`span`** (4xNomosUni_span_multijpg, CC-BY-4.0): about a tenth, clean but softer, little detail added. Its file holds each
+      convolution twice: `eval_conv`, the one meant for running it, is out of date and gives noise; the branches it is trained with, joined, are right.
+    - **Not used:** 4xNomos2_hq_mosr is little faster than `nomos` and, trained on clean pictures, sharpens the maps' JPEG blocks
+      and speckles them; 2xNomosUni_compact_multijpg is hardly faster than `span`, softer, and only 2×.
+  - **How they are run:** nearly all the work
     is convolutions, and both engines take the same two exact shortcuts: Winograd's F(4×4, 3×3) for the 3×3 ones, a
     quarter of the multiplications, and the Fourier transform for the 17×17 ones, about an eightieth. On the GPU the
     multiplications are then the smaller part and the order in memory decides: what neighbouring threads read has to
     lie together. Half precision is enough there (Winograd's points in full precision gain nothing). The CPU's result is
-    Core ML's to within 2 of 255, the GPU's rarely 10 off.
+    that of Apple's engines to within 2 of 255 (NERVE's but for a tile's outermost pixels, which its margin covers), the GPU's rarely 10 off.
   - **MetalFX first, then the model** (`finer.rs`): nothing waits for it. What is drawn shows MetalFX's upscale and asks for
     the model's; once that is there the shaders mix it in over two seconds, and it replaces MetalFX's. One kept from an
     earlier game only has to be read: a map while its location loads, the others faded in quickly. The model gives colours
@@ -247,8 +256,8 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
       the two looks.
     - **Objects' and units' textures**: those without alpha, up to 256 pixels a side, drawn solid, once they no longer change.
     - **Items' icons and portraits**, where the window draws them enlarged.
-  - **What it made is kept** in `Saves/Cache/`, a folder for each kind and a file a picture, named by its colours, the
-    model's file and `MADE` (`cache.rs`): raise `MADE` when the engines change the picture. Packed without loss to about
+  - **What it made is kept** in `Saves/Cache/`, a folder for each model, in it one for each kind, and a file a picture, named by its
+    colours, the model's file and `MADE` (`cache.rs`): raise `MADE` when the engines change the picture. Packed without loss to about
     half of 3 bytes a pixel, a file is read far faster than its picture is made, and a damaged one is made again. Nothing
     removes files no longer used.
   - **In the background** (`queue.rs`): the pictures are made while the game runs, at 120, 60 or 30 frames a second, in what
@@ -269,8 +278,8 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
       of megabytes in `01_port`.
   - **General libraries don't do this:** Burn computes the convolutions plainly and took four times as long as our GPU
     engine, and Core ML is only about a quarter faster than it.
-  - **A tile's size and place change its result** a little, as the group normalization works on the whole tile: a part made
-    again must use the map's own tiles.
+  - **A tile's size and place change `nomos`'s result** a little, as its group normalization works on the whole tile: a part made
+    again must use the map's own tiles. The other two see no further than about 32 pixels.
   - **Apple's low-latency scaler** (VideoToolbox, macOS 26) is softer than MetalFX, with stair-steps and halos.
 - **Kept the game's blits:** F1's original look and the Software Renderer (the original's way, on the CPU),
   `--no-skip-empty-locks`, the zoom with `--no-sharp-zoom`, the camera's row spans (`+0x40`, set by nothing seen), and

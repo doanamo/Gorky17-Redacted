@@ -244,8 +244,8 @@ fn draw_sprite(sprite: BackgroundSprite, renderer: &mut Renderer, (t, z): (Mem, 
 }
 
 /// The model's pictures of a background sprite's frames `numbers`, and their weight (finer_frames.rs).
-fn finer_frames(sprite: BackgroundSprite, set: SpriteSet, numbers: [u32; 2], at: [i32; 2], map_ready: bool) -> Option<([crate::render::nomos::finer::Texture; 2], f32)> {
-    if !crate::render::nomos::on() {
+fn finer_frames(sprite: BackgroundSprite, set: SpriteSet, numbers: [u32; 2], at: [i32; 2], map_ready: bool) -> Option<([crate::render::upscale_model::finer::Texture; 2], f32)> {
+    if !crate::render::upscale_model::on() {
         return None;
     }
     let camera = CAMERA;

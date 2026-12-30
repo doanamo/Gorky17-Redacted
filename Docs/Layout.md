@@ -22,12 +22,13 @@ Every folder and script. `Project.md` has the short map and the everyday command
 | `Data/text_localization.txt` | The port's own texts in the six GOG languages and its corrections of the game's texts, built into the program (`Runtime/Interface.md`, "The port's own texts") | Yes |
 | `Data/enemy_damage.txt` | The enemy attack damage table, built into the program (`enemy_damage.rs`) | Yes |
 | `Data/Fonts/` | The fonts the port draws with, built into the program: the replacements for the game's pixel fonts, its caption pictures and its 3D battle font, each in its own folder with its licence (Jura, Josefin Sans, TT2020, Oswald) | Yes |
+| `Data/Upscalers/` | The upscaling models' files (`--upscale-model`), which `Source/Build.sh` downloads and checks | Never |
 | `Source/SaveFile/` | The saves' archives (`3 - Lab.sav`: the game's files of a save in one zip), their names, the packing of the original's loose saves; shared by the runtime and the launcher | Yes |
 | `Source/Settings/` | Every setting defined in code (`table.rs`: section, default, kind, description), shared by the runtime and the launcher; reads and writes the player's `Saves/Settings.ini`; also tells the game's language (`release.rs`) | Yes |
 | `Source/Launcher/` | The launcher (Rust, egui): the settings in tabs and sections that open, with a revert per setting and section, the game and soundtrack folders checked, Play, Continue, the battle replays (`Runtime/Settings.md`, "The launcher") | Yes |
 | `Source/Verify/` | `TestRuntime.sh`; input scripts in `Inputs/`; bug repros in `Repro/`; profiling, comparison and study runs in `Measure/` | Yes |
 | `Source/Version.txt` | The port's version, its one source: `settings::VERSION` reads it for the game's and the launcher's title bars | Yes |
-| `Source/Build.sh` | Builds the game and the launcher: recompile, compile, FFmpeg, runtime, launcher; skips what is up to date | Yes |
+| `Source/Build.sh` | Builds the game and the launcher: recompile, compile, FFmpeg, the upscaling models, runtime, launcher; skips what is up to date | Yes |
 | `RunGame.sh` | Builds when anything changed, then runs `Build/Game` with the given options | Yes |
 | `RunLauncher.sh` | Builds when anything changed, then runs `Build/Launcher` | Yes |
 | `README.md` | The project's introduction (the user writes it; leave it to them) | Yes |

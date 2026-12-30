@@ -1,12 +1,12 @@
-//! The animated scenery's frames made finer by the model (nomos/). Every frame of a background sprite is asked for as it
+//! The animated scenery's frames made finer by the model (upscale_model/). Every frame of a background sprite is asked for as it
 //! lies on the map, so that it meets the map's finer picture without a seam. They are shown only together, once all are
 //! there and the map's own is: one by one, an animation would jump between the two looks. Until then, and while they fade
 //! in, the usual ones are drawn, whose shapes stay (renderer.rs, `plane_sprite`).
 //!
 //! Scenery that moves (the observatory's bridge) keeps the frames made where it first stood still.
 
-use super::nomos::finer::{self, Finer, Kind, Texture};
-use super::nomos::tiles::Source;
+use super::upscale_model::finer::{self, Finer, Kind, Texture};
+use super::upscale_model::tiles::Source;
 use bridge::location::BackgroundSprite;
 use bridge::sprites::SpriteSet;
 use std::collections::HashMap;
@@ -43,7 +43,7 @@ pub struct Map<'a> {
 /// The finer pictures of `sprite`'s frames `numbers` (now and before), drawn with their corner at `at`, and their weight.
 /// `frame`: the size and the colours of a frame by its number (None: empty). `map_ready`: the map's own is shown.
 pub fn textures(sprite: (BackgroundSprite, SpriteSet), numbers: [u32; 2], at: [i32; 2], map: Map, map_ready: bool, frame: impl Fn(u32) -> Option<((usize, usize), Arc<Vec<u32>>)>) -> Option<([Texture; 2], f32)> {
-    if !super::nomos::on() {
+    if !super::upscale_model::on() {
         return None;
     }
     let mut all = ALL.lock().unwrap_or_else(|e| e.into_inner());
@@ -70,7 +70,7 @@ pub fn textures(sprite: (BackgroundSprite, SpriteSet), numbers: [u32; 2], at: [i
     }
     if f.whole.is_none() && map_ready && f.asked.iter().flatten().all(|a| a.now().is_some()) {
         f.whole = Some((Instant::now(), f.asked.iter().flatten().all(Finer::was_kept)));
-        super::nomos::log(|| format!("the animated scenery at {},{} fades in, {count} frames", at[0], at[1]));
+        super::upscale_model::log(|| format!("the animated scenery at {},{} fades in, {count} frames", at[0], at[1]));
     }
     let (since, kept) = f.whole?;
     let texture = |i: u32| Some(f.asked.get(i as usize)?.as_ref()?.now()?.0.clone());

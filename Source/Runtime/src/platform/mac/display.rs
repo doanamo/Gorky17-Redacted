@@ -60,8 +60,8 @@ use objc2_metal::{
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use crate::render::fonts::Shown;
-use crate::render::nomos::finer::{self, Finer};
-use crate::render::nomos::tiles::Source;
+use crate::render::upscale_model::finer::{self, Finer};
+use crate::render::upscale_model::tiles::Source;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -2052,7 +2052,7 @@ impl Gpu {
 
     /// The model's picture of a look drawn enlarged at `out` pixels, and its weight, once it is there: asked for at its first drawing.
     fn finer(look: &crate::render::pictures::Look, out: (usize, usize)) -> Option<(Retained<ProtocolObject<dyn MTLTexture>>, f32)> {
-        if !look.by_model || !crate::render::nomos::on() {
+        if !look.by_model || !crate::render::upscale_model::on() {
             return None;
         }
         let size = look.source_size(out);
@@ -2653,7 +2653,7 @@ impl Presenter {
         if let Some(commands) = commands {
             if let (Some(n), Ok(metal)) = (number, metal()) {
                 commands.encodeSignalEvent_value(ProtocolObject::from_ref(&*metal.done), n);
-                crate::render::nomos::headroom::window_committed(n);
+                crate::render::upscale_model::headroom::window_committed(n);
             }
             commands.commit();
             if presented && crate::testing::fps_overlay::enabled() {
