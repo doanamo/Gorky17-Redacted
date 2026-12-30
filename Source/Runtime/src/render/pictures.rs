@@ -70,8 +70,12 @@ pub struct Look {
     pub by_model: Option<Kind>,
 }
 
+/// Colours and shape as `upscaler_input` makes them: BGRA 8 each.
+pub type Ready = (Vec<u8>, Vec<u8>);
+
 /// A look's finer picture: a hero's small frame cut from the dialogue frame (portraits.rs), an
-/// item's icon and its shadow from the item's large picture (item_icons.rs).
+/// item's icon and its shadow from the item's large picture (item_icons.rs), a status icon's and a
+/// cursor's new drawing (status_icons.rs, cursors.rs).
 pub struct Detail {
     pub frame: Arc<Frame>,
     /// A soft shadow's alpha per pixel, as `Look::alpha`.
@@ -80,8 +84,18 @@ pub struct Detail {
     /// fewer than it has; else only where it gives at least those.
     pub reduces: bool,
     /// Its colours and shape as `upscaler_input` makes them, when it has finer ones than `frame`
-    /// and `alpha` (enemy_pictures.rs).
-    pub ready: Option<(Vec<u8>, Vec<u8>)>,
+    /// and `alpha` (enemy_pictures.rs, paint.rs).
+    pub ready: Option<Ready>,
+}
+
+impl Detail {
+    /// One of our own drawings, `width` × `height`.
+    pub fn drawn(ready: Ready, (width, height): (usize, usize)) -> Detail {
+        // For the look's key; the window draws `ready`.
+        let pixel = |(c, s): (&[u8; 4], &[u8; 4])| (s[0] > 0).then_some((c[2] as u16 >> 3) << 11 | (c[1] as u16 >> 2) << 5 | c[0] as u16 >> 3);
+        let pixels = ready.0.as_chunks::<4>().0.iter().zip(ready.1.as_chunks::<4>().0).map(pixel).collect();
+        Detail { frame: Arc::new(Frame { width, height, pixels }), alpha: None, reduces: true, ready: Some(ready) }
+    }
 }
 
 impl Look {
@@ -144,10 +158,12 @@ static LOOKS: LazyLock<Mutex<HashMap<usize, (Arc<Frame>, Arc<Look>)>>> = LazyLoc
 const MAX_LOOKS: usize = 2048;
 
 /// The look of `set`'s `frame` (decoded `f`) when it is one drawn again in any picture, read or
-/// not: a defeated enemy's picture, a portrait or an item's icon.
+/// not: a defeated enemy's picture, a portrait, an item's icon or a status icon.
 pub fn special(set: SpriteSet, frame: u32, f: &Arc<Frame>) -> Option<Arc<Look>> {
     let enemy = crate::render::enemy_pictures::look(set, frame, f);
-    enemy.or_else(|| crate::render::portraits::look(set, frame, f)).or_else(|| crate::render::item_icons::look(set, frame, f))
+    enemy.or_else(|| crate::render::portraits::look(set, frame, f))
+        .or_else(|| crate::render::item_icons::look(set, frame, f))
+        .or_else(|| crate::render::status_icons::look(set, frame, f))
 }
 
 /// `frame`'s look, made by `make` the first time.
@@ -170,11 +186,14 @@ pub fn plain(frame: &Arc<Frame>) -> Arc<Look> {
 }
 
 /// The look of `set`'s `frame` (decoded `f`) if it is one of the interface's, or an item's large picture, and the model makes
-/// it finer. None for the cursor, and for a portrait or an icon that isn't to be drawn again (`special`).
+/// it finer; or the cursor's, where the game draws it itself. None for a portrait or an icon that isn't to be drawn again (`special`).
 pub fn interface(set: SpriteSet, frame: u32, f: &Arc<Frame>) -> Option<Arc<Look>> {
+    if MOUSE_SPRITES.get() == Some(set) {
+        return crate::render::cursors::look(frame, f);
+    }
     let kind = match crate::render::item_icons::is_large(set, frame) {
         true => Kind::ItemIcons,
-        false if MOUSE_SPRITES.get() == Some(set) || crate::render::portraits::is_portrait(set) || crate::render::item_icons::is_item(set) => return None,
+        false if crate::render::portraits::is_portrait(set) || crate::render::item_icons::is_item(set) => return None,
         false => Kind::Interface,
     };
     crate::render::upscale_model::on(kind).then(|| look(f, || whole_look(f, kind)))

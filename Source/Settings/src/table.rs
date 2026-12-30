@@ -300,7 +300,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "upscale-cursor",
         default: "true",
         kind: Kind::Switch,
-        description: "Draws the mouse cursor enlarged and smoothed by MetalFX, separately from the interface. Off: the game's pixels as crisp blocks.",
+        description: "Draws the mouse cursors anew at the screen's resolution, with smooth edges: the crosshairs and other plain shapes redrawn, the pointer and the hands upscaled along their edges. Off: the game's pixels as crisp blocks.",
     },
     Setting {
         section: "Picture",
@@ -315,6 +315,13 @@ pub const SETTINGS: &[Setting] = &[
         default: "true",
         kind: Kind::Switch,
         description: "Draws the items' icons (the inventory, the battle panel, the item list) from the large pictures the inventory shows for a selected item, with more detail. Off: the game's small icons.",
+    },
+    Setting {
+        section: "Picture",
+        name: "detailed-status-icons",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Draws the icons of armour classes and immunities (the units' cards in battle, the weapons' tooltips) anew, with smooth shapes in the game's style. Off: the game's small icons.",
     },
     Setting {
         section: "Picture",

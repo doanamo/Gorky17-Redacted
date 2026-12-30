@@ -334,7 +334,7 @@ impl App {
         let size = w.inner_size();
         let pixels_per_point = w.scale_factor();
         let scale = crate::platform::mac::display::fit(size.width, size.height).3 as f64 / crate::platform::mac::display::HEIGHT as f64;
-        let empty = crate::platform::mac::cursor::Picture { width: 1, height: 1, hot_x: 0, hot_y: 0, pixels: vec![None] };
+        let empty = crate::platform::mac::cursor::Picture { width: 1, height: 1, hot_x: 0, hot_y: 0, pixels: vec![None], number: None };
         let picture = self.cursor.as_ref().unwrap_or(&empty);
         let upscaled = if crate::state().upscale_cursor { crate::platform::mac::cursor::upscaled(picture, scale) } else { None };
         let (pw, ph, rgba) = upscaled.unwrap_or_else(|| crate::platform::mac::cursor::scale(picture, scale));

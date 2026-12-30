@@ -11,11 +11,19 @@
 - **The game draws its cursor into the frame** (sprite set `mouse.spr`), so it lags a frame; by default the port takes
   those draws and shows them as the Mac's cursor instead (`cursor.rs`). Deterministic and background runs keep the
   game's. In cutscenes the game draws none (`cursor::visible`; `--trace-cursor`).
-- **Its picture** is made for the window's scale whenever the cursor or the scale changes: upscaled by MetalFX
-  (`upscale-cursor`) the way the interface's pictures are (`pictures::upscaler_input`: colours spread, shape into the
-  alpha), once for each picture and scale, waiting for the GPU (a few cursors of at most 45×45); else, and at 1× or
-  below, each screen pixel the area-weighted average of the game pixels it covers. Background runs have no Mac cursor,
-  so the unit test on `mouse.spr` checks the upscale.
+- **Its picture** is made for the window's scale whenever the cursor or the scale changes (`upscale-cursor`,
+  `render/cursors.rs`), from one 8 times the game's size, made once; without it, and at 1× or below, each screen pixel is the
+  area-weighted average of the game pixels it covers. MetalFX and the AI upscaler's models keep the steps of so small a
+  picture's edges: the models are trained on photographs, noisy, blurred or compressed, where a step is detail. The models made for
+  sprites (4x SGI, NXbrz, Rebout Blend) have licences the port can't use (GPL, non-commercial), most as `.pth` only.
+  - **Plain shapes are drawn** (`cursors/drawing.rs`, with `paint.rs`): the crosshairs (frames 1 and 7 to 16; the red part of
+    the ring grows against the clock with the hit's efficiency, 7 is out of reach), the gears (2), the open door (4),
+    the arrow beside the taking hand (5) and the medical cross (6). A frame of another size than the known one is upscaled.
+  - **The pointer (0) and the hands (3, 5) are upscaled along their edges** (`cursors/smooth.rs`: coherence-enhancing
+    filtering; the shape goes through it with the colours). It rounds the corners of straight shapes, so it suits only
+    organic ones.
+  - Background runs have no Mac cursor, and the window draws the same pictures where the game draws its cursor; with
+    `--hardware-cursor` they have one, seen in F2's pictures. Check: `BattleCursors.txt`.
 - **The main menu's cursor is a 3D lens flare**, not a sprite; it stays the game's.
 - **Check:** the only mismatch between predicted and drawn cursor pixels is during the game's own fade after loading a
   save (`--no-loading-fade`), which darkens the cursor too; the port's fade leaves the game's picture as it is. `cursor`
@@ -380,8 +388,8 @@
   upscaled once ("The interface drawn on the GPU"). Where the pass is painted instead (`--no-gpu-interface`,
   `--no-upscale-interface`, the original look) it is sharp, and at a render scale its pixels also go to the window as a
   layer at the window's resolution (`interface_layer`).
-- **The AI upscaler** (`ai-upscaled-interface`) makes every sprite of common's sprite.dat finer but the pointer, the
-  letters and the captions. Over the 3D scene its picture takes MetalFX's place in the sprite's look. On the other
+- **The AI upscaler** (`ai-upscaled-interface`) makes every sprite of common's sprite.dat finer but the letters, the
+  captions, and the cursors and status icons, which are drawn anew ("The cursor", "The status icons"). Over the 3D scene its picture takes MetalFX's place in the sprite's look. On the other
   screens each whole sprite, the 640×480 background too, is noted, taken out and drawn again as a portrait is
   (`portraits::draw_interface`; "The portraits drawn again"); one drawn in part (a bar) stays in the picture MetalFX
   upscales whole. The menu's own background is left out, as the menu's 3D lies over it. Made apart, the panel's pieces still join without a seam.
@@ -454,6 +462,17 @@
 - **Checking:** `InventoryBadges.txt` (frames 240 and 300, the item list at 1200), `InventoryDrag.txt` (340) and, at 854
   with `--no-wide-menu`, `WideInventoryBadges.txt`, with ReproBattle.sh, `--metal-scale 4 --save-screens`, against
   `--no-detailed-item-icons`; `--repair-items "180;weapon cw_axe.s Sullivan"` adds an item to look at.
+
+## The status icons
+- **The original's:** frames 2 to 11 of fighterinfo.spr (0 and 1 are the health bar), 16×16 each: the immunities (a flame,
+  a bolt, an ear, a coil around a rod, a snowflake, a cloud with three Zs and a spray can: the bestiary's slots in order, so 1 is fire, 5
+  freezing and 6 the tranquilizer), then the shields of the armour classes light, medium and heavy. At 16 pixels an upscaler finds no shape: MetalFX rounds the pixels' corners and the
+  models change little but the shields' and the ear's colours.
+- **Port** (`render/status_icons.rs`, its `drawing.rs`, `paint.rs`): our own drawings, painted from distances to shapes, given to the
+  icons' looks as their finer picture, so the cards and tooltips show them wherever they are enlarged. The set is told by its frames' count and sizes, not its pixels,
+  so a release with other letters on its shields would get L, M and H.
+- **Check:** `BattleStunTwice.txt` (the light shield and the cloud on the spider's card), a weapon hovered in the item list
+  (the three shields).
 
 ## The defeated enemies' pictures
 - **The summary** (start `f_00451d70`, draw `f_00452120`) knows only how many of each kind a hero defeated (noted at

@@ -67,6 +67,8 @@ pub struct Picture {
     pub hot_x: usize,
     pub hot_y: usize,
     pub pixels: Vec<Option<u16>>,
+    /// The number of the frame it is, whole and alone.
+    pub number: Option<u32>,
 }
 
 /// A decoded sprite frame.
@@ -187,6 +189,8 @@ pub fn guest_frame(set: SpriteSet, frame: u32) -> Option<Arc<Frame>> {
 /// The frames drawn as the cursor since the last flip: (frame, x and y relative to the mouse).
 struct Drawn {
     frames: Vec<(Arc<Frame>, i32, i32)>,
+    /// The last one's number in its set.
+    number: u32,
 }
 
 struct State {
@@ -209,7 +213,7 @@ struct State {
 
 static STATE: Mutex<State> = Mutex::new(State {
     seen: BTreeSet::new(),
-    drawn: Drawn { frames: Vec::new() },
+    drawn: Drawn { frames: Vec::new(), number: 0 },
     shown: None,
     bare: false,
     expected: Vec::new(),
@@ -268,6 +272,7 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
         };
     }
     s.drawn.frames.push((f, dx, dy));
+    s.drawn.number = frame;
     s.bare = bare;
     Flow::Done(())
 }
@@ -310,7 +315,7 @@ fn compose(frames: &[(Arc<Frame>, i32, i32)]) -> Option<Picture> {
             }
         }
     }
-    Some(Picture { width, height, hot_x: (-left) as usize, hot_y: (-top) as usize, pixels })
+    Some(Picture { width, height, hot_x: (-left) as usize, hot_y: (-top) as usize, pixels, number: None })
 }
 
 /// Flip (ddraw.rs), before the buffers swap: the picture the game drew is finished.
@@ -354,7 +359,8 @@ pub fn frame_finished() {
         return;
     }
     let frames = std::mem::take(&mut s.drawn.frames);
-    let picture = compose(&frames);
+    let number = (frames.len() == 1).then_some(s.drawn.number);
+    let picture = compose(&frames).map(|p| Picture { number, ..p });
     show(&mut s, picture);
 }
 
@@ -491,42 +497,27 @@ pub fn scale(p: &Picture, scale: f64) -> (usize, usize, Vec<u8>) {
     (w, h, out)
 }
 
-/// The picture at `scale` screen pixels per game pixel upscaled by MetalFX (`upscale-cursor`),
-/// in the same form and size as `scale` gives: its colours spread into the transparent pixels and
-/// its shape upscaled into the alpha (`pictures::upscaler_input`), so the outline is smooth with no dark
-/// rim. Made once for each picture and scale (the last few kept). None at a scale of 1 or less
-/// (nothing to upscale) or if MetalFX can't.
+/// The picture at `scale` screen pixels per game pixel, drawn anew (`upscale-cursor`, render/cursors.rs), in the same form and
+/// size as `scale` gives. Made once for each picture and scale (the last few kept). None at a scale of 1 or less.
 pub fn upscaled(p: &Picture, scale: f64) -> Option<(usize, usize, Vec<u8>)> {
-    type Made = (Picture, u64, Option<(usize, usize, Vec<u8>)>);
+    type Made = (Picture, u64, (usize, usize, Vec<u8>));
     static MADE: Mutex<Vec<Made>> = Mutex::new(Vec::new());
-    if scale <= 1.0 {
+    if scale <= 1.0 || p.pixels.iter().all(Option::is_none) {
         return None;
     }
     let key = scale.to_bits();
     if let Some((_, _, made)) = MADE.lock().unwrap().iter().find(|(q, k, _)| *k == key && q == p) {
-        return made.clone();
+        return Some(made.clone());
     }
     let out = (((p.width as f64 * scale).ceil() as usize).max(1), ((p.height as f64 * scale).ceil() as usize).max(1));
     let frame = Frame { width: p.width, height: p.height, pixels: p.pixels.clone() };
-    let words = |bgra: Vec<u8>| bgra.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect::<Vec<u32>>();
-    let (colour, shape) = crate::render::pictures::upscaler_input(&frame, false, None);
-    let (colour, shape) = (words(colour), words(shape));
-    let made = crate::platform::mac::display::upscale_now(&colour, &shape, (p.width, p.height), out).map(|(colour, shape)| {
-        // Premultiplied RGBA, the colours (0xAARRGGBB words) by the shape's grey.
-        let mut rgba = Vec::with_capacity(out.0 * out.1 * 4);
-        for (c, s) in colour.iter().zip(&shape) {
-            let a = s & 0xff;
-            let k = |v: u32| ((v & 0xff) * a / 255) as u8;
-            rgba.extend_from_slice(&[k(c >> 16), k(c >> 8), k(*c), a as u8]);
-        }
-        (out.0, out.1, rgba)
-    });
+    let made = (out.0, out.1, crate::render::cursors::at_size(p.number, &frame, out));
     let mut kept = MADE.lock().unwrap();
     if kept.len() >= 32 {
         kept.remove(0);
     }
     kept.push((p.clone(), key, made.clone()));
-    made
+    Some(made)
 }
 
 #[cfg(test)]
@@ -575,14 +566,11 @@ mod tests {
         let at = |x: usize, y: usize| frames[0].pixels[y * 32 + x];
         assert_eq!((at(0, 0).is_some(), at(1, 1).is_some(), at(31, 0).is_some(), at(0, 25).is_some(), at(31, 25).is_some()), (false, true, false, false, true));
         assert_eq!(frames[0].pixels.iter().filter(|p| p.is_some()).count(), 482);
-        // Upscaled by MetalFX at 3.5: the size `scale` gives, transparent beside the wedge,
+        // Drawn anew at 3.5: the size `scale` gives, transparent beside the wedge,
         // opaque inside it, with soft edges between (some alpha neither 0 nor 255).
         let f = &frames[0];
-        let picture = Picture { width: f.width, height: f.height, hot_x: 1, hot_y: 1, pixels: f.pixels.clone() };
-        let Some((w, h, rgba)) = upscaled(&picture, 3.5) else {
-            eprintln!("skipped: no MetalFX");
-            return;
-        };
+        let picture = Picture { width: f.width, height: f.height, hot_x: 1, hot_y: 1, pixels: f.pixels.clone(), number: Some(0) };
+        let (w, h, rgba) = upscaled(&picture, 3.5).expect("enlarged");
         assert_eq!((w, h), (scale(&picture, 3.5).0, scale(&picture, 3.5).1));
         let alpha = |x: f64, y: f64| rgba[((y * 3.5) as usize * w + (x * 3.5) as usize) * 4 + 3];
         assert_eq!(alpha(31.5, 0.5), 0);
@@ -603,7 +591,7 @@ mod tests {
     #[test]
     fn scales_like_the_picture() {
         // White and transparent, 2x1.
-        let p = Picture { width: 2, height: 1, hot_x: 0, hot_y: 0, pixels: vec![Some(0xffff), None] };
+        let p = Picture { width: 2, height: 1, hot_x: 0, hot_y: 0, pixels: vec![Some(0xffff), None], number: None };
         // Whole numbers: plain enlarging.
         let (w, h, px) = scale(&p, 2.0);
         assert_eq!((w, h), (4, 2));

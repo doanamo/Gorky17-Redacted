@@ -217,7 +217,9 @@ pub fn small_pictures(panel: bool) -> Vec<(Kind, Source)> {
             continue;
         }
         if !is_icon {
-            let sources = frames.iter().flat_map(|f| crate::render::pictures::whole_look(f, Kind::Interface).model_sources());
+            // The status icons are drawn anew (status_icons.rs); without that they are asked for as they are drawn.
+            let ours = crate::render::status_icons::frames_of(&frames);
+            let sources = frames.iter().enumerate().filter(|(i, _)| !ours.contains(i)).flat_map(|(_, f)| crate::render::pictures::whole_look(f, Kind::Interface).model_sources());
             all.extend(sources.map(|(size, colours)| (Kind::Interface, Source { picture: Arc::new(colours), size, part: None })));
             continue;
         }

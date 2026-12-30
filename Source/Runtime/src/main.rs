@@ -618,7 +618,7 @@ pub struct State {
     /// GPU, render/pictures.rs).
     pub upscale_interface: bool,
     /// --no-upscale-cursor: the Mac's cursor shows the game's cursor pixels enlarged sharply, not
-    /// upscaled by MetalFX (cursor.rs).
+    /// drawn anew (render/cursors.rs).
     pub upscale_cursor: bool,
     /// --no-upscale-portraits: the portraits magnified as the game drew them, not drawn again
     /// upscaled by MetalFX at the window's resolution (render/portraits.rs).
@@ -626,6 +626,9 @@ pub struct State {
     /// --no-detailed-item-icons: the items' icons from the game's small frames, not their large
     /// pictures (render/item_icons.rs).
     pub detailed_item_icons: bool,
+    /// --no-detailed-status-icons: the armour classes' and immunities' icons as the game's small
+    /// frames, not drawn anew (render/status_icons.rs).
+    pub detailed_status_icons: bool,
     /// --no-detailed-enemy-pictures: the battle summary's defeated enemies as the game's small
     /// pictures, not drawn from their models (render/enemy_pictures.rs).
     pub detailed_enemy_pictures: bool,
@@ -1566,6 +1569,7 @@ fn game() {
         upscale_cursor: on("--upscale-cursor"),
         upscale_portraits: on("--upscale-portraits"),
         detailed_item_icons: on("--detailed-item-icons"),
+        detailed_status_icons: on("--detailed-status-icons"),
         detailed_enemy_pictures: on("--detailed-enemy-pictures"),
         dump_enemy_pictures: value("--dump-enemy-pictures").map(std::path::PathBuf::from),
         upscale_whole_map: on("--upscale-whole-map"),
@@ -1699,6 +1703,8 @@ fn game() {
     game::menus::console::check_level(flag("--level"));
 
     set_up_upscaler();
+    render::status_icons::start();
+    render::cursors::start();
     render::upscale_model::from_launch::start();
 
     // The first thread: data block and stack; then the entry point, as if called.

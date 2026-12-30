@@ -1,6 +1,6 @@
 //! The AI upscaler (the settings `ai-upscaler` and those after it): the game's pictures made finer by a model. The locations'
-//! maps and their animated scenery, objects' and units' textures, items' icons and portraits, each kind with a switch of
-//! its own. There are three models to choose from (network.rs). Their networks are run here, without a library, on the GPU
+//! maps and their animated scenery, objects' and units' textures, items' icons, portraits and the interface, each
+//! kind with a switch of its own. There are three models to choose from (network.rs). Their networks are run here, without a library, on the GPU
 //! (gpu.rs, layers.metal). The same on the processor (cpu.rs) is the reference the GPU's pictures are checked against
 //! (`tests`), in plain code: it is far slower, and only the tests have it.
 //!
