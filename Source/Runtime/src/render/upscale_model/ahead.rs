@@ -57,7 +57,7 @@ pub fn wait(turn: impl Fn()) {
     }
     let opened: Vec<_> = opened.into_iter().chain(items()).map(small).collect();
     let asking = started.elapsed();
-    let missing = || queue::missing(Need::Models);
+    let missing = || queue::missing(Need::Interface);
     while missing() > 0 && started.elapsed() < settings.loading_wait {
         turn();
     }

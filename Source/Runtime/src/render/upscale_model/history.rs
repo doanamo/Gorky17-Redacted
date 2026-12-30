@@ -84,11 +84,12 @@ fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Whether a run with the command line `args` writes it: the player's own, in a window and with the player's saves and settings.
-pub fn is_written_by(args: &[String], in_main_checkout: bool) -> bool {
+/// Whether a run with the command line `args` writes it: the player's own, in a window and with the player's saves and settings, from
+/// a checkout of the project: a worktree too, whose Saves/ is a link to the main one's. A released game has no use for it.
+pub fn is_written_by(args: &[String], in_checkout: bool) -> bool {
     let has = |switch: &str| args.iter().any(|a| a == switch);
     let tests = ["--background", "--saves", "--settings", "--no-settings", "--replay", "--deterministic", "--input"];
-    has("--log-upscaler-cache") || in_main_checkout && !tests.into_iter().any(has)
+    has("--log-upscaler-cache") || in_checkout && !tests.into_iter().any(has)
 }
 
 /// At the start of a run that writes it.
@@ -294,7 +295,7 @@ mod tests {
 
     #[test]
     fn only_the_players_runs_write_it() {
-        let writes = |line: &str, main| is_written_by(&line.split_whitespace().map(String::from).collect::<Vec<_>>(), main);
+        let writes = |line: &str, checkout| is_written_by(&line.split_whitespace().map(String::from).collect::<Vec<_>>(), checkout);
         assert!(writes("--fullscreen --ai-upscaler nomos", true) && !writes("--ai-upscaler nomos", false));
         assert!(!writes("--background", true) && !writes("--saves Build/Saves", true) && !writes("--replay x", true));
         assert!(writes("--background --saves Build/Saves --log-upscaler-cache", false));

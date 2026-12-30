@@ -38,14 +38,16 @@ const LOADING: Duration = Duration::from_secs(10);
 /// What a tile is needed for: **the order in which all is made**, the most important first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Need {
-    /// In view: the background's tiles and its animations.
+    /// The background's tiles in view.
     Seen,
+    /// The textures of the characters and objects of the location: few, so they come before the many frames of the animations.
+    Models,
+    /// The background's animations in view.
+    Moving,
     Portraits,
     Interface,
-    /// Of what the party has.
+    /// Of what the party has: seen only once the inventory is opened.
     ItemIcons,
-    /// The textures of the characters and objects of the location.
-    Models,
     // From here on what isn't needed yet (`is_urgent`).
     /// The other portraits and the rest of the interface: any may be opened next, and they are small.
     Small,
@@ -67,7 +69,7 @@ pub enum Need {
 
 impl Need {
     fn is_urgent(self) -> bool {
-        self <= Need::Models
+        self <= Need::ItemIcons
     }
 }
 
@@ -215,7 +217,7 @@ fn rank(kind: Kind, covers: [i32; 4], now: &Now, sight: Sight) -> Rank {
         Kind::Textures => (here && now.ahead.is_none() || shown).then_some((Need::Models, (!shown) as u32)),
         Kind::Backgrounds if here => Some(away.map_or((Need::Seen, 0), |d| (Need::Map, d))),
         // A frame only shows on a finished map.
-        Kind::AnimatedScenery if here => Some(away.map_or((Need::Seen, 1), |d| (Need::Animations, d))),
+        Kind::AnimatedScenery if here => Some(away.map_or((Need::Moving, 0), |d| (Need::Animations, d))),
         _ => None,
     };
     let ahead = now.ahead.map(|a| match a.near {
@@ -939,6 +941,7 @@ mod tests {
         assert_eq!(need(Kind::Portraits, seen, now(2, None)), Need::Portraits);
         assert_eq!(need(Kind::Portraits, seen, now(u32::MAX, None)), Need::Small);
         assert_eq!(need(Kind::ItemIcons, seen, now(u32::MAX, None)), Need::OtherIcons);
-        assert!(Need::Seen < Need::Portraits && Need::Models.is_urgent() && !Need::Small.is_urgent() && Need::Small < Need::Nearby);
+        assert_eq!(need(Kind::AnimatedScenery, seen, now(2, None)), Need::Moving);
+        assert!(Need::Seen < Need::Models && Need::Models < Need::Moving && Need::Interface < Need::ItemIcons && Need::ItemIcons.is_urgent() && !Need::Small.is_urgent() && Need::Small < Need::Nearby);
     }
 }

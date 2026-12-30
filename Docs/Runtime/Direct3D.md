@@ -278,9 +278,10 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
       map takes minutes, or waits for a menu or a lower rate.
     - **Memory:** a location's animated scenery stays on the GPU at 4×, 64 bytes for each of the original's pixels: hundreds
       of megabytes in `01_port`.
-  - **The order** is decided in one place (`queue.rs`, `Need`), tile by tile as the camera moves. Needed now: the map's tiles in view
-    and its animations there, then the heroes' portraits and any other on the screen, the interface, the icons of what the party has, the
-    textures of the characters and objects that are there. Then what is needed soon: the other portraits and the rest of the interface (few and
+  - **The order** is decided in one place (`queue.rs`, `Need`), tile by tile as the camera moves. Needed now: the map's tiles in view,
+    the textures of the characters and objects that are there, the map's animations in view, the heroes' portraits and any other on the screen,
+    the interface, the icons of what the party has. The models come before the animations because they are few: a location's take
+    seconds, the frames of its animations minutes with `nomos` while playing. Then what is needed soon: the other portraits and the rest of the interface (few and
     small, and any may be opened next), what is seen on entering the locations next door, the rest of the map, the location's battles
     still to come with their fighters, its other animations, the other items' icons, and the locations further on.
     - **Only what comes soon is made** (`soon.rs`), then the GPU rests: the rest of this chapter's locations and the next chapter's way in and main
@@ -308,8 +309,8 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     can be made before it is loaded only from copies: the game's own JPEG code makes them, and another decoder's would differ in
     the last bit and so in their key. The listing run below keeps them (`originals.rs`, `Saves/Cache/Originals`); without them the
     game starts that run beside itself.
-  - **Whether the order was right** is told by `Saves/Logs/UpscalerCache.txt` (`history.rs`), which the player's own runs from the main
-    checkout write, and any other with `--log-upscaler-cache`. A line with columns parted by tabs for each picture kept (made ahead, or only
+  - **Whether the order was right** is told by `Saves/Logs/UpscalerCache.txt` (`history.rs`), which the player's own runs from a
+    checkout or worktree write, and any other with `--log-upscaler-cache`. A line with columns parted by tabs for each picture kept (made ahead, or only
     when needed) and for each that was on the screen without its finer one: as what it was planned, how far it had come by then, what it
     was given back for, how long it was missing, and the frame rate and the GPU's time, which tell a wrong order from a slow computer.
     What is found in the cache isn't written, so it stops growing once all is kept. A picture in one location is planned anew as the camera
