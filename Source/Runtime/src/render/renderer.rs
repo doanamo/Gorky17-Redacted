@@ -3071,8 +3071,10 @@ impl Renderer {
         let rim = light.and_then(|l| l.rim);
         let number = light.and_then(|l| l.outline).map_or(0, |object| self.outline_number(object, rim.is_some_and(|r| r.weapon), light.is_some_and(|l| l.fading)));
         let rim = rim.filter(|_| number > 0);
-        let material = texture_surface.filter(|_| texture.is_some() && light.is_some_and(|l| !l.over_body)).and_then(|s| self.material(s));
-        let look = light.map_or_else(Look::default, |l| crate::render::model_light::look(&l, number, model.is_some_and(|m| !m.normals.is_empty()), material.is_some(), material.as_ref().is_some_and(|m| m.is_flesh)));
+        // What is added to the picture is a glow (a nearly invisible enemy's ghost), no surface for light to fall on.
+        let surface = light.filter(|l| !l.over_body && !(blend.enabled && blend.destination == 2));
+        let material = texture_surface.filter(|_| texture.is_some() && surface.is_some()).and_then(|s| self.material(s));
+        let look = surface.map_or_else(Look::default, |l| crate::render::model_light::look(&l, number, model.is_some_and(|m| !m.normals.is_empty()), material.is_some(), material.as_ref().is_some_and(|m| m.is_flesh)));
         // The flame over a burning character (render/flame.rs): the bodies it covers by where they
         // stand and its own, how it fades (1 by its alpha, 2 by its colours; 0: no flame), and the
         // place on the ground of a point on screen, with where the body lies there.

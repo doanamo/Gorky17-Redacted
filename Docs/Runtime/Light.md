@@ -370,6 +370,8 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/model_light.rs
 - **Limbs and gear darken each other** by the bodies' outlines and their depths, which hold only bodies. The reach is in
   the models' own lengths (a person is about 27 tall): the world's differ from location to location. Every pixel looks at the same
   places around it; turned from pixel to pixel they left a checker pattern on the cloth.
+- **Glows are no surface:** a draw added to the picture gets none of it. With the light and the wet shine a nearly invisible
+  enemy's ghost was easier to spot. A body fading by its alpha keeps them.
 - **The place's colour** (`scenery_light.rs`, `place_colour`): half the ground a body stands on, half the scenery around,
   as bright as white, so it changes no brightness: yellow cloth in cyan light glowed otherwise.
 - **Check:** `--model-light-debug 1` to `4` (normals, limbs' shade, the light on grey, materials), best with
