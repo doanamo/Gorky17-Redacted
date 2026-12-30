@@ -231,13 +231,17 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     picture where it changes nothing; how far it differs is its shape. That way unchanged parts neither show a seam nor
     flicker. In the original's art `01_port`'s fire at 1504, 606 lies about 3 pixels beside the map: sharper pictures
     show the edges of its rectangle more.
-  - **In the game itself** (`--scenery-model FILE`, `nomos.rs`): the same network in Burn, on Metal here and through wgpu
-    on other systems, from the author's safetensors file, each time a location loads. Its result is Core ML's to within
-    2 of 255. But it takes about six times as long as Core ML on the same GPU (through wgpu's own shaders ten times),
-    nearly all in the convolutions, so a large location's load waits for a minute. Without Burn's `autotune` feature it
-    uses its plainest convolution, many times slower still; with it, each start of the game first tries out the ways to
-    compute each kind of layer. The group normalization works on a whole tile, so a tile's size and place change its
-    result a little: a part made again must use the map's own tiles.
+  - **In the game itself** (`--scenery-model FILE`, `render/nomos/`): the same network without a library, each time a
+    location loads, on the GPU or the CPU (`--scenery-model-on`), from the author's safetensors file. Nearly all its work
+    is convolutions, and both engines take the same two exact shortcuts: Winograd's F(4×4, 3×3) for the 3×3 ones, a
+    quarter of the multiplications, and the Fourier transform for the 17×17 ones, about an eightieth. On the GPU the
+    multiplications are then the smaller part and the order in memory decides: what neighbouring threads read has to
+    lie together. Half precision is enough there (Winograd's points in full precision gain nothing). The CPU's result is
+    Core ML's to within 2 of 255, the GPU's rarely 10 off.
+  - **General libraries don't do this:** Burn computes the convolutions plainly and took four times as long as our GPU
+    engine, and Core ML is only about a quarter faster than it.
+  - **A tile's size and place change its result** a little, as the group normalization works on the whole tile: a part made
+    again must use the map's own tiles.
   - **Apple's low-latency scaler** (VideoToolbox, macOS 26) is softer than MetalFX, with stair-steps and halos.
 - **Kept the game's blits:** F1's original look and the Software Renderer (the original's way, on the CPU),
   `--no-skip-empty-locks`, the zoom with `--no-sharp-zoom`, the camera's row spans (`+0x40`, set by nothing seen), and

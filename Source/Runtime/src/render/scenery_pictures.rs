@@ -18,8 +18,11 @@
 //! fourth byte 255, or 0 where transparent.
 //!
 //! With `--scenery-model` the map's picture is made by the model itself when the location loads
-//! (nomos.rs), its animated scenery upscaled as usual.
+//! (nomos/), its animated scenery upscaled as usual.
 
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2_metal::MTLDevice;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -45,9 +48,9 @@ pub fn background_loaded(name: &[u8]) {
 
 /// The picture for the map loaded now (`w` × `h`, its colours `values`), 0xAARRGGBB, `SCALE` times
 /// as large each way. None without the option, or where the folder has none.
-pub fn picture((w, h): (usize, usize), values: &[u32]) -> Option<Vec<u32>> {
+pub fn picture(device: &Retained<ProtocolObject<dyn MTLDevice>>, (w, h): (usize, usize), values: &[u32]) -> Option<Vec<u32>> {
     if let Some(model) = crate::state().scenery_model.as_ref() {
-        return crate::render::nomos::upscale(model, (w, h), values);
+        return crate::render::nomos::upscale(model, crate::state().scenery_model_on_cpu, device, (w, h), values);
     }
     let folder = crate::state().scenery_pictures.as_ref()?;
     let name = NAME.lock().unwrap_or_else(|e| e.into_inner()).clone();

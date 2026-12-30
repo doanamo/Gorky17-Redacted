@@ -3926,7 +3926,7 @@ impl Renderer {
         let ratio = self.size.1 as f32 / H as f32;
         let largest = PLANE_LIMIT / w.max(h);
         // A picture upscaled outside the game (`--scenery-pictures`) comes at its own scale.
-        let picture = if largest >= scenery_pictures::SCALE { scenery_pictures::picture(size, values) } else { None };
+        let picture = if largest >= scenery_pictures::SCALE { scenery_pictures::picture(&self.device, size, values) } else { None };
         let scale = if picture.is_some() { scenery_pictures::SCALE } else { (ratio.ceil() as usize).min(largest).max(1) };
         let started = std::time::Instant::now();
         let input = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
