@@ -46,6 +46,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ptr::NonNull;
 
 use crate::render::scenery_detail::SceneryDetail;
+use crate::render::scenery_pictures;
 use crate::render::textures::shirt;
 use crate::render::zoom::View;
 use crate::platform::mac::cursor::Frame;
@@ -3901,7 +3902,10 @@ impl Renderer {
     fn make_background_map(&mut self, key: u64, size: (usize, usize), values: &[u32], depths: Option<Vec<u16>>) -> Option<BackgroundMap> {
         let (w, h) = size;
         let ratio = self.size.1 as f32 / H as f32;
-        let scale = (ratio.ceil() as usize).min(PLANE_LIMIT / w.max(h)).max(1);
+        let largest = PLANE_LIMIT / w.max(h);
+        // A picture upscaled outside the game (`--scenery-pictures`) comes at its own scale.
+        let picture = if largest >= scenery_pictures::SCALE { scenery_pictures::picture(size, values) } else { None };
+        let scale = if picture.is_some() { scenery_pictures::SCALE } else { (ratio.ceil() as usize).min(largest).max(1) };
         let started = std::time::Instant::now();
         let input = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
         replace(&input, w, h, values);
@@ -3915,7 +3919,17 @@ impl Renderer {
         // SAFETY: same sizes and format (BGRA 8).
         unsafe { blit.copyFromTexture_toTexture(&input, &source) };
         blit.endEncoding();
-        upscaler.encode_into(&commands, &source, &output);
+        match &picture {
+            Some(values) => {
+                let picture = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w * scale, h * scale, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
+                replace(&picture, w * scale, h * scale, values);
+                let blit = commands.blitCommandEncoder()?;
+                // SAFETY: same sizes and format (BGRA 8).
+                unsafe { blit.copyFromTexture_toTexture(&picture, &output) };
+                blit.endEncoding();
+            }
+            None => upscaler.encode_into(&commands, &source, &output),
+        }
         // The depths as they are: 16-bit values the shaders read nearest, as the blit copies them;
         // and upscaled as the colours, guided by them (`recut_depths`), for the depth twin.
         let depths = depths.filter(|d| d.len() == w * h).and_then(|d| {
@@ -3931,7 +3945,8 @@ impl Renderer {
         };
         // After the depths, which follow the colours' own edges.
         let detail = crate::state().scenery_detail;
-        let texture = self.scenery_detail.as_ref().and_then(|d| d.add(&self.device, &commands, &source, &output, [0, 0], scale, detail)).unwrap_or(output);
+        let detailed = self.scenery_detail.as_ref().filter(|_| picture.is_none()).and_then(|d| d.add(&self.device, &commands, &source, &output, [0, 0], scale, detail));
+        let texture = detailed.unwrap_or(output);
         commands.commit();
         if self.log {
             eprintln!("bridge: background map {w}x{h} upscaled {scale}x for twins {}x{} ({:.1?} on the CPU)", self.size.0, self.size.1, started.elapsed());

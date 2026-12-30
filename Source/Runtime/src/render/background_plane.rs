@@ -325,6 +325,7 @@ pub fn load(this: Camera, name: Option<GameStr>, a: u32) -> Flow<u32> {
     crate::render::sprite_depths::background_loaded();
     crate::render::shadows::ramps::background_loaded();
     crate::render::clouds::background_loaded(&loaded);
+    crate::render::scenery_pictures::background_loaded(&loaded);
     crate::render::mist::background_loaded(&loaded);
     crate::render::dust::background_loaded(&loaded);
     crate::render::depth_of_field::background_loaded();

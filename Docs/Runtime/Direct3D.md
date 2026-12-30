@@ -213,6 +213,20 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   - **No depths used:** the grain does not shrink with distance or follow a surface's slope.
   - **Check:** two runs with `--save-screens`, one with `--no-scenery-detail`. The picture's mean stays within 0.02 of
     255 in each channel, and flat or dark places within 0.1.
+- **Upscaled by a model instead** (`--scenery-pictures FOLDER`, a study: `scenery_pictures.rs`): the map's colours come
+  from a 4× picture made outside the game, where the folder has one; where not, the game writes the map's own colours
+  there (deblocked, as MetalFX gets them) to make it from. The depths are cut along the picture's edges, and it gets no fine
+  detail; the background sprites (water) stay MetalFX's. Such pictures are the game's art in another form: never
+  committed or published. What the models tried on the Trabant battle, `05__lab_group3` and `01_port_store` do:
+  - **Small models trained to look sharp (GAN) redraw edges and surfaces far cleaner than MetalFX, but invent** where the
+    painting's pattern is one or two pixels wide: a scribble for the Trabant's grille, wavy netting for the lab's tilted
+    grating, twig-like cracks on cobbles. 4xNomosWebPhoto_RealPLKSR (CC-BY-4.0) most, WinkyUpscaler 2 Detailed
+    (Apache-2.0) clearly less. They also darken light pictures a little.
+  - **The invented parts can be told from the rest:** upscaled in all 8 orientations (flipped, transposed) and turned
+    back, real edges agree and invented patterns don't. The mean of the 8, faded into MetalFX's upscale where their
+    spread is large for the brightness, with MetalFX's broad colours put back, keeps the clean edges and gives the
+    grilles, the grating and the cobbles back. It costs 8 runs a map, so it can't be done while a location loads.
+  - **Apple's low-latency scaler** (VideoToolbox, macOS 26) is softer than MetalFX, with stair-steps and halos.
 - **Kept the game's blits:** F1's original look and the Software Renderer (the original's way, on the CPU),
   `--no-skip-empty-locks`, the zoom with `--no-sharp-zoom`, the camera's row spans (`+0x40`, set by nothing seen), and
   the sharp and smooth filters. `--no-upscale-whole-map` keeps them everywhere.
