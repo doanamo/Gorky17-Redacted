@@ -1,0 +1,141 @@
+// --- The light on the models at each pixel (render/model_light.rs; Runtime/Light.md, "Light at each pixel") ---
+
+// How bright the sky's and the light's part are, and the most both give a round body on the whole: about what the game's
+// own light and the shadows' shading of it (`shadow_light`) gave.
+constant float SKY_LEAST = 0.36, SKY = 0.42, SUN = 0.86, WHOLE = 1.0;
+// The same for wet flesh, which shines besides, and for a crate's or a gun's flat faces, each all lit or all dark.
+constant float WHOLE_WET = 0.90, WHOLE_FLAT = 0.72;
+// How far the light goes around a body, on cloth and more on skin and flesh; there the red goes furthest.
+constant float AROUND = 0.30;
+constant float3 AROUND_SOFT = float3(0.45, 0.16, 0.10);
+
+// Where `shadowing` looks around a point: a spiral over a disc.
+constant int NEAR_TAPS = 28;
+
+struct Material { float2 slope; float shine; float soft; float painted; float grain; };
+
+// A pixel's step on the screen (game pixels right and down, depth) in the viewer's axes, at depth `d`.
+static float3 step_seen(constant Look &l, float3 way, float d) {
+    float far = l.steps[0].w != 0.0 ? d : 1.0;
+    return l.steps[0].xyz * (way.x * far) + l.steps[1].xyz * (way.y * far) + l.steps[2].xyz * way.z;
+}
+
+// How much of the sky reaches a point past the limbs and gear close by: from the outlines' depths, as
+// ambient occlusion (Jimenez et al. 2016 name the terms). Only bodies are in them, so the scenery darkens none.
+static float shadowing(constant Shading &s, texture2d<uint> outlines, float3 at, float3 n) {
+    constant Look &l = s.look;
+    float2 size = float2(outlines.get_width(), outlines.get_height());
+    float2 per_game = size / float2(GAME_W, 480.0);
+    float2 here = at.xy * s.scale.xy * per_game;
+    float reach = l.light.w / max(length(step_seen(l, float3(1.0, 0.0, 0.0), at.z)), 1e-6);    // game pixels
+    // The same spiral for every pixel: turned from one to the next it is grain or a pattern on the cloth.
+    float shut = 0.0;
+    for (int i = 0; i < NEAR_TAPS; i++) {
+        float r = sqrt((float(i) + 0.5) / float(NEAR_TAPS)), a = 2.39996 * float(i);
+        float2 o = float2(cos(a), sin(a)) * r * reach;
+        uint there = outlines.read(uint2(clamp(here + o * per_game, float2(0.0), size - 1.0))).r;
+        if (there >> 24 == 0) continue;
+        float3 to = step_seen(l, float3(o, float(there & 0xffffff) / 16777215.0 - at.z), at.z);
+        float far = length(to);
+        shut += max(dot(n, to) / max(far, 1e-6) - 0.15, 0.0) * saturate(1.0 - far / (2.0 * l.light.w));
+    }
+    return pow(saturate(1.0 - 3.0 * shut / float(NEAR_TAPS)), 1.2);
+}
+
+// A smooth grain (0 mean, about -0.5 to 0.5) at `p`, one hill a unit.
+static float cloth_grain(float2 p) {
+    float2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float4 h = fract(sin(float4(dot(i, float2(127.1, 311.7)), dot(i + float2(1.0, 0.0), float2(127.1, 311.7)),
+                                dot(i + float2(0.0, 1.0), float2(127.1, 311.7)), dot(i + 1.0, float2(127.1, 311.7)))) * 43758.5453);
+    return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y) - 0.5;
+}
+
+// How much light a surface as rough as `rough` throws back from `to_light` toward the viewer (GGX, its
+// height-correlated shadowing joined with the division).
+static float glint(float3 n, float3 to_light, float rough) {
+    float3 v = float3(0.0, 0.0, 1.0), h = normalize(to_light + v);
+    float a = rough * rough, a2 = a * a;
+    float nh = saturate(dot(n, h)), nl = saturate(dot(n, to_light)), nv = max(saturate(n.z), 0.05), vh = saturate(h.z);
+    float d = a2 / max(M_PI_F * pow(nh * nh * (a2 - 1.0) + 1.0, 2.0), 1e-5);
+    float shadow = 0.5 / max(mix(2.0 * nl * nv, nl + nv, a), 1e-4);
+    return d * shadow * nl * (0.045 + 0.955 * pow(1.0 - vh, 5.0));
+}
+
+// The model's colour `c` (the game's light on its skin) with the light, the materials and the place's colour.
+static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint> outlines, texture2d<float> slopes, texture2d<float> surfaces) {
+    constexpr sampler smooth(coord::normalized, address::repeat, filter::linear, mip_filter::linear);
+    constant Look &l = s.look;
+    float materials = l.on.y;
+    uint debug = uint(l.up.w) >> 1;                        // --model-light-debug
+    float3 across = step_seen(l, float3(s.scale.x, 0.0, dfdx(in.position.z)), in.position.z);
+    float3 down = step_seen(l, float3(0.0, s.scale.y, dfdy(in.position.z)), in.position.z);
+    // A smoothed model's normals come with its points; a gun's or a crate's are its flat faces'.
+    float3 n;
+    if ((uint(l.up.w) & 1) != 0) n = normalize(in.normal);
+    else { n = normalize(cross(across, down)); if (n.z < 0.0) n = -n; }
+    float3 plain = n;
+
+    Material m = { float2(0.0), 0.0, 0.0, 0.0, 0.0 };
+    if (materials > 0.0) {
+        float4 surface = surfaces.sample(smooth, in.uv);
+        m = { slopes.sample(smooth, in.uv).xy * 2.0 * materials, surface.x, surface.y, surface.z * materials, surface.w * materials };
+        // The texture's sides on the surface (Mikkelsen 2010: from the pixels beside, without tangents).
+        float2 u = float2(dfdx(in.uv.x), dfdy(in.uv.x)), v = float2(dfdx(in.uv.y), dfdy(in.uv.y));
+        float3 r1 = cross(down, plain), r2 = cross(plain, across);
+        float turned = dot(across, r1) < 0.0 ? -1.0 : 1.0;
+        float3 to_u = turned * (u.x * r1 + u.y * r2), to_v = turned * (v.x * r1 + v.y * r2);
+        n = normalize(plain - m.slope.x * to_u / max(length(to_u), 1e-9) - m.slope.y * to_v / max(length(to_v), 1e-9));
+        // Light painted into the skin gives way to the light there is.
+        c *= pow(1.0 + m.painted, -0.75);
+        // The cloth's grain, gone before it is finer than a pixel.
+        float fine = 1.0 - smoothstep(0.35, 0.8, max(length(u), length(v)) * 640.0);
+        if (m.grain * fine > 0.0) c *= 1.0 + 0.16 * m.grain * fine * (cloth_grain(in.uv * 640.0) + 0.6 * cloth_grain(in.uv * 290.0 + 7.3));
+    }
+
+    if (debug == 1) return n * 0.5 + 0.5;
+    if (debug == 4) return float3(m.shine, m.soft, m.painted);
+
+    // The place's colour, as light on the whole body: some of it over any colour, or red cloth in cyan light is black.
+    if (l.on.z > 0.0) {
+        float share = 0.62 * l.on.z;
+        float3 place = mix(float3(1.0), l.place.rgb, share);
+        float3 there = mix(c * place, luminance(c) * place, 0.16 * share);
+        // No brighter than it was: yellow cloth in cyan light glowed.
+        c = there * min(luminance(c) / max(luminance(there), 1e-4), 1.05);
+    }
+
+    float open = l.on.x > 0.0 && l.on.w > 0.0 ? shadowing(s, outlines, in.position.xyz, plain) : 1.0;
+    float facing = dot(n, l.light.xyz), sky = dot(n, l.up.xyz) * 0.5 + 0.5;
+    float3 around = AROUND + m.soft * AROUND_SOFT;
+    float3 lit = saturate((facing + around) / (1.0 + around));
+    float3 form = (SKY_LEAST + SKY * sky) * open + SUN * lit * mix(open, 1.0, 0.5);
+    // The mean over the side of a ball the viewer sees: a light behind the viewer is no reason to be brighter.
+    form *= min(1.15, ((uint(l.up.w) & 1) == 0 ? WHOLE_FLAT : l.place.w != 0.0 ? WHOLE_WET : WHOLE) / (SKY_LEAST + SKY * (0.5 + 0.33 * l.up.z) + SUN * (0.35 + 0.39 * l.light.z)));
+    if (debug == 2) return float3(open);
+    if (debug == 3) c = float3(0.45);
+    // The relief as a light from the side would show it, brighter on one slope as it is darker on the other: straight from
+    // the front, light shows none.
+    if (materials > 0.0) c *= 1.0 + (l.place.w != 0.0 ? 1.1 : 0.45) * clamp(dot(n - plain, normalize(float3(l.light.xy + 0.7 * l.up.xy, 0.05))), -0.8, 0.8);
+    // Without the light at each pixel the relief still shows, by how much it changes the light.
+    if (l.on.x > 0.0) c *= max(mix(float3(1.0), form, l.on.x * ((uint(l.up.w) & 1) != 0 ? 1.0 : 0.6)), 0.0);
+    else if (materials > 0.0) c *= (0.6 + 0.6 * saturate((facing + AROUND) / (1.0 + AROUND)) + 0.2 * sky) / (0.6 + 0.6 * saturate((dot(plain, l.light.xyz) + AROUND) / (1.0 + AROUND)) + 0.2 * (dot(plain, l.up.xyz) * 0.5 + 0.5));
+
+    if (m.shine > 0.0) {
+        // Rougher where the relief turns within a pixel, or it sparkles as the body moves (Kaplanyan et al. 2016).
+        float bend = dot(dfdx(n), dfdx(n)) + dot(dfdy(n), dfdy(n));
+        float rough = mix(0.75, l.place.w != 0.0 ? 0.24 : 0.30, m.shine);
+        rough = pow(saturate(pow(rough, 4.0) + min(0.5 * bend, 0.18)), 0.25);
+        float3 side = normalize(float3(s.rim_from.x, -s.rim_from.y, 0.35));
+        // (Wet flesh catches more of both than a dry surface.)
+        float shine = (l.place.w != 0.0 ? 1.8 : 1.0) * (2.3 * glint(n, l.light.xyz, rough) + 1.4 * glint(n, side, rough));
+        // The sky in wet flesh and metal, at their edges most.
+        float3 back = reflect(float3(0.0, 0.0, -1.0), n);
+        shine += smoothstep(0.1, 1.0, dot(back, l.up.xyz)) * (0.03 + 0.35 * pow(1.0 - saturate(n.z), 4.0)) * (1.0 - rough);
+        float3 colour = mix(float3(1.0), l.place.rgb, 0.7 * step(0.001, l.on.z));
+        float3 under = pow(saturate(c), 2.2);
+        colour *= mix(float3(1.0), under / max(luminance(under), 1e-3), l.place.w != 0.0 ? 0.45 : 0.85);
+        c = pow(1.0 - (1.0 - under) * exp(-shine * m.shine * materials * open * colour), 1.0 / 2.2);
+    }
+    return c;
+}

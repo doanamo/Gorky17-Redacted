@@ -115,6 +115,12 @@ pub fn slot_name(number: u32) -> Option<String> {
     Some(String::from_utf8_lossy(&name.to_bytes().into_iter().take(260).collect::<Vec<u8>>()).into_owned())
 }
 
+/// The file name of the texture in the surface at `surface`.
+pub fn surface_name(surface: u32) -> Option<String> {
+    let textures = &crate::state().ddraw.textures;
+    (0..TEXTURE_SLOT_COUNT).find(|&n| slot(n).is_some_and(|r| textures.get(&r.texture().get()) == Some(&surface))).and_then(slot_name)
+}
+
 /// Starts the fields of every font texture noted by `font_new` that the renderer has not yet
 /// got (when a font is made, and at each loading screen: `start_loading_animation`). A texture
 /// not loaded yet is loaded by the game's `texture_load`, as its first `set_texture` would.

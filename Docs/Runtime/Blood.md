@@ -24,7 +24,7 @@ game's own blood is drawn.
   than a man.
 - **The volume within the model's faces** is measured once per model in a location, as the game first draws it: it is the same in every pose, where a
   box around the body grows with an outstretched arm. The models are broader than life (Sullivan 0.135 m³). A creature not drawn yet spills
-  the usual, and so does every creature with the scenery's light, the rim light, the flames behind characters and the volumetric fire all off.
+  the usual, and so does every creature with the scenery's light, the rim light, the light on the models, the flames behind characters and the volumetric fire all off.
 - **Characters are drawn larger in some city battles** (`Motion.md`), and there the same creature measures and spills more.
 
 ## In flight

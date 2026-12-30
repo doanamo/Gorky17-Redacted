@@ -14,6 +14,8 @@
 //! own answer to both; the rest takes any.
 
 use super::*;
+use crate::render::model_light::View;
+use crate::render::models::normals::normals;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// What a final point takes from a control point, as models.metal reads it.
@@ -94,7 +96,10 @@ impl Fixed {
 pub struct SmoothModel {
     pub fixed: Rc<Fixed>,
     /// The control points turned to the camera, before its `shift`.
+    /// Its last number is the normal there (`normals::packed`), 0 without.
     pub control: Vec<[f32; 4]>,
+    /// Per smooth group its normal (`Normals::groups`); empty without.
+    pub normals: Vec<[f32; 4]>,
     pub shift: [f32; 3],
     pub projection: Projection,
     /// Per smooth group its two colours (`wide`).
@@ -140,6 +145,7 @@ pub fn smooth_model(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], tra
         layout.slots.iter().all(|&(f, k)| at(f, k).is_some()).then_some(())?;
         control_points(layout, |f, k| at(f, k).unwrap_or_default(), keep, &mut s.place, &mut s.original, &mut s.short);
         let shift = turn_to_camera(&mut s.place, transform);
+        let normals = View::now().filter(|_| crate::render::model_light::on()).and_then(|view| normals(faces, &layout.shade, &layout.slots, posed, transform, &view));
         s.screen.clear();
         s.screen.extend_from_slice(&s.place);
         projection.points(&mut s.screen, shift)?;
@@ -149,7 +155,11 @@ pub fn smooth_model(faces: &[Face], drawn: &[[u16; 3]], vertices: &[Vertex], tra
         let scale = 256.0 / shares(layout.steps);
         Some(SmoothModel {
             fixed: fixed.clone(),
-            control: s.place.clone(),
+            control: match &normals {
+                Some(n) => s.place.iter().zip(&n.points).map(|(&[x, y, z, _], &n)| [x, y, z, n]).collect(),
+                None => s.place.clone(),
+            },
+            normals: normals.map_or_else(Vec::new, |n| n.groups),
             shift,
             projection,
             colours: shade.group.iter().map(|&c| wide(c, scale)).collect(),

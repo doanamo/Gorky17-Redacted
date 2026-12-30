@@ -139,7 +139,8 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
   feet and float. Bodies keep the product, as their shading gives them their shape.
 - **Characters' own lighting:** the original lights bodies evenly. The walk's matrices share no space with true angles
   (a plain scale times an isometric projection), so n · L is computed in model space, with each corner's normal summed
-  over the faces at its position. The light is the previous frame's.
+  over the faces at its position. The light is the previous frame's. With the light at each pixel (below) the shadow
+  pass leaves this out (`lit_apart`): it would shade the bodies twice.
 - **Positions move, their numbers don't:** the game writes each pose into a mesh's positions before drawing it, so they
   differ every frame, but the corners at one position share a position number that stays. The corners are grouped by
   number once per mesh; each frame only the numbers' positions are checked (two numbers at one point are merged, one
@@ -350,6 +351,32 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.
   with `--repair-items "1250;equip cw_riffle.s Sullivan"`, by the headlights. Chests: `--level 01_port_castle` and
   `04_city_shop` (bright), `01_port_store` with `StoreChest.txt` (dim; pulsing from frame 2600, open at 2900). A
   location's effect: pictures with and without `--no-scenery-light` and the mean brightness of the pixels that differ.
+
+## Light at each pixel
+Direct3D (Metal) only, not in F1's original look. Module: `render/model_light.rs`, `model_light.metal`; effect:
+`Features.md`; what the surfaces are: `Models.md`, "Materials".
+
+- **The original lights corners, nearly evenly,** so bodies look flat beside the scenery's painted light. The light here
+  is the shadows' (`shadows::map::last_light`), with a soft one from the sky.
+- **Angles are only right in the world's space** (`View`): a battle's camera stretches its space unlike along its axes,
+  a walk's flattens it. The world's up is its second axis. With perspective "toward the viewer" is the ray through the
+  object, not the camera's axis: the middle of a battle's projection can lie far from what is seen, and normals of
+  visible faces pointed away from the viewer.
+- **Normals** (`models/normals.rs`) are worked out for the control points and summed like the surface, which makes them as
+  smooth as it; where a position has a sharp edge its smooth groups' own take over. Crates, weapons and items have
+  their flat faces', from the pixels beside. Bodies with `--no-smooth-models` are left to the shadow pass's shading.
+- **As bright as before on the whole:** divided by what a ball would get on the side the viewer sees. Without that,
+  bodies lit from the front were a third brighter and those lit from the side the same.
+- **Limbs and gear darken each other** by the bodies' outlines and their depths, which hold only bodies. The reach is in
+  the models' own lengths (a person is about 27 tall): the world's differ from location to location. Every pixel looks at the same
+  places around it; turned from pixel to pixel they left a checker pattern on the cloth.
+- **The place's colour** (`scenery_light.rs`, `place_colour`): half the ground a body stands on, half the scenery around,
+  as bright as white, so it changes no brightness: yellow cloth in cyan light glowed otherwise.
+- **Check:** `--model-light-debug 1` to `4` (normals, limbs' shade, the light on grey, materials), best with
+  `--no-real-shadows`, whose shadows are laid over it. Brightness: the pixels that differ with and without
+  `--no-model-light --no-model-materials --no-place-colour`. Monsters: `01__port_trabant`, `04__elevator_messiah`,
+  `03__museum_child`, `02__sewers_shogoth`; flat crates `01__port_park`; colour `05__lab_generatorentrance`; a walk
+  `01_port_castle`.
 
 ## Light from attacks and fire
 Direct3D (Metal) only, in battles, with the shadow maps. Modules: `render/lights.rs` (which lights there are), `render/effect_lights.rs`,

@@ -46,6 +46,7 @@
 //! (render/shadows/map.rs `mesh_faces`).
 
 mod loop_subdivision;
+mod normals;
 mod reshape;
 mod skin;
 

@@ -770,6 +770,24 @@ pub struct State {
     pub rim_light: bool,
     /// `--rim-light-strength F`: how much of that light, 0-2 (default 1).
     pub rim_light_strength: f32,
+    /// `--model-light`: the models lit at each pixel by the light their shadows come from, their limbs darkening each
+    /// other (the default; off with --no-model-light; render/model_light.rs).
+    pub model_light: bool,
+    /// `--model-light-strength F`: how much of that light, 0-2.
+    pub model_light_strength: f32,
+    /// `--model-light-debug N`: the models show 1: which way their surface faces, with the relief, 2: how much of the sky limbs and gear
+    /// leave open, 3: the light alone on grey, shine included, 4: their material (red: shine, green: soft, blue: painted light).
+    pub model_light_debug: u32,
+    /// `--model-materials`: the models' skins as cloth, bare skin, leather, metal and wet flesh, with relief from what is
+    /// painted on them (the default; off with --no-model-materials; render/materials.rs).
+    pub model_materials: bool,
+    /// `--model-materials-strength F`: how much of that, 0-2.
+    pub model_materials_strength: f32,
+    /// `--place-colour`: the colour of the scenery around falls on the whole body (the default; off with
+    /// --no-place-colour; render/scenery_light.rs, `place_colour`).
+    pub place_colour: bool,
+    /// `--place-colour-strength F`: how much of it, 0-1.5.
+    pub place_colour_strength: f32,
     /// `--scenery-light-debug N`: lit draws show 1: their light alone as grey (mid grey 1), 2: the
     /// share of the gathered weight the depth gate let through, black none to white all, 3: the rim light alone.
     pub scenery_light_debug: u32,
@@ -975,7 +993,7 @@ fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::Pat
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--vignette-strength", "--film-grain-strength", "--effect-light-strength", "--bloom-strength", "--colour-grade-strength", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--walk-speed", "--stun-gun-recharge", "--medusa-stun-recharge", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--refresh-rate", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--scenery-pictures", "--ai-upscaler", "--ai-upscaler-precision", "--ai-upscaler-frame-rate", "--ai-upscaler-loading-wait", "--ai-upscaler-cache", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--quit-after-script", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-detail-strength", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--cloud-shadow-debug", "--ground-mist-debug", "--rim-light-strength", "--cloud-shadow-strength", "--god-ray-strength", "--ground-mist-strength", "--fire-quality", "--floating-dust-strength", "--object-motion-blur-strength", "--object-motion-blur-debug", "--depth-of-field-strength", "--depth-of-field-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--original-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--vignette-strength", "--film-grain-strength", "--effect-light-strength", "--bloom-strength", "--colour-grade-strength", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--walk-speed", "--stun-gun-recharge", "--medusa-stun-recharge", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--refresh-rate", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--model-light-strength", "--model-light-debug", "--model-materials-strength", "--place-colour-strength", "--dump-textures", "--scenery-pictures", "--ai-upscaler", "--ai-upscaler-precision", "--ai-upscaler-frame-rate", "--ai-upscaler-loading-wait", "--ai-upscaler-cache", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--quit-after-script", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-detail-strength", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--cloud-shadow-debug", "--ground-mist-debug", "--rim-light-strength", "--cloud-shadow-strength", "--god-ray-strength", "--ground-mist-strength", "--fire-quality", "--floating-dust-strength", "--object-motion-blur-strength", "--object-motion-blur-debug", "--depth-of-field-strength", "--depth-of-field-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--original-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !option_values.contains(i)).map(|(_, a)| a.clone());
     let root = match &exe {
         Some(exe) => {
@@ -1577,6 +1595,13 @@ fn game() {
         flamethrower_fires: on("--flamethrower-fires"),
         fire_quality: setting("--fire-quality", render::fire::Quality::parse),
         log_fire: flag("--log-fire"),
+        model_light: on("--model-light"),
+        model_light_strength: setting("--model-light-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=2.0).contains(v))),
+        model_light_debug: value("--model-light-debug").and_then(|v| v.parse().ok()).unwrap_or(0),
+        model_materials: on("--model-materials"),
+        model_materials_strength: setting("--model-materials-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=2.0).contains(v))),
+        place_colour: on("--place-colour"),
+        place_colour_strength: setting("--place-colour-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=1.5).contains(v))),
         rim_light: on("--rim-light"),
         rim_light_strength: setting("--rim-light-strength", |v| v.parse().ok().filter(|v: &f32| (0.0..=2.0).contains(v))),
         cloud_shadows: on("--cloud-shadows"),

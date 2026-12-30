@@ -8,6 +8,7 @@ struct Out {
     float4 diffuse INTERPOLATION;
     float4 specular INTERPOLATION;
     float2 uv INTERPOLATION;
+    float3 normal INTERPOLATION;                 // in the viewer's axes (render/model_light.rs), of a smoothed model
     float point_size [[point_size]];
 };
 
@@ -20,6 +21,7 @@ static Out placed(InVertex v, float point_size) {
     o.diffuse = unpack_unorm4x8_to_float(v.diffuse).zyxw;   // 0xAARRGGBB
     o.specular = unpack_unorm4x8_to_float(v.specular).zyxw;
     o.uv = v.uv;
+    o.normal = 0.0;
     o.point_size = point_size;
     return o;
 }
@@ -58,7 +60,11 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 #define RIM_DARKEST 0.42
 #define RIM_ROOT 12.0
 #define RIM_LEGS 0.5
-struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; uint4 flame; uint4 flame_fades; float4 flame_across; float4 flame_along; float4 flame_line; uint4 mist; float4 finer; };
+// The light at each pixel, the materials and the place's colour (render/model_light.rs, `Look`).
+struct Look { float4 on; float4 light; float4 up; float4 steps[3]; float4 place; };
+struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; uint4 flame; uint4 flame_fades; float4 flame_across; float4 flame_along; float4 flame_line; uint4 mist; float4 finer; Look look; };
+struct Out;
+static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint> outlines, texture2d<float> slopes, texture2d<float> surfaces);   // model_light.metal
 static float3 fire_laid(float3 behind, float3 glow, float2 through);    // fire.metal
 // The moon's, of the clouds' rays (`fragment_apply_light`).
 constant float3 RAY_COLOUR = float3(0.62, 0.78, 1.0);
@@ -190,7 +196,8 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
                             texture2d<float> alpha_tex [[texture(1)]], texture2d<uint> outlines [[texture(2)]],
                             texture2d<float> mist [[texture(3)]], texture2d<float> own_light [[texture(4)]],
                             texture2d<float> own_fire [[texture(5)]], texture2d<float> own_rest [[texture(6)]],
-                            texture2d<float> finer [[texture(7)]]) {
+                            texture2d<float> finer [[texture(7)]], texture2d<float> slopes [[texture(8)]],
+                            texture2d<float> surfaces [[texture(9)]]) {
     float4 c = in.diffuse;
     if (s.textured != 0) {
         float4 t = tex.sample(smp, in.uv);
@@ -212,6 +219,7 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
     }
     // The rim light falls on the material without the game's specular colour, a shot's flash.
     float3 light = scenery_light(s, in.position.xy), own = c.rgb;
+    if (any(s.look.on.xyz > 0.0)) c.rgb = model_light(c.rgb, in, s, outlines, slopes, surfaces);
     if (s.specular != 0) c.rgb += in.specular.rgb;
     c.rgb = s.light.w != 0.0 ? light * 0.5 : c.rgb * light;
     if (s.scale.z != 0.0) {
@@ -780,7 +788,7 @@ struct ShadowParams {
     uint feet; float light_size; float widest; float map_size;   // the light's radius by its distance; the soft edge's widest radius (`along`'s lengths)
     uint debug; float inv_range; float lit_scale; float body;   // --shadow-debug; 1 / the map's depth range (camera units); facing buffer pixels per game pixel
     float4 light_at;                       // the light: a point (w 1) or toward it (w 0), camera space
-    uint fine_scenery; uint only_clouds; uint unused[2];   // the scenery's depths upscaled (background_plane.rs); no shadows (`cloud_light` alone)
+    uint fine_scenery; uint only_clouds; uint lit_apart; uint unused;   // the scenery's depths upscaled (background_plane.rs); no shadows (`cloud_light` alone)
     float4 along; float4 beside;           // two directions on the ground at right angles, as long as each other in the world; w: 1 / the sine of the light's height, model units in a length
     float4 up;                             // height over the ground in those lengths: up . p + w
     float4 bridge[3];                      // of what hides the light from a point: its place along and across a bridge (0 to 1 on it), how far off
@@ -1060,7 +1068,7 @@ static float4 shadow_light(float2 pixel, depth2d<float> depth, depth2d<float> ma
         uint2 fp = min(uint2(g * s.lit_scale), uint2(facing.get_width() - 1, facing.get_height() - 1));
         float2 fl = facing.read(fp).xy;
         found = fl.y > 0.0 && abs(fl.y - camera_depth) < 0.01 * camera_depth;
-        if (found) lit_by = smoothstep(-0.1, 0.5, fl.x);
+        if (found && s.lit_apart == 0) lit_by = smoothstep(-0.1, 0.5, fl.x);
     }
     if (debug == 7) return !character ? float4(0.6, 0.6, 0.6, 1.0) : (found ? float4(float3(lit_by), 1.0) : float4(1.0, 0.2, 0.2, 1.0));
     float2 sc = g - 0.5;                   // Direct3D's pixel centres at whole coordinates

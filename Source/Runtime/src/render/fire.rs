@@ -664,6 +664,29 @@ impl Ways {
         times(&self.matrix, way)
     }
 
+    /// A place of the world in the camera's space.
+    pub fn placed(&self, p: Vector) -> Vector {
+        let c = times(&self.matrix, p);
+        std::array::from_fn(|k| c[k] + self.translation[k])
+    }
+
+    /// A way of the camera's space in the world.
+    pub fn world_way(&self, way: Vector) -> Vector {
+        times(&self.back, way)
+    }
+
+    /// A place of the camera's space in the world.
+    pub fn world(&self, place: Vector) -> Vector {
+        times(&self.back, sub(place, self.translation))
+    }
+
+    /// What a game pixel right, one down and one of depth are in the camera's space, each along its own axis; the first
+    /// two at depth 1 with perspective (as many times that as the depth is).
+    pub fn pixel(&self) -> Vector {
+        let far = if self.flat { 1.0 } else { -1.0 / SCREEN_DEPTH } / self.scale;
+        [2.0 / self.size[0] * far, -2.0 / self.size[1] * far, -1.0 / SCREEN_DEPTH]
+    }
+
     /// The projection's size (game pixels).
     pub fn size(&self) -> [f32; 2] {
         self.size

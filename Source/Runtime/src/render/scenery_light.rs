@@ -174,6 +174,8 @@ const RIM_KEEP_AT_END: f32 = 0.01;
 /// How long the rim's light takes to swing to another angle, in seconds (to about three quarters;
 /// it starts and ends softly). To the other side it goes over the top, as bright all the way.
 const SIDE_SECONDS: f32 = 0.5;
+/// The least and the most of a colour in the place's (`place_colour`).
+const PLACE: (f32, f32) = (0.4, 1.7);
 /// How far ahead of a walking character its side is looked for, in seconds of its walk but never
 /// past its end (`way_left`): going over takes a while, and shall be done when the character
 /// arrives, not start there.
@@ -332,6 +334,8 @@ pub struct Rim {
     pub weapon: bool,
     /// How much of it the scenery's shadow leaves (`rim_shade`).
     pub shade: f32,
+    /// The colour of the scenery around the body and under it, as bright as white; 0 where nothing is known.
+    pub place: [f32; 3],
 }
 
 impl Rim {
@@ -404,7 +408,7 @@ thread_local! {
 /// smoothed (renderer/smaa.rs), which need only their outlines.
 fn on() -> bool {
     let s = crate::state();
-    s.scenery_light || s.rim_light || s.flame_behind_characters || s.volumetric_fire || s.smaa
+    s.scenery_light || s.rim_light || crate::render::model_light::on() || s.flame_behind_characters || s.volumetric_fire || s.smaa
 }
 
 /// A location was loaded (depth_calibration.rs).
@@ -501,6 +505,10 @@ pub struct Light {
     pub fading: bool,
     /// An effect pass over a body just drawn (`over_body`).
     pub over_body: bool,
+    /// A weapon, an item, or scenery drawn as a body (crates): flat panels, unlike a hero's or an enemy's body.
+    pub is_thing: bool,
+    /// The colour of the place (`Rim::place`).
+    pub place: [f32; 3],
     /// What to show: 0 the picture, 1 the light alone, 2 the rim light alone.
     pub debug: u32,
 }
@@ -548,7 +556,7 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
     let at = object.and_then(|o| FEET.with_borrow(|f| f.get(&o).copied())).or_else(|| {
         vertices.iter().max_by(|a, b| a.y.total_cmp(&b.y)).map(|v| [v.x, v.y])
     });
-    let light = if !s.scenery_light && !s.rim_light { None } else { STATE.with_borrow_mut(|st| {
+    let light = if !s.scenery_light && !s.rim_light && !s.place_colour { None } else { STATE.with_borrow_mut(|st| {
         st.update(now);
         let mean = st.mean?.map(f32::exp);
         let at = at?;
@@ -600,9 +608,14 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
             // Eased from the frame before's; where it stands is already.
             let from = last.map_or(now, |l| l.light.2);
             let ease = |a: f32, b: f32| a + (b - a) * st.follow;
-            lit = Rim { colour: std::array::from_fn(|k| ease(from.colour[k], now.colour[k])), from: now.from, width: ease(from.width, now.width), tall: ease(from.tall, height), weapon: false, shade: 1.0 };
+            lit = Rim { colour: std::array::from_fn(|k| ease(from.colour[k], now.colour[k])), from: now.from, width: ease(from.width, now.width), tall: ease(from.tall, height), weapon: false, shade: 1.0, place: [0.0; 3] };
         }
         let gathered = cells.gather(place, sigma, mean, &BODY_WINDOW, spread);
+        if s.place_colour {
+            let now = place_colour(cells.around(place, height), gathered.0);
+            let from = last.map(|l| l.light.2.place).filter(|p| *p != [0.0; 3]).unwrap_or(now);
+            lit.place = std::array::from_fn(|k| from[k] + (now[k] - from[k]) * st.follow);
+        }
         lit.shade = rim_shade(luminance(gathered.0) / luminance(mean).max(1e-4), strength, mist);
         let body = shown(gathered);
         let ground = cells.ground(place);
@@ -636,7 +649,7 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
     }) };
     let unlit = light.is_none();
     let light = light.unwrap_or(([1.0; 3], [[1.0; 3]; LEG_COLUMNS * LEG_ROWS], Rim::default()));
-    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0 * view.zoom, LEG_SPACING.1 * view.zoom], outline: object, rim: (s.rim_light && !unlit && object.is_some()).then_some(light.2.on(KIND.get())), fading: false, over_body: false, debug: match debug { _ if unlit => 0, 0 => 0, 3 => 2, _ => 1 } })
+    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0 * view.zoom, LEG_SPACING.1 * view.zoom], outline: object, rim: (s.rim_light && !unlit && object.is_some()).then_some(light.2.on(KIND.get())), fading: false, over_body: false, is_thing: !matches!(KIND.get(), Kind::Body) || object.is_some_and(|o| !o.is_fighter()), place: light.2.place, debug: match debug { _ if unlit => 0, 0 => 0, 3 => 2, _ => 1 } })
 }
 
 impl State {
@@ -1036,7 +1049,22 @@ fn rim(around: [[f32; 3]; RIM_WAYS], reach: f32, from: [f32; 2]) -> Rim {
     let faint = RIM_FAINT * smoothstep(RIM_DIM, reach) * (1.0 - (-l / RIM_BESIDE).exp());
     let strength = faint + (RIM_FULL - RIM_FAINT) * near_light * (1.0 - (-(l / RIM_BRIGHT).powi(2)).exp());
     let over = (tint.iter().fold(0.0f32, |a, &v| a.max(v)) / RIM_MOST).max(1.0);
-    Rim { colour: tint.map(|v| strength * v / over), from, width: RIM_WIDTH.0 + (RIM_WIDTH.1 - RIM_WIDTH.0) * near_light, tall: 0.0, weapon: false, shade: 1.0 }
+    Rim { colour: tint.map(|v| strength * v / over), from, width: RIM_WIDTH.0 + (RIM_WIDTH.1 - RIM_WIDTH.0) * near_light, tall: 0.0, weapon: false, shade: 1.0, place: [0.0; 3] }
+}
+
+/// The colour (as bright as white) of the scenery `around` a body and of the ground it stands on (`under`), both linear, each
+/// counting half: around alone, water beside a grey floor would colour who stands on it. In the game's colours' terms, and
+/// limited (`PLACE`): it is the light on the body, not paint.
+fn place_colour(around: [[f32; 3]; RIM_WAYS], under: [f32; 3]) -> [f32; 3] {
+    let beside: [f32; 3] = std::array::from_fn(|k| around.iter().map(|a| a[k]).sum::<f32>() / RIM_WAYS as f32);
+    let even = |c: [f32; 3]| {
+        // Grey where all is black.
+        let c = c.map(|v| v + 0.0005);
+        c.map(|v| v / luminance(c))
+    };
+    let (beside, under) = (even(beside), even(under));
+    let colour: [f32; 3] = std::array::from_fn(|k| (0.5 * (beside[k] + under[k])).powf(1.0 / 2.2).clamp(PLACE.0, PLACE.1));
+    colour.map(|v| v / luminance(colour))
 }
 
 /// How much of the rim light is left on a body on ground `ratio` times as bright as the mean: none deep in

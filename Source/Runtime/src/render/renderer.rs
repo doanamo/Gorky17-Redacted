@@ -47,6 +47,7 @@ use std::ptr::NonNull;
 
 use crate::render::scenery_detail::SceneryDetail;
 use crate::render::scenery_pictures;
+use crate::render::model_light::Look;
 use crate::render::upscale_model::finer::{self, Finer};
 use crate::render::upscale_model::{Kind, every_picture};
 use crate::render::upscale_model::tiles::Source;
@@ -66,6 +67,7 @@ mod mist;
 mod bloom;
 mod colour_grade;
 mod depth_of_field;
+mod materials;
 mod models;
 mod motion_blur;
 pub mod smaa;
@@ -247,6 +249,8 @@ struct TextureCopies {
     /// The model's picture of `current`, asked for (upscale_model/finer.rs); `upscaled` becomes it once it has faded in.
     finer: Option<Finer>,
     is_finer: bool,
+    /// What the skin is made of (renderer/materials.rs); dropped at a change.
+    material: materials::Made,
     /// It was looked for among the main menu's (`menu_texture`).
     is_looked_up: bool,
     /// The flip at which the content last changed.
@@ -490,7 +494,10 @@ const LEGS: usize = crate::render::scenery_light::LEG_COLUMNS * crate::render::s
 
 /// The shader's `Shading`, field by field.
 #[repr(C)]
-struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [[f32; 4]; LEGS], [f32; 4], [f32; 4], [[u32; 2]; 2], [u32; 4], [[f32; 4]; 3], [u32; 4], [f32; 4]);
+struct Shading(u32, u32, u32, u32, [f32; 4], [f32; 4], [f32; 4], [f32; 4], [f32; 4], [[f32; 4]; LEGS], [f32; 4], [f32; 4], [[u32; 2]; 2], [u32; 4], [[f32; 4]; 3], [u32; 4], [f32; 4], Look);
+
+/// Four numbers as the shaders take them.
+pub(crate) type Vector4 = [f32; 4];
 
 /// The outlines' number of what no light tells apart (a thrown thing), kept for `smaa` alone.
 const NOBODY: u32 = 254;
@@ -558,7 +565,7 @@ const PLANE_FILL: u16 = 0xf81f ^ MARK;
 pub const PLANE_DEPTH_FILL: u16 = 0xfffe;
 
 
-const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("depth_of_field.metal"), include_str!("dust.metal"), include_str!("effect_lights.metal"), include_str!("embers.metal"), include_str!("scorch.metal"), include_str!("blood.metal"), include_str!("fire.metal"), include_str!("smaa.metal"), include_str!("bloom.metal"), include_str!("colour_grade.metal"), include_str!("screen_copies.metal"), include_str!("models.metal"));
+const SHADER: &str = concat!(include_str!("renderer.metal"), include_str!("mist.metal"), include_str!("motion_blur.metal"), include_str!("depth_of_field.metal"), include_str!("dust.metal"), include_str!("effect_lights.metal"), include_str!("embers.metal"), include_str!("scorch.metal"), include_str!("blood.metal"), include_str!("fire.metal"), include_str!("smaa.metal"), include_str!("bloom.metal"), include_str!("colour_grade.metal"), include_str!("screen_copies.metal"), include_str!("models.metal"), include_str!("model_light.metal"));
 
 /// How the game's own 640×480 picture is scaled into the twins (`--filter`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -3064,6 +3071,8 @@ impl Renderer {
         let rim = light.and_then(|l| l.rim);
         let number = light.and_then(|l| l.outline).map_or(0, |object| self.outline_number(object, rim.is_some_and(|r| r.weapon), light.is_some_and(|l| l.fading)));
         let rim = rim.filter(|_| number > 0);
+        let material = texture_surface.filter(|_| texture.is_some() && light.is_some_and(|l| !l.over_body)).and_then(|s| self.material(s));
+        let look = light.map_or_else(Look::default, |l| crate::render::model_light::look(&l, number, model.is_some_and(|m| !m.normals.is_empty()), material.is_some(), material.as_ref().is_some_and(|m| m.is_flesh)));
         // The flame over a burning character (render/flame.rs): the bodies it covers by where they
         // stand and its own, how it fades (1 by its alpha, 2 by its colours; 0: no flame), and the
         // place on the ground of a point on screen, with where the body lies there.
@@ -3097,7 +3106,7 @@ impl Renderer {
         let (own_light, own_mist) = (self.own.light.clone().filter(|_| own && self.own.lit), self.own.mist.clone().filter(|_| own && self.own.misty));
         let own_fire = self.own.fire.clone().filter(|_| own && self.own.burnt);
         let own = [own_light.is_some() as u32, own_mist.is_some() as u32, self.mist_rays() as u32];
-        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, [r, g, b, 0.0], [right, down, rim.width, rim.tall], sides, [fades, own_fire.is_some() as u32, 0, 0], ground, [mist_layer, own[0], own[1], own[2]], [finer.as_ref().map_or(0.0, |f| f.1), 0.0, 0.0, 0.0]);
+        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, [r, g, b, 0.0], [right, down, rim.width, rim.tall], sides, [fades, own_fire.is_some() as u32, 0, 0], ground, [mist_layer, own[0], own[1], own[2]], [finer.as_ref().map_or(0.0, |f| f.1), 0.0, 0.0, 0.0], look);
         let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
         // Where a smooth model's surface lies, which goes past the game's vertices.
         let bounds = model.map(|m| {
@@ -3137,6 +3146,10 @@ impl Renderer {
             encoder.setFragmentSamplerState_atIndex(Some(&sampler), 0);
             encoder.setFragmentTexture_atIndex(Some(font.as_ref().map(|f| &f.fields).or(texture.as_ref().and_then(|t| t.2.as_ref())).unwrap_or(&self.white)), 1);
             encoder.setFragmentTexture_atIndex(Some(own_mist.as_ref().or(self.mist.full.as_ref().filter(|_| mist_layer != 0)).unwrap_or(&self.white)), 3);
+            if let Some(m) = &material {
+                encoder.setFragmentTexture_atIndex(Some(&m.slopes), 8);
+                encoder.setFragmentTexture_atIndex(Some(&m.surface), 9);
+            }
             if let Some((t, _)) = &finer {
                 encoder.setFragmentTexture_atIndex(Some(t), 7);
             }
@@ -3555,15 +3568,16 @@ impl Renderer {
         }
         // Guest memory as it is now.
         let now = guest_texels(&t);
-        let entry = self.textures.entry(t.surface).or_insert_with(|| TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, finer: None, is_finer: false, is_looked_up: false, changed_at: frames, font: None, font_key: None });
+        let entry = self.textures.entry(t.surface).or_insert_with(|| TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, finer: None, is_finer: false, material: Default::default(), is_looked_up: false, changed_at: frames, font: None, font_key: None });
         if (entry.width, entry.height, entry.masks) != (w, h, masks) {
-            *entry = TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, finer: None, is_finer: false, is_looked_up: false, changed_at: frames, font: None, font_key: None };
+            *entry = TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, finer: None, is_finer: false, material: Default::default(), is_looked_up: false, changed_at: frames, font: None, font_key: None };
         }
         entry.stale = false;
         if entry.copies.get(entry.current).is_some_and(|c| c.held == now) {
             return;
         }
         entry.upscaled = None;
+        entry.material = Default::default();
         (entry.finer, entry.is_finer, entry.is_looked_up) = (None, false, false);
         entry.font = None;
         entry.font_key = None;

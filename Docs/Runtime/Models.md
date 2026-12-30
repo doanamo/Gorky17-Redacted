@@ -242,6 +242,25 @@ from another mesh on the same bones, smoothed or not. What such a mesh still nee
 - The game lights per vertex with hard-edge corners split, so each face has its own shade; corners are averaged over
   their smooth group to remove the steps.
 
+### Materials
+Modules: `render/materials.rs` (what a skin is, its maps), `renderer/materials.rs` (on the GPU), `model_light.metal`.
+
+- **A model has one picture of 256×256 texels,** its skin, with folds, ribs, muscles and highlights painted in and 16-bit
+  colours dithered. Nothing says what a part is made of. `ListSkins.py` lists the skins and writes them as pictures.
+- **What a skin is** is a table by file name (`SKINS`): people are cloth with rectangles of bare skin and leather,
+  monsters flesh, all else things. In the rectangles only skin-coloured texels count, so hair and collars stay cloth;
+  monsters' raw meat (red) and bone, shell or metal (grey) are told by colour.
+- **Relief:** painted light is taken for height, in three sizes, the finest above the dither's, and steep steps are held back.
+  Faces get nearly none: with it, and with grain, they looked scabby. The skin's empty ground is left out, or its
+  edges are ridges.
+- **Straight from the front light shows no relief,** so a raking light shows it besides, brighter on one slope as it is darker
+  on the other.
+- **Painted highlights** are taken back in part, less on monsters and leather, whose folds they are.
+- **Wet flesh** has small, strong highlights in part in its own colour; white ones on dark red leather were a pink haze.
+  They widen where the relief turns within a pixel, or they would sparkle in motion.
+- **Made as a skin is first drawn,** beside the game (a deterministic run waits); until then it is drawn without. A changed
+  texture is made anew. The game's files stay as they are.
+
 ### Checking
 - `Source/Verify/Measure/CompareSmooth.sh`; `FrameOutliers.py` finds one-frame fallbacks to the coarse mesh.
 - `direct3d` test group hashes include smoothing; `TEST_OPTIONS=--no-smooth-models` runs without.

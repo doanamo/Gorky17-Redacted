@@ -175,6 +175,7 @@ impl Renderer {
                 [[0.0; 4]; 3],
                 [0; 4],
                 [0.0; 4],
+                Look::default(),
             );
             // SAFETY: buffers and textures as the shader declares them.
             unsafe {

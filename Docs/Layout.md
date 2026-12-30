@@ -44,6 +44,7 @@ Tools/CopySave.sh FROM NAME TO [AS]           # copies a save (archive or the or
 Tools/GameFolder.sh                           # prints the game folder chosen in the launcher (Saves/Settings.ini's game-folder): the build, tests and analysis scripts use it
 Tools/Analysis/Scripts/RebuildAnalysis.sh     # Ghidra project + stage reports, steps 1-7 (optional output folder)
 Tools/Analysis/Scripts/RunReports.sh          # final reports, steps 8-14 and later studies (optional output folder)
+Tools/Analysis/Scripts/ListSkins.py [--pictures FOLDER] [NAME…] # the models' skins, and as pictures (into Build/), for render/materials.rs (run with python3 -I)
 Tools/Analysis/Scripts/AnalysisData.sh update # after both: copies Functions.json and Exceptions.json into Tools/Analysis/Data with the exe's hash
 Source/Build.sh [--final]                     # the game and the launcher, incremental (cargo --offline); --final: the build for players, optimized whole and slow to make, in Build/Final (run it from the project folder: Build/Final/Game); needs the game folder chosen (not with --launcher-only), with the exe Tools/Analysis/Data was made from
 ./RunGame.sh [options]                        # builds when anything changed, then runs Build/Game (build log: Build/Logs/Build.txt)

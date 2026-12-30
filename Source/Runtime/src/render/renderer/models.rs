@@ -39,6 +39,7 @@ pub(super) struct ModelDraw {
     control: (Buffer, usize),
     faces: (Buffer, usize),
     colours: (Buffer, usize),
+    normals: Option<(Buffer, usize)>,
     uv: Option<(Buffer, usize)>,
     /// The world's shift on the screen (`Renderer::world`).
     shift: [f32; 2],
@@ -90,7 +91,7 @@ impl Models {
         let Some(k) = self.kept.get(&model.fixed.id) else { return };
         let (projection, perspective) = model.projection.numbers();
         let [x, y, z] = model.shift;
-        let place = Place(projection, [x, y, z, perspective as u32 as f32], on_screen, model.fixed.per_face as u32, 0);
+        let place = Place(projection, [x, y, z, perspective as u32 as f32], on_screen, model.fixed.per_face as u32, !model.normals.is_empty() as u32);
         let (count, beside) = (3 * model.fixed.triangles.len(), model.faces.len() - model.visible);
         // SAFETY: buffers as models.metal declares them; the faces, points and control points the
         // lists name are the part's own (`Fixed::new`, `smooth_model`).
@@ -127,6 +128,7 @@ impl Renderer {
             control: self.arena_slice(&model.control),
             faces: self.arena_slice(&model.faces),
             colours: self.arena_slice(&model.colours),
+            normals: (!model.normals.is_empty()).then(|| self.arena_slice(&model.normals)),
             uv: model.uv.as_ref().map(|uv| self.arena_slice(uv)),
             shift: self.world().unwrap_or_default(),
             model: model.clone(),
@@ -142,6 +144,9 @@ impl Renderer {
             encoder.setVertexBuffer_offset_atIndex(Some(&k.buffer), k.groups, 7);
             encoder.setVertexBuffer_offset_atIndex(Some(&draw.colours.0), draw.colours.1, 9);
             encoder.setVertexBuffer_offset_atIndex(Some(uv), uv_at, 10);
+            // (Without normals never read.)
+            let (normals, at) = draw.normals.as_ref().unwrap_or(&draw.colours);
+            encoder.setVertexBuffer_offset_atIndex(Some(normals), *at, 13);
         }
         self.models.draw(encoder, &draw.model, (&draw.control.0, draw.control.1), (&draw.faces.0, draw.faces.1), draw.shift);
     }

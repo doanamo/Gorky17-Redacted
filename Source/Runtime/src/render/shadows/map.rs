@@ -1165,7 +1165,9 @@ struct ShadowParams {
     fine_scenery: u32,
     /// Not 0 where no shadows are drawn, only the clouds' (`cloud_pass`).
     only_clouds: u32,
-    unused: [u32; 2],
+    /// Not 0 where the models are lit at each pixel (render/model_light.rs): then only what stands before a body shades it here.
+    lit_apart: u32,
+    unused: u32,
     /// `penumbra::Floor`: two directions on the ground (their `w`: 1 / the sine of the light's height, and how many model units a length is) and up.
     along: [f32; 4],
     beside: [f32; 4],
@@ -1378,7 +1380,8 @@ fn shadow_pass(own: bool) -> bool {
             },
             fine_scenery: m.fine_scenery() as u32,
             only_clouds: 0,
-            unused: [0; 2],
+            lit_apart: (s.model_light && s.smooth_models) as u32,
+            unused: 0,
             along: [floor.along[0], floor.along[1], floor.along[2], 1.0 / floor.light_height],
             beside: [floor.beside[0], floor.beside[1], floor.beside[2], 1.0 / floor.unit],
             up: floor.up,
@@ -1472,6 +1475,11 @@ fn away_from_light_into(triangles: &[[f32; 3]], owners: &[Object], light: Light,
         }
     }
     n
+}
+
+/// The light of the last frame's shadows, in the camera's space.
+pub fn last_light() -> Option<Light> {
+    LAST_LIGHT.get()
 }
 
 fn frame_light(frame: &Frame) -> Option<Light> {
