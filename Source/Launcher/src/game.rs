@@ -146,7 +146,7 @@ pub fn spawn_logged(mut command: Command, program: &Path, logs: &Path) -> Result
 }
 
 /// How a game process ended, for its log: its exit code, or the signal that stopped it.
-fn ended_text(status: std::process::ExitStatus) -> String {
+pub fn ended_text(status: std::process::ExitStatus) -> String {
     #[cfg(unix)]
     {
         use std::os::unix::process::ExitStatusExt;

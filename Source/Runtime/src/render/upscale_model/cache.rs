@@ -1,18 +1,18 @@
 //! The finer pictures kept in `Saves/Cache/`, a folder for each kind, so that each model makes each only once.
 //!
-//! `NAME-WxH-KEY.g17p`: the picture's name and size, and `key` of its colours, the model's file and `MADE`. So a
-//! picture is made anew where any of them differs, and nothing in the file has to be compared. The file:
+//! `NAME-WxH-KEY-MODEL-PRECISION.g17p` (settings::upscaler): the picture's name and size, `key` of its colours and
+//! `MADE`, and how it was made. So a picture is made anew where any of them differs, and nothing in the file has to be compared. The file:
 //! `MAGIC`, the picture's width and height, each strip's length (4 bytes each), the strips. A strip is
 //! `ROWS` rows, packed on its own so that every core takes some: the difference of each value from the one
 //! its neighbours foretell, deflated. It loses nothing, and deflate's checksum finds a damaged file.
 
 use super::tiles::ROWS;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 
 const MAGIC: [u8; 4] = *b"G17P";
-/// Raised when the engines or the tiles change the picture made.
-const MADE: u64 = 1;
+/// Raised when the engines, the models' files or the tiles change the picture made.
+const MADE: u64 = 2;
 /// Deflate's effort: more saves little here.
 const LEVEL: u8 = 1;
 
@@ -20,19 +20,23 @@ fn step(h: u64, v: u64) -> u64 {
     (h ^ v).wrapping_mul(0x100_0000_01b3).rotate_left(23)
 }
 
-/// What the pictures depend on whatever their colours, the model's file and `MADE`: FNV-1a, eight bytes at a time.
-pub fn model_key(model: &[u8]) -> u64 {
-    model.as_chunks::<8>().0.iter().map(|b| u64::from_le_bytes(*b)).fold(step(0xcbf2_9ce4_8422_2325, MADE), step)
+/// FNV-1a over `MADE` and a picture's colours.
+pub fn key(values: &[u32]) -> u64 {
+    key_on(step(0xcbf2_9ce4_8422_2325, MADE), values)
 }
 
-/// The same with a picture's colours.
-pub fn key(model: u64, values: &[u32]) -> u64 {
-    values.iter().fold(model, |h, v| step(h, *v as u64))
+/// The same for a part of a picture whose key is `picture`, its corner at (`x`, `y`).
+pub fn part_key(picture: u64, [x, y]: [i32; 2], values: &[u32]) -> u64 {
+    key_on(picture ^ (x as u32 as u64) << 32 ^ y as u32 as u64, values)
 }
 
-/// The file in the folder `kept` for the picture `name`, `w` × `h`.
-pub fn file(kept: &Path, name: &str, (w, h): (usize, usize), key: u64) -> PathBuf {
-    kept.join(format!("{name}-{w}x{h}-{key:016x}.g17p"))
+fn key_on(start: u64, values: &[u32]) -> u64 {
+    values.iter().fold(start, |h, v| step(h, *v as u64))
+}
+
+/// What the file of the picture `name`, `w` × `h`, is named after.
+pub fn stem(name: &str, (w, h): (usize, usize), key: u64) -> String {
+    format!("{name}-{w}x{h}-{key:016x}")
 }
 
 /// Writes a packed picture to `file`: under another name first, so that a file is whole or not there.

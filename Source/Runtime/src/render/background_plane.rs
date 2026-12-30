@@ -37,6 +37,8 @@ use bridge::renderer::{Pixels, LOCK_FOR_LOCATION_DEPTHS};
 use bridge::{Flow, GameStr};
 
 use crate::render::renderer::{fill_picture, widen565, Mem, Renderer, PLANE_DEPTH_FILL};
+use crate::render::upscale_model::Kind;
+use crate::render::upscale_model::tiles::Source;
 use crate::render::zoom::View;
 
 /// Pixels sampled across a whole picture for its key (a grid this many a side).
@@ -245,7 +247,7 @@ fn draw_sprite(sprite: BackgroundSprite, renderer: &mut Renderer, (t, z): (Mem, 
 
 /// The model's pictures of a background sprite's frames `numbers`, and their weight (finer_frames.rs).
 fn finer_frames(sprite: BackgroundSprite, set: SpriteSet, numbers: [u32; 2], at: [i32; 2], map_ready: bool) -> Option<([crate::render::upscale_model::finer::Texture; 2], f32)> {
-    if !crate::render::upscale_model::on() {
+    if !crate::render::upscale_model::on(Kind::AnimatedScenery) {
         return None;
     }
     let camera = CAMERA;
@@ -258,6 +260,27 @@ fn finer_frames(sprite: BackgroundSprite, set: SpriteSet, numbers: [u32; 2], at:
     };
     let on = crate::render::finer_frames::Map { key: map.key, size: (map.width, map.values.len() / map.width.max(1)), colours: &map.values };
     crate::render::finer_frames::textures((sprite, set), numbers, at, on, map_ready, frame)
+}
+
+/// Everything the model makes finer of the location loaded now: its map, then every frame of its animated scenery (hidden
+/// objects' too: any may show later), as they are asked for when they are drawn, those of an object as one set.
+pub fn model_sources() -> Vec<(Kind, String, Source, u32)> {
+    let camera = CAMERA;
+    let (w, h) = (camera.map_width().get(), camera.map_height().get());
+    let Some(map) = (w > 0 && h > 0).then(|| map_colours(camera, w, h)).flatten() else { return Vec::new() };
+    let size = (w as usize, h as usize);
+    let mut all = vec![(Kind::Backgrounds, crate::render::scenery_pictures::map_name(), Source { picture: map.values.clone(), size, part: None }, 0)];
+    for sprite in bridge::world::objects(4096).filter_map(|o| o.as_background_sprite()) {
+        let (Some(set), Some(x), Some(y)) = (sprite.sprites().get(), sprite.x().get(), sprite.y().get()) else { continue };
+        let (at, number) = ([x.get(), y.get()], crate::render::upscale_model::finer::next_set());
+        for index in 0..set.frame_count().get() {
+            let Some(frame) = crate::platform::mac::cursor::guest_frame(set, index) else { continue };
+            let Some((_, colours)) = sprite_colours(&frame, crate::render::pictures::plain(&frame).key, at) else { continue };
+            let part = Some((at, (frame.width, frame.height), colours));
+            all.push((Kind::AnimatedScenery, crate::render::finer_frames::FRAME.into(), Source { picture: map.values.clone(), size, part }, number));
+        }
+    }
+    all
 }
 
 /// A frame shown, as the renderer takes it.

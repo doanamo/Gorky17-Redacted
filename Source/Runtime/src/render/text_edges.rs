@@ -110,7 +110,7 @@ fn slot(number: u32) -> Option<TextureRecord> {
 }
 
 /// A texture slot's file name; None for no texture or an empty slot.
-fn slot_name(number: u32) -> Option<String> {
+pub fn slot_name(number: u32) -> Option<String> {
     let name = slot(number)?.name().get()?;
     Some(String::from_utf8_lossy(&name.to_bytes().into_iter().take(260).collect::<Vec<u8>>()).into_owned())
 }

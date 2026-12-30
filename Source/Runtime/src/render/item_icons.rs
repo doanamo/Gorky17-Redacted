@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use crate::platform::mac::cursor::{Frame, guest_frame};
 use crate::render::pictures::{Detail, Look};
+use crate::render::upscale_model::Kind;
 
 /// The frames of an item's set.
 const LARGE: u32 = 0;
@@ -54,10 +55,19 @@ pub fn look(set: SpriteSet, frame: u32, f: &Arc<Frame>) -> Option<Arc<Look>> {
     if !is_icon(set, frame) {
         return None;
     }
-    Some(crate::render::pictures::look(f, || {
-        let detail = large(set, f).map(|frame| Detail { frame: Arc::new(frame), alpha: None, reduces: true, ready: None });
-        Look::new(f.clone(), false, None, detail).by_model()
-    }))
+    Some(crate::render::pictures::look(f, || icon_look(f, large(set, f))))
+}
+
+fn icon_look(f: &Arc<Frame>, large: Option<Frame>) -> Look {
+    let detail = large.map(|frame| Detail { frame: Arc::new(frame), alpha: None, reduces: true, ready: None });
+    Look::new(f.clone(), false, None, detail).by_model(Kind::ItemIcons)
+}
+
+/// The look of the icon in an item's `frames`, all of its set's. None for any other set's.
+pub fn look_of(frames: &[Arc<Frame>]) -> Option<Look> {
+    let [large, icon] = frames else { return None };
+    let size = |f: &Frame| (f.width, f.height);
+    item_sizes(size(large), size(icon)).then(|| icon_look(icon, fit(icon, large)))
 }
 
 /// The shadow of `set`'s `frame` (decoded `f`) as the window draws it, for the look of the game's

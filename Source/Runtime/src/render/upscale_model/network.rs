@@ -10,7 +10,7 @@
 
 use super::weights::{Conv, FEATURES, File, LARGE, LARGE_SIDE, OUTPUTS};
 
-/// A model to choose with `--upscale-model`.
+/// A model to choose with the setting `ai-upscaler`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Model {
     Nomos,
@@ -19,28 +19,15 @@ pub enum Model {
 }
 
 impl Model {
-    pub const ALL: [Model; 3] = [Model::Nomos, Model::Nerve, Model::Span];
-
-    /// Its name on the command line.
-    pub fn name(self) -> &'static str {
-        match self {
-            Model::Nomos => "nomos",
-            Model::Nerve => "nerve",
-            Model::Span => "span",
-        }
-    }
+    const ALL: [Model; 3] = [Model::Nomos, Model::Nerve, Model::Span];
 
     pub fn by_name(name: &str) -> Option<Model> {
-        Model::ALL.into_iter().find(|m| m.name() == name)
+        Model::ALL.into_iter().find(|m| m.known().name == name)
     }
 
-    /// Its file's name (Source/Build.sh, `UPSCALE_MODELS`).
-    pub fn file(self) -> &'static str {
-        match self {
-            Model::Nomos => "4xNomosWebPhoto_RealPLKSR.safetensors",
-            Model::Nerve => "4x_NERVE_OTF_gan.safetensors",
-            Model::Span => "4xNomosUni_span_multijpg.safetensors",
-        }
+    /// What the launcher knows of it too: its name, its file, its speed.
+    pub fn known(self) -> &'static settings::upscaler::Model {
+        &settings::upscaler::MODELS[self as usize]
     }
 
     /// Its network, from its file's bytes. None if they are not this model's.

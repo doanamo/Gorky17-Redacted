@@ -45,6 +45,19 @@ fn hash(texels: &[u16]) -> u64 {
     area.flat_map(|p| p.to_le_bytes()).fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3))
 }
 
+/// Smooths the shirt in a whole texture's colours, if they are its, `narrow` making 565 of one.
+pub fn smooth_whole(texels: &mut [u32], (width, height): (usize, usize), narrow: impl Fn(u32) -> u16) {
+    if !is_shirt(&texels.iter().map(|&t| narrow(t)).collect::<Vec<_>>(), width, height) {
+        return;
+    }
+    let (left, top, w, h) = AREA;
+    let mut area: Vec<u32> = (top..top + h).flat_map(|y| texels[y * SIZE + left..][..w].iter().copied()).collect();
+    smooth(&mut area);
+    for (y, row) in area.chunks_exact(w).enumerate() {
+        texels[(top + y) * SIZE + left..][..w].copy_from_slice(row);
+    }
+}
+
 /// The area's colours (0xAARRGGBB, row by row) with the marks gone.
 pub fn smooth(texels: &mut [u32]) {
     let (left, top, width, height) = AREA;

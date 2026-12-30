@@ -61,6 +61,13 @@ pub fn start() -> Flow {
 /// `stop_loading_animation` has been called: holds the spinner, or waits for two full turns, then
 /// lets the original run.
 pub fn stop() -> Flow {
+    // First for the location's finer pictures, the game's own thread still turning the spinner.
+    if LOADING_THREAD_ALIVE.get() && !crate::state().clock.is_deterministic() {
+        crate::render::upscale_model::ahead::wait(|| {
+            LOADING_DRAWING.set(true);
+            crate::platform::threads::sleep(20);
+        });
+    }
     if !crate::state().full_loading_spinner {
         return Flow::RunOriginal;
     }

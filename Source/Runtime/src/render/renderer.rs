@@ -48,6 +48,7 @@ use std::ptr::NonNull;
 use crate::render::scenery_detail::SceneryDetail;
 use crate::render::scenery_pictures;
 use crate::render::upscale_model::finer::{self, Finer};
+use crate::render::upscale_model::{Kind, every_picture};
 use crate::render::upscale_model::tiles::Source;
 use crate::render::textures::shirt;
 use crate::render::zoom::View;
@@ -3359,9 +3360,8 @@ impl Renderer {
     /// The model's picture of a surface's texture and its weight while that fades in, for a solid draw: asked for once the texture is
     /// upscaled, one a frame, as its texels are read back.
     fn finer_texture(&mut self, surface: u32) -> Option<(Texture, f32)> {
-        const LARGEST: usize = 256;
         let e = self.textures.get_mut(&surface)?;
-        if !crate::render::upscale_model::on() || e.alpha || e.is_finer || e.upscaled.is_none() || e.width.max(e.height) > LARGEST {
+        if !crate::render::upscale_model::on(Kind::Textures) || e.alpha || e.is_finer || e.upscaled.is_none() || e.width.max(e.height) > every_picture::LARGEST_TEXTURE {
             return None;
         }
         let Some(finer) = &e.finer else {
@@ -3372,7 +3372,7 @@ impl Renderer {
                 let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
                 // SAFETY: the copy is a shared BGRA 8 texture of w × h, `texels` as many words; the GPU only reads it.
                 unsafe { e.copies[e.current].texture.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::from(&mut texels[..]).cast(), w * 4, region, 0) };
-                e.finer = finer::ask(finer::Kind::Texture, "texture".into(), Source { picture: std::sync::Arc::new(texels), size: (w, h), part: None }, 0);
+                e.finer = finer::ask(Kind::Textures, every_picture::TEXTURE.into(), Source { picture: std::sync::Arc::new(texels), size: (w, h), part: None }, 0);
             }
             return None;
         };
@@ -4057,7 +4057,7 @@ impl Renderer {
             eprintln!("bridge: background map {w}x{h} upscaled {scale}x for twins {}x{} ({:.1?} on the CPU)", self.size.0, self.size.1, started.elapsed());
         }
         self.committed("background map", &commands);
-        let finer = if asked { finer::ask(finer::Kind::Scenery, scenery_pictures::map_name(), Source { picture: values.clone(), size, part: None }, 0) } else { None };
+        let finer = if asked { finer::ask(Kind::Backgrounds, scenery_pictures::map_name(), Source { picture: values.clone(), size, part: None }, 0) } else { None };
         Some(BackgroundMap { key, size, twins: self.size, texture, scale, finer, is_finer, depths, fine_depths, fine_edges })
     }
 

@@ -21,8 +21,6 @@ type Encoder = ProtocolObject<dyn MTLComputeCommandEncoder>;
 const SQUARES: usize = 8 * LARGEST / STEP;
 /// The parts of a picture the steps over whole pixels are cut into.
 const PARTS: usize = 2;
-/// The milliseconds in one command buffer at most: the GPU can show the game's window between two.
-pub const SLICE: f64 = 3.0;
 /// What the large convolution's squares move on by, and the channel pairs.
 const PART: usize = SIDE - (LARGE_SIDE - 1);
 const PAIRS: usize = LARGE / 2;
@@ -148,6 +146,8 @@ pub struct Gpu {
     layers: Vec<Ready>,
     ends: Ends,
     room: Option<Room>,
+    /// The bytes of a number in the pictures and the weights.
+    real: usize,
     /// The picture's side, its steps with their costs, and how many are done.
     side: usize,
     steps: Vec<(Step, f64)>,
@@ -178,8 +178,12 @@ struct Ends {
 }
 
 impl Gpu {
-    pub fn new(device: &Retained<Device>, network: &Network) -> Result<Gpu, String> {
-        let library = device.newLibraryWithSource_options_error(&NSString::from_str(include_str!("layers.metal")), None).map_err(|e| format!("the shader doesn't compile: {e}"))?;
+    /// `full`: calculated in full precision (32 bits) instead of half.
+    pub fn new(device: &Retained<Device>, network: &Network, full: bool) -> Result<Gpu, String> {
+        let real = if full { "float" } else { "half" };
+        let names = ["", "2", "3", "4", "4x4"].map(|n| format!("typedef {real}{n} real{n};\n")).concat();
+        let shaders = format!("#include <metal_stdlib>\nusing namespace metal;\n{names}{}", include_str!("layers.metal"));
+        let library = device.newLibraryWithSource_options_error(&NSString::from_str(&shaders), None).map_err(|e| format!("the shader doesn't compile: {e}"))?;
         // The shader's function constants: FINISH, FOURS, ONTO.
         let pipeline_for = |name: &str, finish: u32, fours: usize, onto: bool| -> Result<Pipeline, String> {
             let constants = MTLFunctionConstantValues::new();
@@ -208,24 +212,24 @@ impl Gpu {
             picture_in: pipeline("picture_in")?,
             picture_out: pipeline("picture_out")?,
         };
-        let halves = |values: &[u16]| {
+        let bytes = |values: &[u8]| {
             // SAFETY: the bytes are `values`, copied into the buffer.
-            unsafe { device.newBufferWithBytes_length_options(NonNull::from(values).cast(), size_of_val(values), MTLResourceOptions::MTLResourceStorageModeShared) }
+            unsafe { device.newBufferWithBytes_length_options(NonNull::from(values).cast(), values.len(), MTLResourceOptions::MTLResourceStorageModeShared) }
                 .ok_or_else(|| "no memory on the GPU".to_string())
         };
-        let bias = |conv: &Conv| halves(&conv.bias.iter().copied().map(half).collect::<Vec<_>>());
+        let bias = |conv: &Conv| bytes(&reals(conv.bias.iter().copied(), full));
         let roots = (0..SIDE).flat_map(|k| {
             let angle = -std::f64::consts::TAU * k as f64 / SIDE as f64;
             [angle.cos() as f32, angle.sin() as f32]
         });
         // Working out the weights takes a while: several layers at once.
-        let prepared: Vec<Vec<u16>> = std::thread::scope(|s| {
+        let prepared: Vec<Vec<u8>> = std::thread::scope(|s| {
             let threads: Vec<_> = network.layers.chunks(network.layers.len().div_ceil(24)).map(|layers| s.spawn(|| {
                 crate::render::text_edges::utility_priority();
                 layers.iter().map(|layer| match layer {
-                    Layer::Convolve { conv, .. } => winograd_points(conv),
-                    Layer::Large { conv, .. } => large_weights(conv),
-                    Layer::Mix { conv, .. } => mix_weights(conv),
+                    Layer::Convolve { conv, .. } => reals(winograd_points(conv), full),
+                    Layer::Large { conv, .. } => reals(large_weights(&spectrum(conv)), full),
+                    Layer::Mix { conv, .. } => reals(mix_weights(conv), full),
                     Layer::Normalize { .. } => Vec::new(),
                 }).collect::<Vec<_>>()
             })).collect();
@@ -233,14 +237,14 @@ impl Gpu {
         })?.into_iter().flatten().collect();
         let layers = network.layers.iter().zip(&prepared).map(|(layer, weights)| Ok(match layer {
             Layer::Convolve { conv, from, to, finish } => Ready::Convolve {
-                conv: Winograd { from: conv.from.div_ceil(4), to: conv.to / 4, weights: halves(weights)?, bias: bias(conv)? },
+                conv: Winograd { from: conv.from.div_ceil(4), to: conv.to / 4, weights: bytes(weights)?, bias: bias(conv)? },
                 from: *from,
                 to: *to,
                 finish: *finish,
             },
-            Layer::Large { conv, on } => Ready::Large { weights: halves(weights)?, bias: bias(conv)?, on: *on },
+            Layer::Large { conv, on } => Ready::Large { weights: bytes(weights)?, bias: bias(conv)?, on: *on },
             Layer::Mix { conv, from, to, add } => Ready::Mix {
-                weights: halves(weights)?,
+                weights: bytes(weights)?,
                 bias: bias(conv)?,
                 from: *from,
                 to: *to,
@@ -267,6 +271,7 @@ impl Gpu {
                 },
             },
             room: None,
+            real: if full { 4 } else { 2 },
             side: 0,
             steps: Vec::new(),
             done: 0,
@@ -280,7 +285,7 @@ impl Gpu {
     pub fn begin(&mut self, picture: &[u32], n: usize) -> Result<(), String> {
         assert!(picture.len() == n * n && n.is_multiple_of(64) && n <= LARGEST);
         if self.room.is_none() {
-            self.room = Some(Room::new(&self.device, &self.channels, &self.layers)?);
+            self.room = Some(Room::new(&self.device, &self.channels, &self.layers, self.real)?);
         }
         if self.side != n {
             self.side = n;
@@ -343,8 +348,8 @@ impl Gpu {
         let room = self.room.as_ref().expect("begun");
         let n = self.side;
         let p = &self.pipelines;
-        // Where a part of a picture of so many half-precision channels starts.
-        let part = |i: usize, channels: usize| i * (n * n / PARTS) * channels * 2;
+        // Where a part of a picture of so many channels starts.
+        let part = |i: usize, channels: usize| i * (n * n / PARTS) * channels * self.real;
         match step {
             Step::PictureIn => {
                 set(e, 3, &[self.ends]);
@@ -445,18 +450,18 @@ impl Gpu {
 }
 
 impl Room {
-    fn new(device: &Device, channels: &[usize], layers: &[Ready]) -> Result<Room, String> {
+    fn new(device: &Device, channels: &[usize], layers: &[Ready], real: usize) -> Result<Room, String> {
         let n = LARGEST;
         let make = |bytes: usize, options| device.newBufferWithLength_options(bytes, options).ok_or_else(|| "no memory on the GPU".to_string());
         let private = |bytes: usize| make(bytes, MTLResourceOptions::MTLResourceStorageModePrivate);
         let shared = |bytes: usize| make(bytes, MTLResourceOptions::MTLResourceStorageModeShared);
         let most = channels.iter().max().copied().unwrap_or(0);
-        let points = || private(POINTS * POINTS * SQUARES * most * 2);
+        let points = || private(POINTS * POINTS * SQUARES * most * real);
         let squares = n.div_ceil(PART);
         let spectrum = || private(squares * squares * SIDE * SIDE * PAIRS * 8);
         Ok(Room {
             picture: shared(n * n * 4)?,
-            between: channels.iter().map(|c| private(n * n * c * 2)).collect::<Result<_, _>>()?,
+            between: channels.iter().map(|c| private(n * n * c * real)).collect::<Result<_, _>>()?,
             points: points()?,
             products: points()?,
             spectra: if layers.iter().any(|l| matches!(l, Ready::Large { .. })) { Some([spectrum()?, spectrum()?]) } else { None },
@@ -479,16 +484,15 @@ fn set<T>(e: &Encoder, index: usize, values: &[T]) {
 
 /// A 3×3 convolution's weights in layers.metal's order: by point, four outputs, four inputs, a matrix whose
 /// columns are the inputs.
-fn winograd_points(conv: &Conv) -> Vec<u16> {
+fn winograd_points(conv: &Conv) -> impl Iterator<Item = f32> {
     let kernels: Vec<_> = (0..conv.to * conv.from).map(|i| winograd(conv, i / conv.from, i % conv.from)).collect();
     let from = conv.from.div_ceil(4);
-    let one = 4 * from * conv.to;
+    let (one, channels) = (4 * from * conv.to, conv.from);
     (0..POINTS * POINTS * one)
-        .map(|i| {
+        .map(move |i| {
             let (o, c) = matrix_place(i % one, from);
-            half(if c < conv.from { kernels[o * conv.from + c][i / one] } else { 0.0 })
+            if c < channels { kernels[o * channels + c][i / one] } else { 0.0 }
         })
-        .collect()
 }
 
 /// The output and the input channel of number `i` of matrices of four by four, `from` in a row.
@@ -497,14 +501,19 @@ fn matrix_place(i: usize, from: usize) -> (usize, usize) {
 }
 
 /// The large convolution's: by frequency, input pair, output pair, the straight weight and the mirrored one.
-fn large_weights(conv: &Conv) -> Vec<u16> {
-    let s = spectrum(conv);
-    s.straight.iter().zip(&s.mirrored).flat_map(|(s, m)| (0..PAIRS).flat_map(move |q| [s.re[q], s.im[q], m.re[q], m.im[q]])).map(half).collect()
+fn large_weights(s: &Spectrum) -> impl Iterator<Item = f32> {
+    s.straight.iter().zip(&s.mirrored).flat_map(|(s, m)| (0..PAIRS).flat_map(move |q| [s.re[q], s.im[q], m.re[q], m.im[q]]))
 }
 
 /// The 1×1 convolution's, as `winograd_points` for one point.
-fn mix_weights(conv: &Conv) -> Vec<u16> {
-    (0..conv.from * conv.to).map(|i| matrix_place(i, conv.from / 4)).map(|(o, c)| half(conv.weight[o * conv.from + c])).collect()
+fn mix_weights(conv: &Conv) -> impl Iterator<Item = f32> {
+    (0..conv.from * conv.to).map(|i| matrix_place(i, conv.from / 4)).map(|(o, c)| conv.weight[o * conv.from + c])
+}
+
+/// The bytes of numbers in full or half precision.
+fn reals(values: impl IntoIterator<Item = f32>, full: bool) -> Vec<u8> {
+    let values = values.into_iter();
+    if full { values.flat_map(f32::to_le_bytes).collect() } else { values.flat_map(|v| half(v).to_le_bytes()).collect() }
 }
 
 /// The nearest half-precision number.

@@ -69,7 +69,7 @@
   Effects, Models, Shadows, Motion; Gameplay: Gameplay, AI, Difficulty, Battle pace, Fixes; Interface: General, Battle,
   Inventory, Input, Developer; Audio: Audio, Soundtrack; Video: Video, Enhanced video; the settings file lists the
   sections in the same order; a tab's first section named as the tab shows as General, and Enhanced video as Enhanced)
-  and Replays. In all of these but Start and Saves, each section of settings is closed until a click on its heading (a
+  the Upscaler tab (section AI upscaler) and Replays. In all of these but Start, Saves and Upscaler, each section of settings is closed until a click on its heading (a
   chevron on its left) opens it; which are open is not remembered once the launcher closes. A setting the
   player changed (even to its default's value, until it is reverted) has its name marked, the default shown and a Revert button; a section with changes has its heading marked,
   their number and a Revert button for the whole section on its right, open or closed, and its tab is marked too. The
@@ -176,8 +176,17 @@
   `--skip-intro-videos --load NAME`: on the main menu's first tick the runtime loads `SaveGame\NAME.sav` as a click on
   its load slot does and leaves the menu (`console.rs`); a missing save leaves the menu up. Delete asks to confirm, then
   removes the save's archive (or its loose files). Delete all in the Replays tab (not in Saves) asks to confirm, then
-  removes every replay listed. Open folder in the Saves and Replays tabs shows that folder in the system's file manager
+  removes every replay listed. Open folder in the Saves, Replays and Upscaler tabs shows that folder in the system's file manager
   (`open`, `explorer` or `xdg-open`).
+- **The Upscaler tab** (`upscaler.rs`, and `settings::upscaler`, which it shares with the runtime) opens with an explanation for
+  players (`upscaler.txt`). It calls the drawing's own enlarging (`filter`, also in the Graphics tab) the first pass and the
+  AI upscaler ("Upscaled by a model instead" in `Runtime/Direct3D.md`) the second, and what they enlarge assets. How many are upscaled is told
+  from the cache's file names against its list, `Saves/Cache/Assets.txt`. A hidden run of the game (`--ai-upscaler-cache list`) writes that
+  list when the tab is first shown without one that fits the settings. "Upscale everything now" starts the same run with
+  `fill`. Its time is estimated from the tiles left, the model's times on an M6 (`MODELS`) and this computer's pace,
+  which the run measures; while it runs, more and more from its own pace. The run ends with the launcher or Play, by a pipe to
+  its standard input (`--quit-with-input`), so a launcher that crashes leaves none behind; what is done is kept, and its output is in
+  `Saves/Logs/Upscaler.txt`. With another model or precision chosen, the tab tells how much of the cache is of no use now and suggests deleting it.
 - **Replays:** `Replays/` newest first, each with its `picture.bmp` (a blank "No screenshot" of the same size when it
   has none), level, recording time, the game build that recorded it (`built`, `commit` and `port-version`, when the
   replay has them) and a turn to start at: Play restores that turn and hands the battle over

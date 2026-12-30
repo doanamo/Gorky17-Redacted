@@ -53,9 +53,10 @@ use std::sync::{Arc, Mutex};
 
 use crate::platform::mac::cursor::{Frame, guest_frame};
 use crate::render::pictures::{Detail, Look, Picture, rgb};
+use crate::render::upscale_model::Kind;
 
 /// The frames of a portrait set, as (width, height): a hero's, then a speaker's or monster's.
-const HERO_FRAMES: [(usize, usize); 4] = [(86, 90), (51, 70), (39, 47), (39, 47)];
+pub const HERO_FRAMES: [(usize, usize); 4] = [(86, 90), (51, 70), (39, 47), (39, 47)];
 const ONE_FRAME: [(usize, usize); 2] = [(86, 90), (92, 85)];
 
 /// The part of a hero's dialogue frame (x, y, width, height) the window draws for the 39×47
@@ -76,10 +77,14 @@ fn enabled() -> bool {
     crate::state().upscale_portraits && crate::state().direct3d && !crate::render::original_look::live()
 }
 
-/// Whether `set` is a portrait set: its frames have a portrait's sizes.
+/// Whether `set` is a portrait set.
 fn is_portrait(set: SpriteSet) -> bool {
-    let size = |i: u32| set.frame(i).map(|(dims, _)| ((dims & 0x7fff) as usize, (dims >> 16) as usize));
-    match set.frame_count().get() {
+    has_portrait_sizes(set.frame_count().get(), |i| set.frame(i).map(|(dims, _)| ((dims & 0x7fff) as usize, (dims >> 16) as usize)))
+}
+
+/// Whether the `count` frames of a set have a portrait's sizes.
+fn has_portrait_sizes(count: u32, size: impl Fn(u32) -> Option<(usize, usize)>) -> bool {
+    match count {
         1 => size(0).is_some_and(|s| ONE_FRAME.contains(&s)),
         4 => (0..4).all(|i| size(i) == Some(HERO_FRAMES[i as usize])),
         _ => false,
@@ -92,7 +97,19 @@ pub fn look(set: SpriteSet, frame: u32, f: &Arc<Frame>) -> Option<Arc<Look>> {
     if !enabled() || !is_portrait(set) {
         return None;
     }
-    Some(crate::render::pictures::look(f, || Look::new(f.clone(), fades(f.width, f.height), None, detail(set, frame).map(|frame| Detail { frame, alpha: None, reduces: false, ready: None })).by_model()))
+    Some(crate::render::pictures::look(f, || portrait_look(f, detail(set.frame_count().get(), frame, |i| guest_frame(set, i)))))
+}
+
+fn portrait_look(f: &Arc<Frame>, detail: Option<Arc<Frame>>) -> Look {
+    let detail = detail.map(|frame| Detail { frame, alpha: None, reduces: false, ready: None });
+    Look::new(f.clone(), fades(f.width, f.height), None, detail).by_model(Kind::Portraits)
+}
+
+/// The looks of a portrait set's `frames`, all of them. None for any other set's.
+pub fn looks_of(frames: &[Arc<Frame>]) -> Option<Vec<Look>> {
+    let count = frames.len() as u32;
+    let is_portrait = has_portrait_sizes(count, |i| frames.get(i as usize).map(|f| (f.width, f.height)));
+    is_portrait.then(|| frames.iter().zip(0..).map(|(f, i)| portrait_look(f, detail(count, i, |i| frames.get(i as usize).cloned()))).collect())
 }
 
 /// A portrait where the game drew it, its cell's corner in the pixels of the picture it went
@@ -239,15 +256,15 @@ fn note(look: Arc<Look>, x: i32, y: i32, draw: impl FnOnce()) -> Flow {
 }
 
 /// The finer picture of `set`'s `frame`, if it is a hero's small one.
-fn detail(set: SpriteSet, frame: u32) -> Option<Arc<Frame>> {
-    if set.frame_count().get() != 4 || !matches!(frame, SMALL_FRAME | GREYED_FRAME) {
+fn detail(count: u32, frame: u32, get: impl Fn(u32) -> Option<Arc<Frame>>) -> Option<Arc<Frame>> {
+    if count != 4 || !matches!(frame, SMALL_FRAME | GREYED_FRAME) {
         return None;
     }
-    let cut = crop(&*guest_frame(set, 0)?, DETAIL_CROP);
+    let cut = crop(&*get(0)?, DETAIL_CROP);
     if frame == SMALL_FRAME {
         return Some(Arc::new(cut));
     }
-    Some(Arc::new(greyed(&cut, &*guest_frame(set, SMALL_FRAME)?, &*guest_frame(set, GREYED_FRAME)?)))
+    Some(Arc::new(greyed(&cut, &*get(SMALL_FRAME)?, &*get(GREYED_FRAME)?)))
 }
 
 /// The part of `frame` at `x`, `y`, `width` × `height` (transparent beyond the frame).

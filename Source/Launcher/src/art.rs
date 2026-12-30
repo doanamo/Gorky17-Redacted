@@ -2,11 +2,11 @@
 //! game's own menus (`dat/common/sprite.dat`) and the main menu's logo (`dat/common/other.dat`).
 //! They are the game's, so they are never kept by the launcher or built into it.
 //!
-//! Both files are archives (`archive.rs`). A sprite set (`.spr`) holds frames of 16-bit RGB 565 pixels,
+//! Both files are archives (`settings::archive`). A sprite set (`.spr`) holds frames of 16-bit RGB 565 pixels,
 //! whole or in runs that leave the transparent ones out; the logo is a 3Dfx texture (`.3df`) with
 //! a palette of 256 colours.
 
-use crate::archive::{Archive, u32_at};
+use settings::archive::{Archive, u32_at};
 use std::path::Path;
 
 /// The largest side a picture may claim: a damaged file must not ask for gigabytes.
@@ -142,7 +142,13 @@ fn joined(rows: &[Picture], overlap: usize) -> Picture {
     out
 }
 
-impl Archive {
+/// The pictures in an archive's files.
+trait Pictures {
+    fn sprite(&mut self, name: &str, frame: usize) -> Result<Picture, String>;
+    fn texture(&mut self, name: &str, keyed: bool) -> Result<Picture, String>;
+}
+
+impl Pictures for Archive {
     fn sprite(&mut self, name: &str, frame: usize) -> Result<Picture, String> {
         let data = self.read(name)?;
         sprite_frame(&data, frame).ok_or_else(|| format!("Cannot read the picture {name} in {}.", self.name))

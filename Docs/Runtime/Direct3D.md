@@ -231,8 +231,8 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     picture where it changes nothing; how far it differs is its shape. That way unchanged parts neither show a seam nor
     flicker. In the original's art `01_port`'s fire at 1504, 606 lies about 3 pixels beside the map: sharper pictures
     show the edges of its rectangle more.
-  - **In the game itself** (`--upscale-model <nomos|nerve|span>`, `render/upscale_model/`): the network without a library, on the
-    GPU or the CPU (`--upscale-model-on`), from the author's safetensors file in `Data/Upscalers/`, which `Source/Build.sh`
+  - **In the game itself** (the settings under "AI upscaler", `render/upscale_model/`; the launcher calls it the second pass): the network without a library, on the
+    GPU or the CPU (`--ai-upscaler-runs-on`), from the author's safetensors file in `Data/Upscalers/`, which `Source/Build.sh`
     downloads. `network.rs` writes each network down as a list of layers, which both engines run. The three, all Philip Hofmann's:
     - **`nomos`** (4xNomosWebPhoto_RealPLKSR, CC-BY-4.0): the most detail, and the most invented.
     - **`nerve`** (4x_NERVE_OTF_gan, Apache-2.0): about a quarter of the work, as clean along edges, with fewer cracks on cobbles;
@@ -246,7 +246,8 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     quarter of the multiplications, and the Fourier transform for the 17×17 ones, about an eightieth. On the GPU the
     multiplications are then the smaller part and the order in memory decides: what neighbouring threads read has to
     lie together. Half precision is enough there (Winograd's points in full precision gain nothing). The CPU's result is
-    that of Apple's engines to within 2 of 255 (NERVE's but for a tile's outermost pixels, which its margin covers), the GPU's rarely 10 off.
+    that of Apple's engines to within 2 of 255 (NERVE's but for a tile's outermost pixels, which its margin covers), the GPU's in half
+    precision rarely 10 off. In full precision (`--ai-upscaler-precision full`, `layers.metal`'s `real`) it is the CPU's to within 1, for about three times the time.
   - **MetalFX first, then the model** (`finer.rs`): nothing waits for it. What is drawn shows MetalFX's upscale and asks for
     the model's; once that is there the shaders mix it in over two seconds, and it replaces MetalFX's. One kept from an
     earlier game only has to be read: a map while its location loads, the others faded in quickly. The model gives colours
@@ -256,13 +257,14 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
       the two looks.
     - **Objects' and units' textures**: those without alpha, up to 256 pixels a side, drawn solid, once they no longer change.
     - **Items' icons and portraits**, where the window draws them enlarged.
-  - **What it made is kept** in `Saves/Cache/`, a folder for each kind and a file a picture, named by its colours, the
-    model's file (so the models' pictures lie side by side) and `MADE` (`cache.rs`): raise `MADE` when the engines change the picture. Packed without loss to about
-    half of 3 bytes a pixel, a file is read far faster than its picture is made, and a damaged one is made again. Nothing
-    removes files no longer used.
+  - **What it made is kept** in `Saves/Cache/`, a folder for each kind and a file a picture, named by its name, size and a key
+    of its colours and `MADE`, then the model and the precision (`cache.rs`, `settings::upscaler`), so that the models' pictures lie side by side and
+    whether one is made can be told from the file names alone. Raise `MADE` when the engines change the picture. Packed without loss to about
+    half of 3 bytes a pixel, a file is read far faster than its picture is made, and a damaged one is made again. Only
+    the launcher's Delete cache removes files.
   - **In the background** (`queue.rs`): the pictures are made while the game runs, at 120, 60 or 30 frames a second, in what
-    each frame leaves free (`headroom.rs`; `--log-upscale-model` tells its state each second). The GPU's work is cut into steps
-    of a few tenths of a millisecond, a few of them a frame. The location loaded last comes first, and in it what was asked for
+    each frame leaves free (`headroom.rs`; `--log-ai-upscaler` tells its state each second). The GPU's work is cut into steps
+    of a few tenths of a millisecond, a few of them a frame. The order is decided in one place (`queue.rs`, `rank`): the location loaded last comes first, and in it what was asked for
     first, with the animated scenery at the end, one object after the other. A small picture takes a smaller tile. `--save-screens`
     takes the time the queue would get: to see a fade, save few pictures.
     - **How much of the GPU is free can't be read off.** Metal's start and end times count a command buffer's waits, so the
@@ -276,6 +278,15 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
       map takes minutes, or waits for a menu or a lower rate.
     - **Memory:** a location's animated scenery stays on the GPU at 4×, 64 bytes for each of the original's pixels: hundreds
       of megabytes in `01_port`.
+  - **Before a location is shown** (`ahead.rs`): its loading screen stays up to `--ai-upscaler-loading-wait` seconds for its map, animated
+    scenery, models' textures and the heroes' portraits. There is no game to leave anything to then, so the model gets the whole
+    GPU. With `--no-ai-upscaler-while-playing` this and the run below are the only times a picture is begun.
+  - **Every picture of the game** (`every_picture.rs`, `--ai-upscaler-cache <list|fill>`): a hidden run loads all locations one after
+    the other, on the deterministic clock, as the original's fades and location videos would otherwise wait in real time, and writes
+    `Saves/Cache/Assets.txt`: each picture's cache name and its tiles, and this computer's pace. `fill` makes them too. A picture's
+    key is of the colours the renderer uses, so the list holds for the settings that change those (`settings::upscaler::made_from`) and the
+    game folder. Check: every file a game with its own `--saves` leaves in the cache is in the list. Not in it: what the game never
+    loads with a location, such as textures of models that only a script brings in and that no `.msh` names.
   - **General libraries don't do this:** Burn computes the convolutions plainly and took four times as long as our GPU
     engine, and Core ML is only about a quarter faster than it.
   - **A tile's size and place change `nomos`'s result** a little, as its group normalization works on the whole tile: a part made

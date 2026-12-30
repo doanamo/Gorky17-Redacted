@@ -1,9 +1,6 @@
-// The networks' layers on the GPU (gpu.rs), in half precision. Pictures are buffers of pixels in rows, a
-// pixel's channels together, four to a half4. The 3x3 convolutions are Winograd's, the 17x17 ones
+// The networks' layers on the GPU (gpu.rs), in half or full precision: `real` and its vectors, which gpu.rs names before this
+// text. Pictures are buffers of pixels in rows, a pixel's channels together, four to a real4. The 3x3 convolutions are Winograd's, the 17x17 ones
 // multiplications of Fourier transforms, as on the CPU (cpu.rs, weights.rs).
-#include <metal_stdlib>
-using namespace metal;
-
 constant uint POINTS = 6;
 constant uint STEP = 4;
 
@@ -16,24 +13,24 @@ uint place(uint point, uint square, uint channel, uint channels, constant Layer 
     return ((point * (l.across * l.rows / 4) + square / 4) * channels + channel) * 4 + square % 4;
 }
 
-void into_points(thread half4 *t, uint at, uint apart) {
-    half4 a = t[at], b = t[at + apart], c = t[at + 2 * apart], d = t[at + 3 * apart], e = t[at + 4 * apart], f = t[at + 5 * apart];
-    half4 ec = e - c, db = d - b, even = e - 4.0h * c, odd = d - 4.0h * b;
-    t[at] = 4.0h * (a - c) + ec;
+void into_points(thread real4 *t, uint at, uint apart) {
+    real4 a = t[at], b = t[at + apart], c = t[at + 2 * apart], d = t[at + 3 * apart], e = t[at + 4 * apart], f = t[at + 5 * apart];
+    real4 ec = e - c, db = d - b, even = e - real(4.0) * c, odd = d - real(4.0) * b;
+    t[at] = real(4.0) * (a - c) + ec;
     t[at + apart] = even + odd;
     t[at + 2 * apart] = even - odd;
-    t[at + 3 * apart] = ec + 2.0h * db;
-    t[at + 4 * apart] = ec - 2.0h * db;
-    t[at + 5 * apart] = f - d - 4.0h * db;
+    t[at + 3 * apart] = ec + real(2.0) * db;
+    t[at + 4 * apart] = ec - real(2.0) * db;
+    t[at + 5 * apart] = f - d - real(4.0) * db;
 }
 
-void from_points(thread half4 *t, uint at, uint apart) {
-    half4 a = t[at], b = t[at + apart], c = t[at + 2 * apart], d = t[at + 3 * apart], e = t[at + 4 * apart], f = t[at + 5 * apart];
-    half4 even = b + c, odd = b - c, even2 = d + e, odd2 = d - e;
+void from_points(thread real4 *t, uint at, uint apart) {
+    real4 a = t[at], b = t[at + apart], c = t[at + 2 * apart], d = t[at + 3 * apart], e = t[at + 4 * apart], f = t[at + 5 * apart];
+    real4 even = b + c, odd = b - c, even2 = d + e, odd2 = d - e;
     t[at] = a + even + even2;
-    t[at + apart] = odd + 2.0h * odd2;
-    t[at + 2 * apart] = even + 4.0h * even2;
-    t[at + 3 * apart] = odd + 8.0h * odd2 + f;
+    t[at + apart] = odd + real(2.0) * odd2;
+    t[at + 2 * apart] = even + real(4.0) * even2;
+    t[at + 3 * apart] = odd + real(8.0) * odd2 + f;
 }
 
 // The transforms' grid: neighbouring threads work on what lies together in the points, four squares of a
@@ -44,15 +41,15 @@ Square square_of(uint2 at, constant Layer &l) {
     return { uint2(number % l.across, number / l.across), number, at.x / 4 };
 }
 
-kernel void squares_in(device const half4 *picture [[buffer(0)]], device half4 *points [[buffer(1)]],
+kernel void squares_in(device const real4 *picture [[buffer(0)]], device real4 *points [[buffer(1)]],
                        constant Layer &l [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
-    half4 t[POINTS * POINTS];
+    real4 t[POINTS * POINTS];
     Square s = square_of(at, l);
     int2 corner = int2(s.at.x, s.at.y + l.first) * int(STEP) - 1;
     for (uint p = 0; p < POINTS * POINTS; p++) {
         int2 q = corner + int2(p % POINTS, p / POINTS);
         bool inside = all(q >= 0) && all(q < int(l.side));
-        t[p] = inside ? picture[(uint(q.y) * l.side + uint(q.x)) * l.from + s.channel] : half4(0.0h);
+        t[p] = inside ? picture[(uint(q.y) * l.side + uint(q.x)) * l.from + s.channel] : real4(real(0.0));
     }
     for (uint x = 0; x < POINTS; x++) into_points(t, x, POINTS);
     for (uint y = 0; y < POINTS; y++) into_points(t, y * POINTS, 1);
@@ -60,20 +57,20 @@ kernel void squares_in(device const half4 *picture [[buffer(0)]], device half4 *
 }
 
 // at: eight output channels, four squares, a point.
-kernel void multiply(device const half4 *points [[buffer(0)]], device half4 *products [[buffer(1)]],
-                     constant Layer &l [[buffer(2)]], device const half4x4 *weights [[buffer(3)]],
+kernel void multiply(device const real4 *points [[buffer(0)]], device real4 *products [[buffer(1)]],
+                     constant Layer &l [[buffer(2)]], device const real4x4 *weights [[buffer(3)]],
                      uint3 at [[thread_position_in_grid]]) {
     uint o = at.x * 2;
-    device const half4 *v = points + place(at.z, at.y * 4, 0, l.from, l);
-    device const half4x4 *a = weights + (at.z * l.to + o) * l.from, *b = a + l.from;
-    half4 s0 = 0, s1 = 0, s2 = 0, s3 = 0, t0 = 0, t1 = 0, t2 = 0, t3 = 0;
+    device const real4 *v = points + place(at.z, at.y * 4, 0, l.from, l);
+    device const real4x4 *a = weights + (at.z * l.to + o) * l.from, *b = a + l.from;
+    real4 s0 = 0, s1 = 0, s2 = 0, s3 = 0, t0 = 0, t1 = 0, t2 = 0, t3 = 0;
     for (uint i = 0; i < l.from; i++) {
-        half4x4 m = a[i], n = b[i];
-        half4 v0 = v[i * 4], v1 = v[i * 4 + 1], v2 = v[i * 4 + 2], v3 = v[i * 4 + 3];
+        real4x4 m = a[i], n = b[i];
+        real4 v0 = v[i * 4], v1 = v[i * 4 + 1], v2 = v[i * 4 + 2], v3 = v[i * 4 + 3];
         s0 += m * v0; s1 += m * v1; s2 += m * v2; s3 += m * v3;
         t0 += n * v0; t1 += n * v1; t2 += n * v2; t3 += n * v3;
     }
-    device half4 *out = products + place(at.z, at.y * 4, o, l.to, l);
+    device real4 *out = products + place(at.z, at.y * 4, o, l.to, l);
     out[0] = s0; out[1] = s1; out[2] = s2; out[3] = s3;
     out[4] = t0; out[5] = t1; out[6] = t2; out[7] = t3;
 }
@@ -82,26 +79,26 @@ kernel void multiply(device const half4 *points [[buffer(0)]], device half4 *pro
 constant uint FINISH [[function_constant(0)]];
 constant uint MISH = 1, RELU = 2, SILU = 3, ATTENTION = 4, ADD = 5, GATE = 6;
 
-half4 sigmoid(half4 v) { return half4(1.0 / (1.0 + exp(-float4(v)))); }
+real4 sigmoid(real4 v) { return real4(1.0 / (1.0 + exp(-float4(v)))); }
 
-half4 finished(half4 v, half4 other) {
+real4 finished(real4 v, real4 other) {
     if (FINISH == MISH) {
         float4 e = exp(min(float4(v), 20.0));
         e = e * (e + 2.0);
-        return v * half4(e / (e + 2.0));
+        return v * real4(e / (e + 2.0));
     }
-    if (FINISH == RELU) return max(v, 0.0h);
+    if (FINISH == RELU) return max(v, real(0.0));
     if (FINISH == SILU) return v * sigmoid(v);
     if (FINISH == ATTENTION) return other * sigmoid(v);
     if (FINISH == ADD) return v + other;
-    if (FINISH == GATE) return (other + v) * (sigmoid(v) - 0.5h);
+    if (FINISH == GATE) return (other + v) * (sigmoid(v) - real(0.5));
     return v;
 }
 
-kernel void squares_out(device const half4 *products [[buffer(0)]], device half4 *picture [[buffer(1)]],
-                        constant Layer &l [[buffer(2)]], device const half4 *bias [[buffer(3)]],
-                        device const half4 *other [[buffer(4)]], uint2 at [[thread_position_in_grid]]) {
-    half4 t[POINTS * POINTS];
+kernel void squares_out(device const real4 *products [[buffer(0)]], device real4 *picture [[buffer(1)]],
+                        constant Layer &l [[buffer(2)]], device const real4 *bias [[buffer(3)]],
+                        device const real4 *other [[buffer(4)]], uint2 at [[thread_position_in_grid]]) {
+    real4 t[POINTS * POINTS];
     Square s = square_of(at, l);
     for (uint p = 0; p < POINTS * POINTS; p++) t[p] = products[place(p, s.number, s.channel, l.to, l)];
     for (uint x = 0; x < POINTS; x++) from_points(t, x, POINTS);
@@ -109,7 +106,7 @@ kernel void squares_out(device const half4 *products [[buffer(0)]], device half4
         from_points(t, y * POINTS, 1);
         for (uint x = 0; x < STEP; x++) {
             uint o = (((s.at.y + l.first) * STEP + y) * l.side + s.at.x * STEP + x) * l.to + s.channel;
-            picture[o] = finished(t[y * POINTS + x] + bias[s.channel], FINISH >= ATTENTION ? other[o] : half4(0.0h));
+            picture[o] = finished(t[y * POINTS + x] + bias[s.channel], FINISH >= ATTENTION ? other[o] : real4(real(0.0)));
         }
     }
 }
@@ -169,7 +166,7 @@ void down(threadgroup float2 *square, thread float2 *v, uint line, uint i, const
 struct Large { uint side; uint across; uint first; };
 
 // group: a square's column and row, two channels.
-kernel void large_in(device const half2 *picture [[buffer(0)]], device float2 *spectrum [[buffer(1)]],
+kernel void large_in(device const real2 *picture [[buffer(0)]], device float2 *spectrum [[buffer(1)]],
                      constant Large &l [[buffer(2)]], constant float2 *roots [[buffer(3)]],
                      threadgroup float2 *square [[threadgroup(0)]],
                      uint3 group [[threadgroup_position_in_grid]], uint thread_index [[thread_index_in_threadgroup]]) {
@@ -193,14 +190,14 @@ kernel void large_in(device const half2 *picture [[buffer(0)]], device float2 *s
 
 // at: a frequency, a square.
 kernel void large_multiply(device const float2 *spectrum [[buffer(0)]], device float2 *products [[buffer(1)]],
-                           device const half4 *weights [[buffer(2)]], constant uint &first [[buffer(3)]], uint2 at [[thread_position_in_grid]]) {
+                           device const real4 *weights [[buffer(2)]], constant uint &first [[buffer(3)]], uint2 at [[thread_position_in_grid]]) {
     uint f = at.x, base = (first + at.y) * 8 * SIDE * SIDE;
     uint opposite = (SIDE - f / SIDE) % SIDE * SIDE + (SIDE - f % SIDE) % SIDE;
     float2 sums[8] = {};
     for (uint p = 0; p < 8; p++) {
         float2 z = spectrum[base + p * SIDE * SIDE + f], m = spectrum[base + p * SIDE * SIDE + opposite] * float2(1.0, -1.0);
         // Per output pair: the straight weight, then the mirrored one.
-        device const half4 *w = weights + (f * 8 + p) * 8;
+        device const real4 *w = weights + (f * 8 + p) * 8;
         for (uint q = 0; q < 8; q++) {
             float4 v = float4(w[q]);
             sums[q] += times(z, v.xy) + times(m, v.zw);
@@ -210,9 +207,9 @@ kernel void large_multiply(device const float2 *spectrum [[buffer(0)]], device f
 }
 
 // Back, into the picture's first 16 channels.
-kernel void large_out(device const float2 *products [[buffer(0)]], device half2 *picture [[buffer(1)]],
+kernel void large_out(device const float2 *products [[buffer(0)]], device real2 *picture [[buffer(1)]],
                       constant Large &l [[buffer(2)]], constant float2 *roots [[buffer(3)]],
-                      device const half2 *bias [[buffer(4)]], threadgroup float2 *square [[threadgroup(0)]],
+                      device const real2 *bias [[buffer(4)]], threadgroup float2 *square [[threadgroup(0)]],
                       uint3 group [[threadgroup_position_in_grid]], uint thread_index [[thread_index_in_threadgroup]]) {
     group.y += l.first;
     float2 v[8];
@@ -228,7 +225,7 @@ kernel void large_out(device const float2 *products [[buffer(0)]], device half2 
     if (line >= PART || column >= l.side) return;
     for (uint k = 0; k < 8; k++) {
         uint y = k * 8 + i, row = group.y * PART + y;
-        if (y < PART && row < l.side) picture[(row * l.side + column) * 32 + group.z] = half2(v[k] / float(SIDE * SIDE)) + bias[group.z];
+        if (y < PART && row < l.side) picture[(row * l.side + column) * 32 + group.z] = real2(v[k] / float(SIDE * SIDE)) + bias[group.z];
     }
 }
 
@@ -236,30 +233,30 @@ kernel void large_out(device const float2 *products [[buffer(0)]], device half2 
 constant uint FOURS [[function_constant(1)]];
 constant bool ONTO [[function_constant(2)]];
 
-kernel void mix_channels(device const half4 *input [[buffer(0)]], device half4 *output [[buffer(1)]],
-                         device const half4x4 *weights [[buffer(2)]], device const half4 *bias [[buffer(3)]],
+kernel void mix_channels(device const real4 *input [[buffer(0)]], device real4 *output [[buffer(1)]],
+                         device const real4x4 *weights [[buffer(2)]], device const real4 *bias [[buffer(3)]],
                          uint2 at [[thread_position_in_grid]]) {
     uint o = at.x * 2;
-    device const half4 *v = input + at.y * 4 * FOURS;
-    device const half4x4 *a = weights + o * FOURS, *b = a + FOURS;
-    half4 s[4] = {}, t[4] = {};
+    device const real4 *v = input + at.y * 4 * FOURS;
+    device const real4x4 *a = weights + o * FOURS, *b = a + FOURS;
+    real4 s[4] = {}, t[4] = {};
     for (uint i = 0; i < FOURS; i++) {
-        half4x4 m = a[i], n = b[i];
+        real4x4 m = a[i], n = b[i];
         for (uint p = 0; p < 4; p++) {
-            half4 w = v[p * FOURS + i];
+            real4 w = v[p * FOURS + i];
             s[p] += m * w;
             t[p] += n * w;
         }
     }
     for (uint p = 0; p < 4; p++) {
-        device half4 *out = output + (at.y * 4 + p) * FOURS + o;
-        out[0] = s[p] + bias[o] + (ONTO ? out[0] : 0.0h);
-        out[1] = t[p] + bias[o + 1] + (ONTO ? out[1] : 0.0h);
+        device real4 *out = output + (at.y * 4 + p) * FOURS + o;
+        out[0] = s[p] + bias[o] + (ONTO ? out[0] : real(0.0));
+        out[1] = t[p] + bias[o + 1] + (ONTO ? out[1] : real(0.0));
     }
 }
 
 // The group normalization's sums, of the values and of their squares, per group of 16 channels: of 64 pixels...
-kernel void sum_pixels(device const half4 *input [[buffer(0)]], device float4x2 *sums [[buffer(1)]], uint at [[thread_position_in_grid]]) {
+kernel void sum_pixels(device const real4 *input [[buffer(0)]], device float4x2 *sums [[buffer(1)]], uint at [[thread_position_in_grid]]) {
     float4x2 s = float4x2(0.0);
     for (uint p = 0; p < 64; p++) {
         for (uint i = 0; i < 16; i++) {
@@ -292,10 +289,10 @@ kernel void norm_values(device const float4x2 *sums [[buffer(0)]], device float4
 }
 
 // Added to the block's input. at: four channels, a pixel.
-kernel void normalize_onto(device const half4 *input [[buffer(0)]], device half4 *output [[buffer(1)]],
+kernel void normalize_onto(device const real4 *input [[buffer(0)]], device real4 *output [[buffer(1)]],
                            device const float4 *values [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
     uint i = at.y * 16 + at.x;
-    output[i] += half4(float4(input[i]) * values[at.x * 2] + values[at.x * 2 + 1]);
+    output[i] += real4(float4(input[i]) * values[at.x * 2] + values[at.x * 2 + 1]);
 }
 
 float3 colour(uint v) { return float3(v >> 16 & 255, v >> 8 & 255, v & 255) / 255.0; }
@@ -304,23 +301,23 @@ float3 colour(uint v) { return float3(v >> 16 & 255, v >> 8 & 255, v & 255) / 25
 // with a fourth channel of nothing. `base`: network.rs, `Base`.
 struct Ends { float3 mean; uint side; uint shifts; uint base; };
 
-kernel void picture_in(device const uint *picture [[buffer(0)]], device half *output [[buffer(1)]],
+kernel void picture_in(device const uint *picture [[buffer(0)]], device real *output [[buffer(1)]],
                        constant Ends &e [[buffer(3)]], constant int2 *shifts [[buffer(4)]], uint2 at [[thread_position_in_grid]]) {
     uint pixel = at.y * e.side + at.x;
     if (e.shifts == 0) {
-        half3 c = half3(colour(picture[pixel]) - e.mean);
-        for (uint i = 0; i < 4; i++) output[pixel * 4 + i] = i < 3 ? c[i] : 0.0h;
+        real3 c = real3(colour(picture[pixel]) - e.mean);
+        for (uint i = 0; i < 4; i++) output[pixel * 4 + i] = i < 3 ? c[i] : real(0.0);
     }
     for (uint s = 0; s < e.shifts; s++) {
         int2 q = int2(at) + shifts[s];
         bool inside = all(q >= 0) && all(q < int(e.side));
-        half3 c = inside ? half3(colour(picture[uint(q.y) * e.side + uint(q.x)]) - e.mean) : half3(0.0h);
+        real3 c = inside ? real3(colour(picture[uint(q.y) * e.side + uint(q.x)]) - e.mean) : real3(real(0.0));
         for (uint i = 0; i < 3; i++) output[(pixel * e.shifts + s) * 3 + i] = c[i];
     }
 }
 
 // The fine pixels, four each way for a pixel: the network's 48 outputs added to its base.
-kernel void picture_out(device const uint *picture [[buffer(0)]], device const half *last [[buffer(1)]],
+kernel void picture_out(device const uint *picture [[buffer(0)]], device const real *last [[buffer(1)]],
                         device uint *fine [[buffer(2)]], constant Ends &e [[buffer(3)]], constant float4 *cubic [[buffer(4)]],
                         uint2 at [[thread_position_in_grid]]) {
     uint2 pixel = at / 4, within = at % 4;
@@ -336,7 +333,7 @@ kernel void picture_out(device const uint *picture [[buffer(0)]], device const h
             }
         }
     }
-    device const half *v = last + (pixel.y * e.side + pixel.x) * 48 + within.y * 4 + within.x;
+    device const real *v = last + (pixel.y * e.side + pixel.x) * 48 + within.y * 4 + within.x;
     uint3 c = uint3(round(saturate(float3(v[0], v[16], v[32]) + base) * 255.0));
     fine[at.y * e.side * 4 + at.x] = c.x << 16 | c.y << 8 | c.z;
 }

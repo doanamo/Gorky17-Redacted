@@ -2052,9 +2052,7 @@ impl Gpu {
 
     /// The model's picture of a look drawn enlarged at `out` pixels, and its weight, once it is there: asked for at its first drawing.
     fn finer(look: &crate::render::pictures::Look, out: (usize, usize)) -> Option<(Retained<ProtocolObject<dyn MTLTexture>>, f32)> {
-        if !look.by_model || !crate::render::upscale_model::on() {
-            return None;
-        }
+        let kind = look.by_model.filter(|k| crate::render::upscale_model::on(*k))?;
         let size = look.source_size(out);
         if out.0 <= size.0 || out.1 <= size.1 {
             return None;
@@ -2064,9 +2062,7 @@ impl Gpu {
             all.clear();
         }
         let asked = all.entry((look.key, size)).or_insert_with(|| {
-            let (_, (colour, _)) = look.source(out);
-            let colours = colour.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
-            finer::ask(finer::Kind::Picture, "picture".into(), Source { picture: Arc::new(colours), size, part: None }, 0)
+            finer::ask(kind, crate::render::upscale_model::every_picture::SMALL_PICTURE.into(), Source { picture: Arc::new(look.model_source(out).1), size, part: None }, 0)
         });
         asked.as_ref()?.now().map(|(t, weight)| (t.clone(), weight))
     }

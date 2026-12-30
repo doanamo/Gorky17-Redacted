@@ -8,7 +8,7 @@
 //! something to play: an open launcher keeps no device awake, and each time takes the device the
 //! system then plays through.
 
-use crate::archive::{Archive, u32_at};
+use settings::archive::{Archive, u32_at};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use eframe::egui;
 use std::path::Path;

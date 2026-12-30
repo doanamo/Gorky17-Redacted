@@ -40,6 +40,13 @@ const LOAD: Duration = Duration::from_millis(250);
 /// The cores never taken: the game's thread and the window's.
 const GAME_CORES: usize = 2;
 
+/// The milliseconds in one of the GPU's command buffers at most: it can show the game's window between two, and other programs' where
+/// it is free.
+const SLICE: f64 = 3.0;
+const FREE_SLICE: f64 = 8.0;
+
+/// No game to leave anything to: a loading screen, or a run that only makes pictures.
+static FREE: AtomicBool = AtomicBool::new(false);
 /// Whether anything works in the background: only then are the frames measured.
 static ON: AtomicBool = AtomicBool::new(false);
 /// The cores the background may use now.
@@ -122,6 +129,21 @@ pub fn set_on(on: bool) {
     ON.store(on, Ordering::Relaxed);
 }
 
+/// All of the GPU and the CPU is free from now on, or no longer.
+pub fn set_free(free: bool) {
+    FREE.store(free, Ordering::Relaxed);
+    CHANGED.notify_all();
+}
+
+pub fn is_free() -> bool {
+    FREE.load(Ordering::Relaxed)
+}
+
+/// The longest one of the GPU's command buffers may be now, in milliseconds.
+pub fn slice() -> f64 {
+    if is_free() { FREE_SLICE } else { SLICE }
+}
+
 pub fn on() -> bool {
     ON.load(Ordering::Relaxed)
 }
@@ -177,6 +199,9 @@ pub fn frame(waiting: Instant, waited: Duration, period: Duration) {
 /// Waits for the GPU's next turn, after frame `seen` (0 at first): the milliseconds it may take, and until when. Without
 /// frames there is one every two periods.
 pub fn gpu_turn(seen: &mut u64) -> (f64, Instant) {
+    if is_free() {
+        return (LONGEST.as_secs_f64() * 1e3, Instant::now() + LONGEST);
+    }
     let s = state();
     let period = s.period.min(LONGEST);
     let (s, timeout) = CHANGED.wait_timeout_while(s, period * 2, |s| s.frames == *seen).unwrap_or_else(|e| e.into_inner());
@@ -232,6 +257,9 @@ pub fn gpu_is_short() -> bool {
 
 /// The cores the background may use now.
 pub fn cores() -> usize {
+    if is_free() {
+        return std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(1).max(1);
+    }
     CORES.load(Ordering::Relaxed)
 }
 

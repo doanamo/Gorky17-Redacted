@@ -1,17 +1,18 @@
 //! The pictures asked of the model (finer.rs), made in the background while the game runs, in what its frames leave
 //! free (headroom.rs), and kept in `Saves/Cache/` (cache.rs).
 //!
-//! The pictures of the location loaded last come first, each location's in the order they were asked for, but the sets
-//! shown only together (the animated scenery's) last, one after the other. The GPU's
+//! **The order** (`rank`): the pictures of the location loaded last come first, each location's in the order they were asked
+//! for, but the sets shown only together (the animated scenery's) last, one after the other. The GPU's
 //! worker, the CPU's or both take their tiles one by one (with both, the CPU only while the GPU has little time: otherwise
 //! it is much the slower and slows the GPU down); a third thread puts the results together and packs them strip by strip, so that
 //! a picture never lies in memory whole. The workers and the engines' memory are gone once there was nothing to do for
 //! `IDLE`.
 
-use super::finer::{Kind, Slot, Uploader};
+use super::finer::{Slot, Uploader};
 use super::tiles::{Assembly, ROWS, Source, Tiles};
 use super::network::Network;
-use super::{On, Settings, cache, cpu, gpu, headroom, warn};
+use super::ahead::Left;
+use super::{Kind, On, Settings, cache, cpu, every_picture, gpu, headroom, warn};
 use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -25,14 +26,22 @@ pub struct Asked {
     kind: Kind,
     name: String,
     source: Source,
-    slot: Weak<Slot>,
+    wanted: Wanted,
     location: u32,
     set: u32,
 }
 
+/// What it is wanted for.
+pub enum Wanted {
+    /// To be shown, for as long as whoever asked is there.
+    Shown(Weak<Slot>),
+    /// Only to be kept. Dropped when it is, or can't be made.
+    Kept(Left),
+}
+
 impl Asked {
-    pub fn new(kind: Kind, name: String, source: Source, slot: Weak<Slot>, set: u32) -> Asked {
-        Asked { kind, name, source, slot, location: LOCATION.load(Ordering::Relaxed), set }
+    pub fn new(kind: Kind, name: String, source: Source, wanted: Wanted, set: u32) -> Asked {
+        Asked { kind, name, source, wanted, location: LOCATION.load(Ordering::Relaxed), set }
     }
 }
 
@@ -49,7 +58,14 @@ struct Making {
     next: AtomicUsize,
     /// When the first was taken.
     started: Mutex<Option<Instant>>,
-    slots: Mutex<Vec<Weak<Slot>>>,
+    wanted: Mutex<Vec<Wanted>>,
+}
+
+impl Making {
+    /// The one with the least comes first; among equals the one asked for first.
+    fn rank(&self) -> impl Ord {
+        (Reverse(self.location), self.set)
+    }
 }
 
 /// A tile's result.
@@ -98,9 +114,16 @@ pub fn new_location() {
     LOCATION.fetch_add(1, Ordering::Relaxed);
 }
 
+/// The calling thread leaves the fast cores to the game, unless there is none (every_picture.rs).
+fn lower_priority() {
+    if !every_picture::runs() {
+        crate::render::text_edges::utility_priority();
+    }
+}
+
 pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
     let started = std::thread::Builder::new().name(name.into()).spawn(|| {
-        crate::render::text_edges::utility_priority();
+        lower_priority();
         f();
     });
     if let Err(e) = started {
@@ -110,31 +133,35 @@ pub fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
 
 /// Hands out what is asked for from the kept pictures, or queues it, for as long as the game runs.
 pub fn look_up(asked: mpsc::Receiver<Asked>) {
-    let (Some(settings), Some(model), Some(uploader)) = (super::settings(), super::model_key(), Uploader::new()) else { return };
+    let (Some(settings), true, Some(uploader)) = (super::settings(), super::model_is_there(), Uploader::new()) else { return };
     // The last map's key: every frame of its animated scenery needs it.
     let mut picture: (Weak<Vec<u32>>, u64) = (Weak::new(), 0);
-    for Asked { kind, name, source, slot, location, set } in asked {
+    for Asked { kind, name, source, wanted, location, set } in asked {
         if picture.0.upgrade().is_none_or(|p| !Arc::ptr_eq(&p, &source.picture)) {
-            picture = (Arc::downgrade(&source.picture), cache::key(model, &source.picture));
+            picture = (Arc::downgrade(&source.picture), cache::key(&source.picture));
         }
         let key = match &source.part {
-            Some(([x, y], _, colours)) => cache::key(picture.1 ^ (*x as u32 as u64) << 32 ^ *y as u32 as u64, colours),
+            Some((at, _, colours)) => cache::part_key(picture.1, *at, colours),
             None => picture.1,
         };
-        let file = cache::file(&settings.kept_in(kind), &name, source.asked(), key);
-        if hand_out(&uploader, &file, &source, kind, &[slot.clone()], true) {
+        let file = settings.kept(kind, &cache::stem(&name, source.asked(), key));
+        let there = match &wanted {
+            Wanted::Shown(_) => hand_out(&uploader, &file, &source, kind, std::slice::from_ref(&wanted), true),
+            Wanted::Kept(_) => file.exists(),
+        };
+        if there || matches!(wanted, Wanted::Shown(_)) && !may_begin(settings) {
             continue;
         }
         let mut s = state();
         if let Some(making) = s.making.iter().find(|m| m.file == file) {
-            making.slots.lock().unwrap_or_else(|e| e.into_inner()).push(slot);
+            making.wanted.lock().unwrap_or_else(|e| e.into_inner()).push(wanted);
             continue;
         }
         let tiles = Tiles::new(&source);
         if tiles.count() == 0 {
             continue;
         }
-        s.making.push(Arc::new(Making { kind, name, tiles, source, file, location, set, next: AtomicUsize::new(0), started: Mutex::new(None), slots: Mutex::new(vec![slot]) }));
+        s.making.push(Arc::new(Making { kind, name, tiles, source, file, location, set, next: AtomicUsize::new(0), started: Mutex::new(None), wanted: Mutex::new(vec![wanted]) }));
         if !s.running {
             s.running = true;
             spawn("finer pictures queue", run);
@@ -144,16 +171,20 @@ pub fn look_up(asked: mpsc::Receiver<Asked>) {
     }
 }
 
-/// Reads the kept picture `file` onto the GPU for those of `slots` still wanted. False if there is none, or it is damaged.
-fn hand_out(uploader: &Uploader, file: &Path, source: &Source, kind: Kind, slots: &[Weak<Slot>], kept: bool) -> bool {
-    let Ok(bytes) = std::fs::read(file) else { return false };
-    let slots: Vec<Arc<Slot>> = slots.iter().filter_map(Weak::upgrade).collect();
+/// Reads the kept picture `file` onto the GPU for those of `wanted` that still show it. False if there is none, or it is damaged.
+fn hand_out(uploader: &Uploader, file: &Path, source: &Source, kind: Kind, wanted: &[Wanted], kept: bool) -> bool {
+    let slots = wanted.iter().filter_map(|w| match w {
+        Wanted::Shown(slot) => slot.upgrade(),
+        Wanted::Kept(_) => None,
+    });
+    let slots: Vec<Arc<Slot>> = slots.collect();
     if slots.is_empty() {
-        return true;
+        return file.exists();
     }
+    let Ok(bytes) = std::fs::read(file) else { return false };
     let size = super::fine(source.asked());
     // Only a map is never drawn much smaller than it is.
-    let levels = kind != Kind::Scenery;
+    let levels = !matches!(kind, Kind::Backgrounds | Kind::AnimatedScenery);
     let Some(upload) = uploader.begin(size, levels) else {
         warn(format!("no texture of {}x{}", size.0, size.1));
         return true;
@@ -161,6 +192,7 @@ fn hand_out(uploader: &Uploader, file: &Path, source: &Source, kind: Kind, slots
     let read = cache::strips(&bytes, size, |i, strip| upload.rows(i * ROWS, strip)).is_some();
     if !read {
         warn(format!("{} is damaged: made again", file.display()));
+        let _ = std::fs::remove_file(file);
         return false;
     }
     if upload.finish(&slots, kept).is_none() {
@@ -172,8 +204,7 @@ fn hand_out(uploader: &Uploader, file: &Path, source: &Source, kind: Kind, slots
 /// Works until there was nothing to do for `IDLE`.
 fn run() {
     let (Some(settings), Some(uploader)) = (super::settings(), Uploader::new()) else { return };
-    let network = std::fs::read(&settings.file).ok().and_then(|bytes| settings.model.read(&bytes));
-    let Some(network) = network else { return };
+    let Some(network) = super::network(settings) else { return };
     loop {
         headroom::set_on(true);
         let left = AtomicUsize::new(0);
@@ -185,7 +216,7 @@ fn run() {
                 let send = send.clone();
                 left.fetch_add(1, Ordering::Relaxed);
                 s.spawn(move || {
-                    crate::render::text_edges::utility_priority();
+                    lower_priority();
                     let worked = if on == On::Gpu { gpu_worker(network, settings, &send) } else { cpu_worker(network, settings, &send) };
                     if let Err(e) = worked {
                         warn(format!("the {on:?} worker stopped: {e}"));
@@ -214,12 +245,24 @@ fn run() {
     }
 }
 
+/// Whether a picture may be begun now: while the game is played only if the player lets it.
+fn may_begin(settings: &Settings) -> bool {
+    settings.while_playing || headroom::is_free()
+}
+
+/// Forgets the pictures not begun, if they may no longer be.
+pub fn forget() {
+    if super::settings().is_some_and(|s| !may_begin(s)) {
+        state().making.retain(|m| m.next.load(Ordering::Relaxed) > 0);
+    }
+}
+
 /// The next tile for the worker `on`. None when there was none for `IDLE`.
 fn take(on: On, settings: &Settings) -> Option<Taken> {
     let mut s = state();
     let mut since = Instant::now();
     loop {
-        let next = s.making.iter().filter(|m| m.next.load(Ordering::Relaxed) < m.tiles.count()).min_by_key(|m| (Reverse(m.location), m.set)).cloned();
+        let next = s.making.iter().filter(|m| m.next.load(Ordering::Relaxed) < m.tiles.count()).min_by_key(|m| m.rank()).filter(|m| may_begin(settings) || m.next.load(Ordering::Relaxed) > 0).cloned();
         let helps = on != On::Processor || settings.on != On::Both || headroom::gpu_is_short();
         let left = next.is_some();
         if let Some(making) = next.filter(|_| helps) {
@@ -238,7 +281,7 @@ fn take(on: On, settings: &Settings) -> Option<Taken> {
 }
 
 fn gpu_worker(network: &Network, settings: &Settings, send: &mpsc::SyncSender<Done>) -> Result<(), String> {
-    let mut engine = gpu::Gpu::new(&crate::platform::mac::display::metal()?.device, network)?;
+    let mut engine = gpu::Gpu::new(&crate::platform::mac::display::metal()?.device, network, settings.full)?;
     let mut frame = 0;
     // What the turns before left over, or took too much: milliseconds.
     let mut over = 0.0;
@@ -250,7 +293,7 @@ fn gpu_worker(network: &Network, settings: &Settings, send: &mpsc::SyncSender<Do
             // Room too short for a step adds up over the frames.
             let mut left = room + f64::min(over, engine.next());
             while !engine.finished() && left >= engine.next() && Instant::now() < until {
-                let took = objc2::rc::autoreleasepool(|_| engine.advance(left.min(gpu::SLICE)))?;
+                let took = objc2::rc::autoreleasepool(|_| engine.advance(left.min(headroom::slice())))?;
                 left -= took;
                 GPU_MICROSECONDS.fetch_add((took * 1e3) as u32, Ordering::Relaxed);
             }
@@ -310,9 +353,14 @@ fn put_together(results: mpsc::Receiver<Done>, uploader: &Uploader, settings: &S
             warn(format!("{}: {e}", making.file.display()));
             continue;
         }
-        let slots = std::mem::take(&mut *making.slots.lock().unwrap_or_else(|e| e.into_inner()));
-        hand_out(uploader, &making.file, &making.source, making.kind, &slots, false);
-        if settings.log || making.source.part.is_none() && making.kind == Kind::Scenery {
+        let wanted = std::mem::take(&mut *making.wanted.lock().unwrap_or_else(|e| e.into_inner()));
+        hand_out(uploader, &making.file, &making.source, making.kind, &wanted, false);
+        for wanted in wanted {
+            if let Wanted::Kept(left) = wanted {
+                left.done();
+            }
+        }
+        if settings.log || making.kind == Kind::Backgrounds {
             let took = making.started.lock().unwrap_or_else(|e| e.into_inner()).map_or(0.0, |t| t.elapsed().as_secs_f64());
             let (w, h) = making.source.asked();
             eprintln!("gorky17: finer {:?} {} {w}x{h} made by {:?} in {took:.1} s: {} tiles of {} on the GPU, {} on the CPU", making.kind, making.name, settings.model, part.made[0], making.tiles.side, part.made[1]);

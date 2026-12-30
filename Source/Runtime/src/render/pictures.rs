@@ -26,6 +26,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::platform::mac::cursor::{Frame, guest_frame};
+use crate::render::upscale_model::Kind;
 
 /// On: the upscaled interface, Direct3D on Metal drawing the port's look, not `--no-gpu-interface`,
 /// nor while the game over screen paints its still under its texts (`game_over_still`).
@@ -64,7 +65,7 @@ pub struct Look {
     /// A finer picture of the whole frame, drawn instead where the window has the pixels.
     pub detail: Option<Detail>,
     /// A portrait or an item's icon: the model makes it finer still (upscale_model/finer.rs).
-    pub by_model: bool,
+    pub by_model: Option<Kind>,
 }
 
 /// A look's finer picture: a hero's small frame cut from the dialogue frame (portraits.rs), an
@@ -86,12 +87,28 @@ impl Look {
         let alpha_key = |alpha: &Option<Vec<u8>>| alpha.as_ref().map_or(0, |a| a.iter().fold(0u64, |h, &v| (h ^ v as u64).wrapping_mul(0x100_0000_01b3)));
         let detail_key = detail.as_ref().map_or(0, |d| (frame_key(&d.frame, false) ^ alpha_key(&d.alpha)).rotate_left(1));
         let key = frame_key(&frame, fade) ^ alpha_key(&alpha) ^ detail_key;
-        Look { frame, key, fade, alpha, detail, by_model: false }
+        Look { frame, key, fade, alpha, detail, by_model: None }
     }
 
-    /// The same look, made finer by the model.
-    pub fn by_model(self) -> Look {
-        Look { by_model: true, ..self }
+    /// The same look, made finer by the model as one of `kind`.
+    pub fn by_model(self, kind: Kind) -> Look {
+        Look { by_model: Some(kind), ..self }
+    }
+
+    /// What the model is given of a look drawn at `out` pixels: its size and its colours.
+    pub fn model_source(&self, out: (usize, usize)) -> ((usize, usize), Vec<u32>) {
+        let (size, (colour, _)) = self.source(out);
+        (size, colour.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect())
+    }
+
+    /// `model_source` for every size the look can be drawn enlarged at.
+    pub fn model_sources(&self) -> Vec<((usize, usize), Vec<u32>)> {
+        let mut sources = vec![self.model_source((self.frame.width + 1, self.frame.height + 1))];
+        let largest = (usize::MAX, usize::MAX);
+        if self.source_size(largest) != sources[0].0 {
+            sources.push(self.model_source(largest));
+        }
+        sources
     }
 
     /// What the window makes the look's textures of at `out` pixels, its finer picture or its

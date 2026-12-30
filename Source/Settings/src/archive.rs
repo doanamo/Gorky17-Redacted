@@ -1,4 +1,5 @@
-//! The game's archives (`dat/common/*.dat`), read from the player's game folder: a 32-byte header
+//! The game's archives (`dat/common/*.dat`, `dat/<location>/*.dat`; not a setting, but read by the
+//! launcher and the runtime alike), read from the player's game folder: a 32-byte header
 //! that starts with the file count, then 128 bytes a file (offset, size, time, name).
 
 use std::collections::HashMap;
@@ -31,6 +32,13 @@ impl Archive {
             Some((String::from_utf8_lossy(name).to_lowercase(), (u32_at(entry, 0)?, u32_at(entry, 4)?)))
         });
         Ok(Archive { name: path.display().to_string(), files: files.collect(), file })
+    }
+
+    /// Its files' names, in lower case, in alphabetical order.
+    pub fn names(&self) -> Vec<String> {
+        let mut names: Vec<_> = self.files.keys().filter(|n| !n.is_empty()).cloned().collect();
+        names.sort();
+        names
     }
 
     /// The file `name` (in lower case).

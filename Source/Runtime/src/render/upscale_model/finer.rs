@@ -4,7 +4,7 @@
 //! What is asked for is looked up among the kept pictures on a thread of its own, and queued if it isn't there
 //! (queue.rs). A caller that no longer wants it drops it: it is made and kept all the same, for the next time.
 
-use super::queue;
+use super::{Kind, queue};
 use super::tiles::Source;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -18,17 +18,6 @@ pub type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 
 const FADE: Duration = Duration::from_secs(2);
 const FADE_KEPT: Duration = Duration::from_millis(300);
-
-/// What a picture is: the folder it is kept in.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind {
-    /// A location's map, and its animated scenery.
-    Scenery,
-    /// An object's or a unit's texture.
-    Texture,
-    /// An item's icon or a portrait.
-    Picture,
-}
 
 /// A finer picture asked for.
 #[derive(Clone)]
@@ -70,20 +59,31 @@ pub fn weight(at: Instant, kept: bool) -> f32 {
 }
 
 /// Asks for `source` larger; `name` names its file. `set`: 0, or the number of the pictures shown only together, which are
-/// made one set after the other, after those of none (`next_set`). None without a model.
+/// made one set after the other, after those of none (`next_set`). None where this kind isn't made finer.
 pub fn ask(kind: Kind, name: String, source: Source, set: u32) -> Option<Finer> {
-    static LOOK_UP: OnceLock<mpsc::Sender<queue::Asked>> = OnceLock::new();
-    if !super::on() {
+    if !super::on(kind) {
         return None;
     }
     let slot = Arc::new(Slot::default());
+    send(queue::Asked::new(kind, name, source, queue::Wanted::Shown(Arc::downgrade(&slot)), set))?;
+    Some(Finer(slot))
+}
+
+/// Asks for `source` only to have it made and kept, if it isn't yet; `left` goes once it is.
+pub fn ask_to_keep(kind: Kind, name: String, source: Source, set: u32, left: super::ahead::Left) {
+    if super::on(kind) {
+        send(queue::Asked::new(kind, name, source, queue::Wanted::Kept(left), set));
+    }
+}
+
+fn send(asked: queue::Asked) -> Option<()> {
+    static LOOK_UP: OnceLock<mpsc::Sender<queue::Asked>> = OnceLock::new();
     let look_up = LOOK_UP.get_or_init(|| {
         let (send, asked) = mpsc::channel();
         queue::spawn("finer pictures", move || queue::look_up(asked));
         send
     });
-    look_up.send(queue::Asked::new(kind, name, source, Arc::downgrade(&slot), set)).ok()?;
-    Some(Finer(slot))
+    look_up.send(asked).ok()
 }
 
 /// A number for a set of pictures (`ask`).

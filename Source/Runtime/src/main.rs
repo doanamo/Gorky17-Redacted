@@ -73,15 +73,12 @@
 //!   --scenery-pictures <folder>  Metal (a study): the locations' scenery, animated too, from
 //!                      pictures upscaled outside the game, where the folder has one; where not, the scenery's own
 //!                      colours are written there to make it from (render/scenery_pictures.rs)
-//!   --upscale-model <nomos|nerve|span>  Metal (a study): the locations' maps and animated scenery, the
-//!                      objects' and units' textures, the items' icons and the portraits made finer by
-//!                      this model, in the time the game's frames leave free, and faded in when done; kept in
-//!                      Saves/Cache, every model's. nomos: the most detail; nerve: near it for about a
-//!                      quarter of the time; span: softer, by far the fastest (render/upscale_model/)
-//!   --upscale-model-on <gpu|cpu|both>  what runs that model (default gpu); the picture is the same. both: the
-//!                      GPU, and the CPU too while the GPU has little time
-//!   --log-upscale-model  a line for each picture made, and one a second: the game's frames, what they leave free
-//!                      and what was made of it
+//!   --log-ai-upscaler  (with the setting ai-upscaler: render/upscale_model/) a line for each picture made, each loading
+//!                      screen's wait, and one a second: the game's frames, what they leave free and what was made of it
+//!   --ai-upscaler-cache <list|fill>  a hidden run that goes through every location and ends: lists every picture there is to
+//!                      make for the launcher, or makes them all as the settings say, and keeps them in Saves/Cache
+//!                      (render/upscale_model/every_picture.rs). It writes nothing else into Saves/
+//!   --quit-with-input  ends the program when its standard input ends (the launcher's runs: with the launcher)
 //!   --headless         a --background run that leaves the 3D models out of the picture, by far the
 //!                      most of its work (the Software Renderer draws the rest): for what the log
 //!                      answers. The game plays the same, frame for frame (testing/light_picture.rs)
@@ -506,10 +503,6 @@ pub struct State {
     pub dump_textures: Option<std::path::PathBuf>,
     /// --scenery-pictures FOLDER: a study (render/scenery_pictures.rs): scenery upscaled outside the game.
     pub scenery_pictures: Option<std::path::PathBuf>,
-    /// --upscale-model NAME: a study (render/upscale_model/): the pictures made finer by a model while the game runs, on the GPU, the
-    /// processor or both (--upscale-model-on).
-    pub upscale_model: Option<render::upscale_model::Model>,
-    pub upscale_model_on: render::upscale_model::On,
     /// --log-objects FIRST-LAST: a study, the objects' changed fields per drawing (testing/studies.rs).
     pub log_objects: Option<(u64, u64)>,
     /// --no-keep-chest-ammo: ammo taken from a chest is lost when the hero has no stack of it, as in
@@ -926,6 +919,36 @@ fn health_scale(v: &str) -> Option<f32> {
     v.parse().ok().filter(|v: &f32| (0.1..=10.0).contains(v))
 }
 
+/// The AI upscaler, if the settings have one (render/upscale_model/).
+fn set_up_upscaler() {
+    use render::upscale_model::{Kind, Model, On, Settings, set_up};
+    // The original look and the Software Renderer draw the game's pictures as they are.
+    let Some(model) = setting("--ai-upscaler", |v| Some(Model::by_name(v))) else { return };
+    let kinds = [
+        (Kind::Backgrounds, on("--ai-upscaled-backgrounds")),
+        (Kind::AnimatedScenery, on("--ai-upscaled-animated-scenery")),
+        (Kind::Textures, on("--ai-upscaled-textures")),
+        (Kind::Portraits, on("--ai-upscaled-portraits")),
+        (Kind::ItemIcons, on("--ai-upscaled-item-icons")),
+    ];
+    set_up(Settings {
+        model,
+        models: port_folder().join("Data/Upscalers"),
+        on: setting("--ai-upscaler-runs-on", |v| match v {
+            "gpu" => Some(On::Gpu),
+            "cpu" => Some(On::Processor),
+            "both" => Some(On::Both),
+            _ => None,
+        }),
+        full: setting("--ai-upscaler-precision", |v| Some(v == "full")),
+        kinds: Kind::ALL.into_iter().filter(|k| k.wanted(|s| kinds.iter().any(|(k, on)| k.setting() == s && *on))).collect(),
+        while_playing: on("--ai-upscaler-while-playing"),
+        loading_wait: std::time::Duration::from_secs(setting("--ai-upscaler-loading-wait", |v| v.parse().ok())),
+        cache: upscaler_cache(),
+        log: flag("--log-ai-upscaler"),
+    });
+}
+
 /// Sets the runtime's state, once, before the game's first thread starts.
 #[allow(unsafe_code)] // see STATE
 fn set_state(state: State) {
@@ -941,7 +964,7 @@ fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::Pat
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--vignette-strength", "--film-grain-strength", "--effect-light-strength", "--bloom-strength", "--colour-grade-strength", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--walk-speed", "--stun-gun-recharge", "--medusa-stun-recharge", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--refresh-rate", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--scenery-pictures", "--upscale-model", "--upscale-model-on", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--quit-after-script", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-detail-strength", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--cloud-shadow-debug", "--ground-mist-debug", "--rim-light-strength", "--cloud-shadow-strength", "--god-ray-strength", "--ground-mist-strength", "--fire-quality", "--floating-dust-strength", "--object-motion-blur-strength", "--object-motion-blur-debug", "--depth-of-field-strength", "--depth-of-field-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--original-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--vignette-strength", "--film-grain-strength", "--effect-light-strength", "--bloom-strength", "--colour-grade-strength", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--walk-speed", "--stun-gun-recharge", "--medusa-stun-recharge", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--refresh-rate", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--scenery-pictures", "--ai-upscaler", "--ai-upscaler-runs-on", "--ai-upscaler-precision", "--ai-upscaler-loading-wait", "--ai-upscaler-cache", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--quit-after-script", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-detail-strength", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--cloud-shadow-debug", "--ground-mist-debug", "--rim-light-strength", "--cloud-shadow-strength", "--god-ray-strength", "--ground-mist-strength", "--fire-quality", "--floating-dust-strength", "--object-motion-blur-strength", "--object-motion-blur-debug", "--depth-of-field-strength", "--depth-of-field-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--original-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !option_values.contains(i)).map(|(_, a)| a.clone());
     let root = match &exe {
         Some(exe) => {
@@ -997,6 +1020,8 @@ struct Startup {
     exe: Option<String>,
     root: std::path::PathBuf,
     saves: std::path::PathBuf,
+    /// The AI upscaler's pictures (settings::upscaler).
+    upscaler_cache: std::path::PathBuf,
 }
 
 static STARTUP: std::sync::OnceLock<Startup> = std::sync::OnceLock::new();
@@ -1017,6 +1042,16 @@ fn startup_args() -> &'static [String] {
 /// The port's root folder (`paths`): the checkout, with `Saves/` and the port's scripts.
 pub fn port_folder() -> std::path::PathBuf {
     STARTUP.get().expect("started in main").root.clone()
+}
+
+/// Where the AI upscaler's pictures are kept.
+pub fn upscaler_cache() -> std::path::PathBuf {
+    STARTUP.get().expect("started in main").upscaler_cache.clone()
+}
+
+/// The game folder: read-only.
+pub fn game_files() -> std::path::PathBuf {
+    GAME.get().expect("found in main").1.clone()
 }
 
 /// Every setting with the value in force (the command line, the settings file, the defaults),
@@ -1060,6 +1095,17 @@ fn main() {
     let mut given: Vec<String> = std::env::args().skip(1).collect();
     let (exe, root, saves, settings) = paths(&given);
     let (mut light, mut light_args) = (Vec::new(), 0..0);
+    // The upscaler's runs: as a check's, on the clock that waits for nothing, and what the game itself writes goes into the cache, not among the player's saves.
+    let upscaler_cache = ::settings::upscaler::folder(&saves);
+    let mut saves = saves;
+    if let Some(i) = given.iter().position(|a| a == "--ai-upscaler-cache") {
+        if !given.get(i + 1).is_some_and(|task| render::upscale_model::every_picture::set_task(task)) {
+            eprintln!("gorky17: fatal: --ai-upscaler-cache list or fill");
+            std::process::exit(1);
+        }
+        saves = upscaler_cache.join("Run");
+        given.extend(["--headless", "--deterministic", "--skip-videos", "--no-record-battles", "--no-full-loading-spinner"].map(String::from));
+    }
     // --headless is a background run without the models (testing/light_picture.rs).
     if given.iter().any(|a| a == "--headless") {
         if let Some(a) = given.iter().find(|a| ["--metal", "--full-picture", "--save-screens"].contains(&a.as_str())) {
@@ -1106,7 +1152,7 @@ fn main() {
         light_args = end..given.len();
         given.extend(from_file);
     }
-    STARTUP.set(Startup { args: given, light: light_args, exe, root, saves }).ok();
+    STARTUP.set(Startup { args: given, light: light_args, exe, root, saves, upscaler_cache }).ok();
     // The main thread belongs to the window system; the game gets its own (window.rs).
     if flag("--fullscreen") {
         platform::mac::window::START_FULLSCREEN.store(true, Relaxed);
@@ -1222,7 +1268,15 @@ fn main() {
 /// The game thread: loads the exe and runs it, as Windows would start it.
 fn game() {
     // A light background run nobody ends would go on using a core unseen: it gets a limit of its own.
-    let limit = testing::light_picture::on().then_some(testing::light_picture::LONGEST_RUN);
+    let unlimited = render::upscale_model::every_picture::runs();
+    let limit = (testing::light_picture::on() && !unlimited).then_some(testing::light_picture::LONGEST_RUN);
+    if flag("--quit-with-input") {
+        std::thread::spawn(|| {
+            let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+            eprintln!("gorky17: quitting with the input's end (--quit-with-input)");
+            std::process::exit(5);
+        });
+    }
     if let Some(seconds) = value("--quit-after").and_then(|v| v.parse::<u64>().ok()).or(limit) {
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(seconds));
@@ -1416,18 +1470,6 @@ fn game() {
         log_slivers: flag("--log-slivers"),
         dump_textures: value("--dump-textures").map(std::path::PathBuf::from),
         scenery_pictures: value("--scenery-pictures").map(std::path::PathBuf::from),
-        upscale_model: value("--upscale-model").and_then(|name| {
-            let model = render::upscale_model::Model::by_name(&name);
-            if model.is_none() {
-                eprintln!("gorky17: warning: --upscale-model {name}: not one of {}", render::upscale_model::Model::ALL.map(|m| m.name()).join(", "));
-            }
-            model
-        }),
-        upscale_model_on: match value("--upscale-model-on").as_deref() {
-            Some("cpu") => render::upscale_model::On::Processor,
-            Some("both") => render::upscale_model::On::Both,
-            _ => render::upscale_model::On::Gpu,
-        },
         log_objects: value("--log-objects").and_then(|v| testing::studies::parse_range(&v)),
         original_chests: !on("--keep-chest-ammo"),
         pulsing_empty_chests: !on("--steady-empty-chests"),
@@ -1590,9 +1632,7 @@ fn game() {
 
     game::menus::console::check_level(flag("--level"));
 
-    if let Some(model) = state().upscale_model {
-        render::upscale_model::set_up(model, &port_folder().join("Data/Upscalers"), state().upscale_model_on, &state().files.saves_folder().join("Cache"), flag("--log-upscale-model"));
-    }
+    set_up_upscaler();
 
     // The first thread: data block and stack; then the entry point, as if called.
     let result = bridge::windows::run_program(entry, bridge::windows::memory::MAIN_THREAD);

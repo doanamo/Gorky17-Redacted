@@ -1,0 +1,308 @@
+//! Every picture of the game the model makes finer: listed (`--ai-upscaler-cache list`) so that the launcher can
+//! tell how many there are, or made and kept (`--ai-upscaler-cache fill`), so that none is left to be made while playing.
+//!
+//! A run of its own, without a window, does this on the main menu's first tick (`run`). The pictures must be the very ones the
+//! game asks for later, to the last bit, or they wouldn't be found:
+//! - **Locations:** each is loaded as the console's `level` does, all in one run, and gives its map and its animated scenery
+//!   where its scripts put it (background_plane.rs, `model_sources`).
+//! - **Textures:** the solid ones of the models' files (`gfx_3d\*.msh` name them), decoded here from their `.3df`. The other
+//!   textures are drawn blended and stay as they are.
+//! - **Portraits and icons:** from the sprite sets in `icons\`, through the looks the window draws.
+//!
+//! It writes only into the cache: its game's saves folder is `Run` in there. It tells how far it is on its output, a line
+//! at a time: `listed N ALL` (locations), at last `done`.
+
+use super::ahead::Counter;
+use super::tiles::{Source, Tiles};
+use super::{Kind, On, cache, finer, headroom, settings};
+use settings::archive::Archive;
+use settings::upscaler::{List, Picture, TILE, made_from};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// What the files of textures, and of portraits and icons, are named.
+pub const TEXTURE: &str = "texture";
+pub const SMALL_PICTURE: &str = "picture";
+/// The largest side of a texture made finer.
+pub const LARGEST_TEXTURE: usize = 256;
+/// At most this many pictures wait to be made: they lie in memory.
+const WAITING: usize = 300;
+
+/// What a run does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Task {
+    List,
+    Fill,
+}
+
+static TASK: OnceLock<Task> = OnceLock::new();
+
+/// At the start: `--ai-upscaler-cache`'s value. False if it is none.
+pub fn set_task(task: &str) -> bool {
+    let task = match task {
+        "list" => Task::List,
+        "fill" => Task::Fill,
+        _ => return false,
+    };
+    TASK.set(task).is_ok()
+}
+
+/// Whether this is such a run.
+pub fn runs() -> bool {
+    TASK.get().is_some()
+}
+
+/// The files of the game's archive dat/`folder`/`name`.
+fn archive(folder: &str, name: &str) -> Option<Archive> {
+    let path = crate::game_files().join("dat").join(folder).join(name);
+    Archive::open(&path).map_err(super::warn).ok()
+}
+
+/// A .3df's solid texture: its size and its colours (0xAARRGGBB). None for one with alpha, or one too large.
+fn solid_texture(file: &[u8]) -> Option<((usize, usize), Vec<u32>)> {
+    // Four lines of text: the kind, the format, the smallest and largest side, the sides' ratio.
+    let mut rest = file;
+    let mut line = || {
+        let end = rest.iter().position(|&b| b == b'\n')?;
+        let line = std::str::from_utf8(&rest[..end]).ok()?.trim();
+        rest = &rest[end + 1..];
+        Some(line)
+    };
+    let (_, format, sides, ratio) = (line()?, line()?, line()?, line()?);
+    let largest: usize = sides.split(' ').next_back()?.parse().ok()?;
+    let mut ratio = ratio.split(' ').rev().map(|n| n.parse::<usize>().ok().filter(|n| *n > 0));
+    let (down, across) = (ratio.next()??, ratio.next()??);
+    let (w, h) = (largest * across / across.max(down), largest * down / across.max(down));
+    let palette: Vec<u32> = match format {
+        // 256 entries: nothing, red, green, blue.
+        "p8" => {
+            let (entries, texels) = rest.split_at_checked(1024)?;
+            rest = texels;
+            entries.as_chunks::<4>().0.iter().map(|e| u32::from_be_bytes(*e) & 0xff_ffff).collect()
+        }
+        // The 3Dfx's compressed colours: a texel is a brightness of 16 (4 bits) and one of four of two colour differences (2 bits
+        // each); the table: the brightnesses, then the differences' red, green and blue.
+        "yiq" => {
+            let (table, texels) = rest.split_at_checked(80)?;
+            rest = texels;
+            let n: Vec<i32> = table.as_chunks::<2>().0.iter().map(|v| i16::from_be_bytes(*v) as i32).collect();
+            (0..256).map(|t| (0..3).fold(0, |v, c| v << 8 | (n[t >> 4] + n[16 + (t >> 2 & 3) * 3 + c] + n[28 + (t & 3) * 3 + c]).clamp(0, 255) as u32)).collect()
+        }
+        _ => return None,
+    };
+    if w == 0 || h == 0 || largest > LARGEST_TEXTURE {
+        return None;
+    }
+    let mut texels: Vec<u32> = rest.get(..w * h)?.iter().map(|&t| 0xff00_0000 | palette[t as usize]).collect();
+    if !crate::state().full_colour {
+        texels.iter_mut().for_each(|t| *t = 0xff00_0000 | crate::render::renderer::widen565(crate::render::full_colour::narrow(*t)));
+    }
+    if !crate::state().original_shirt {
+        crate::render::textures::shirt::smooth_whole(&mut texels, (w, h), crate::render::full_colour::narrow);
+    }
+    Some(((w, h), texels))
+}
+
+/// A file's name without its folders, in lower case.
+fn base(name: &str) -> String {
+    name.rsplit('\\').next().unwrap_or(name).to_ascii_lowercase()
+}
+
+/// The names of the textures the game has loaded, or will at their first drawing.
+pub fn loaded_textures() -> HashSet<String> {
+    (0..bridge::renderer::TEXTURE_SLOT_COUNT).filter_map(crate::render::text_edges::slot_name).map(|n| base(&n)).collect()
+}
+
+/// The names of the textures the models' files in `other` give.
+fn model_textures(other: &mut Archive) -> HashSet<String> {
+    let mut names = HashSet::new();
+    for file in other.names().iter().filter(|n| n.ends_with(".msh")) {
+        let Ok(data) = other.read(file) else { continue };
+        let text = data.to_ascii_lowercase();
+        for end in text.windows(4).enumerate().filter(|(_, w)| w == b".3df").map(|(i, _)| i + 4) {
+            let start = text[..end].iter().rposition(|b| !(0x20..0x7f).contains(b)).map_or(0, |i| i + 1);
+            names.insert(base(&String::from_utf8_lossy(&text[start..end])));
+        }
+    }
+    names
+}
+
+/// Those of the textures `names` that are a model's and made finer, with their names.
+pub fn textures(names: HashSet<String>) -> Vec<(String, Source)> {
+    static OF_MODELS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    if names.is_empty() || !super::on(Kind::Textures) && !runs() {
+        return Vec::new();
+    }
+    let Some(mut other) = archive("common", "other.dat") else { return Vec::new() };
+    let mut of_models = OF_MODELS.lock().unwrap_or_else(|e| e.into_inner());
+    let of_models = of_models.get_or_insert_with(|| model_textures(&mut other));
+    let files: Vec<_> = other.names().into_iter().filter(|n| n.ends_with(".3df")).filter(|n| of_models.contains(&base(n)) && names.contains(&base(n))).collect();
+    let source = |file: String| {
+        let (size, texels) = solid_texture(&other.read(&file).ok()?)?;
+        Some((file, Source { picture: Arc::new(texels), size, part: None }))
+    };
+    files.into_iter().filter_map(source).collect()
+}
+
+/// The portraits and the items' icons; `heroes`: only the heroes' portraits.
+pub fn small_pictures(heroes: bool) -> Vec<(Kind, Source)> {
+    if !runs() && !super::on(Kind::Portraits) && (heroes || !super::on(Kind::ItemIcons)) {
+        return Vec::new();
+    }
+    let Some(mut sprites) = archive("common", "sprite.dat") else { return Vec::new() };
+    let mut all = Vec::new();
+    for file in sprites.names().iter().filter(|n| n.starts_with("icons\\") && n.ends_with(".spr")) {
+        let Some(frames) = sprites.read(file).ok().and_then(|data| crate::platform::mac::cursor::file_frames(&data)) else { continue };
+        if heroes && frames.len() != crate::render::portraits::HERO_FRAMES.len() {
+            continue;
+        }
+        let looks = crate::render::portraits::looks_of(&frames).or_else(|| Some(vec![crate::render::item_icons::look_of(&frames)?]));
+        for look in looks.into_iter().flatten() {
+            let Some(kind) = look.by_model else { continue };
+            all.extend(look.model_sources().into_iter().map(|(size, colours)| (kind, Source { picture: Arc::new(colours), size, part: None })));
+        }
+    }
+    all
+}
+
+/// The game's locations: the folders of its `dat`.
+fn locations() -> Vec<String> {
+    let folders = std::fs::read_dir(crate::game_files().join("dat")).into_iter().flatten().flatten();
+    let is_one = |folder: &Path| folder.join("sprite.dat").is_file() && folder.join("other.dat").is_file();
+    let mut names: Vec<_> = folders.filter(|f| is_one(&f.path())).map(|f| f.file_name().to_string_lossy().into_owned()).filter(|n| !n.eq_ignore_ascii_case("common")).collect();
+    names.sort();
+    names
+}
+
+/// A run being done.
+struct Run {
+    task: Task,
+    cache: PathBuf,
+    /// The list in the cache, if it is still right.
+    known: Option<List>,
+    pictures: Vec<Picture>,
+    seen: HashSet<(Kind, String)>,
+    counter: Counter,
+}
+
+impl Run {
+    /// Lists the picture, and has it made.
+    fn add(&mut self, kind: Kind, location: &str, name: String, source: Source, set: u32) {
+        let picture = cache::key(&source.picture);
+        let key = source.part.as_ref().map_or(picture, |(at, _, colours)| cache::part_key(picture, *at, colours));
+        let stem = cache::stem(&name, source.asked(), key);
+        let tiles = Tiles::new(&source);
+        if tiles.count() == 0 || source.asked().0 * source.asked().1 == 0 || !self.seen.insert((kind, stem.clone())) {
+            return;
+        }
+        self.pictures.push(Picture { kind, location: location.into(), stem, tiles: tiles.count(), side: tiles.side });
+        if self.task == Task::Fill {
+            finer::ask_to_keep(kind, name, source, set, self.counter.one());
+            while self.counter.left() > WAITING {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+
+    /// Whether nothing of the location is left to do, by the list.
+    fn is_done(&self, location: &str) -> bool {
+        let Some(known) = &self.known else { return false };
+        let made = |p: &Picture| !super::on(p.kind) || settings().is_some_and(|s| s.kept(p.kind, &p.stem).exists());
+        self.task == Task::List || known.pictures.iter().filter(|p| p.location == location).all(made)
+    }
+
+    fn save(&self, list: &List) {
+        if let Err(e) = list.write(&self.cache) {
+            super::warn(format!("{}: {e}", self.cache.display()));
+        }
+    }
+}
+
+/// Part of the hook on `main_menu_update`: does the run's task and ends the program. `load` loads a location.
+pub fn run(load: impl Fn(&str)) {
+    let Some(&task) = TASK.get() else { return };
+    let started = Instant::now();
+    let on = |setting: &str| crate::on(&format!("--{setting}"));
+    let (cache, of) = (crate::upscaler_cache(), made_from(&crate::game_files(), on));
+    let known = List::read(&cache).filter(|l| l.of == of);
+    let mut pace = known.as_ref().map_or([0.0; 2], |l| l.pace);
+    headroom::set_free(true);
+    if let Err(e) = measure(&mut pace) {
+        super::warn(format!("the speed can't be measured: {e}"));
+    }
+    let mut run = Run { task, cache, known, pictures: Vec::new(), seen: HashSet::new(), counter: Counter::default() };
+    if let Some(known) = &mut run.known {
+        known.pace = pace;
+        run.save(run.known.as_ref().expect("just seen"));
+    }
+    let locations = locations();
+    if !run.is_done("") {
+        let of_models = archive("common", "other.dat").map(|mut a| model_textures(&mut a)).unwrap_or_default();
+        for (_, source) in textures(of_models) {
+            run.add(Kind::Textures, "", TEXTURE.into(), source, 0);
+        }
+        for (kind, source) in small_pictures(false) {
+            run.add(kind, "", SMALL_PICTURE.into(), source, 0);
+        }
+    }
+    for (i, location) in locations.iter().enumerate() {
+        println!("listed {i} {}", locations.len());
+        if !run.is_done(location) {
+            load(location);
+            for (kind, name, source, set) in crate::render::background_plane::model_sources() {
+                run.add(kind, location, name, source, set);
+            }
+        }
+    }
+    println!("listed {} {}", locations.len(), locations.len());
+    if run.known.is_none() {
+        let pictures = std::mem::take(&mut run.pictures);
+        run.save(&List { of, pace, pictures });
+    }
+    eprintln!("gorky17: finer pictures: {} pictures listed in {:.1} s, {} to make", run.seen.len(), started.elapsed().as_secs_f64(), run.counter.left());
+    while run.counter.left() > 0 {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    eprintln!("gorky17: finer pictures: done in {:.1} s", started.elapsed().as_secs_f64());
+    println!("done");
+    std::process::exit(0);
+}
+
+/// How long this computer takes for a tile against `settings::upscaler::Model::tile`, if it isn't known: of the GPU or the processor,
+/// as the settings say.
+fn measure(pace: &mut [f64; 2]) -> Result<(), String> {
+    let Some(settings) = settings() else { return Ok(()) };
+    let processor = settings.on == On::Processor;
+    if pace[processor as usize] > 0.0 {
+        return Ok(());
+    }
+    let network = super::network(settings).ok_or("no model")?;
+    // A quarter of a tile is enough for the processor.
+    let side = if processor { TILE / 2 } else { TILE };
+    let tile: Vec<u32> = (0..side * side).map(|i| (i as u32).wrapping_mul(0x9e37_79b9) & 0x3f_3f3f).collect();
+    let known = settings.model.known().tile;
+    let took = if processor {
+        let engine = super::cpu::Engine::new(&network);
+        let started = Instant::now();
+        engine.run(&tile, side);
+        started.elapsed()
+    } else {
+        let mut engine = super::gpu::Gpu::new(&crate::platform::mac::display::metal()?.device, &network, settings.full)?;
+        let mut took = Duration::ZERO;
+        // The first runs while the GPU still raises its clock.
+        for _ in 0..3 {
+            let started = Instant::now();
+            engine.begin(&tile, side)?;
+            while !engine.finished() {
+                engine.advance(headroom::slice())?;
+            }
+            took = started.elapsed();
+        }
+        took
+    };
+    let expected = if processor { known[2] / 4.0 } else { known[settings.full as usize] };
+    pace[processor as usize] = took.as_secs_f64() * 1e3 / expected;
+    Ok(())
+}

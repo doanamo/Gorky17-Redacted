@@ -129,6 +129,21 @@ pub fn decode_frame(dims: u32, rd: impl Fn(u32) -> u16) -> Frame {
     Frame { width, height, pixels }
 }
 
+/// The frames of a sprite set's file (.spr): "spr1", 0, their count, then each one's data's offset in the file and its
+/// dims. None if it is cut short.
+pub fn file_frames(spr: &[u8]) -> Option<Vec<Arc<Frame>>> {
+    let word = |a: usize| Some(u32::from_le_bytes(spr.get(a..a + 4)?.try_into().ok()?));
+    if !spr.starts_with(b"spr1") {
+        return None;
+    }
+    let frame = |i: usize| {
+        let data = spr.get(word(0xc + 8 * i)? as usize..)?;
+        let rd = |a: u32| data.get(a as usize..a as usize + 2).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
+        Some(Arc::new(decode_frame(word(0x10 + 8 * i)?, rd)))
+    };
+    (0..word(8)? as usize).map(frame).collect()
+}
+
 /// A frame's data in 16-bit words: plain, its key, flag and pixels; compressed, its rows, each
 /// starting with its length in words (`decode_frame`). `rd` as for `decode_frame`.
 fn encoded_words(dims: u32, rd: impl Fn(u32) -> u16) -> usize {
@@ -550,10 +565,8 @@ mod tests {
         let word = |a: usize| u32::from_le_bytes(dat[a..a + 4].try_into().unwrap());
         let (start, size) = (word(name - 16) as usize, word(name - 12) as usize);
         let spr = &dat[start..start + size];
-        let sword = |a: usize| u32::from_le_bytes(spr[a..a + 4].try_into().unwrap());
-        assert_eq!((&spr[0..4], sword(8)), (&b"spr1"[..], 17));
-        let rd = |a: u32| u16::from_le_bytes([spr[a as usize], spr[a as usize + 1]]);
-        let frames: Vec<Frame> = (0..17).map(|i| decode_frame(sword(0x10 + 8 * i), |o| rd(sword(0xc + 8 * i) + o))).collect();
+        let frames = file_frames(spr).expect("a sprite set");
+        assert_eq!(frames.len(), 17);
         let sizes: Vec<(usize, usize)> = frames.iter().map(|f| (f.width, f.height)).collect();
         assert_eq!(sizes[..8], [(32, 26), (45, 45), (34, 29), (36, 23), (39, 44), (32, 36), (24, 24), (45, 45)]);
         assert!(sizes[8..].iter().all(|&s| s == (45, 45)));

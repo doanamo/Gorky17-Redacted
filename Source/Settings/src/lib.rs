@@ -36,8 +36,10 @@ pub const VERSION: &str = include_str!("../../Version.txt").trim_ascii();
 pub mod app_name;
 mod document;
 mod kinds;
+pub mod archive;
 pub mod release;
 mod table;
+pub mod upscaler;
 
 pub use document::Document;
 pub use kinds::{Kind, LAUNCHER_ONLY, MAC_ONLY, kind};
@@ -62,6 +64,8 @@ pub const ORIGINAL_VALUES: &[(&str, &str)] = &[
     ("medusa-stun-recharge", "4"),
     // The original offers no other screen size.
     ("hardware-look-resolution", "640x480"),
+    // The original draws its pictures as they are.
+    ("ai-upscaler", "off"),
 ];
 
 /// Settings that were renamed: (old name, new name). A file that gives an old name (an older

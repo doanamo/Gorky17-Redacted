@@ -5,7 +5,8 @@
 //!
 //! Scenery that moves (the observatory's bridge) keeps the frames made where it first stood still.
 
-use super::upscale_model::finer::{self, Finer, Kind, Texture};
+use super::upscale_model::finer::{self, Finer, Texture};
+use super::upscale_model::Kind;
 use super::upscale_model::tiles::Source;
 use bridge::location::BackgroundSprite;
 use bridge::sprites::SpriteSet;
@@ -27,6 +28,8 @@ struct Frames {
     whole: Option<(Instant, bool)>,
 }
 
+/// What a frame's file is named.
+pub const FRAME: &str = "frame";
 const STILL: u32 = 10;
 /// At most this many sprites are followed; past it they all start again.
 const MOST: usize = 512;
@@ -43,9 +46,6 @@ pub struct Map<'a> {
 /// The finer pictures of `sprite`'s frames `numbers` (now and before), drawn with their corner at `at`, and their weight.
 /// `frame`: the size and the colours of a frame by its number (None: empty). `map_ready`: the map's own is shown.
 pub fn textures(sprite: (BackgroundSprite, SpriteSet), numbers: [u32; 2], at: [i32; 2], map: Map, map_ready: bool, frame: impl Fn(u32) -> Option<((usize, usize), Arc<Vec<u32>>)>) -> Option<([Texture; 2], f32)> {
-    if !super::upscale_model::on() {
-        return None;
-    }
     let mut all = ALL.lock().unwrap_or_else(|e| e.into_inner());
     if all.len() >= MOST || all.values().any(|f| f.map != map.key) {
         all.clear();
@@ -63,7 +63,7 @@ pub fn textures(sprite: (BackgroundSprite, SpriteSet), numbers: [u32; 2], at: [i
             let number = f.asked.len() as u32;
             f.asked.push(frame(number).and_then(|(size, colours)| {
                 let source = Source { picture: map.colours.clone(), size: map.size, part: Some((at, size, colours)) };
-                finer::ask(Kind::Scenery, "frame".into(), source, f.set)
+                finer::ask(Kind::AnimatedScenery, FRAME.into(), source, f.set)
             }));
         }
         return None;

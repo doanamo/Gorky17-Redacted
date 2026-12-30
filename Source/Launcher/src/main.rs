@@ -7,7 +7,6 @@
 //! built (`game.rs`). The settings, their defaults and what each accepts come from the shared
 //! settings crate (Source/Settings), as the runtime reads them.
 
-mod archive;
 mod art;
 mod game;
 mod icon;
@@ -17,6 +16,7 @@ mod replays;
 mod saves;
 mod skin;
 mod sound;
+mod upscaler;
 
 use eframe::egui;
 use settings::{Document, Kind, Setting};
@@ -31,6 +31,7 @@ const TABS: &[(&str, &[&str])] = &[
     ("Saves", &[]),
     ("Display", &["Display", "Widescreen"]),
     ("Graphics", &["Picture", "Textures", "Effects", "Models", "Shadows", "Lighting", "Motion"]),
+    ("Upscaler", &["AI upscaler"]),
     ("Gameplay", &["Gameplay", "AI", "Difficulty", "Battle pace", "Fixes"]),
     ("Interface", &["General", "Battle", "Inventory", "Input", "Developer"]),
     ("Audio", &["Audio", "Soundtrack"]),
@@ -47,6 +48,9 @@ const FOLDERS: &[&str] = &["game-folder", "soundtrack-folder"];
 
 /// The settings the Start tab shows after the window's full screen, in this order.
 const START: &[&str] = &["skip-intro-videos", "start-look", "original-look", "keep-launcher-open", "launcher-sounds"];
+
+/// The Upscaler tab's explanation for players.
+const UPSCALER: &str = include_str!("upscaler.txt");
 
 /// The Start tab's introduction for players.
 const INTRO: &str = include_str!("intro.txt");
@@ -171,6 +175,10 @@ struct Launcher {
     asked_error: Option<String>,
     /// The extraction from GOG's installer while it runs (installer.rs).
     extracting: Option<installer::Extraction>,
+    /// The AI upscaler's cache and the run that fills it (upscaler.rs).
+    upscaler: upscaler::Upscaler,
+    /// Delete cache was clicked in the Upscaler tab, asking to confirm.
+    deleting_cache: bool,
 }
 
 impl Launcher {
@@ -209,6 +217,8 @@ impl Launcher {
             saves: saves::list(&root.join("Saves")),
             deleting: None,
             deleting_replays: false,
+            upscaler: upscaler::Upscaler::new(&root),
+            deleting_cache: false,
             root,
             document,
             entries: settings::SETTINGS.iter().filter(|e| cfg!(target_os = "macos") || !settings::MAC_ONLY.contains(&e.name)).collect(),
@@ -332,6 +342,8 @@ impl Launcher {
         match game::start(&self.program, &self.root, self.fullscreen, &options) {
             Ok(()) => {
                 self.started = true;
+                // The computer is the game's now; what is made is kept.
+                self.upscaler.stop();
                 if self.document.get("keep-launcher-open") == "true" {
                     self.status = Some(("The game started.".into(), false));
                 } else {
@@ -608,10 +620,7 @@ impl Launcher {
         ui.heading("Startup");
         skin.separator(ui);
         self.fullscreen_ui(ui, skin);
-        let start: Vec<&'static Setting> = START.iter().filter_map(|name| self.entries.iter().find(|e| e.name == *name).copied()).collect();
-        for entry in &start {
-            self.setting_ui(ui, skin, entry);
-        }
+        self.named_ui(ui, skin, START);
     }
 
     /// Extracting the game from GOG's installer (the button beside the game folder's Browse…):
@@ -653,6 +662,146 @@ impl Launcher {
             ui.label("Extracting the game from the installer…");
             skin::progress_bar(ui, skin, extraction.progress);
         }
+    }
+
+    /// The settings `names`, in this order.
+    fn named_ui(&mut self, ui: &mut egui::Ui, skin: &Skin, names: &[&str]) {
+        let entries: Vec<&'static Setting> = names.iter().filter_map(|name| self.entries.iter().find(|e| e.name == *name).copied()).collect();
+        for entry in entries {
+            self.setting_ui(ui, skin, entry);
+        }
+    }
+
+    /// Starts a hidden run of the game that lists or makes the AI upscaler's pictures.
+    fn start_upscaler(&mut self, task: upscaler::Task) {
+        let started = self.check_game().and_then(|_| self.upscaler.start(task, &self.program, &self.root, self.trial.as_deref()));
+        self.status = started.err().map(|e| (e, true));
+    }
+
+    /// Follows that run, whatever tab is shown.
+    fn poll_upscaler(&mut self, ctx: &egui::Context) {
+        if let Some((task, result)) = self.upscaler.poll() {
+            self.status = match (task, result) {
+                (_, Err(e)) => Some((e, true)),
+                (upscaler::Task::Fill, Ok(())) => Some(("All chosen assets are upscaled.".into(), false)),
+                (upscaler::Task::List, Ok(())) => return,
+            };
+        }
+        if self.upscaler.task().is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+    }
+
+    /// The Upscaler tab: how it works, the two passes, what the second one makes larger, and how much of it is made.
+    fn upscaler_ui(&mut self, ui: &mut egui::Ui, skin: &Skin) {
+        let heading = |ui: &mut egui::Ui, text: &str| {
+            ui.add_space(8.0);
+            ui.heading(text);
+            skin.separator(ui);
+        };
+        ui.label(UPSCALER.trim());
+        heading(ui, "First pass");
+        self.named_ui(ui, skin, &["filter"]);
+        ui.label(egui::RichText::new("The Graphics tab has this setting too, and those for the interface, the portraits and the textures.").weak());
+        heading(ui, "Second pass");
+        self.named_ui(ui, skin, &["ai-upscaler", "ai-upscaler-runs-on", "ai-upscaler-precision"]);
+        let is_on = self.document.get("ai-upscaler") != "off";
+        let (counts, (size, unused)) = self.upscaler.counts(&self.document, &self.game_folder());
+        if is_on && unused > 0 {
+            let text = format!("The cache holds {} of assets made with another upscaler or precision. They are not used now: delete the cache to free the space, or keep them if you may go back.", upscaler::bytes(unused));
+            ui.colored_label(ui.visuals().warn_fg_color, text);
+        }
+
+        heading(ui, "Upscaled assets");
+        self.cache_ui(ui, skin, is_on, counts, size);
+
+        heading(ui, "What to upscale");
+        let kinds = settings::upscaler::Kind::ALL;
+        for kind in kinds {
+            self.named_ui(ui, skin, &[kind.setting()]);
+            if let Some(count) = counts.map(|c| c[kind as usize]) {
+                ui.label(if is_on { format!("{} of {} assets upscaled ({})", count.done, count.all, upscaler::percent(count.done, count.all)) } else { format!("{} assets", count.all) });
+                ui.add_space(8.0);
+            }
+        }
+
+        heading(ui, "While you play");
+        self.named_ui(ui, skin, &["ai-upscaler-while-playing", "ai-upscaler-loading-wait"]);
+    }
+
+    /// How much of the second pass is made, where it is kept, and the buttons that make the rest or delete it.
+    fn cache_ui(&mut self, ui: &mut egui::Ui, skin: &Skin, is_on: bool, counts: Option<[settings::upscaler::Count; 5]>, size: u64) {
+        let task = self.upscaler.task();
+        let wanted = settings::upscaler::Kind::ALL.into_iter().filter(|k| k.wanted(|s| self.document.get(s) == "true"));
+        let total = counts.map(|counts| wanted.fold(settings::upscaler::Count::default(), |sum, kind| {
+            let count = counts[kind as usize];
+            settings::upscaler::Count { done: sum.done + count.done, all: sum.all + count.all, left: sum.left + count.left }
+        }));
+        match total {
+            None if task.is_some() => {
+                ui.label("Going through the game to count its assets…");
+                skin::progress_bar(ui, Some(skin), self.upscaler.listed());
+            }
+            None => {
+                ui.horizontal(|ui| {
+                    ui.label("The game's assets have not been counted yet.");
+                    if skin.button(ui, "Count").on_hover_text("Goes through the game without showing it").clicked() {
+                        self.start_upscaler(upscaler::Task::List);
+                    }
+                });
+                // The first look at the tab counts them by itself.
+                if self.check_game().is_ok() && self.upscaler.wants_list() {
+                    self.start_upscaler(upscaler::Task::List);
+                }
+            }
+            Some(total) if is_on => {
+                skin::progress_bar(ui, Some(skin), upscaler::part(total.done, total.all));
+                ui.label(match total.all - total.done {
+                    0 => format!("All {} assets chosen below are upscaled.", total.all),
+                    _ if task == Some(upscaler::Task::Fill) => format!("{} of the {} assets chosen below are upscaled: {} left.", total.done, total.all, upscaler::time(self.upscaler.time_left(total.left))),
+                    _ => format!("{} of the {} assets chosen below are upscaled. Doing the rest now takes {}.", total.done, total.all, upscaler::time(total.left)),
+                });
+            }
+            Some(total) => {
+                ui.label(format!("The AI upscaler is off. It would upscale {} assets of the kinds chosen below.", total.all));
+            }
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if task == Some(upscaler::Task::Fill) {
+                if skin.button(ui, "Stop").on_hover_text("What is done is kept").clicked() {
+                    self.upscaler.stop();
+                }
+            } else {
+                let missing = total.is_none_or(|t| t.done < t.all);
+                let hint = "Upscales every asset that is missing, in the background. It uses the graphics chip or the processor fully meanwhile. Starting the game or closing the launcher stops it; what is done is kept, and it goes on from there the next time.";
+                if skin.enabled_button(ui, is_on && missing && task.is_none(), "Upscale everything now").on_hover_text(hint).clicked() {
+                    self.start_upscaler(upscaler::Task::Fill);
+                }
+            }
+            if self.deleting_cache {
+                ui.label("Delete every upscaled asset?");
+                if skin.button(ui, egui::RichText::new("Delete").color(egui::Color32::from_rgb(230, 90, 80))).clicked() {
+                    self.status = Some(match settings::upscaler::delete(&self.upscaler.cache) {
+                        Ok(()) => (format!("Deleted the upscaled assets ({}).", upscaler::bytes(size)), false),
+                        Err(e) => (format!("Not every asset was deleted: {e}"), true),
+                    });
+                    self.upscaler.refresh();
+                    self.deleting_cache = false;
+                }
+                if skin.button(ui, "Cancel").clicked() {
+                    self.deleting_cache = false;
+                }
+            } else if skin.enabled_button(ui, size > 0 && task.is_none(), "Delete cache").on_hover_text("Deletes the assets of every upscaler (asks first). They can be made again.").clicked() {
+                self.deleting_cache = true;
+            }
+            if skin.button(ui, "Open folder").on_hover_text("Shows the cache in the system's file manager").clicked()
+                && let Err(e) = game::open_folder(&self.upscaler.cache)
+            {
+                self.status = Some((e, true));
+            }
+        });
+        ui.label(format!("On disk: {} in {}", upscaler::bytes(size), self.upscaler.cache.display()));
     }
 
     fn saves_ui(&mut self, ui: &mut egui::Ui, skin: &Skin) {
@@ -869,6 +1018,7 @@ impl Launcher {
             self.status = Some(match replays::start(&self.program, &self.root, &self.game_folder(), replay, &replay.turns[turn], mode) {
                 Ok(()) => {
                     self.started = true;
+                    self.upscaler.stop();
                     (format!("Started {} at {}.", replay.level, replay.turns[turn].label), false)
                 }
                 Err(e) => (e, true),
@@ -974,9 +1124,11 @@ impl Launcher {
     /// The whole window.
     fn window_ui(&mut self, ui: &mut egui::Ui) {
         self.poll_extraction(ui.ctx());
+        self.poll_upscaler(ui.ctx());
         // Back from the game, perhaps with a new save for Continue and the Saves tab, or another volume.
         if ui.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
             self.refresh_saves();
+            self.upscaler.refresh();
             self.volume = game::effects_volume(&self.root);
         }
         let Some(skin) = self.skin.clone() else { return self.ask_ui(ui) };
@@ -1022,6 +1174,7 @@ impl Launcher {
                 "Start" => self.start_ui(ui, skin),
                 "Saves" => self.saves_ui(ui, skin),
                 "Replays" => self.replays_ui(ui, skin),
+                "Upscaler" => self.upscaler_ui(ui, skin),
                 _ => self.settings_ui(ui, skin, sections),
             });
         });
