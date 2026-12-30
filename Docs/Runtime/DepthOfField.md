@@ -15,8 +15,9 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
   ahead while others attack (`EnemyTurns.md`, "Aiming ahead") takes some of its steps long before its turn: it counts
   only once that has come, or the focus would lie on it with the view on others. One killed is no longer among the
   shadow casters the places come from, so its last place is kept.
-- **The mouse** takes the place of that middle, only while the player is in control: in the enemies' turn it lies where
-  it was left. What is pointed at gets sharp however far it is. A character pointed at is sharp whole, also near the
+- **The mouse** takes the place of that middle, only while its cursor shows and the player is in control: in a cutscene,
+  where the game draws no cursor, and in the enemies' turn it lies where it was left. The panel's flag does not tell a
+  cutscene, as only Space clears it. What is pointed at gets sharp however far it is. A character pointed at is sharp whole, also near the
   frame's edges; the scenery painted behind it would take the focus past it.
 - **The frame's edges** blur too, as with a lens whose sharp surface is curved: a battle's camera looks down so steeply
   that the fight's left and right are as far off as the fight itself, so distance alone would leave the sides sharp. It
@@ -84,4 +85,6 @@ Direct3D (Metal) only, not in F1's original look. Modules: `render/depth_of_fiel
   apart: the enemies' turns of a replay of `04__city_crossing`, where the one who fires and the one hit must stay near 0
   for a quarter of a second after the hit. An attack at the back with men in front: a replay of `03__museum_lumber`. The
   mouse: `03__museum_child`, pointing at the back wall, then near the camera. The scenery's line: `03__museum_corner`,
-  where the ground under an attack must not be tinted.
+  where the ground under an attack must not be tinted. A cutscene: `--level 03_museum --repair-items
+  "200;scriptlet museum-slavsky"` with the mouse over the scenery and `--trace-cursor`, where the mouse's share (in
+  brackets after the place pointed at) must go to 0 once the cursor is no longer drawn.

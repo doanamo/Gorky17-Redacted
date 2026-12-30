@@ -23,9 +23,10 @@
 //! even there, for tests.
 //!
 //! --trace-cursor prints each new way the cursor is drawn once (caller, frame, size, position
-//! relative to the mouse) and each change of the Mac's cursor (size, hotspot, or hidden). --check-cursor (with the software cursor) checks this file's decoding
-//! against the game's own drawing: before each cursor draw it works out what the game will
-//! draw, and at the flip compares that with the picture.
+//! relative to the mouse), each frame from which on it is drawn or no longer drawn (`visible`), and
+//! each change of the Mac's cursor (size, hotspot, or hidden). --check-cursor (with the software
+//! cursor) checks this file's decoding against the game's own drawing: before each cursor draw it
+//! works out what the game will draw, and at the flip compares that with the picture.
 
 use bridge::input::{MOUSE_X, MOUSE_Y};
 use bridge::interface::MOUSE_SPRITES;
@@ -42,6 +43,16 @@ pub static HARDWARE: AtomicBool = AtomicBool::new(false);
 /// --trace-cursor, --check-cursor (main.rs).
 pub static TRACE: AtomicBool = AtomicBool::new(false);
 pub static CHECK: AtomicBool = AtomicBool::new(false);
+
+/// The cursor was drawn since the last flip, and before that one: the game's as well as the Mac's.
+static DRAWN: AtomicBool = AtomicBool::new(false);
+static VISIBLE: AtomicBool = AtomicBool::new(false);
+
+/// The player saw the cursor in the last frame. The game draws none in its cutscenes and videos, on the loading screen
+/// and in some of its modes, where the mouse lies wherever it was left.
+pub fn visible() -> bool {
+    VISIBLE.load(Ordering::Relaxed)
+}
 
 pub fn hardware() -> bool {
     HARDWARE.load(Ordering::Relaxed)
@@ -215,6 +226,7 @@ pub fn draw(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> F
     if dx > 0 || dy > 0 || -dx >= f.width as i32 || -dy >= f.height as i32 {
         return Flow::RunOriginal;
     }
+    DRAWN.store(true, Ordering::Relaxed);
     // Space hid the interface (game/battle/bare_screen.rs): the cursor stays, but F2's and F3's
     // pictures have none. The game's own is left out of the frame they save, the Mac's is not
     // drawn over it (`shown_at`).
@@ -290,6 +302,10 @@ fn compose(frames: &[(Arc<Frame>, i32, i32)]) -> Option<Picture> {
 pub fn frame_finished() {
     let mut s = STATE.lock().unwrap();
     s.flips += 1;
+    let visible = DRAWN.swap(false, Ordering::Relaxed) && !crate::game::menus::loading::held();
+    if VISIBLE.swap(visible, Ordering::Relaxed) != visible && TRACE.load(Ordering::Relaxed) {
+        eprintln!("gorky17: cursor {} at frame {}", if visible { "drawn" } else { "no longer drawn" }, s.flips);
+    }
     if CHECK.load(Ordering::Relaxed) {
         let expected = std::mem::take(&mut s.expected);
         let wrong: Vec<&(i32, i32, Var<u16>, u16)> = expected.iter().filter(|(_, _, at, v)| at.get() != *v).collect();
@@ -330,6 +346,8 @@ pub fn frame_finished() {
 /// A picture went straight onto the screen (ddraw.rs: videos, the loading screen): the game
 /// draws no cursor there.
 pub fn screen_shown() {
+    DRAWN.store(false, Ordering::Relaxed);
+    VISIBLE.store(false, Ordering::Relaxed);
     if hardware() {
         let mut s = STATE.lock().unwrap();
         s.drawn.frames.clear();

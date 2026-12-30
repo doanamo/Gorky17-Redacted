@@ -10,7 +10,7 @@
 //! an attack's focus leaves gradually as a whole (`EASES`), or along with the view when that moves on. Another
 //! attack under way gets sharp at once meanwhile, and only what it doesn't need blurs that gradually.
 //!
-//! **The mouse:** while the player is in control and no attack plays, the zone comes in toward the place
+//! **The mouse:** while its cursor shows, the player is in control and no attack plays, the zone comes in toward the place
 //! pointed at instead, which gets sharp itself. It follows slowly, so it doesn't jump over each crate the
 //! mouse passes. A character pointed at is sharp whole (`Focus::keep`), not the ground seen behind it.
 //!
@@ -47,6 +47,7 @@ use bridge::world::WorldObject;
 use crate::game::battle::attack_focus::{self, Fight};
 use crate::game::battle::unit_cards::grid_on_map;
 use crate::game::motion::characters;
+use crate::platform::mac::cursor;
 use crate::render::background_plane::{map_for_light, map_part};
 use crate::render::ground;
 use crate::render::shadows::map::{Line, SCREEN_DEPTH, scenery_line, screen_to_camera, to_picture};
@@ -449,10 +450,10 @@ impl<W: Copy + Eq + std::hash::Hash> Focus<W> {
 }
 
 /// Where the mouse points: at the nearest of the characters `bodies` under it, else at the scenery, or the
-/// ground where nothing is painted; with that character's place. None while that says nothing of what the player looks at: in the enemies' turn, a dialogue or a cutscene (which hide the
-/// panel), on the panel or its popups.
+/// ground where nothing is painted; with that character's place. None while that says nothing of what the player
+/// looks at: while no cursor is drawn (a cutscene), in the enemies' turn, while Space hides the panel, on the panel or its popups.
 fn pointed_at(scenery: &Scenery, way: Way, view: View, floor: [f32; 4], bodies: &[(WorldObject, Place, bool)]) -> Option<(Pointed, Option<Place>)> {
-    let control = PANEL_SHOWN.get() && ENEMY_TURN_RUNNING.get() == 0 && !(ITEM_LIST_OPEN.get() || WEAPON_SKILLS_OPEN.get() || STATS_OPEN.get());
+    let control = cursor::visible() && PANEL_SHOWN.get() && ENEMY_TURN_RUNNING.get() == 0 && !(ITEM_LIST_OPEN.get() || WEAPON_SKILLS_OPEN.get() || STATS_OPEN.get());
     let (x, y) = (MOUSE_X.get() as f32, MOUSE_Y.get() as f32);
     if !control || !(0.0..2.0 * view.centre[0]).contains(&x) || !(0.0..PANEL).contains(&y) {
         return None;

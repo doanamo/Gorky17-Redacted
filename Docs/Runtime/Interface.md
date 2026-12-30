@@ -10,7 +10,7 @@
 ## The cursor
 - **The game draws its cursor into the frame** (sprite set `mouse.spr`), so it lags a frame; by default the port takes
   those draws and shows them as the Mac's cursor instead (`cursor.rs`). Deterministic and background runs keep the
-  game's.
+  game's. In cutscenes the game draws none (`cursor::visible`; `--trace-cursor`).
 - **Its picture** is made for the window's scale whenever the cursor or the scale changes: upscaled by MetalFX
   (`upscale-cursor`) the way the interface's pictures are (`pictures::upscaler_input`: colours spread, shape into the
   alpha), once for each picture and scale, waiting for the GPU (a few cursors of at most 45×45); else, and at 1× or

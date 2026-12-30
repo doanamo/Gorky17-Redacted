@@ -119,7 +119,7 @@
 //!                      speech or clicks (testing/dialogue_skip.rs)
 //!   --hardware-cursor  the Mac's cursor even with --deterministic or --background, which
 //!                      otherwise have the game draw it into the picture (tests; cursor.rs)
-//!   --trace-cursor     print each new way the game draws its cursor once (cursor.rs)
+//!   --trace-cursor     print each new way the game draws its cursor once, and when it shows (cursor.rs)
 //!   --check-cursor     with the software cursor: check cursor.rs' decoding of the cursor
 //!                      against the game's own drawing (a summary at --quit-after-frames)
 //!   --log-exceptions   when a game exception continues after its catch, print the hooks and
