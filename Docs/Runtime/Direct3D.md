@@ -216,7 +216,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
 - **Upscaled by a model instead** (`--scenery-pictures FOLDER`, a study: `scenery_pictures.rs`): the map's colours come
   from a 4× picture made outside the game, where the folder has one; where not, the game writes the map's own colours
   there (deblocked, as MetalFX gets them) to make it from. The depths are cut along the picture's edges, and it gets no fine
-  detail; the background sprites (water) stay MetalFX's. Such pictures are the game's art in another form: never
+  detail. Such pictures are the game's art in another form: never
   committed or published. What the models tried on the Trabant battle, `05__lab_group3` and `01_port_store` do:
   - **Small models trained to look sharp (GAN) redraw edges and surfaces far cleaner than MetalFX, but invent** where the
     painting's pattern is one or two pixels wide: a scribble for the Trabant's grille, wavy netting for the lab's tilted
@@ -226,6 +226,11 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     back, real edges agree and invented patterns don't. The mean of the 8, faded into MetalFX's upscale where their
     spread is large for the brightness, with MetalFX's broad colours put back, keeps the clean edges and gives the
     grilles, the grating and the cobbles back. It costs 8 runs a map, so it can't be done while a location loads.
+  - **The background sprites' frames** (water, lamps, doors) have pictures too, the game writing out every frame of the
+    location. Each is painted on the map and upscaled on the same tiles as the map, so that it equals the map's
+    picture where it changes nothing; how far it differs is its shape. That way unchanged parts neither show a seam nor
+    flicker. In the original's art `01_port`'s fire at 1504, 606 lies about 3 pixels beside the map: sharper pictures
+    show the edges of its rectangle more.
   - **Apple's low-latency scaler** (VideoToolbox, macOS 26) is softer than MetalFX, with stair-steps and halos.
 - **Kept the game's blits:** F1's original look and the Software Renderer (the original's way, on the CPU),
   `--no-skip-empty-locks`, the zoom with `--no-sharp-zoom`, the camera's row spans (`+0x40`, set by nothing seen), and

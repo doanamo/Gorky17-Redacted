@@ -70,8 +70,8 @@
 //!                      (the smoothed triangles; with --no-smooth-models, the game's own)
 //!   --dump-textures <folder>  Metal (a study): every Direct3D texture as drawn, saved with
 //!                      nearest, bilinear and MetalFX 2x and 4x side by side (texture_study.rs)
-//!   --scenery-pictures <folder>  Metal (a study): the locations' scenery from pictures upscaled
-//!                      outside the game, where the folder has one; where not, the scenery's own
+//!   --scenery-pictures <folder>  Metal (a study): the locations' scenery, animated too, from
+//!                      pictures upscaled outside the game, where the folder has one; where not, the scenery's own
 //!                      colours are written there to make it from (render/scenery_pictures.rs)
 //!   --headless         a --background run that leaves the 3D models out of the picture, by far the
 //!                      most of its work (the Software Renderer draws the rest): for what the log

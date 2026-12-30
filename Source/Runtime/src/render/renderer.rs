@@ -3768,6 +3768,28 @@ impl Renderer {
         }
         let (w, h) = (frame.width, frame.height);
         let device = &self.device;
+        // --scenery-pictures: the frame upscaled outside the game.
+        if scale == scenery_pictures::SCALE {
+            let started = std::time::Instant::now();
+            if let Some((colours, shape)) = scenery_pictures::frame_picture(frame, at) {
+                let upload = |format, bytes: &[u8], pixel: usize| {
+                    let (w, h) = (w * scale, h * scale);
+                    assert_eq!(bytes.len(), w * h * pixel);
+                    let t = texture(device, format, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
+                    let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
+                    // SAFETY: the region is the whole texture, the bytes `h` rows of `w` × `pixel`;
+                    // no command buffer reads it yet.
+                    unsafe { t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, NonNull::new(bytes.as_ptr() as *mut _).unwrap(), w * pixel) };
+                    Some(t)
+                };
+                let made = upload(MTLPixelFormat::BGRA8Unorm, &colours, 4).zip(upload(MTLPixelFormat::R8Unorm, &shape, 1));
+                if self.log {
+                    eprintln!("bridge: background sprite {w}x{h} at {}, {} from its picture in {:.1} ms", at[0], at[1], started.elapsed().as_secs_f64() * 1e3);
+                }
+                self.plane_sprite_looks.insert((key, scale), made.clone());
+                return made;
+            }
+        }
         let scaler = self.plane_sprite_scalers.entry(((w, h), scale)).or_insert_with(|| {
             (scale > 1).then(|| Upscaler::new(device, (w as u32, h as u32), ((w * scale) as u32, (h * scale) as u32))
                 .map_err(|e| eprintln!("gorky17: warning: a background sprite {w}x{h} drawn without MetalFX: {e}"))
