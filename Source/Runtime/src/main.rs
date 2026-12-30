@@ -1185,6 +1185,7 @@ fn main() {
     platform::mac::vsync::FORCE_BATTERY.store(flag("--on-battery"), Relaxed);
     platform::mac::trap::DISABLED.store(!on("--confine-cursor"), Relaxed);
     platform::mac::audio::MUSIC_TOGGLE.store(on("--music-toggle"), Relaxed);
+    platform::mac::window::BACKGROUND_SOUND.store(on("--background-sound"), Relaxed);
     platform::mac::audio::PAUSE_SOUND.store(on("--pause-sound"), Relaxed);
     platform::miles::FIX_MISSING.store(on("--fix-missing-sounds"), Relaxed);
     platform::mac::audio::SOFT_MUSIC_STOP.store(on("--resume-music"), Relaxed);

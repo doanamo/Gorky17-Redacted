@@ -181,25 +181,30 @@ static EVENT_POSTED: Condvar = Condvar::new();
 static FOCUSED: AtomicBool = AtomicBool::new(false);
 /// The window is hidden, minimised or covered (winit's `Occluded`).
 static OCCLUDED: AtomicBool = AtomicBool::new(false);
+/// The setting `background-sound` (main.rs): the game plays on, heard, while another app is the
+/// active one, also with its window hidden.
+pub static BACKGROUND_SOUND: AtomicBool = AtomicBool::new(false);
 /// What the game was last told: active (true) or not. It is active while the window is visible,
-/// focused or not (`sync_active`).
+/// focused or not, and with `background-sound` always (`sync_active`).
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 
 /// Whether the game runs: its window is visible (focused or not). Hidden, minimised or covered:
-/// it pauses, as on Windows when the window is not the active one.
+/// it pauses, as on Windows when the window is not the active one, unless `background-sound` is on.
 pub fn game_active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 
-/// Visible but not the active window: the game draws only 10 frames a second (vsync.rs) and the
-/// sound fades out (audio.rs). Never in `--background` runs, which are hidden by design.
+/// The game runs but its window is not the active one, or is hidden (`background-sound`): it
+/// draws only 10 frames a second (vsync.rs). Never in `--background` runs, which are hidden by
+/// design.
 pub fn in_background() -> bool {
-    !background() && ACTIVE.load(Ordering::Relaxed) && !FOCUSED.load(Ordering::Relaxed)
+    !background() && ACTIVE.load(Ordering::Relaxed) && (!FOCUSED.load(Ordering::Relaxed) || OCCLUDED.load(Ordering::Relaxed))
 }
 
-/// Whether the sound should be silent: the window is not the active one, or not visible.
+/// Whether the sound should be silent (audio.rs fades it out): the window is not the active one,
+/// or not visible, and `background-sound` is off.
 pub fn quiet() -> bool {
-    !background() && !FOCUSED.load(Ordering::Relaxed)
+    !background() && !FOCUSED.load(Ordering::Relaxed) && !BACKGROUND_SOUND.load(Ordering::Relaxed)
 }
 
 /// Sends a request to the main thread.
@@ -361,9 +366,10 @@ impl App {
     }
 
     /// Tells the game when the window becomes visible or hidden (not when it only gains or loses
-    /// focus).
+    /// focus). With `background-sound` a hidden window counts as visible, so the game plays on:
+    /// paused, it would start no sound and change no track.
     fn sync_active(&self) {
-        let active = !OCCLUDED.load(Ordering::Relaxed);
+        let active = !OCCLUDED.load(Ordering::Relaxed) || BACKGROUND_SOUND.load(Ordering::Relaxed);
         if ACTIVE.swap(active, Ordering::Relaxed) != active {
             self.post(Event::Focus(active));
         }
@@ -579,7 +585,10 @@ impl ApplicationHandler<Request> for App {
                 self.set_cursor();
             }
             WindowEvent::Occluded(o) => {
-                OCCLUDED.store(o, Ordering::Relaxed);
+                if OCCLUDED.swap(o, Ordering::Relaxed) != o && !background() {
+                    let game = if !o { "the game goes on" } else if BACKGROUND_SOUND.load(Ordering::Relaxed) { "the game plays on, with its sound" } else { "the game pauses" };
+                    eprintln!("gorky17: window {}: {game}", if o { "hidden" } else { "visible" });
+                }
                 self.sync_active();
             }
             WindowEvent::CursorEntered { .. } => self.set_cursor(),

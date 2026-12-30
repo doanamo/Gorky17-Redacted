@@ -366,7 +366,8 @@ impl Audio {
 /// this far ahead of the mix.
 const CHUNK: usize = 256;
 
-/// Seconds the sound takes to fade out or in when the window loses or gets the focus or is hidden.
+/// Seconds the sound takes to fade out or in when the window loses or gets the focus or is hidden
+/// (not with `background-sound`).
 const FADE_WINDOW: f32 = 0.6;
 
 /// The audio thread's side: the mix at 44.1 kHz converted to the device's rate, handed out in
@@ -380,7 +381,8 @@ struct Output {
     ready: Vec<f32>,
     ready_at: usize,
     /// The master volume (0 to 1) and its step per frame: it fades out when the window is not
-    /// the active one or not visible, and back in when it is (FADE_WINDOW).
+    /// the active one or not visible, and back in when it is (FADE_WINDOW), unless
+    /// `background-sound` is on (window.rs, `quiet`).
     gain: f32,
     gain_step: f32,
     /// Whether the window's state moves the volume (the device's stream; not the tests').

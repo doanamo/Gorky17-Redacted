@@ -96,7 +96,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "background-limit",
         default: "true",
         kind: Kind::Switch,
-        description: "Slows the game to 10 frames a second while its window is visible but you work in another app. Off: it keeps its full speed (the sound still fades).",
+        description: "Slows the game to 10 frames a second while its window is visible but you work in another app. Off: it keeps its full speed.",
     },
     Setting {
         section: "Display",
@@ -1413,6 +1413,13 @@ pub const SETTINGS: &[Setting] = &[
         default: "false",
         kind: Kind::Switch,
         description: "Shows the frame rate, the longest frame and the CPU and GPU time from the start (the console command fps toggles it).",
+    },
+    Setting {
+        section: "Audio",
+        name: "background-sound",
+        default: "false",
+        kind: Kind::Switch,
+        description: "Keeps the music and all other sounds playing while you work in another app; the game then goes on even with its window hidden, so enemies can take their turns unseen. Off: the sound fades out, and a hidden window pauses the game.",
     },
     Setting {
         section: "Audio",
