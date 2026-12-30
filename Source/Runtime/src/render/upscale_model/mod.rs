@@ -10,7 +10,8 @@
 //! it is there, whoever asked mixes it in over two seconds. Only a loading screen may stay a little longer, so that the
 //! location's pictures are there from the start (`ai-upscaler-loading-wait`, ahead.rs).
 //!
-//! **Every picture of the game** can be made ahead, from the launcher (every_picture.rs).
+//! **Every picture of the game** can be made ahead: from the launcher (every_picture.rs), and by the game itself from its
+//! launch on, the main menu's background first (from_launch.rs).
 
 pub mod ahead;
 mod cache;
@@ -19,6 +20,7 @@ pub mod every_picture;
 #[allow(unsafe_code)] // Metal
 pub mod finer;
 mod fourier;
+pub mod from_launch;
 #[allow(unsafe_code)] // Metal
 mod gpu;
 #[allow(unsafe_code)] // Metal's events
@@ -26,6 +28,7 @@ pub mod headroom;
 #[allow(unsafe_code)] // the processor's vector instructions
 mod lanes;
 mod network;
+mod originals;
 mod queue;
 pub mod tiles;
 mod weights;
@@ -90,6 +93,14 @@ static SETTINGS: OnceLock<Settings> = OnceLock::new();
 /// At the start, with a model.
 pub fn set_up(settings: Settings) {
     let _ = SETTINGS.set(settings);
+}
+
+/// A video starts or ends: while it plays there is much time for the model, for whatever waits.
+pub fn video(plays: bool) {
+    if plays {
+        queue::loading_ends();
+    }
+    headroom::set_video(plays);
 }
 
 /// Whether pictures of this kind are made finer.

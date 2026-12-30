@@ -62,6 +62,27 @@ pub fn join((w, h): (usize, usize), strips: &[Vec<u8>]) -> Vec<u8> {
     bytes
 }
 
+/// A whole picture packed, on every core.
+pub fn pack((w, h): (usize, usize), values: &[u32]) -> Vec<u8> {
+    let mut strips: Vec<_> = values.chunks((ROWS * w).max(1)).map(|strip| (strip, Vec::new())).collect();
+    each(&mut strips, |(strip, packed)| *packed = pack_strip(w, strip));
+    join((w, h), &strips.into_iter().map(|s| s.1).collect::<Vec<_>>())
+}
+
+/// What `pack` packed: its size and values.
+pub fn unpack(bytes: &[u8]) -> Option<((usize, usize), Vec<u32>)> {
+    /// No picture of the game is nearly as large.
+    const LARGEST: usize = 1 << 14;
+    let number = |i: usize| Some(u32::from_le_bytes(bytes.get(4 + 4 * i..8 + 4 * i)?.try_into().ok()?) as usize).filter(|n| (1..=LARGEST).contains(n));
+    let size = (number(0)?, number(1)?);
+    let mut values = Vec::with_capacity(size.0 * size.1);
+    strips(bytes, size, |_, strip| {
+        values.extend(strip);
+        Some(())
+    })?;
+    Some((size, values))
+}
+
 pub fn pack_strip(w: usize, strip: &[u32]) -> Vec<u8> {
     let mut differences = Vec::with_capacity(strip.len() * 3);
     for shift in SHIFTS {

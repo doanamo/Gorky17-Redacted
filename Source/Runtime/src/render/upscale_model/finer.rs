@@ -76,6 +76,13 @@ pub fn ask_to_keep(kind: Kind, name: String, source: Source, set: u32, left: sup
     }
 }
 
+/// The same before anything needs it: it comes after all that is asked for otherwise.
+pub fn ask_ahead(kind: Kind, name: String, source: Source, set: u32, left: super::ahead::Left) {
+    if super::on(kind) {
+        send(queue::Asked::new(kind, name, source, queue::Wanted::Kept(left), set).ahead());
+    }
+}
+
 fn send(asked: queue::Asked) -> Option<()> {
     static LOOK_UP: OnceLock<mpsc::Sender<queue::Asked>> = OnceLock::new();
     let look_up = LOOK_UP.get_or_init(|| {

@@ -12,7 +12,10 @@
 //! **The CPU** gets low-priority threads, as many as the part of the frame the game's thread leaves free, fewer after late
 //! frames (`ease`), as its work also takes power and memory from the GPU.
 //!
-//! Without frames (a load, a video) both go on as at the last ones. With the window in the background other programs want
+//! **A video** is the game's only work while it plays: a few pictures a second, decoded and drawn long before the next. So
+//! there the GPU is taken for all but a rest between the turns, and half of the cores.
+//!
+//! Without frames (a load) both go on as at the last ones. With the window in the background other programs want
 //! the GPU: at most a quarter of the time, and two cores.
 
 use objc2_metal::MTLSharedEvent;
@@ -45,8 +48,15 @@ const GAME_CORES: usize = 2;
 const SLICE: f64 = 3.0;
 const FREE_SLICE: f64 = 8.0;
 
+/// A turn while a video plays, and the rest after it.
+const VIDEO_TURN: Duration = Duration::from_millis(30);
+const VIDEO_REST: Duration = Duration::from_millis(2);
+
 /// No game to leave anything to: a loading screen, or a run that only makes pictures.
 static FREE: AtomicBool = AtomicBool::new(false);
+/// The same from the launch until the main menu or a location.
+static LAUNCHING: AtomicBool = AtomicBool::new(false);
+static VIDEO: AtomicBool = AtomicBool::new(false);
 /// Whether anything works in the background: only then are the frames measured.
 static ON: AtomicBool = AtomicBool::new(false);
 /// The cores the background may use now.
@@ -136,7 +146,24 @@ pub fn set_free(free: bool) {
 }
 
 pub fn is_free() -> bool {
-    FREE.load(Ordering::Relaxed)
+    FREE.load(Ordering::Relaxed) || LAUNCHING.load(Ordering::Relaxed) && !VIDEO.load(Ordering::Relaxed)
+}
+
+/// The game is starting, and draws nothing yet, or no longer.
+pub fn set_launching(launching: bool) {
+    LAUNCHING.store(launching, Ordering::Relaxed);
+    CHANGED.notify_all();
+}
+
+/// A video starts or ends.
+pub fn set_video(plays: bool) {
+    VIDEO.store(plays, Ordering::Relaxed);
+    CHANGED.notify_all();
+}
+
+/// Whether a video plays, in a window that isn't in the background.
+pub fn in_video() -> bool {
+    VIDEO.load(Ordering::Relaxed) && !crate::platform::mac::window::in_background()
 }
 
 /// The longest one of the GPU's command buffers may be now, in milliseconds.
@@ -202,6 +229,10 @@ pub fn gpu_turn(seen: &mut u64) -> (f64, Instant) {
     if is_free() {
         return (LONGEST.as_secs_f64() * 1e3, Instant::now() + LONGEST);
     }
+    if in_video() {
+        std::thread::sleep(VIDEO_REST);
+        return (VIDEO_TURN.as_secs_f64() * 1e3, Instant::now() + VIDEO_TURN);
+    }
     let s = state();
     let period = s.period.min(LONGEST);
     let (s, timeout) = CHANGED.wait_timeout_while(s, period * 2, |s| s.frames == *seen).unwrap_or_else(|e| e.into_inner());
@@ -252,13 +283,16 @@ fn finished(start: Instant, limit: Duration) -> Duration {
 
 /// Whether the GPU's turns are so short that the CPU is about as fast.
 pub fn gpu_is_short() -> bool {
-    !is_free() && state().room < SHORT
+    !is_free() && !in_video() && state().room < SHORT
 }
 
 /// The cores the background may use now.
 pub fn cores() -> usize {
     if is_free() {
         return std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(1).max(1);
+    }
+    if in_video() {
+        return std::thread::available_parallelism().map_or(2, |n| n.get() / 2).max(1);
     }
     CORES.load(Ordering::Relaxed)
 }

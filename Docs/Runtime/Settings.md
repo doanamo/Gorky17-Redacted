@@ -186,7 +186,8 @@
   `fill`. Its time is estimated from the tiles left, the model's times on an M6 (`MODELS`) and this computer's pace,
   which the run measures; while it runs, more and more from its own pace. The run ends with the launcher or Play, by a pipe to
   its standard input (`--quit-with-input`), so a launcher that crashes leaves none behind; what is done is kept, and its output is in
-  `Saves/Logs/Upscaler.txt`. With another model or precision chosen, the tab tells how much of the cache is of no use now and suggests deleting it.
+  `Saves/Logs/Upscaler.txt`. With another model or precision chosen, the tab tells how much of the cache is of no use now and suggests deleting it. Delete cache removes the originals too, but not the list;
+  the game makes them again at its next start.
 - **Replays:** `Replays/` newest first, each with its `picture.bmp` (a blank "No screenshot" of the same size when it
   has none), level, recording time, the game build that recorded it (`built`, `commit` and `port-version`, when the
   replay has them) and a turn to start at: Play restores that turn and hands the battle over

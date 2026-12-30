@@ -519,6 +519,7 @@ pub fn install() {
         menu::menu_draw_software::replace(|| wide_menu::draw_wrapper(menu::menu_draw_software::original, true)),
         menu::main_menu_update::replace(|| match match console::start_level() { Flow::RunOriginal => battle_replay::menu(), done => done } {
             Flow::RunOriginal => {
+                render::upscale_model::from_launch::menu(|| crate::platform::threads::sleep(10));
                 scroll_pan::menu_update();
                 wide_menu::update()
             }
@@ -747,14 +748,17 @@ pub fn install() {
         // The cinematic's caption fades by the time since its video started (render/caption.rs).
         video::play_video_file::replace(|name, second, third, fourth| {
             loading::end("a video");
+            render::upscale_model::video(true);
             crate::render::caption::video_started();
             let flow = video_skip::play_video_file(name, second, third, fourth);
             if let Flow::RunOriginal = flow {
                 let skipped = video::play_video_file::original(name, second, third, fourth);
                 crate::render::caption::video_ended();
+                render::upscale_model::video(false);
                 return Flow::Done(skipped);
             }
             crate::render::caption::video_ended();
+            render::upscale_model::video(false);
             flow
         }),
         bridge::input::key_pressed::replace(video_skip::key_pressed),

@@ -433,14 +433,14 @@ pub const SETTINGS: &[Setting] = &[
         name: "ai-upscaler-while-playing",
         default: "true",
         kind: Kind::Switch,
-        description: "Upscales missing assets while you play, in the time the game leaves free, and fades each in when it is done. Off: they are made only on loading screens (the wait below) and from the launcher.",
+        description: "Upscales missing assets while you play, in the time the game leaves free, and fades each in when it is done. Off: they are upscaled only as the game starts, during videos, on loading screens (the wait below) and from the launcher.",
     },
     Setting {
         section: "AI upscaler",
         name: "ai-upscaler-loading-wait",
         default: "5",
         kind: Kind::Integer { min: 0, max: 120 },
-        description: "The most seconds a loading screen stays longer, so that the assets of the location it loads are done when it is shown. It ends as soon as they are; with all of them kept from before it is no longer than usual. 0: it never waits.",
+        description: "The most seconds a loading screen stays longer, so that the assets of the location it loads are done when it is shown. It ends as soon as they are; with all of them kept from before it is no longer than usual. 0: it never waits. The main menu waits as long for its background, if the start-up videos leave it no time.",
     },
     Setting {
         section: "AI upscaler",

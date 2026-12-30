@@ -3,7 +3,8 @@
 //!
 //! **The order** (`Rank`): the pictures of the location loaded last come first, each location's in the order they were asked
 //! for, but the sets shown only together (the animated scenery's) last, one after the other. One queued for an earlier
-//! location that the last one asks for too moves up to it, as if asked for only then.
+//! location that the last one asks for too moves up to it, as if asked for only then. What is made ahead of any location
+//! (from_launch.rs) comes after all of them.
 //!
 //! **Pausing:** a tile being made for an earlier location is given back as soon as there is one to make for the last
 //! (`gives_way`): the engines ask between their steps. What the picture has of its other tiles is kept, and it goes on from there
@@ -38,6 +39,14 @@ pub struct Asked {
     source: Source,
     wanted: Wanted,
     rank: Rank,
+}
+
+impl Asked {
+    /// Before any location needs it.
+    pub fn ahead(mut self) -> Asked {
+        self.rank.location = AHEAD;
+        self
+    }
 }
 
 /// The place in the order: the greatest comes first, among equals the one asked for first.
@@ -151,8 +160,10 @@ impl Drop for Taken {
 
 static STATE: Mutex<State> = Mutex::new(State { making: Vec::new(), busy: 0, running: false, loading: None });
 static CHANGED: Condvar = Condvar::new();
-/// Counted up at each location loaded.
-static LOCATION: AtomicU32 = AtomicU32::new(0);
+/// Counted up at each location loaded; before the first the main menu's.
+static LOCATION: AtomicU32 = AtomicU32::new(AHEAD + 1);
+/// `Rank::location` of what no location has asked for yet (from_launch.rs).
+const AHEAD: u32 = 0;
 /// The tiles done and the GPU's microseconds since the log's last line.
 static TILES_DONE: AtomicU32 = AtomicU32::new(0);
 static GPU_MICROSECONDS: AtomicU32 = AtomicU32::new(0);
@@ -171,6 +182,7 @@ pub fn loading_begins() {
     if super::settings().is_none() || every_picture::runs() {
         return;
     }
+    super::from_launch::over();
     new_location();
     let mut s = state();
     s.loading = Some(Instant::now() + LOADING);
@@ -330,13 +342,13 @@ fn run() {
 
 /// Whether a picture may be begun now: while the game is played only if the player lets it.
 fn may_begin(settings: &Settings) -> bool {
-    settings.while_playing || headroom::is_free()
+    settings.while_playing || headroom::is_free() || headroom::in_video()
 }
 
-/// Forgets the pictures not begun, if they may no longer be.
+/// Forgets a location's pictures not begun, if they may no longer be.
 pub fn forget() {
     if super::settings().is_some_and(|s| !may_begin(s)) {
-        state().making.retain(|m| m.now().started.is_some());
+        state().making.retain(|m| Some(m.now()).is_some_and(|now| now.started.is_some() || now.rank.location == AHEAD));
     }
 }
 

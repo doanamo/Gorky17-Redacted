@@ -14,7 +14,7 @@
 
 use super::ahead::Counter;
 use super::tiles::{Source, Tiles};
-use super::{Kind, On, cache, finer, headroom, settings};
+use super::{Kind, On, cache, finer, headroom, originals, settings};
 use settings::archive::Archive;
 use settings::upscaler::{List, Picture, TILE, made_from};
 use std::collections::HashSet;
@@ -129,6 +129,18 @@ fn model_textures(other: &mut Archive) -> HashSet<String> {
     names
 }
 
+/// The names of every model's textures.
+pub fn all_model_textures() -> HashSet<String> {
+    archive("common", "other.dat").map(|mut a| model_textures(&mut a)).unwrap_or_default()
+}
+
+/// What the finer picture of `source` is kept as.
+pub fn stem(name: &str, source: &Source) -> String {
+    let picture = cache::key(&source.picture);
+    let key = source.part.as_ref().map_or(picture, |(at, _, colours)| cache::part_key(picture, *at, colours));
+    cache::stem(name, source.asked(), key)
+}
+
 /// Those of the textures `names` that are a model's and made finer, with their names.
 pub fn textures(names: HashSet<String>) -> Vec<(String, Source)> {
     static OF_MODELS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
@@ -141,9 +153,34 @@ pub fn textures(names: HashSet<String>) -> Vec<(String, Source)> {
     let files: Vec<_> = other.names().into_iter().filter(|n| n.ends_with(".3df")).filter(|n| of_models.contains(&base(n)) && names.contains(&base(n))).collect();
     let source = |file: String| {
         let (size, texels) = solid_texture(&other.read(&file).ok()?)?;
-        Some((file, Source { picture: Arc::new(texels), size, part: None }))
+        Some((base(&file), Source { picture: Arc::new(texels), size, part: None }))
     };
-    files.into_iter().filter_map(source).collect()
+    let mut all: Vec<_> = files.into_iter().filter_map(source).collect();
+    join_menu(&mut all);
+    all
+}
+
+/// The textures of the main menu's background, as they lie on it: left and right, the upper two first. They are the quarters
+/// of one painting.
+pub const MENU: [&str; 4] = ["menu_b.3df", "menu_d.3df", "menu_a.3df", "menu_c.3df"];
+
+/// Makes the menu's textures among `all` parts of their painting, so that they meet without a seam.
+fn join_menu(all: &mut [(String, Source)]) {
+    let Some(at) = MENU.map(|name| all.iter().position(|(n, _)| n == name)).into_iter().collect::<Option<Vec<_>>>() else { return };
+    let (w, h) = all[at[0]].1.size;
+    if at.iter().any(|&i| all[i].1.size != (w, h)) {
+        return;
+    }
+    let row = |y: usize| {
+        let of = &at[y / h * 2..][..2];
+        of.iter().flat_map(|&i| all[i].1.picture[y % h * w..][..w].iter().copied()).collect::<Vec<_>>()
+    };
+    let whole = Arc::new((0..2 * h).flat_map(row).collect::<Vec<u32>>());
+    for (quarter, &i) in at.iter().enumerate() {
+        let corner = [(quarter % 2 * w) as i32, (quarter / 2 * h) as i32];
+        let source = &mut all[i].1;
+        *source = Source { part: Some((corner, (w, h), source.picture.clone())), picture: whole.clone(), size: (2 * w, 2 * h) };
+    }
 }
 
 /// The portraits and the items' icons; `heroes`: only the heroes' portraits.
@@ -190,9 +227,7 @@ struct Run {
 impl Run {
     /// Lists the picture, and has it made.
     fn add(&mut self, kind: Kind, location: &str, name: String, source: Source, set: u32) {
-        let picture = cache::key(&source.picture);
-        let key = source.part.as_ref().map_or(picture, |(at, _, colours)| cache::part_key(picture, *at, colours));
-        let stem = cache::stem(&name, source.asked(), key);
+        let stem = stem(&name, &source);
         let tiles = Tiles::new(&source);
         if tiles.count() == 0 || source.asked().0 * source.asked().1 == 0 || !self.seen.insert((kind, stem.clone())) {
             return;
@@ -210,7 +245,9 @@ impl Run {
     fn is_done(&self, location: &str) -> bool {
         let Some(known) = &self.known else { return false };
         let made = |p: &Picture| !super::on(p.kind) || settings().is_some_and(|s| s.kept(p.kind, &p.stem).exists());
-        self.task == Task::List || known.pictures.iter().filter(|p| p.location == location).all(made)
+        // The originals of what isn't made are kept for the game (from_launch.rs).
+        let listed = self.task == Task::List && (location.is_empty() || originals::are_there(&self.cache, location));
+        listed || known.pictures.iter().filter(|p| p.location == location).all(made)
     }
 
     fn save(&self, list: &List) {
@@ -233,14 +270,17 @@ pub fn run(load: impl Fn(&str)) {
         super::warn(format!("the speed can't be measured: {e}"));
     }
     let mut run = Run { task, cache, known, pictures: Vec::new(), seen: HashSet::new(), counter: Counter::default() };
+    if run.known.is_none() {
+        // They were made from something else.
+        let _ = std::fs::remove_dir_all(run.cache.join(settings::upscaler::ORIGINALS));
+    }
     if let Some(known) = &mut run.known {
         known.pace = pace;
         run.save(run.known.as_ref().expect("just seen"));
     }
     let locations = locations();
     if !run.is_done("") {
-        let of_models = archive("common", "other.dat").map(|mut a| model_textures(&mut a)).unwrap_or_default();
-        for (_, source) in textures(of_models) {
+        for (_, source) in textures(all_model_textures()) {
             run.add(Kind::Textures, "", TEXTURE.into(), source, 0);
         }
         for (kind, source) in small_pictures(false) {
@@ -251,7 +291,13 @@ pub fn run(load: impl Fn(&str)) {
         println!("listed {i} {}", locations.len());
         if !run.is_done(location) {
             load(location);
-            for (kind, name, source, set) in crate::render::background_plane::model_sources() {
+            let pictures = crate::render::background_plane::model_sources();
+            if !originals::are_there(&run.cache, location) {
+                if let Err(e) = originals::write(&run.cache, location, &pictures) {
+                    super::warn(format!("{}: {e}", run.cache.display()));
+                }
+            }
+            for (kind, name, source, set) in pictures {
                 run.add(kind, location, name, source, set);
             }
         }

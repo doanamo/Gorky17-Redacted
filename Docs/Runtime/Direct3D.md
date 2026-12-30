@@ -286,7 +286,16 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     (`Battle.txt`, `--log-ai-upscaler`): the lines "a loading screen: N pictures wait" and "a tile given back", then the battle's map.
   - **Before a location is shown** (`ahead.rs`): its loading screen stays up to `--ai-upscaler-loading-wait` seconds for its map, animated
     scenery, models' textures and the heroes' portraits. There is no game to leave anything to then, so the model gets the whole
-    GPU. With `--no-ai-upscaler-while-playing` this and the run below are the only times a picture is begun.
+    GPU. With `--no-ai-upscaler-while-playing` a picture is begun only then, before the main menu, during videos and in the run below.
+  - **From the launch on** (`from_launch.rs`): the main menu's background first, for which the menu waits as a loading screen would, then all
+    that isn't made yet, behind what any location asks for. The menu's background is `menu.msh`'s four textures, quarters of
+    one 512×256 painting stretched to 4:3, multiplied onto grey; made apart they show the joins, so each is made as a
+    part of the whole. (Single bright pixels on the joins are gaps in the mesh, there without the model too.) A location's pictures
+    can be made before it is loaded only from copies: the game's own JPEG code makes them, and another decoder's would differ in
+    the last bit and so in their key. The listing run below keeps them (`originals.rs`, `Saves/Cache/Originals`); without them the
+    game starts that run beside itself.
+  - **During a video** the GPU is free but for a few pictures a second, so the model takes most of it, in steps of 3 ms at most. Check:
+    `--log-video-waits` counts the same pictures and waits as without the model.
   - **Every picture of the game** (`every_picture.rs`, `--ai-upscaler-cache <list|fill>`): a hidden run loads all locations one after
     the other, on the deterministic clock, as the original's fades and location videos would otherwise wait in real time, and writes
     `Saves/Cache/Assets.txt`: each picture's cache name and its tiles, and this computer's pace. `fill` makes them too. A picture's

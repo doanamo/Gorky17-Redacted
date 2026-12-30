@@ -247,6 +247,8 @@ struct TextureCopies {
     /// The model's picture of `current`, asked for (upscale_model/finer.rs); `upscaled` becomes it once it has faded in.
     finer: Option<Finer>,
     is_finer: bool,
+    /// It was looked for among the main menu's (`menu_texture`).
+    is_looked_up: bool,
     /// The flip at which the content last changed.
     changed_at: u64,
     /// A 3D font's (drawn by `draw_menu_char`): `current`'s distance fields and its fill and
@@ -255,6 +257,26 @@ struct TextureCopies {
     /// The hash of `current`'s texels as a font (`font_key`), the key into `Renderer::fonts`;
     /// dropped at a change.
     font_key: Option<u64>,
+}
+
+impl TextureCopies {
+    /// The current copy's, BGRA 8.
+    fn texels(&self) -> Vec<u32> {
+        let (w, h) = (self.width, self.height);
+        let mut texels = vec![0u32; w * h];
+        let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
+        // SAFETY: the copy is a shared BGRA 8 texture of w × h, `texels` as many words; the GPU only reads it.
+        unsafe { self.copies[self.current].texture.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::from(&mut texels[..]).cast(), w * 4, region, 0) };
+        texels
+    }
+
+    /// The model's picture as it is drawn now; once it is whole, whoever draws the texture from then on takes it alone.
+    fn shows(&mut self, (texture, weight): (Texture, f32)) -> (Texture, f32) {
+        if weight >= 1.0 {
+            (self.upscaled, self.finer, self.is_finer) = (Some(texture.clone()), None, true);
+        }
+        (texture, weight)
+    }
 }
 
 /// A 3D font's look (text_edges.rs): its distance fields (shape in alpha, fill in red) and its
@@ -2970,7 +2992,11 @@ impl Renderer {
         if blend.enabled && primitive == MTLPrimitiveType::Triangle && crate::render::lights::gathering() && !self.mist.again {
             crate::render::lights::note(blend.source, blend.destination, vertices, indices.as_deref(), glow_texels);
         }
-        let finer = texture_surface.filter(|_| !blend.enabled && texture.is_some()).and_then(|s| self.finer_texture(s));
+        let finer = texture_surface.filter(|_| texture.is_some()).and_then(|s| match blend.enabled {
+            false => self.finer_texture(s),
+            true if CURRENT_SCREEN.get() == MENU_SCREEN => self.menu_texture(s),
+            true => None,
+        });
         let pipeline = self.pipeline(blend);
         let (function, write) = if state(D3DRENDERSTATE_ZENABLE, 1) != 0 { (state(D3DRENDERSTATE_ZFUNC, 4), state(D3DRENDERSTATE_ZWRITEENABLE, 1) != 0) } else { (8, false) };
         // A model faded as a whole: its nearest depths first, then its colours only there.
@@ -3367,21 +3393,28 @@ impl Renderer {
         let Some(finer) = &e.finer else {
             if self.finer_asked_at != self.frames {
                 self.finer_asked_at = self.frames;
-                let (w, h) = (e.width, e.height);
-                let mut texels = vec![0u32; w * h];
-                let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
-                // SAFETY: the copy is a shared BGRA 8 texture of w × h, `texels` as many words; the GPU only reads it.
-                unsafe { e.copies[e.current].texture.getBytes_bytesPerRow_fromRegion_mipmapLevel(NonNull::from(&mut texels[..]).cast(), w * 4, region, 0) };
-                e.finer = finer::ask(Kind::Textures, every_picture::TEXTURE.into(), Source { picture: std::sync::Arc::new(texels), size: (w, h), part: None }, 0);
+                let (size, texels) = ((e.width, e.height), e.texels());
+                e.finer = finer::ask(Kind::Textures, every_picture::TEXTURE.into(), Source { picture: std::sync::Arc::new(texels), size, part: None }, 0);
             }
             return None;
         };
-        let (texture, weight) = finer.now().map(|(t, weight)| (t.clone(), weight))?;
-        if weight >= 1.0 {
-            // Whoever draws it from now on takes this one alone.
-            (e.upscaled, e.finer, e.is_finer) = (Some(texture.clone()), None, true);
+        let now = finer.now().map(|(t, weight)| (t.clone(), weight));
+        now.map(|now| e.shows(now))
+    }
+
+    /// The same for the main menu's background, which the game doesn't draw solid: asked for at the launch (from_launch.rs), so it is
+    /// normally there at its first draw.
+    fn menu_texture(&mut self, surface: u32) -> Option<(Texture, f32)> {
+        self.texture_upscaler.as_ref()?;
+        let e = self.textures.get_mut(&surface)?;
+        if e.alpha || e.is_finer {
+            return None;
         }
-        Some((texture, weight))
+        if !std::mem::replace(&mut e.is_looked_up, true) {
+            e.finer = crate::render::upscale_model::from_launch::menu_texture(&e.texels());
+        }
+        let now = e.finer.as_ref()?.now().map(|(t, weight)| (t.clone(), weight));
+        now.map(|now| e.shows(now))
     }
 
     /// Our facing arrow's texture (render/textures/arrow.rs), with all its mipmap levels; made once.
@@ -3504,16 +3537,16 @@ impl Renderer {
         }
         // Guest memory as it is now.
         let now = guest_texels(&t);
-        let entry = self.textures.entry(t.surface).or_insert_with(|| TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, finer: None, is_finer: false, changed_at: frames, font: None, font_key: None });
+        let entry = self.textures.entry(t.surface).or_insert_with(|| TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, finer: None, is_finer: false, is_looked_up: false, changed_at: frames, font: None, font_key: None });
         if (entry.width, entry.height, entry.masks) != (w, h, masks) {
-            *entry = TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, finer: None, is_finer: false, changed_at: frames, font: None, font_key: None };
+            *entry = TextureCopies { width: w, height: h, masks, alpha: masks[3] != 0, copies: Vec::new(), current: 0, stale: true, upscaled: None, finer: None, is_finer: false, is_looked_up: false, changed_at: frames, font: None, font_key: None };
         }
         entry.stale = false;
         if entry.copies.get(entry.current).is_some_and(|c| c.held == now) {
             return;
         }
         entry.upscaled = None;
-        (entry.finer, entry.is_finer) = (None, false);
+        (entry.finer, entry.is_finer, entry.is_looked_up) = (None, false, false);
         entry.font = None;
         entry.font_key = None;
         entry.changed_at = frames;

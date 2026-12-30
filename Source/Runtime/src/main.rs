@@ -1049,6 +1049,22 @@ pub fn upscaler_cache() -> std::path::PathBuf {
     STARTUP.get().expect("started in main").upscaler_cache.clone()
 }
 
+/// The options of a run beside this one that does the AI upscaler's `task` (--ai-upscaler-cache) in the same cache, for the same
+/// game and with the settings its pictures depend on.
+pub fn upscaler_run(task: &str) -> Vec<String> {
+    let mut run: Vec<String> = ["--ai-upscaler-cache", task, "--quit-with-input", "--game-folder"].map(String::from).into();
+    run.push(game_files().display().to_string());
+    if let Some(saves) = upscaler_cache().parent() {
+        run.extend(["--saves".into(), saves.display().to_string()]);
+    }
+    for name in ["ai-upscaler", "ai-upscaler-runs-on", "ai-upscaler-precision"] {
+        run.extend([format!("--{name}"), setting(&format!("--{name}"), |v| Some(v.to_string()))]);
+    }
+    let switches = ::settings::upscaler::COLOURS;
+    run.extend(switches.map(|name| if on(&format!("--{name}")) { format!("--{name}") } else { format!("--no-{name}") }));
+    run
+}
+
 /// The game folder: read-only.
 pub fn game_files() -> std::path::PathBuf {
     GAME.get().expect("found in main").1.clone()
@@ -1633,6 +1649,7 @@ fn game() {
     game::menus::console::check_level(flag("--level"));
 
     set_up_upscaler();
+    render::upscale_model::from_launch::start();
 
     // The first thread: data block and stack; then the entry point, as if called.
     let result = bridge::windows::run_program(entry, bridge::windows::memory::MAIN_THREAD);

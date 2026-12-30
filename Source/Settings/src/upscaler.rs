@@ -73,6 +73,10 @@ impl Kind {
     }
 }
 
+/// The cache's folder for the locations' own pictures, kept to be upscaled before the player gets there, and their files' extension.
+pub const ORIGINALS: &str = "Originals";
+pub const ORIGINAL: &str = "g17o";
+
 /// The cache in the `saves` folder.
 pub fn folder(saves: &Path) -> PathBuf {
     saves.join("Cache")
@@ -109,12 +113,14 @@ pub struct List {
     pub pictures: Vec<Picture>,
 }
 
-/// What `List::of` says for the game in the folder `game`, `on` telling each setting's value: the settings the pictures'
-/// colours depend on, and the number of the way they are listed.
+/// The settings the pictures' colours depend on.
+pub const COLOURS: [&str; 3] = ["full-colour", "deblock-scenery", "smooth-mcfadden-shirt"];
+
+/// What `List::of` says for the game in the folder `game`, `on` telling each setting's value: `COLOURS`, and the number of the way they are listed.
 pub fn made_from(game: &Path, on: impl Fn(&str) -> bool) -> String {
     let game = std::fs::canonicalize(game).unwrap_or_else(|_| game.to_path_buf());
-    let colours = ["full-colour", "deblock-scenery", "smooth-mcfadden-shirt"].map(|s| on(s).to_string()).join(" ");
-    format!("1 {colours} {}", game.display())
+    let colours = COLOURS.map(|s| on(s).to_string()).join(" ");
+    format!("2 {colours} {}", game.display())
 }
 
 impl List {
@@ -146,7 +152,7 @@ impl List {
             text += &format!("{}\t{}\t{}\t{}\t{}\n", p.kind.folder(), p.location, p.stem, p.tiles, p.side);
         }
         std::fs::create_dir_all(cache)?;
-        let temporary = cache.join("Pictures.new");
+        let temporary = cache.join("Assets.new");
         std::fs::write(&temporary, text)?;
         std::fs::rename(&temporary, List::path(cache))
     }
@@ -191,11 +197,11 @@ pub fn count(cache: &Path, list: &List, way: Way) -> [Count; 5] {
     counts
 }
 
-/// The kept pictures' files in the `cache`, of every model and kind (and those a stopped run left half written).
+/// The kept pictures' files in the `cache`, of every model and kind, the originals', and those a stopped run left half written.
 fn kept(cache: &Path) -> impl Iterator<Item = std::fs::DirEntry> {
     let folders = std::fs::read_dir(cache).into_iter().flatten().flatten().map(|f| f.path());
     let files = folders.flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten().flatten());
-    files.filter(|f| f.path().extension().is_some_and(|e| e == "g17p" || e == "part"))
+    files.filter(|f| f.path().extension().is_some_and(|e| e == "g17p" || e == ORIGINAL || e == "part"))
 }
 
 /// The bytes they take: all, and those made another `way` than now, which are of no use then.
@@ -203,7 +209,8 @@ pub fn size(cache: &Path, way: Way) -> (u64, u64) {
     let ending = file_name("", way.model, way.precision);
     kept(cache).fold((0, 0), |(all, unused), f| {
         let bytes = f.metadata().map_or(0, |m| m.len());
-        (all + bytes, if f.file_name().to_string_lossy().ends_with(&ending) { unused } else { unused + bytes })
+        let used = f.file_name().to_string_lossy().ends_with(&ending) || f.path().extension().is_some_and(|e| e == ORIGINAL);
+        (all + bytes, if used { unused } else { unused + bytes })
     })
 }
 
