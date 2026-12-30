@@ -130,7 +130,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Sound in the background**: music, speech and sounds stay on while another app is the active one; while a hidden window pauses the game, only the music plays on. `audio.rs`, `window.rs`. On: `--background-sound` (off by default).
 - **Sound paused with the game**: while a hidden window pauses the game, speech, music and sounds stop where they are and fade back in from there, so a dialogue line isn't over before you see it. `audio.rs`. Off: `--no-pause-sound`.
 - **Missing sounds**: sounds the original has but never plays, as its sound library refuses their format, are heard: a crow's call at two spots of the city. `miles.rs`. Off: `--no-fix-missing-sounds`.
-- **Quieter Pain Gods**: the winged monsters' shrieks while they wait in a battle come one at a time, at least 8 seconds apart and half as loud, instead of without a pause when there are several. `pain_god_shrieks.rs`. Off: `--no-quieter-pain-gods`.
+- **Quieter Pain Gods**: the winged monsters' shrieks while they wait in a battle come one at a time, at least 4 seconds apart and half as loud, instead of without a pause when there are several. `pain_god_shrieks.rs`. Off: `--no-quieter-pain-gods`.
 - **Music goes on where it stopped**, fading in: exploration music after a battle, each side's battle music at its next turn; a loaded save and a new battle start afresh. Places without a track play their area's. `resume_music.rs`. Off: `--no-resume-music`.
 - **GOG soundtrack** plays instead of the game's music when present, at the game's loudness. `soundtrack.rs`. Off: `--no-high-quality-soundtrack` (`--soundtrack-folder`, `--no-match-soundtrack-volume`).
 

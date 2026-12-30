@@ -43,7 +43,7 @@ Entry points: `miles.rs`, `audio.rs`, `ffmpeg.rs`.
 - **Original:** `pain_idle.wav` (0.76 s, at full scale, as loud as their cry when hit; their wing beats are about 25 dB
   quieter) belongs to one of their three idle animations, `AMB2`, chosen one time in five. So each shrieks about every
   6 to 7 seconds, and the nine of `03__museum_chopper` without a pause.
-- **Port** (`pain_god_shrieks.rs`): one shriek at a time, 8 seconds from one's start to the next one's, at half volume.
+- **Port** (`pain_god_shrieks.rs`): one shriek at a time, 4 seconds from one's start to the next one's, at half volume.
   The animation plays on without its sound. One too far away to be heard doesn't count.
 - **Check:** `--level 03__museum_chopper --headless --deterministic --trace-game` prints each shriek with its tick and
   whether it was heard.

@@ -22,8 +22,8 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 pub static ENABLED: AtomicBool = AtomicBool::new(false);
 
 const SHRIEK: &[u8] = b"pain_idle.wav";
-/// From one shriek's start to the next one's, in ticks (30 a second): 8 seconds.
-const GAP: u32 = 240;
+/// From one shriek's start to the next one's, in ticks (30 a second): 4 seconds.
+const GAP: u32 = 120;
 /// A shriek's volume, a share of the original's. Every other sound is given 1.
 const VOLUME: f32 = 0.5;
 
