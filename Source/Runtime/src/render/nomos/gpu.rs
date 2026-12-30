@@ -1,6 +1,7 @@
 //! The model on the GPU, through Metal (nomos.metal). Another system's GPU needs this file and the
 //! shaders again in its own language; the weights' forms (weights.rs) stay.
 
+use super::Crew;
 use super::fourier::SIDE;
 use super::weights::*;
 use objc2::rc::Retained;
@@ -17,8 +18,13 @@ type Encoder = ProtocolObject<dyn MTLComputeCommandEncoder>;
 
 /// The rows of Winograd's squares made in one pass.
 const BAND: usize = 8;
-/// The blocks in one command buffer: the GPU can show the game's window between two.
-const BLOCKS_AT_ONCE: usize = 4;
+/// The parts of a picture the steps over whole pixels are cut into.
+const PARTS: usize = 2;
+/// The milliseconds in one command buffer where nothing else needs the GPU: it can show the game's window
+/// between two.
+const AT_ONCE: f64 = 50.0;
+/// And in the background (queue.rs), at most.
+pub const SLICE: f64 = 3.0;
 /// What the large convolution's squares move on by, and the channel pairs.
 const PART: usize = SIDE - (LARGE_SIDE - 1);
 const PAIRS: usize = LARGE / 2;
@@ -59,6 +65,66 @@ struct Pipelines {
     picture_out: Pipeline,
 }
 
+/// A step of the work, short enough to fit into what a frame of the game leaves of the GPU.
+#[derive(Clone, Copy)]
+enum Step {
+    PictureIn,
+    /// A band of a 3×3 convolution's rows, from this one.
+    First(usize),
+    Widen(usize, usize),
+    Narrow(usize, usize),
+    Attention(usize, usize),
+    Last(usize),
+    /// A row of the large convolution's squares: into frequencies (all rows before the first comes back,
+    /// as the result takes the input's place), multiplied and back.
+    LargeIn(usize, usize),
+    LargeOut(usize, usize),
+    /// One of `PARTS`.
+    Refine(usize, usize),
+    Sums(usize),
+    Normalize(usize),
+    PictureOut,
+}
+
+impl Step {
+    /// How long it takes against the others: milliseconds for a side of 512 on an M6's GPU (12 cores) at its full
+    /// clock. `Gpu::pace` is what this GPU makes of them.
+    fn cost(self) -> f64 {
+        match self {
+            Step::PictureIn | Step::First(_) => 0.15,
+            Step::Widen(..) | Step::Narrow(..) => 0.29,
+            Step::Attention(..) | Step::Last(_) => 0.18,
+            Step::LargeIn(..) => 0.07,
+            Step::LargeOut(..) => 0.16,
+            Step::Refine(..) => 0.26,
+            Step::Sums(_) => 0.31,
+            Step::Normalize(..) => 0.37,
+            Step::PictureOut => 0.4,
+        }
+    }
+
+    /// All of them for a picture of side `n`, in order.
+    fn all(n: usize, blocks: usize) -> Vec<Step> {
+        let bands = || (0..n / STEP).step_by(BAND);
+        let squares = 0..n.div_ceil(PART);
+        let mut steps = vec![Step::PictureIn];
+        steps.extend(bands().map(Step::First));
+        for b in 0..blocks {
+            steps.extend(bands().map(|r| Step::Widen(b, r)));
+            steps.extend(bands().map(|r| Step::Narrow(b, r)));
+            steps.extend(squares.clone().map(|r| Step::LargeIn(b, r)));
+            steps.extend(squares.clone().map(|r| Step::LargeOut(b, r)));
+            steps.extend(bands().map(|r| Step::Attention(b, r)));
+            steps.extend((0..PARTS).map(|p| Step::Refine(b, p)));
+            steps.push(Step::Sums(b));
+            steps.extend((0..PARTS).map(Step::Normalize));
+        }
+        steps.extend(bands().map(Step::Last));
+        steps.push(Step::PictureOut);
+        steps
+    }
+}
+
 /// The pictures between the layers, for one picture's side.
 struct Room {
     side: usize,
@@ -87,6 +153,11 @@ pub struct Gpu {
     blocks: Vec<Block>,
     last: Winograd,
     room: Option<Room>,
+    /// The picture's steps, and how many are done.
+    steps: Vec<Step>,
+    done: usize,
+    /// The milliseconds a step takes here for each of its `cost`, as measured last.
+    pace: f64,
 }
 
 /// nomos.metal, `Layer`.
@@ -101,7 +172,7 @@ struct Layer {
 }
 
 impl Gpu {
-    pub fn new(device: &Retained<Device>, weights: &Weights) -> Result<Gpu, String> {
+    pub fn new(device: &Retained<Device>, weights: &Weights, crew: Crew) -> Result<Gpu, String> {
         let library = device.newLibraryWithSource_options_error(&NSString::from_str(include_str!("nomos.metal")), None).map_err(|e| format!("the shader doesn't compile: {e}"))?;
         let pipeline = |name: &str, finish: u32| -> Result<Pipeline, String> {
             let constants = MTLFunctionConstantValues::new();
@@ -140,7 +211,10 @@ impl Gpu {
         });
         // Working out the weights takes a while: all blocks at once.
         let prepared: Vec<[Vec<u16>; 5]> = std::thread::scope(|s| {
-            let threads: Vec<_> = weights.blocks.iter().map(|b| s.spawn(|| [winograd_points(&b.widen), winograd_points(&b.narrow), large_weights(&b.large), winograd_points(&b.attention), refine_weights(&b.refine)])).collect();
+            let threads: Vec<_> = weights.blocks.iter().map(|b| s.spawn(|| {
+                crew.join();
+                [winograd_points(&b.widen), winograd_points(&b.narrow), large_weights(&b.large), winograd_points(&b.attention), refine_weights(&b.refine)]
+            })).collect();
             threads.into_iter().map(|t| t.join().map_err(|_| "preparing the weights failed".to_string())).collect::<Result<_, _>>()
         })?;
         let block = |(b, [widen, narrow, large, attention, refine]): (&super::weights::Block, &[Vec<u16>; 5])| -> Result<Block, String> {
@@ -164,110 +238,162 @@ impl Gpu {
             blocks: weights.blocks.iter().zip(&prepared).map(block).collect::<Result<_, _>>()?,
             last: winograd(&weights.last, &winograd_points(&weights.last))?,
             room: None,
+            steps: Vec::new(),
+            done: 0,
+            pace: 1.5,
             device: device.clone(),
         })
     }
 
-    /// `picture` (`n` × `n`, 0xRRGGBB, `n` a multiple of 64) `SCALE` times as large each way.
+    /// `picture` (`n` × `n`, 0xRRGGBB, `n` a multiple of 64) `SCALE` times as large each way, at once.
     pub fn run(&mut self, picture: &[u32], n: usize) -> Result<Vec<u32>, String> {
+        self.begin(picture, n)?;
+        while !self.finished() {
+            self.advance(AT_ONCE)?;
+        }
+        Ok(self.result())
+    }
+
+    /// Starts on `picture`, as for `run`: `advance` until `finished`, then `result`.
+    pub fn begin(&mut self, picture: &[u32], n: usize) -> Result<(), String> {
         assert!(picture.len() == n * n && n.is_multiple_of(64));
         if self.room.as_ref().is_none_or(|r| r.side != n) {
             self.room = Some(Room::new(&self.device, n)?);
+            self.steps = Step::all(n, self.blocks.len());
         }
+        self.done = 0;
         let room = self.room.as_ref().expect("made above");
-        // SAFETY: the buffer is shared and holds n × n values of 4 bytes; no command reads it yet.
+        // SAFETY: the buffer is shared and holds n × n values of 4 bytes; every command of the picture before is done.
         unsafe { std::ptr::copy_nonoverlapping(picture.as_ptr(), room.picture.contents().as_ptr().cast(), n * n) };
-        let mut waiting = Vec::new();
-        let mut pass = |work: &dyn Fn(&Encoder)| -> Result<(), String> {
-            let commands = self.queue.commandBuffer().ok_or("no command buffer")?;
-            let encoder = commands.computeCommandEncoder().ok_or("no encoder")?;
-            work(&encoder);
-            encoder.endEncoding();
-            commands.commit();
-            waiting.push(commands);
-            Ok(())
-        };
-        pass(&|e| {
-            self.dispatch(e, &self.pipelines.picture_in, &[&room.picture, &room.input], None, [n * n, 1, 1]);
-            self.convolve(e, room, &self.first, &room.input, &room.x, 0);
-        })?;
-        for blocks in self.blocks.chunks(BLOCKS_AT_ONCE) {
-            pass(&|e| blocks.iter().for_each(|b| self.block(e, room, b)))?;
-        }
-        pass(&|e| {
-            self.convolve(e, room, &self.last, &room.x, &room.last, 0);
-            self.dispatch(e, &self.pipelines.picture_out, &[&room.picture, &room.last, &room.fine], Some((3, &[n as u32])), [n * SCALE, n * SCALE, 1]);
-        })?;
-        for commands in &waiting {
-            // SAFETY: committed above.
-            unsafe { commands.waitUntilCompleted() };
-            if let Some(e) = unsafe { commands.error() } {
-                return Err(e.to_string());
-            }
-        }
-        let count = n * n * SCALE * SCALE;
-        // SAFETY: the buffer is shared and holds `count` values, written by commands now done.
-        Ok(unsafe { std::slice::from_raw_parts(room.fine.contents().as_ptr().cast::<u32>(), count) }.to_vec())
+        Ok(())
     }
 
-    fn block(&self, e: &Encoder, room: &Room, b: &Block) {
+    pub fn finished(&self) -> bool {
+        self.done == self.steps.len()
+    }
+
+    /// The milliseconds the next step should take.
+    pub fn next(&self) -> f64 {
+        self.steps.get(self.done).map_or(0.0, |s| s.cost() * self.pace)
+    }
+
+    /// Does the next steps, as many as should fit into `room` milliseconds but at least one, and waits for them.
+    /// The milliseconds they took the GPU.
+    pub fn advance(&mut self, room: f64) -> Result<f64, String> {
+        let commands = self.queue.commandBuffer().ok_or("no command buffer")?;
+        let encoder = commands.computeCommandEncoder().ok_or("no encoder")?;
+        let mut cost = 0.0;
+        while let Some(step) = self.steps.get(self.done) {
+            if cost > 0.0 && (cost + step.cost()) * self.pace > room {
+                break;
+            }
+            self.step(&encoder, *step);
+            cost += step.cost();
+            self.done += 1;
+        }
+        encoder.endEncoding();
+        commands.commit();
+        // SAFETY: committed above.
+        unsafe { commands.waitUntilCompleted() };
+        if let Some(e) = unsafe { commands.error() } {
+            return Err(e.to_string());
+        }
+        // SAFETY: GPU times of a completed command buffer (seconds).
+        let took = unsafe { commands.GPUEndTime() - commands.GPUStartTime() } * 1e3;
+        // Slower at once, faster by and by: the clock follows the load, and the game's own work may run beside it.
+        let pace = took / cost;
+        self.pace = if pace > self.pace { pace.min(self.pace * 2.0) } else { self.pace + (pace - self.pace) * 0.1 };
+        Ok(took)
+    }
+
+    /// The finished picture.
+    pub fn result(&self) -> Vec<u32> {
+        let room = self.room.as_ref().expect("begun");
+        // SAFETY: the buffer is shared and holds as many values, written by commands now done.
+        unsafe { std::slice::from_raw_parts(room.fine.contents().as_ptr().cast::<u32>(), room.side * room.side * SCALE * SCALE) }.to_vec()
+    }
+
+    fn step(&self, e: &Encoder, step: Step) {
+        let room = self.room.as_ref().expect("begun");
         let n = room.side;
         let p = &self.pipelines;
-        self.convolve(e, room, &b.widen, &room.x, &room.wide, 1);
-        self.convolve(e, room, &b.narrow, &room.wide, &room.y, 0);
-        self.large(e, room, b);
-        self.convolve(e, room, &b.attention, &room.y, &room.z, 2);
-        self.dispatch(e, &p.refine, &[&room.z, &room.y, &b.refine, &b.refine_bias], None, [FEATURES / 8, n * n / 4, 1]);
-        self.dispatch(e, &p.sum_pixels, &[&room.y, &room.sums[0]], None, [n * n / 64, 1, 1]);
-        self.dispatch(e, &p.sum_sums, &[&room.sums[0], &room.sums[1]], None, [n * n / 4096, 1, 1]);
-        set(e, 4, &b.norm_weight);
-        set(e, 5, &b.norm_bias);
-        self.dispatch(e, &p.norm_values, &[&room.sums[1], &room.norm], Some((3, &[n as u32])), [FEATURES / 4, 1, 1]);
-        self.dispatch(e, &p.normalize_onto, &[&room.y, &room.x, &room.norm], None, [FEATURES / 4, n * n, 1]);
-    }
-
-    /// A 3×3 convolution, then what `finish` says (nomos.metal, `FINISH`).
-    fn convolve(&self, e: &Encoder, room: &Room, conv: &Winograd, input: &Buffer, output: &Buffer, finish: usize) {
-        let across = room.side / STEP;
-        for first in (0..across).step_by(BAND) {
-            let rows = BAND.min(across - first);
-            let layer = [Layer { side: room.side as u32, from: conv.from as u32, to: conv.to as u32, across: across as u32, first: first as u32, rows: rows as u32 }];
-            set(e, 2, &layer);
-            self.dispatch(e, &self.pipelines.squares_in, &[input, &room.points], None, [4 * conv.from, across * rows / 4, 1]);
-            buffer(e, 3, &conv.weights);
-            self.dispatch(e, &self.pipelines.multiply, &[&room.points, &room.products], None, [conv.to / 2, across * rows / 4, POINTS * POINTS]);
-            buffer(e, 3, &conv.bias);
-            buffer(e, 4, input);
-            self.dispatch(e, &self.pipelines.squares_out[finish], &[&room.products, output], None, [4 * conv.to, across * rows / 4, 1]);
+        // Where a part of a picture of 64 half-precision channels starts.
+        let part = |i: usize| i * (n * n / PARTS) * FEATURES * 2;
+        match step {
+            Step::PictureIn => self.dispatch(e, &p.picture_in, &[&room.picture, &room.input], None, [n * n, 1, 1]),
+            Step::First(row) => self.convolve(e, room, &self.first, (&room.input, &room.x), row, 0),
+            Step::Widen(b, row) => self.convolve(e, room, &self.blocks[b].widen, (&room.x, &room.wide), row, 1),
+            Step::Narrow(b, row) => self.convolve(e, room, &self.blocks[b].narrow, (&room.wide, &room.y), row, 0),
+            Step::LargeIn(b, row) => self.large(e, room, &self.blocks[b], row, false),
+            Step::LargeOut(b, row) => self.large(e, room, &self.blocks[b], row, true),
+            Step::Attention(b, row) => self.convolve(e, room, &self.blocks[b].attention, (&room.y, &room.z), row, 2),
+            Step::Refine(b, i) => {
+                let b = &self.blocks[b];
+                self.dispatch_at(e, &p.refine, &[(&room.z, part(i)), (&room.y, part(i)), (&b.refine, 0), (&b.refine_bias, 0)], None, [FEATURES / 8, n * n / 4 / PARTS, 1]);
+            }
+            Step::Sums(b) => {
+                self.dispatch(e, &p.sum_pixels, &[&room.y, &room.sums[0]], None, [n * n / 64, 1, 1]);
+                self.dispatch(e, &p.sum_sums, &[&room.sums[0], &room.sums[1]], None, [n * n / 4096, 1, 1]);
+                set(e, 4, &self.blocks[b].norm_weight);
+                set(e, 5, &self.blocks[b].norm_bias);
+                self.dispatch(e, &p.norm_values, &[&room.sums[1], &room.norm], Some((3, &[n as u32])), [FEATURES / 4, 1, 1]);
+            }
+            Step::Normalize(i) => self.dispatch_at(e, &p.normalize_onto, &[(&room.y, part(i)), (&room.x, part(i)), (&room.norm, 0)], None, [FEATURES / 4, n * n / PARTS, 1]),
+            Step::Last(row) => self.convolve(e, room, &self.last, (&room.x, &room.last), row, 0),
+            Step::PictureOut => self.dispatch(e, &p.picture_out, &[&room.picture, &room.last, &room.fine], Some((3, &[n as u32])), [n * SCALE, n * SCALE, 1]),
         }
     }
 
-    /// The 17×17 convolution of `y`'s first `LARGE` channels, in their place.
-    fn large(&self, e: &Encoder, room: &Room, b: &Block) {
+    /// A band of a 3×3 convolution's rows of squares from `first`, then what `finish` says (nomos.metal, `FINISH`).
+    fn convolve(&self, e: &Encoder, room: &Room, conv: &Winograd, (input, output): (&Buffer, &Buffer), first: usize, finish: usize) {
+        let across = room.side / STEP;
+        let rows = BAND.min(across - first);
+        let layer = [Layer { side: room.side as u32, from: conv.from as u32, to: conv.to as u32, across: across as u32, first: first as u32, rows: rows as u32 }];
+        set(e, 2, &layer);
+        self.dispatch(e, &self.pipelines.squares_in, &[input, &room.points], None, [4 * conv.from, across * rows / 4, 1]);
+        buffer(e, 3, &conv.weights, 0);
+        self.dispatch(e, &self.pipelines.multiply, &[&room.points, &room.products], None, [conv.to / 2, across * rows / 4, POINTS * POINTS]);
+        buffer(e, 3, &conv.bias, 0);
+        buffer(e, 4, input, 0);
+        self.dispatch(e, &self.pipelines.squares_out[finish], &[&room.products, output], None, [4 * conv.to, across * rows / 4, 1]);
+    }
+
+    /// A row of squares of the 17×17 convolution of `y`'s first `LARGE` channels: into frequencies, or multiplied and
+    /// `back` in the channels' place.
+    fn large(&self, e: &Encoder, room: &Room, b: &Block, row: usize, back: bool) {
         let across = room.side.div_ceil(PART);
-        let groups = MTLSize { width: across, height: across, depth: PAIRS };
+        let groups = MTLSize { width: across, height: 1, depth: PAIRS };
         // A thread for every eight of the square's values.
         let threads = MTLSize { width: SIDE * SIDE / 8, height: 1, depth: 1 };
-        // SAFETY: the shaders' threadgroup memory 0 is a square of complex numbers.
-        unsafe { e.setThreadgroupMemoryLength_atIndex(SIDE * SIDE * 8, 0) };
         let square = |pipeline: &Pipeline, from: &Buffer, to: &Buffer| {
+            // SAFETY: the shaders' threadgroup memory 0 is a square of complex numbers.
+            unsafe { e.setThreadgroupMemoryLength_atIndex(SIDE * SIDE * 8, 0) };
             e.setComputePipelineState(pipeline);
-            buffer(e, 0, from);
-            buffer(e, 1, to);
-            set(e, 2, &[room.side as u32, across as u32]);
+            buffer(e, 0, from, 0);
+            buffer(e, 1, to, 0);
+            set(e, 2, &[room.side as u32, across as u32, row as u32]);
             set(e, 3, &self.roots);
-            buffer(e, 4, &b.large_bias);
+            buffer(e, 4, &b.large_bias, 0);
             e.dispatchThreadgroups_threadsPerThreadgroup(groups, threads);
         };
-        square(&self.pipelines.large_in, &room.y, &room.spectra[0]);
-        self.dispatch(e, &self.pipelines.large_multiply, &[&room.spectra[0], &room.spectra[1], &b.large], None, [SIDE * SIDE, across * across, 1]);
-        square(&self.pipelines.large_out, &room.spectra[1], &room.y);
+        if back {
+            self.dispatch(e, &self.pipelines.large_multiply, &[&room.spectra[0], &room.spectra[1], &b.large], Some((3, &[(row * across) as u32])), [SIDE * SIDE, across, 1]);
+            square(&self.pipelines.large_out, &room.spectra[1], &room.y);
+        } else {
+            square(&self.pipelines.large_in, &room.y, &room.spectra[0]);
+        }
     }
 
     /// Runs `pipeline` once per point of `grid`, `buffers` from index 0, `values` at theirs.
     fn dispatch(&self, e: &Encoder, pipeline: &Pipeline, buffers: &[&Buffer], values: Option<(usize, &[u32])>, grid: [usize; 3]) {
+        buffers.iter().enumerate().for_each(|(i, b)| buffer(e, i, b, 0));
+        self.dispatch_at(e, pipeline, &[], values, grid);
+    }
+
+    /// `dispatch`, each buffer from the byte given.
+    fn dispatch_at(&self, e: &Encoder, pipeline: &Pipeline, buffers: &[(&Buffer, usize)], values: Option<(usize, &[u32])>, grid: [usize; 3]) {
         e.setComputePipelineState(pipeline);
-        buffers.iter().enumerate().for_each(|(i, b)| buffer(e, i, b));
+        buffers.iter().enumerate().for_each(|(i, (b, at))| buffer(e, i, b, *at));
         if let Some((i, v)) = values {
             set(e, i, v);
         }
@@ -306,9 +432,9 @@ impl Room {
     }
 }
 
-fn buffer(e: &Encoder, index: usize, buffer: &Buffer) {
+fn buffer(e: &Encoder, index: usize, buffer: &Buffer, at: usize) {
     // SAFETY: the callers give each shader the buffers it declares, as large as it reads and writes.
-    unsafe { e.setBuffer_offset_atIndex(Some(buffer), 0, index) };
+    unsafe { e.setBuffer_offset_atIndex(Some(buffer), at, index) };
 }
 
 fn set<T>(e: &Encoder, index: usize, values: &[T]) {

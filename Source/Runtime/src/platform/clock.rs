@@ -29,6 +29,8 @@ const COUNTER_FREQUENCY: u64 = 1_000_000;
 /// The screen refreshes 60 times a second: the rate the game's display mode reports (ddraw.rs),
 /// the usual one for 640x480. The refreshes fall on multiples of 1/60 s since the start.
 pub const REFRESH_HZ: u64 = 60;
+/// The most `--refresh-rate` takes.
+pub const MOST_REFRESH_HZ: u64 = 120;
 
 pub struct Clock {
     deterministic: bool,
@@ -116,6 +118,11 @@ impl Clock {
         let wall = self.wall();
         let offset = if self.deterministic { 0 } else { utc_offset(wall.as_secs() as i64) };
         date(wall.as_secs() as i64 + offset, wall.subsec_millis() as u16)
+    }
+
+    /// The time between two refreshes where no display paces the game.
+    pub fn period(&self) -> Duration {
+        Duration::from_secs(1) / self.refresh_hz as u32
     }
 
     /// Waits for the screen's next refresh (Flip with DDFLIP_WAIT, ddraw.rs): really, or by moving

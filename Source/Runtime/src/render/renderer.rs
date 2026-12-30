@@ -4571,6 +4571,7 @@ impl Renderer {
         self.encode_copy(&commands, &source, &shown);
         commands.encodeSignalEvent_value(ProtocolObject::from_ref(&*metal.ready), frame);
         commands.commit();
+        crate::render::nomos::headroom::committed(frame, done);
         self.committed("flip", &commands);
         (shown, frame)
     }

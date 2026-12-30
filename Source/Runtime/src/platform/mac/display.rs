@@ -2618,6 +2618,7 @@ impl Presenter {
         if let Some(commands) = commands {
             if let (Some(n), Ok(metal)) = (number, metal()) {
                 commands.encodeSignalEvent_value(ProtocolObject::from_ref(&*metal.done), n);
+                crate::render::nomos::headroom::window_committed(n);
             }
             commands.commit();
             if presented && crate::testing::fps_overlay::enabled() {

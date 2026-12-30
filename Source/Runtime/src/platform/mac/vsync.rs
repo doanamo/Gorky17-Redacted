@@ -97,6 +97,11 @@ fn wait_quietly() -> Option<(u64, Instant)> {
     }
 }
 
+/// The time between two refreshes of the display as last seen (0 if not known).
+pub fn interval() -> Duration {
+    REFRESHES.lock().unwrap().interval
+}
+
 /// The display's refresh rate in hertz as last seen (0 if not known), for messages.
 pub fn rate() -> f64 {
     let r = REFRESHES.lock().unwrap();

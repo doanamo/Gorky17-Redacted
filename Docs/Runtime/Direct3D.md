@@ -242,6 +242,19 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     (`cache.rs`): raise `MADE` when the engines change the picture. Packed without loss to about half of 3 bytes a pixel,
     a file is read far faster than its map is upscaled, and a damaged one is made again. Nothing removes files no
     longer used.
+  - **In the background** (`--scenery-queue FOLDER`, `queue.rs`): a queue of maps upscaled while the game runs, at 120, 60 or
+    30 frames a second, in what each frame leaves free (`headroom.rs`; its state each second: `--log-scenery-queue`). The GPU's work is cut
+    into steps of a few tenths of a millisecond, a few of them a frame. No load waits then: a map not made yet
+    is upscaled by MetalFX. Which maps to queue is not decided: the option takes those in a folder, for trying it out.
+    - **How much of the GPU is free can't be read off.** Metal's start and end times count a command buffer's waits, so the
+      game looks busy for longer than its frame lasts. What tells is when the window's picture is finished
+      after the refresh (`done`): with too much extra work it falls whole frames behind while the game thread still
+      keeps its rate.
+    - **The CPU is no help beside the GPU** on Apple's chips: it takes many times as long for a tile and, sharing power and memory,
+      slows the GPU, so that a frame that nearly fills it comes late. `gpu` is the default; `both` lets the CPU join only
+      while the GPU has little time.
+    - **A picture that nearly fills the GPU** (3200×2400 at 120 frames a second) leaves the queue almost nothing: there a
+      map takes minutes, or waits for a load, a menu or a lower rate.
   - **General libraries don't do this:** Burn computes the convolutions plainly and took four times as long as our GPU
     engine, and Core ML is only about a quarter faster than it.
   - **A tile's size and place change its result** a little, as the group normalization works on the whole tile: a part made

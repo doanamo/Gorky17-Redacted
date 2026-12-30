@@ -156,13 +156,15 @@ void down(threadgroup float2 *square, thread float2 *v, uint line, uint i, const
     eight(v, way);
 }
 
-struct Large { uint side; uint across; };
+// `first`: the row of squares this pass starts at.
+struct Large { uint side; uint across; uint first; };
 
 // group: a square's column and row, two channels.
 kernel void large_in(device const half2 *picture [[buffer(0)]], device float2 *spectrum [[buffer(1)]],
                      constant Large &l [[buffer(2)]], constant float2 *roots [[buffer(3)]],
                      threadgroup float2 *square [[threadgroup(0)]],
                      uint3 group [[threadgroup_position_in_grid]], uint thread_index [[thread_index_in_threadgroup]]) {
+    group.y += l.first;
     float2 v[8];
     uint line = thread_index / 8, i = thread_index % 8;
     int2 corner = int2(group.xy * PART) - int(MARGIN);
@@ -182,8 +184,8 @@ kernel void large_in(device const half2 *picture [[buffer(0)]], device float2 *s
 
 // at: a frequency, a square.
 kernel void large_multiply(device const float2 *spectrum [[buffer(0)]], device float2 *products [[buffer(1)]],
-                           device const half4 *weights [[buffer(2)]], uint2 at [[thread_position_in_grid]]) {
-    uint f = at.x, base = at.y * 8 * SIDE * SIDE;
+                           device const half4 *weights [[buffer(2)]], constant uint &first [[buffer(3)]], uint2 at [[thread_position_in_grid]]) {
+    uint f = at.x, base = (first + at.y) * 8 * SIDE * SIDE;
     uint opposite = (SIDE - f / SIDE) % SIDE * SIDE + (SIDE - f % SIDE) % SIDE;
     float2 sums[8] = {};
     for (uint p = 0; p < 8; p++) {
@@ -203,6 +205,7 @@ kernel void large_out(device const float2 *products [[buffer(0)]], device half2 
                       constant Large &l [[buffer(2)]], constant float2 *roots [[buffer(3)]],
                       device const half2 *bias [[buffer(4)]], threadgroup float2 *square [[threadgroup(0)]],
                       uint3 group [[threadgroup_position_in_grid]], uint thread_index [[thread_index_in_threadgroup]]) {
+    group.y += l.first;
     float2 v[8];
     uint line = thread_index / 8, i = thread_index % 8;
     uint base = (((group.y * l.across + group.x) * 8 + group.z) * SIDE + line) * SIDE;

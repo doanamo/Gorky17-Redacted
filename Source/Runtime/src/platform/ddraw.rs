@@ -1245,6 +1245,7 @@ fn method_call(c: &mut WinCall, interface: &str, method: &str) -> bool {
                 }
             }
             crate::testing::fps_overlay::frame_done(waited);
+            crate::render::nomos::headroom::frame(waiting, waited, if display.is_some() { crate::platform::mac::vsync::interval() } else { s.clock.period() });
             if let Some((x, y, length, frame)) = s.find_pixels.filter(|f| f.3 == dd.frames) {
                 let _ = frame;
                 let screens: Vec<(u32, u32)> = dd.surfaces.iter().filter(|t| t.caps & (DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER) != 0).map(|t| (t.pixels, t.pixels + t.pitch * t.height)).collect();
