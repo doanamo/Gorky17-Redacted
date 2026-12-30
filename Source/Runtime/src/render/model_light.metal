@@ -14,8 +14,12 @@ constant float AROUND = 0.30;
 constant float3 AROUND_SOFT = float3(0.45, 0.16, 0.10);
 
 // How bright a body's rim light is on the side it is lit from and on the other, and the colour that one leans to.
-constant float RIM_TOWARD = 3.0, RIM_AWAY = 0.5;
-constant float3 RIM_COOL = float3(0.45, 1.05, 1.45);
+constant float RIM_TOWARD = 2.2, RIM_AWAY = 1.15;
+// How far it reaches into the body, as a share of a person's height.
+constant float RIM_REACH = 0.036;
+// The least of each colour in it, against its brightness.
+constant float RIM_PUREST = 0.16;
+constant float3 RIM_COOL = float3(0.25, 0.85, 1.75);
 
 // Where `shadowing` looks around a point: a spiral over a disc.
 constant int NEAR_TAPS = 28;
@@ -77,20 +81,49 @@ static float back_light(constant Shading &s, float3 n) {
     return toward * toward * (1.0 - saturate(n.z));
 }
 
-// The rim light on a body (`edge`: the way its surface faces, how open it lies), on the colour `c` as lit, an accent in two
-// colours: the scenery's from the side the body is lit from, a dim cool one from the other. Where it lies goes by the
+// How far a body's rim light reaches into it, in game pixels at `at`: a share of a person's height there, so it is as wide on
+// everyone in a battle however near the camera is, wider on a monster larger than a person and narrower on a small one,
+// whose thin limbs it would cover.
+static float body_rim_width(constant Shading &s, float3 at) {
+    // (`light.w` is what 3.2 of the models' lengths are, a person 27: model_light.rs, `REACH`.)
+    float person = 8.4 * s.look.light.w / max(length(step_seen(s.look, float3(1.0, 0.0, 0.0), at.z)), 1e-6);
+    float tall = s.rim_from.w / max(person, 1.0);
+    return RIM_REACH * person * (tall > 1.0 ? sqrt(tall) : clamp(tall / 0.8, 0.4, 1.0));
+}
+
+// The colour `c`, as bright, with at least a share of each of the three in it: a yellow light on yellow skin is neon.
+static float3 body_rim_colour(float3 c) {
+    float l = max(luminance(c), 1e-5);
+    c /= l;
+    return l * mix(float3(1.0), c, min(1.0, (1.0 - RIM_PUREST) / max(1.0 - min3(c.r, c.g, c.b), 1e-3)));
+}
+
+// The scenery's light for it: hardly less by a weak light than by a strong one, as characters side by side had edges of
+// different styles, but none in the dark.
+static float3 body_rim_light(float3 rim) {
+    float l = luminance(rim);
+    return l > 0.0 ? rim / l * pow(l, 0.3) * smoothstep(0.0, 0.3, l) : 0.0;
+}
+
+// The rim light on a body, on the colour `c` as lit, `own` as painted, its surface facing `n`: an accent in two colours, the
+// scenery's from the side the body is lit from and a cool one from the other. Where it lies goes by the
 // figure's outline, so it is as wide on an arm as on a back and folds inside have none; how strong it is there by how the
 // surface turns, so it is no drawn line. `near`: how near the outline is toward the light, `far` away from it (0 to 1).
 static float3 body_rim(constant Shading &s, float3 c, float3 own, float3 rim, float3 n, float near, float far) {
     float side = dot(n.xy, normalize(float2(s.rim_from.x, -s.rim_from.y) + 1e-5));
-    float toward = pow(near, 2.4) * mix(0.25, 1.0, smoothstep(0.1, 0.85, side));
-    float away = pow(far, 1.8) * mix(0.35, 1.0, smoothstep(0.1, 0.85, -side));
+    float toward = pow(near, 2.0) * mix(0.45, 1.0, smoothstep(0.0, 0.7, side));
+    float away = pow(far, 2.0) * mix(0.45, 1.0, smoothstep(0.0, 0.7, -side));
     // A purer light than the scenery's: grey on black cloth is a veil.
     float bright = luminance(rim);
-    float3 light = max(mix(float3(bright), rim, 1.6), 0.0), cool = bright * mix(s.look.place.rgb, RIM_COOL, 0.6);
-    float3 add = (0.13 + 3.6 * pow(saturate(own), 2.2)) * (RIM_TOWARD * light * toward + RIM_AWAY * cool * away);
+    float3 light = max(mix(float3(bright), rim, 1.9), 0.0), cool = bright * mix(s.look.place.rgb, RIM_COOL, 0.6);
+    // In the cloth's own colour, or it is a grey veil, but not much less on black cloth than on skin; more over bright
+    // paint, where it hardly showed.
+    float3 under = pow(saturate(c), 2.2), paint = pow(saturate(own), 2.2) + 0.01;
+    float shade = luminance(paint);
+    float3 on = mix(float3(1.0), paint / shade, 0.65) * (0.12 + 0.85 * sqrt(shade)) * (1.0 + 1.5 * luminance(under));
+    float3 add = body_rim_colour(on * light) * RIM_TOWARD * toward + body_rim_colour(on * cool) * RIM_AWAY * away;
     // Added so that it nears white softly.
-    return s.light.w == 2.0 ? pow(add, 1.0 / 2.2) : pow(1.0 - (1.0 - pow(saturate(c), 2.2)) * exp(-add), 1.0 / 2.2);
+    return s.light.w == 2.0 ? pow(add, 1.0 / 2.2) : pow(1.0 - (1.0 - under) * exp(-add), 1.0 / 2.2);
 }
 
 // How much light a surface as rough as `rough` throws back from `to_light` toward the viewer (GGX, its

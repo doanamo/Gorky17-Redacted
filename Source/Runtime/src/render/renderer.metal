@@ -60,13 +60,12 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 #define RIM_DARKEST 0.42
 #define RIM_ROOT 12.0
 #define RIM_LEGS 0.5
-// The rim light where it goes by the surface (`back_light`): how much of it, and how much farther in the outline counts.
+// The rim light where it goes by the surface (`back_light`): how much of it.
 #define RIM_TURNED 0.7
-#define RIM_WIDE 1.5
 // On a body: from which share of its height it grows, to where it is whole, and the height it has at least there (game pixels), so
 // one lying on the ground has none.
 #define RIM_KNEES 0.32
-#define RIM_CHEST 0.68
+#define RIM_CHEST 0.55
 #define RIM_LOW 30.0
 // The light at each pixel, the materials and the place's colour (render/model_light.rs, `Look`).
 struct Look { float4 on; float4 light; float4 up; float4 steps[3]; float4 place; };
@@ -74,6 +73,8 @@ struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; f
 struct Out;
 static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint> outlines, texture2d<float> slopes, texture2d<float> surfaces, thread float4 &edge);   // model_light.metal
 static float back_light(constant Shading &s, float3 n);
+static float body_rim_width(constant Shading &s, float3 at);
+static float3 body_rim_light(float3 rim);
 static float3 body_rim(constant Shading &s, float3 c, float3 own, float3 rim, float3 n, float near, float far);
 static float3 fire_laid(float3 behind, float3 glow, float2 through);    // fire.metal
 // The moon's, of the clouds' rays (`fragment_apply_light`).
@@ -250,10 +251,11 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
         bool turned = s.look.on.x > 0.0;
         if (turned && (uint(s.look.up.w) & 1) != 0) {
             // In two colours, an accent on the upper body: around the legs too, bodies glowed and hovered over the ground.
-            rim *= smoothstep(RIM_KNEES, RIM_CHEST, above / max(s.rim_from.w, RIM_LOW));
+            rim = body_rim_light(rim) * smoothstep(RIM_KNEES, RIM_CHEST, above / max(s.rim_from.w, RIM_LOW));
             bool some = any(rim > 0.0);
-            float near = some ? rim_light(s, outlines, in.position.xyz, s.rim_from.xy, RIM_WIDE, 1.0) : 0.0;
-            float far = some ? rim_light(s, outlines, in.position.xyz, -s.rim_from.xy, RIM_WIDE, 1.0) : 0.0;
+            float wide = body_rim_width(s, in.position.xyz) / max(s.rim_from.z, 1e-3);
+            float near = some ? rim_light(s, outlines, in.position.xyz, s.rim_from.xy, wide, 1.0) : 0.0;
+            float far = some ? rim_light(s, outlines, in.position.xyz, -s.rim_from.xy, wide, 1.0) : 0.0;
             c.rgb = body_rim(s, c.rgb, own, rim, edge.xyz, near, far);
         } else {
             float lit_side = turned ? back_light(s, edge.xyz) * edge.w : 0.0;
