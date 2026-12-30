@@ -82,7 +82,8 @@
 //!   --quit-with-input  ends the program when its standard input ends (the launcher's runs: with the launcher)
 //!   --headless         a --background run that leaves the 3D models out of the picture, by far the
 //!                      most of its work (the Software Renderer draws the rest): for what the log
-//!                      answers. The game plays the same, frame for frame (testing/light_picture.rs)
+//!                      answers. The game plays the same, frame for frame (testing/light_picture.rs). The AI upscaler
+//!                      is off, as in a light picture, unless one of its switches is given
 //!   --background       never take focus or show the window, no sound, the Mac's input ignored;
 //!                      the game runs as if active (repros and tests while the user works on).
 //!                      Draws a light picture: 640×480, without the effects over the whole picture,

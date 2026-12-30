@@ -75,14 +75,17 @@ const CHANGES: &[(&[&str], &[&str])] = &[
     (&["--enhanced-videos", "--video-"], &["--no-enhanced-videos"]),
 ];
 
+/// Off in a headless run too: it would work ahead there all the same. The runs that fill the upscaler's cache (`--ai-upscaler-cache`)
+/// are headless and take the model from the settings file, so any of its switches counts as asking for it.
+const UPSCALER: (&[&str], &[&str]) = (&["--ai-upscale"], &["--ai-upscaler", "off"]);
+
 /// The light picture's switches for a run with the command line `given`.
 pub fn switches(given: &[String]) -> Vec<String> {
-    if headless() {
-        // Menus, still drawn, cost least with the Software Renderer.
-        return ["--no-metal", "--no-enhanced-videos"].map(String::from).to_vec();
-    }
+    // Menus, still drawn, cost least with the Software Renderer.
+    const HEADLESS_CHANGES: &[(&[&str], &[&str])] = &[(&[], &["--no-metal", "--no-enhanced-videos"])];
+    let changes = if headless() { HEADLESS_CHANGES } else { CHANGES };
     let asked = |names: &[&str]| given.iter().any(|a| names.iter().any(|n| a.starts_with(n)));
-    CHANGES.iter().filter(|(names, _)| !asked(names)).flat_map(|(_, own)| own.iter().map(|s| s.to_string())).collect()
+    changes.iter().chain([&UPSCALER]).filter(|(names, _)| !asked(names)).flat_map(|(_, own)| own.iter().map(|s| s.to_string())).collect()
 }
 
 #[cfg(test)]
@@ -99,6 +102,9 @@ mod tests {
         assert!(!has("--background --render-scale 0.5", "--metal-scale"));
         assert!(!has("--background --no-smaa", "--msaa"), "--no-smaa alone asks for multisampling");
         assert!(has("--background --bloom", "--no-vignette"), "the rest stays light");
+        assert!(has("--background --log-ai-upscaler", "--ai-upscaler"));
+        assert!(!has("--background --ai-upscaler span", "off"));
+        assert!(!has("--ai-upscaler-cache fill", "--ai-upscaler"), "the launcher's runs take the settings file's model");
     }
 
     #[test]
