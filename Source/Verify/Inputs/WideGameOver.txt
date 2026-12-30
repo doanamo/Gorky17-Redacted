@@ -3,7 +3,7 @@
 # after about 180 frames the location fades out and the game over screen covers the whole frame
 # (widescreen.rs, game_over_start; the copy's width patch), its texts centred. Then a click on
 # "NO" (427,348: the choices are picked by y, below 340 is "YES") leaves for the main menu.
-100 move 320 207    # onto "continue"
+100 move 320 175    # onto "continue"
 200 click left      # loads the newest save
 950 move 427 348    # "NO"
 1000 click left

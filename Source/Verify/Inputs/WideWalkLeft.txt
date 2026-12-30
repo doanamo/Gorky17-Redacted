@@ -2,7 +2,7 @@
 # follows it freely (widescreen.rs, camera_centre_sync: the character should end in the frame's
 # middle, x 427 at 854). Loads the newest save (as Continue.txt), then three clicks on the metal
 # floor, each further left (the left of the frame is a pit).
-100 move 320 207    # onto "continue"
+100 move 320 175    # onto "continue"
 200 click left      # loads the newest save
 600 move 470 320    # the floor, left of the party
 650 click left

@@ -362,7 +362,7 @@
   is; the cinematic's frames are pictures, not the Direct3D path's, so the video layer draws its letters itself
   (display.rs, `draw_video`) where it draws the frame's rows under the video. Checking: a new game with
   `--widescreen-width 854 --no-wide-menu --metal-scale 3 --save-screens DIR --screens-from 300 --screens-every 300`
-  (input: `100 move 320 207`, `200 click left`), its `_shown` picture; with `--skip-intro-videos` instead of
+  (input: `100 move 320 175`, `200 click left`), its `_shown` picture; with `--skip-intro-videos` instead of
   `--skip-videos`, the `window_` pictures from 800 for the cinematic.
 - **Limits:** `03_sejf` is not replaced. Letters drawn into no twin stay pixel letters, and so does a code the release's
   code page doesn't map (`Texts::character`). `--save-screens` shows them only in `_shown` pictures (`--metal-scale`).

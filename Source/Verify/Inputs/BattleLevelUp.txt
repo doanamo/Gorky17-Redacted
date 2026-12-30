@@ -10,9 +10,9 @@
 # The level-up screen takes clicks after a pause (640 wide: its - and + buttons
 # at x 237 and 447, the rows with buttons at y 194, 258, 294, 324, 358; OK at 343,402).
 # Format: input.rs, parse_script (frames count from the last `wait`).
-50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+50 move 320 264     # main menu (with a save, "continue" is first): onto "load"
 60 click left
-100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("new game")
+100 move 320 267    # onto slot 1 (the quick slot is first, y 222) ("new game")
 110 click left      # loads it
 200 move 120 340    # south-west of the party
 210 click left

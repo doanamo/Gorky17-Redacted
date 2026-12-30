@@ -4,9 +4,9 @@
 # Usage: INPUT=Source/Verify/Inputs/BattleTurnEnd.txt Source/Verify/Repro/ReproBattle.sh --background
 #   --deterministic --log-camera --quit-after-frames 1560 (he turns from about frame 1514 to 1530;
 #   add --no-smooth-turning for the original's snap)
-50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+50 move 320 264     # main menu (with a save, "continue" is first): onto "load"
 60 click left
-100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("new game")
+100 move 320 267    # onto slot 1 (the quick slot is first, y 222) ("new game")
 110 click left      # loads it
 200 move 120 340    # south-west of the party
 210 click left

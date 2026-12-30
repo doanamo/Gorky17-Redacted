@@ -2,9 +2,9 @@
 # the new game save, opens the inventory with the backpack button, hovers two items, then
 # drags the pistol towards the hero with the mouse moving every frame.
 # Format: input.rs, parse_script. Frames are deterministic-run frames.
-50 move 320 296     # main menu: onto "load"
+50 move 320 264     # main menu: onto "load"
 60 click left
-100 move 320 299    # slot 1 ("new game")
+100 move 320 267    # slot 1 ("new game")
 110 click left      # loads it
 200 move 20 450     # the backpack button
 210 click left      # the inventory opens (screen 2)

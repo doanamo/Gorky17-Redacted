@@ -10,7 +10,7 @@
 60 type fps
 70 key enter        # our overlay on
 80 key backquote    # closes the console
-100 move 320 207    # onto "new game"
+100 move 320 175    # onto "new game"
 120 click left      # a new game: its cutscene ends after 3 s
 900 key f11
 920 type fps game

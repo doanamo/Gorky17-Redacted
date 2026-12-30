@@ -11,9 +11,9 @@
 #   (--save-screens DIR --screens-every 20 from the first shot: the card after it, the text after the second;
 #   --no-stun-resistance: no icon, and the second dart tranquilizes again)
 # Format: input.rs, parse_script (frames count from the last `wait`).
-50 move 320 296     # main menu (with a save, "continue" is first): onto "load"
+50 move 320 264     # main menu (with a save, "continue" is first): onto "load"
 60 click left
-100 move 320 299    # onto slot 1 (the quick slot is first, y 254) ("new game")
+100 move 320 267    # onto slot 1 (the quick slot is first, y 222) ("new game")
 110 click left      # loads it
 200 move 120 340    # south-west of the party
 210 click left

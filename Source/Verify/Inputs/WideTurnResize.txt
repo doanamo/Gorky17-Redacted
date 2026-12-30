@@ -3,9 +3,9 @@
 # (widescreen.rs, message_draw). Run with INPUT=Source/Verify/Inputs/WideTurnResize.txt
 # Source/Verify/Repro/ReproBattle.sh --widescreen-width 854 --no-wide-menu ... (the menu clicks are at 640
 # places). As WideTurn.txt: "Enemy Turn" from about frame 1120, "Player Turn" at about 1390.
-50 move 320 296     # main menu: onto "load"
+50 move 320 264     # main menu: onto "load"
 60 click left
-100 move 320 299    # onto slot 1 ("new game")
+100 move 320 267    # onto slot 1 ("new game")
 110 click left      # loads it
 200 move 120 340    # south-west of the party
 210 click left

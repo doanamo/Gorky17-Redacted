@@ -3,14 +3,14 @@
 # (--repair-items gives Sullivan 32 weapons at frame 190). Scroll amounts are the game's pixels;
 # negative: fingers up or left, toward the list's end.
 # Format: input.rs, parse_script. Frames are deterministic-run frames.
-50 move 320 296     # main menu: onto "load"
+50 move 320 264     # main menu: onto "load"
 60 click left
-90 move 320 340     # over the load list (rows 45 apart)
+90 move 320 308     # over the load list (rows 45 apart)
 95 scroll 0 -30     # two thirds of a row: one row, the rest carried
 100 scroll 0 -70    # with the rest, one more
 105 scroll 0 -1000  # stops at the last rows
 110 scroll 0 2000   # and back at the first
-140 move 320 299    # onto slot 1 ("new game")
+140 move 320 267    # onto slot 1 ("new game")
 150 click left      # loads it
 260 move 20 450     # the backpack button
 270 click left      # the inventory opens (screen 2): Sullivan's bag

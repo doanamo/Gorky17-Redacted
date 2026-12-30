@@ -5,7 +5,7 @@
 # The clicks are on an empty party slot of the panel (490 445), where one does nothing but show the
 # dialogue's next line (a click on the scene would walk the party). The in-game menu has its
 # "save" item only once the player has control.
-100 move 320 207    # onto "new game"
+100 move 320 175    # onto "new game"
 200 click left      # starts a new game: the cutscene, then the first location and its dialogue
 200 video key escape  # skips the cutscene (introkon.asf, 114 s)
 300 move 490 445    # onto the empty party slot right of the three portraits
@@ -13,9 +13,9 @@
 460 click left
 wait ready          # the player has control
 10 key escape     # control by now: the in-game menu
-60 move 320 348   # onto "save"
+60 move 320 316   # onto "save"
 70 click left
-130 move 320 299   # onto slot 1 (the quick slot is first, y 254) ("empty 1"): a click starts typing its name
+130 move 320 267   # onto slot 1 (the quick slot is first, y 222) ("empty 1"): a click starts typing its name
 140 click left
 170 key n
 180 key e

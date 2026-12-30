@@ -18,6 +18,10 @@ pub struct Menu {
     /// The item selected.
     #[at(0x1c)]
     selected: i32,
+    /// How far its title and rows are moved down, for drawing, shadows and clicks alike (rows start at the setting MENU_START_Y, 220; a row's
+    /// height in the submenus, which have a title).
+    #[at(0x20)]
+    down: i32,
     /// Its items (`count` of them).
     #[at(0x28)]
     items: Option<MenuItems>,
@@ -142,6 +146,8 @@ pub const ROOT_MENU: Var<Option<Menu>> = Var::at(0x0056_e204);
 pub const SAVE_MENU: Var<Option<Menu>> = Var::at(0x0056_e208);
 /// The load menu (its slots).
 pub const LOAD_MENU: Var<Option<Menu>> = Var::at(0x0056_e20c);
+/// All its menus: the root, save, load and options menus and the two under the options.
+pub const MENUS: [Var<Option<Menu>>; 6] = [ROOT_MENU, SAVE_MENU, LOAD_MENU, Var::at(0x0056_e210), Var::at(0x0056_e214), Var::at(0x0056_e218)];
 /// The screen captured on entering the menu (capture_menu_thumbnail): the picture a save writes.
 pub const MENU_THUMBNAIL: Surface = Surface(fixed(0x0054_c880));
 /// Its pixels: the screen's middle 640 columns shrunk to 213×160 (every third pixel), RGB 565, rows of 426 bytes.
