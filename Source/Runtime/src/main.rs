@@ -76,7 +76,7 @@
 //!   --upscale-model <nomos|nerve|span>  Metal (a study): the locations' maps and animated scenery, the
 //!                      objects' and units' textures, the items' icons and the portraits made finer by
 //!                      this model, in the time the game's frames leave free, and faded in when done; kept in
-//!                      Saves/Cache, each model's apart. nomos: the most detail; nerve: near it for about a
+//!                      Saves/Cache, every model's. nomos: the most detail; nerve: near it for about a
 //!                      quarter of the time; span: softer, by far the fastest (render/upscale_model/)
 //!   --upscale-model-on <gpu|cpu|both>  what runs that model (default gpu); the picture is the same. both: the
 //!                      GPU, and the CPU too while the GPU has little time

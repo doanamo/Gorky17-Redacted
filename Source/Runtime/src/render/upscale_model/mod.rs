@@ -49,9 +49,9 @@ struct Settings {
 }
 
 impl Settings {
-    /// The folder the model's pictures of this kind are kept in: each model has its own.
+    /// The folder the pictures of this kind are kept in, every model's: their names tell them apart (cache.rs).
     fn kept_in(&self, kind: Kind) -> PathBuf {
-        self.kept.join(format!("{:?}", self.model)).join(format!("{kind:?}"))
+        self.kept.join(format!("{kind:?}"))
     }
 }
 

@@ -1,4 +1,4 @@
-//! The finer pictures kept in `Saves/Cache/`, a folder for each model and in it one for each kind, so that each is made only once.
+//! The finer pictures kept in `Saves/Cache/`, a folder for each kind, so that each model makes each only once.
 //!
 //! `NAME-WxH-KEY.g17p`: the picture's name and size, and `key` of its colours, the model's file and `MADE`. So a
 //! picture is made anew where any of them differs, and nothing in the file has to be compared. The file:

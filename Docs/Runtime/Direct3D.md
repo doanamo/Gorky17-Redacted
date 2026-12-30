@@ -256,8 +256,8 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
       the two looks.
     - **Objects' and units' textures**: those without alpha, up to 256 pixels a side, drawn solid, once they no longer change.
     - **Items' icons and portraits**, where the window draws them enlarged.
-  - **What it made is kept** in `Saves/Cache/`, a folder for each model, in it one for each kind, and a file a picture, named by its
-    colours, the model's file and `MADE` (`cache.rs`): raise `MADE` when the engines change the picture. Packed without loss to about
+  - **What it made is kept** in `Saves/Cache/`, a folder for each kind and a file a picture, named by its colours, the
+    model's file (so the models' pictures lie side by side) and `MADE` (`cache.rs`): raise `MADE` when the engines change the picture. Packed without loss to about
     half of 3 bytes a pixel, a file is read far faster than its picture is made, and a damaged one is made again. Nothing
     removes files no longer used.
   - **In the background** (`queue.rs`): the pictures are made while the game runs, at 120, 60 or 30 frames a second, in what
