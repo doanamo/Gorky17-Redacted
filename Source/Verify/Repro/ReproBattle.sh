@@ -46,7 +46,6 @@ fi
 
 rm -rf Build/Repro/Saves
 Tools/CopySave.sh "$KEPT" 1 Build/Repro/Saves
-Tools/ShareUpscalerCache.sh Build/Repro/Saves "$@"
 # An unattended run's script clicks at fixed places of the picture, also after a hero is selected or
 # walks: the original's camera unless asked for (the first of two switches counts).
 fixed=()

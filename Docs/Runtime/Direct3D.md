@@ -260,7 +260,8 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
       fades in, so there is never a join between tiles, only a soft edge to MetalFX's picture.
     - **Objects' and units' textures**: those without alpha, up to 256 pixels a side, drawn solid, once they no longer change.
     - **Items' icons and portraits**, where the window draws them enlarged.
-  - **What it made is kept** in `Saves/Cache/`, a folder for each kind and a file a picture, named by its name, size and a key
+  - **What it made is kept** in the player's `Saves/Cache/`, also by a run in the window with other saves (`--saves`); one in the
+    background keeps its own (`upscaler_cache_folder` in main.rs). There is a folder for each kind and a file a picture, named by its name, size and a key
     of its colours and `MADE`, then the model and the precision (`cache.rs`, `settings::upscaler`), so that the models' pictures lie side by side and
     whether one is made can be told from the file names alone. Raise `MADE` when the engines change the picture. Packed without loss to about
     half of 3 bytes a pixel, a file is read far faster than its picture is made, and a damaged one is made again. Only

@@ -74,7 +74,9 @@
 //!                      pictures upscaled outside the game, where the folder has one; where not, the scenery's own
 //!                      colours are written there to make it from (render/scenery_pictures.rs)
 //!   --log-ai-upscaler  (with the setting ai-upscaler: render/upscale_model/) a line for each picture made, each loading
-//!                      screen's wait, and one a second: the game's frames, what they leave free and what was made of it
+//!                      screen's wait, where the pictures are kept, and one a second: the game's frames, what they leave free and what was made of it
+//!   --own-upscaler-cache  a run in the window with --saves keeps its upscaled pictures there, starting from none, instead of
+//!                      using the player's (`upscaler_cache_folder`)
 //!   --log-upscaler-cache  writes what the AI upscaler kept, and what was on the screen before it was ready and why, to
 //!                      Logs/UpscalerCache.txt in the saves folder, as the player's own runs from a checkout or worktree do by
 //!                      themselves (render/upscale_model/history.rs)
@@ -1007,6 +1009,15 @@ fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::Pat
     (exe, root, saves, settings)
 }
 
+/// Where the AI upscaler's pictures are kept. A run in the window has the player's, whatever saves it was given: someone plays it,
+/// and would wait while all is made again. Runs in the background keep to their own saves folder: they never write to the player's.
+fn upscaler_cache_folder(args: &[String], root: &std::path::Path, saves: &std::path::Path) -> std::path::PathBuf {
+    let has = |switch: &str| args.iter().any(|a| a == switch);
+    let players = root.join("Saves");
+    let own = has("--background") || has("--headless") || has("--ai-upscaler-cache") || has("--own-upscaler-cache") || !players.is_dir();
+    ::settings::upscaler::folder(if own { saves } else { &players })
+}
+
 /// The folder of the exe at `exe`: its own folder, not the one a link to the exe leads to (a
 /// worktree's Game/ holds links to the main checkout's files, and its settings and saves are its
 /// own).
@@ -1141,7 +1152,10 @@ fn main() {
     let (exe, root, saves, settings) = paths(&given);
     let (mut light, mut light_args) = (Vec::new(), 0..0);
     // The upscaler's runs: as a check's, on the clock that waits for nothing, and what the game itself writes goes into the cache, not among the player's saves.
-    let upscaler_cache = ::settings::upscaler::folder(&saves);
+    let upscaler_cache = upscaler_cache_folder(&given, &root, &saves);
+    if given.iter().any(|a| a == "--log-ai-upscaler") {
+        eprintln!("gorky17: upscaler: pictures kept in {}", upscaler_cache.display());
+    }
     let mut saves = saves;
     if let Some(i) = given.iter().position(|a| a == "--ai-upscaler-cache") {
         if !given.get(i + 1).is_some_and(|task| render::upscale_model::every_picture::set_task(task)) {

@@ -79,6 +79,5 @@ fi
 [ $settings_given = no ] && options+=(--settings "$work/Replay/Settings.ini")
 [ $headless = yes ] && mode=--headless
 [ $then_play = no ] && options+=($mode)
-Tools/ShareUpscalerCache.sh "$work/Saves" "${options[@]}"
 
 exec "$P" --skip-videos --saves "$work/Saves" --replay "$work/Replay" ${start[@]+"${start[@]}"} "${options[@]}" --game-folder "$game"
