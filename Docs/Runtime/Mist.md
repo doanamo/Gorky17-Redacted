@@ -174,7 +174,8 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   film and took a third of the picture's saturation in `04_city`. Where nearly nothing is painted (the sea) they stay
   cool. Lamps keep most of their colour. Indoors all of it is the lamps', a little paler than on the floor, or the banks can't be told from it.
 - **How bright it is on the whole** (`MIST_LEVEL`): the night pictures are to stay gloomy, and light added to make the
-  banks stand out lifts all of them. After a change to the light compare the scene's mean brightness in several places,
+  banks stand out lifts all of them. So what makes the mist more pronounced goes only where neither a cloud's nor a
+  caster's shadow falls on it (`MIST_CLEAR`): the shadows keep their dark, and the banks stand out against them. After a change to the light compare the scene's mean brightness in several places,
   over some moments, with the build before and with `--no-ground-mist`: outdoors, indoors and under heavy clouds (the city crossing), as each has
   another mix of the lights.
 - **It lights who stands in it:** the characters' light from the scenery is raised by the location's amount of mist

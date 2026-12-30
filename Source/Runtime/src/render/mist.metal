@@ -149,6 +149,8 @@ struct MistVolume { float4 first; float4 size; };
 #define MIST_MUTED 1.1
 // All of it but the light of attacks and fire: how bright the mist is on the whole.
 #define MIST_LEVEL 0.58
+// How much brighter it is than that where neither a cloud's nor a caster's shadow falls on it.
+#define MIST_CLEAR 0.35
 // The moon's colour on the mist (paler than the sky's), and how much of its light the mist gives.
 #define MIST_MOON_COLOUR float3(0.88, 1.02, 1.12)
 #define MIST_MOON_GAIN 0.9
@@ -328,11 +330,12 @@ kernel void mist_light(texture3d<float, access::write> out [[texture(0)]], textu
         float taken = clouds.strength * cloud * share;
         shade = mix(shade, 1.0, (1.0 - MIST_SHADE_KEPT) * taken);
         float3 c = (moon + lamps) * through * mix(shade.x, 1.0, open) + around * mix(shade.y, 1.0, open);
-        c *= MIST_LEVEL * dimmed;
+        float muted = saturate(MIST_MUTED * taken);
+        c *= MIST_LEVEL * dimmed * (1.0 + MIST_CLEAR * open * (1.0 - muted));
         // Under a cloud the mist goes over to the colour of the shaded ground below it: its waves are seen by
         // how much they differ from that, and only the moon's light is to give it form.
         float3 ground = cell.rgb * cell.rgb * (1.0 - taken) * mix(shade.y, 1.0, open);
-        c = mix(c, ground, saturate(MIST_MUTED * taken));
+        c = mix(c, ground, muted);
         float3 here = float3(place, z);
         for (int i = 0; i < int(m.more.x); i++) {
             float3 to = m.light_at[i].xyz - here;
