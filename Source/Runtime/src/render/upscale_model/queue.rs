@@ -790,7 +790,11 @@ fn gpu_worker(network: &Network, settings: &Settings, send: &mpsc::SyncSender<Do
                     taken.give_back(settings);
                     continue 'tiles;
                 }
-                let took = objc2::rc::autoreleasepool(|_| engine.advance(left.min(headroom::slice())))?;
+                let took = objc2::rc::autoreleasepool(|_| {
+                    // No longer than the turn lasts, but for a single step.
+                    let time = until.saturating_duration_since(Instant::now()).as_secs_f64() * 1e3;
+                    engine.advance(left.min(headroom::slice()).min(time))
+                })?;
                 left -= took;
                 GPU_MICROSECONDS.fetch_add((took * 1e3) as u32, Ordering::Relaxed);
             }

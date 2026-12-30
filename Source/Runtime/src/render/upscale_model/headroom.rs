@@ -5,9 +5,12 @@
 //!
 //! **The GPU** gets a turn a frame. How much is free can't be read off: Metal's times count a command buffer's waits as
 //! work, and the GPU lowers its clock until little work fills the frame too. So it is tried out: the turn (`room`) grows
-//! slowly while the GPU finishes the frame, the game's part and the window's, well before the next refresh (`LIMIT`), and
-//! shrinks at once where it doesn't. The frame rate alone would tell too late: the game goes on at its rate while the
-//! window falls frames behind. A turn begins when the frame is finished, right after the refresh, and ends before the next.
+//! slowly while the GPU finishes the frame, the game's part and the window's, in the first half of its time (`EARLY`), stays as it
+//! is while that takes longer, and shrinks at once where it comes close to the next refresh (`CLOSE`) or misses it. The frame rate
+//! alone would tell too late: the game goes on at its rate while the window falls frames behind. A turn begins when the
+//! frame is finished and ends before the next refresh, so a frame finished in the second half is no reason to give less: with
+//! little to do the GPU slows down until its frames take that long. While the game holds its rate the turn is never less
+//! than `HELD`, or the background would stand still for minutes at 120 frames a second.
 //!
 //! **The CPU** gets low-priority threads, as many as the part of the frame the game's thread leaves free, fewer after late
 //! frames (`ease`), as its work also takes power and memory from the GPU.
@@ -23,13 +26,19 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-/// The part of a frame's time within which the GPU should have finished it.
-const LIMIT: f64 = 0.5;
+/// The part of a frame's time within which the GPU's turn may grow if it has finished the frame, and after which it shrinks.
+const EARLY: f64 = 0.5;
+const CLOSE: f64 = 0.75;
 /// The part after which nothing is begun.
 const END: f64 = 0.85;
 /// The part of a frame the GPU's turn grows by at each one in time, and its least, to notice when there is room again.
 const GROWTH: f64 = 0.002;
 const LEAST: f64 = 0.02;
+/// Its least while the game holds its rate: fewer than `MISSED` of its frames of late missed their refresh.
+const HELD: f64 = 0.1;
+const MISSED: f64 = 0.02;
+/// "Of late", in seconds.
+const LATELY: f64 = 2.0;
 /// A GPU's turn this short makes it no faster than the CPU.
 const SHORT: f64 = 0.08;
 /// What `ease` regains in a second without a late frame.
@@ -81,6 +90,10 @@ struct State {
     /// The GPU's turn, as a part of the frame.
     room: f64,
     window_late: bool,
+    /// The parts of the frames of late that the GPU finished after `EARLY` and after `CLOSE`, and that missed their refresh.
+    slow: f64,
+    close: f64,
+    missed: f64,
     seen: Seen,
 }
 
@@ -88,7 +101,7 @@ struct State {
 #[derive(Default, Clone, Copy)]
 pub struct Seen {
     pub frames: u32,
-    /// Frames that missed a refresh, and those the GPU finished after `LIMIT`.
+    /// Frames that missed a refresh, and those the GPU finished after `CLOSE`.
     pub late: u32,
     pub gpu_late: u32,
     /// Milliseconds: the period, the game's thread for a frame, the longest until the GPU had finished one, its turn.
@@ -102,7 +115,7 @@ pub struct Seen {
 impl State {
     const fn new() -> State {
         let seen = Seen { frames: 0, late: 0, gpu_late: 0, period: 0.0, work: 0.0, finished: 0.0, room: 0.0, cores: 0 };
-        State { frames: 0, at: None, period: Duration::from_nanos(16_666_667), work: 0.0, ease: 0.5, room: 0.1, window_late: false, seen }
+        State { frames: 0, at: None, period: Duration::from_nanos(16_666_667), work: 0.0, ease: 0.5, room: 0.1, window_late: false, slow: 0.0, close: 0.0, missed: 0.0, seen }
     }
 
     /// The milliseconds of the GPU's turn.
@@ -122,13 +135,36 @@ impl State {
 
     /// The GPU's turn shrunk to `part`.
     fn shrink(&mut self, part: f64) {
-        self.room = (self.room * part).max(LEAST);
+        self.room = (self.room * part).max(self.least());
+    }
+
+    fn least(&self) -> f64 {
+        if self.missed < MISSED { HELD } else { LEAST }
+    }
+
+    /// The GPU has finished a frame after the part `took` of its time.
+    fn finished(&mut self, took: f64) {
+        let frame = self.period.as_secs_f64();
+        self.slow = lately(self.slow, took > EARLY, frame);
+        self.close = lately(self.close, took > CLOSE, frame);
+        if took > CLOSE {
+            self.seen.gpu_late += 1;
+            self.shrink(0.7);
+        } else if took <= EARLY {
+            self.room = (self.room + GROWTH).min(END);
+        }
+        self.room = self.room.max(self.least());
     }
 }
 
 /// The longest of late: `new`, or `old` forgotten by a fiftieth a frame.
 fn longest(old: f64, new: f64) -> f64 {
     new.max(old + (new - old) * 0.02)
+}
+
+/// The part of the time of late that something was so, after another `seconds` in which it was or wasn't.
+fn lately(part: f64, now: bool, seconds: f64) -> f64 {
+    part + (now as u8 as f64 - part) * (seconds / LATELY).min(1.0)
 }
 
 fn state() -> MutexGuard<'static, State> {
@@ -208,12 +244,15 @@ pub fn frame(waiting: Instant, waited: Duration, period: Duration) {
         if crate::platform::mac::window::in_background() {
             // Paced more slowly than the refreshes: nothing to learn.
         } else if since > s.period.mul_f64(1.5) {
+            s.missed = lately(s.missed, true, since.as_secs_f64());
             s.seen.late += 1;
             s.ease = (s.ease * 0.5).max(0.1);
             s.shrink(0.5);
         } else if window_late {
+            s.missed = lately(s.missed, false, since.as_secs_f64());
             s.ease = (s.ease * 0.5).max(0.1);
         } else {
+            s.missed = lately(s.missed, false, since.as_secs_f64());
             s.ease = (s.ease + since.as_secs_f64() * EASING).min(1.0);
         }
     }
@@ -243,16 +282,10 @@ pub fn gpu_turn(seen: &mut u64) -> (f64, Instant) {
     *seen = s.frames;
     let start = s.at.unwrap_or_else(Instant::now);
     drop(s);
-    let limit = period.mul_f64(LIMIT);
-    let took = finished(start, limit);
+    let took = finished(start, period.mul_f64(CLOSE));
     let mut s = state();
     s.seen.finished = s.seen.finished.max(took.as_secs_f64() * 1e3);
-    if took > limit {
-        s.seen.gpu_late += 1;
-        s.shrink(0.7);
-    } else {
-        s.room = (s.room + GROWTH).min(END);
-    }
+    s.finished(took.as_secs_f64() / period.as_secs_f64());
     (s.turn(), start + period.mul_f64(END))
 }
 
@@ -326,6 +359,16 @@ pub fn turn() -> f64 {
     state().turn()
 }
 
+/// What decides the GPU's turn now, for the history: the parts of the frames of late. `-` where no game is played.
+pub fn held_back() -> String {
+    if is_free() || in_video() {
+        return "-".into();
+    }
+    let s = state();
+    let [slow, close, missed] = [s.slow, s.close, s.missed].map(|part| part * 100.0);
+    format!("GPU past half {slow:.0}%, close to the next frame {close:.0}%, frames missed {missed:.0}%")
+}
+
 /// The frames since the last call, for the log.
 pub fn seen() -> Seen {
     let mut s = state();
@@ -333,4 +376,35 @@ pub fn seen() -> Seen {
     let seen = Seen { period: ms(s.period.as_secs_f64()), work: ms(s.work), room: s.turn(), cores: cores(), ..s.seen };
     s.seen = Seen::default();
     seen
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The GPU's turn, as a part of the frame, after ten seconds at 120 a second whose frames the GPU finishes after `took`,
+    /// one in `late` missing its refresh (0: none).
+    fn after(took: f64, late: u32) -> f64 {
+        let mut s = State::new();
+        s.period = Duration::from_micros(8333);
+        for i in 1..=1200 {
+            let missed = late > 0 && i % late == 0;
+            s.missed = lately(s.missed, missed, s.period.as_secs_f64());
+            if missed {
+                s.shrink(0.5);
+            }
+            s.finished(took);
+        }
+        s.room
+    }
+
+    #[test]
+    fn the_gpus_turn() {
+        assert_eq!(after(0.3, 0), END);
+        // In the second half it stays as it is, close to the next frame it is the least of a game that holds its rate.
+        assert_eq!(after(0.6, 0), State::new().room);
+        assert_eq!(after(0.8, 0), HELD);
+        // A game that doesn't hold its rate gets nearly all.
+        assert!(after(0.8, 4) <= LEAST * 1.5 && after(0.6, 4) <= LEAST * 1.5);
+    }
 }

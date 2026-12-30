@@ -270,11 +270,14 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     - **How much of the GPU is free can't be read off.** Metal's start and end times count a command buffer's waits, so the
       game looks busy for longer than its frame lasts. What tells is when the window's picture is finished
       after the refresh (`done`): with too much extra work it falls whole frames behind while the game thread still
-      keeps its rate.
+      keeps its rate. Finishing in the second half of the frame is no sign of that: with little to do the GPU slows its clock until its
+      frames take that long, so giving less for it leaves the model nothing at a steady 120 frames a second. Its share shrinks only
+      where frames come close to the next refresh or miss it, and has a floor while the game holds its rate.
+    - **Measure it alone:** another game on the same GPU (another agent's hidden run) makes both miss frames.
     - **The CPU is no help beside the GPU** on Apple's chips: it takes many times as long for a tile and, sharing power and memory,
       slows the GPU, so that a frame that nearly fills it comes late. `gpu` is the default; `both` lets the CPU join only
       while the GPU has little time.
-    - **A picture that nearly fills the GPU** (3200×2400 at 120 frames a second) leaves the queue almost nothing: there a
+    - **A picture that nearly fills the GPU** (3200×2400 at 120 frames a second) leaves the queue little more than that floor: there a
       map takes minutes, or waits for a menu or a lower rate.
     - **Memory:** a location's animated scenery stays on the GPU at 4×, 64 bytes for each of the original's pixels: hundreds
       of megabytes in `01_port`.
@@ -312,7 +315,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   - **Whether the order was right** is told by `Saves/Logs/UpscalerCache.txt` (`history.rs`), which the player's own runs from a
     checkout or worktree write, and any other with `--log-upscaler-cache`. A line with columns parted by tabs for each picture kept (made ahead, or only
     when needed) and for each that was on the screen without its finer one: as what it was planned, how far it had come by then, what it
-    was given back for, how long it was missing, and the frame rate and the GPU's time, which tell a wrong order from a slow computer.
+    was given back for, how long it was missing, and the frame rate, the GPU's time and what held it back, which tell a wrong order from a slow computer.
     What is found in the cache isn't written, so it stops growing once all is kept. A picture in one location is planned anew as the camera
     moves, so "planned as" a map's own animations means that they came into view later.
   - **During a video** the GPU is free but for a few pictures a second, so the model takes most of it, in steps of 3 ms at most. Check:

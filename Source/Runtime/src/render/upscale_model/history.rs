@@ -19,9 +19,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-const COLUMNS: [&str; 20] = [
+const COLUMNS: [&str; 21] = [
     "time", "seconds played", "event", "here", "belongs to", "kind", "asset", "model", "planned as", "reason", "seconds missing", "seconds in the location",
     "seconds since asked for", "seconds since begun", "tiles", "given back", "frames a second", "GPU ms a frame", "end", "notes",
+    "held back",
 ];
 const MOST: u32 = 3;
 /// How often the screen is looked at.
@@ -177,8 +178,17 @@ fn write_with(mut s: MutexGuard<State>, lines: Vec<Line>) {
     let (Some(file), Some(settings), false) = (FILE.get(), settings(), lines.is_empty()) else { return };
     let way = settings.way();
     let model = format!("{} {}", way.model, way.precision);
-    let mut told = s.told.take().unwrap_or_else(|| Told::read(&std::fs::read_to_string(file).unwrap_or_default()));
+    let header = COLUMNS.join("\t");
     let mut text = String::new();
+    let mut told = s.told.take().unwrap_or_else(|| {
+        let before = std::fs::read_to_string(file).unwrap_or_default();
+        // A file with other columns goes on with these.
+        if !before.is_empty() && !before.lines().any(|l| l == header) {
+            text = format!("{header}\n");
+        }
+        Told::read(&before)
+    });
+    let nothing = text.len();
     for line in lines {
         let belongs = match &s.list {
             None => "?",
@@ -214,18 +224,19 @@ fn write_with(mut s: MutexGuard<State>, lines: Vec<Line>) {
             format!("{:.1}", headroom::turn()),
             line.end.into(),
             if notes.is_empty() { "-".into() } else { notes.join(", ") },
+            headroom::held_back(),
         ];
         text += &columns.join("\t");
         text.push('\n');
     }
     s.told = Some(told);
-    if text.is_empty() {
+    if text.len() == nothing {
         return;
     }
     let written = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| {
         let mut out = std::fs::File::options().create(true).append(true).open(file)?;
         if out.metadata()?.len() == 0 {
-            writeln!(out, "{}", COLUMNS.join("\t"))?;
+            writeln!(out, "{header}")?;
         }
         out.write_all(text.as_bytes())
     });
@@ -251,9 +262,9 @@ struct Told(HashMap<(bool, String), u32>);
 impl Told {
     fn read(text: &str) -> Told {
         let mut told = Told::default();
-        for line in text.lines().skip(1) {
+        for line in text.lines() {
             let c: Vec<&str> = line.split('\t').collect();
-            if c.len() == COLUMNS.len() {
+            if c.len() > 7 && [STORED, MISSED].contains(&c[2]) {
                 told.is_new(c[2] == STORED, c[3], c[4], c[6], c[7]);
             }
         }
