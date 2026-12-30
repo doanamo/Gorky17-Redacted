@@ -24,8 +24,9 @@
 //! in its colour, and brighter than the backdrop, to lift the figure off it. The shader finds the
 //! outline in the bodies the pass draws (`Renderer::draw_outlines`) and fades the light
 //! where the light above is dark: a leg in a hard shadow has none. It goes by the mean of the cells
-//! in view at that moment, not the running one. With the light at each pixel (model_light.metal, `back_light`) it goes by how
-//! the surface is turned instead, the outline only telling folds inside the body from its edge.
+//! in view at that moment, not the running one. With the light at each pixel it stands on the side
+//! that light comes from (`toward_shading`), on bodies with a dim cool one opposite it and none on the legs
+//! (model_light.metal, `body_rim`), on flat things by how the surface is turned (`back_light`).
 //!
 //! **What is lit:** on the location's screen, what `object_draw` draws for a character's body
 //! (the dinghy and other actors too, and a dying one's fade-out), the weapon in its hands and an
@@ -172,6 +173,9 @@ const RIM_KEEP: f32 = 0.05;
 /// The same where a walk ends, once that is in sight: the side it has there stays, so waiting for
 /// more would only make it late.
 const RIM_KEEP_AT_END: f32 = 0.01;
+/// How far to a side the light that shades a body stands (of 1) between which the rim's goes from the scenery's side
+/// to that light's (`toward_shading`).
+const SHADED_ASIDE: (f32, f32) = (0.08, 0.25);
 /// How long the rim's light takes to swing to another angle, in seconds (to about three quarters;
 /// it starts and ends softly). To the other side it goes over the top, as bright all the way.
 const SIDE_SECONDS: f32 = 0.5;
@@ -599,6 +603,8 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
             let time = left.map_or(0.0, |left| (left / pace.max(1e-3)).min(SIDE_AHEAD));
             let ahead = std::array::from_fn(|k| place[k] + walking[k] * time);
             let Surroundings { brighter, reach } = cells.surroundings(ahead, height, st.in_view);
+            let shaded = crate::render::model_light::shaded_from();
+            let brighter = shaded.map_or(brighter, |s| toward_shading(brighter, s));
             let end = left.is_some() && time < SIDE_AHEAD;
             let wanted = side_of(brighter, last.map(|l| l.side), if end { RIM_KEEP_AT_END } else { RIM_KEEP });
             side = wanted;
@@ -975,6 +981,14 @@ fn smoothstep((from, to): (f32, f32), v: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// Where the rim's light comes from where the light at each pixel shades the body from `shaded` (right and down): from
+/// there, as a bright edge on the dark side of a body is a glow of its own. Only as that light comes from
+/// the front, with no side darker, from where the scenery is `brighter`.
+fn toward_shading(brighter: [f32; 2], shaded: [f32; 2]) -> [f32; 2] {
+    let share = smoothstep(SHADED_ASIDE, shaded[0].abs());
+    std::array::from_fn(|k| brighter[k] + (shaded[k] - brighter[k]) * share)
+}
+
 /// The side of a body the scenery is `brighter` on (`Cells::surroundings`), 1 right, -1 left; the
 /// side it `was` on unless the other is brighter by more than `keep`.
 fn side_of([right, _]: [f32; 2], was: Option<f32>, keep: f32) -> f32 {
@@ -1223,6 +1237,14 @@ mod tests {
             let [right, down] = light_from(light_angle(brighter, side_of(brighter, None, RIM_KEEP)));
             assert!(right.abs() > 0.65 && down < 0.0, "{brighter:?}: {right} {down}");
         }
+    }
+
+    #[test]
+    fn the_rim_light_is_on_the_side_the_body_is_lit_from() {
+        let from = |shaded| light_from(light_angle(toward_shading([-0.2, 0.5], shaded), side_of(toward_shading([-0.2, 0.5], shaded), Some(-1.0), RIM_KEEP)));
+        assert!(from([0.6, -0.7])[0] > 0.65 && from([-0.6, -0.7])[0] < -0.65);
+        // Lit from the front, it is on the scenery's side.
+        assert!(from([0.02, -0.7])[0] < -0.65);
     }
 
     #[test]

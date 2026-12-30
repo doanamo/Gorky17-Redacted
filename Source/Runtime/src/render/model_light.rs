@@ -109,8 +109,7 @@ pub fn look(light: &crate::render::scenery_light::Light, number: u32, smooth: bo
     }
     let Some(view) = View::now() else { return Look::default() };
     let share = |on: bool, strength: f32| if on { strength } else { 0.0 };
-    let from = shadows_light().map_or(LIGHT, |way| view.seen(way));
-    let [x, y, z] = unit(from).unwrap_or(LIGHT);
+    let [x, y, z] = lit_from(&view);
     let [a, b, c] = unit(view.seen([0.0, 1.0, 0.0])).unwrap_or([0.0, 1.0, 0.0]);
     let [r, g, blue] = light.place;
     let part = MESH_TRANSFORM.matrix().values();
@@ -123,6 +122,19 @@ pub fn look(light: &crate::render::scenery_light::Light, number: u32, smooth: bo
         steps,
         place: [r, g, blue, wet as u32 as f32],
     }
+}
+
+/// The way to the light that shades the object being drawn, in the viewer's axes.
+fn lit_from(view: &View) -> [f32; 3] {
+    unit(shadows_light().map_or(LIGHT, |way| view.seen(way))).unwrap_or(LIGHT)
+}
+
+/// The same right and down on the screen, for the rim light's side (scenery_light.rs); none without the light at each pixel.
+pub fn shaded_from() -> Option<[f32; 2]> {
+    let s = crate::state();
+    let view = View::now().filter(|_| s.direct3d && s.model_light)?;
+    let [x, y, _] = lit_from(&view);
+    Some([x, -y])
 }
 
 /// The way from the object being drawn to the light its shadow comes from, in the world.

@@ -13,6 +13,10 @@ constant float2 DARKER = float2(0.36, 0.55), BRIGHTER = float2(0.26, 0.24);
 constant float AROUND = 0.30;
 constant float3 AROUND_SOFT = float3(0.45, 0.16, 0.10);
 
+// How bright a body's rim light is on the side it is lit from and on the other, and the colour that one leans to.
+constant float RIM_TOWARD = 3.0, RIM_AWAY = 0.5;
+constant float3 RIM_COOL = float3(0.45, 1.05, 1.45);
+
 // Where `shadowing` looks around a point: a spiral over a disc.
 constant int NEAR_TAPS = 28;
 
@@ -73,6 +77,22 @@ static float back_light(constant Shading &s, float3 n) {
     return toward * toward * (1.0 - saturate(n.z));
 }
 
+// The rim light on a body (`edge`: the way its surface faces, how open it lies), on the colour `c` as lit, an accent in two
+// colours: the scenery's from the side the body is lit from, a dim cool one from the other. Where it lies goes by the
+// figure's outline, so it is as wide on an arm as on a back and folds inside have none; how strong it is there by how the
+// surface turns, so it is no drawn line. `near`: how near the outline is toward the light, `far` away from it (0 to 1).
+static float3 body_rim(constant Shading &s, float3 c, float3 own, float3 rim, float3 n, float near, float far) {
+    float side = dot(n.xy, normalize(float2(s.rim_from.x, -s.rim_from.y) + 1e-5));
+    float toward = pow(near, 2.4) * mix(0.25, 1.0, smoothstep(0.1, 0.85, side));
+    float away = pow(far, 1.8) * mix(0.35, 1.0, smoothstep(0.1, 0.85, -side));
+    // A purer light than the scenery's: grey on black cloth is a veil.
+    float bright = luminance(rim);
+    float3 light = max(mix(float3(bright), rim, 1.6), 0.0), cool = bright * mix(s.look.place.rgb, RIM_COOL, 0.6);
+    float3 add = (0.13 + 3.6 * pow(saturate(own), 2.2)) * (RIM_TOWARD * light * toward + RIM_AWAY * cool * away);
+    // Added so that it nears white softly.
+    return s.light.w == 2.0 ? pow(add, 1.0 / 2.2) : pow(1.0 - (1.0 - pow(saturate(c), 2.2)) * exp(-add), 1.0 / 2.2);
+}
+
 // How much light a surface as rough as `rough` throws back from `to_light` toward the viewer (GGX, its
 // height-correlated shadowing joined with the division).
 static float glint(float3 n, float3 to_light, float rough) {
@@ -85,7 +105,7 @@ static float glint(float3 n, float3 to_light, float rough) {
 }
 
 // The model's colour `c` (the game's light on its skin) with the light, the materials and the place's colour.
-static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint> outlines, texture2d<float> slopes, texture2d<float> surfaces, thread float &edge) {
+static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint> outlines, texture2d<float> slopes, texture2d<float> surfaces, thread float4 &edge) {
     constexpr sampler smooth(coord::normalized, address::repeat, filter::linear, mip_filter::linear);
     constant Look &l = s.look;
     float materials = l.on.y;
@@ -97,7 +117,7 @@ static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint>
     if ((uint(l.up.w) & 1) != 0) n = normalize(in.normal);
     else { n = normalize(cross(across, down)); if (n.z < 0.0) n = -n; }
     float3 plain = n;
-    edge = 0.0;
+    edge = float4(plain, 1.0);
 
     Material m = { float2(0.0), 0.0, 0.0, 0.0, 0.0 };
     if (materials > 0.0) {
@@ -129,7 +149,7 @@ static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint>
     }
 
     float open = l.on.x > 0.0 && l.on.w > 0.0 ? shadowing(s, outlines, in.position.xyz, plain) : 1.0;
-    edge = back_light(s, normalize(mix(plain, n, 0.5))) * open;
+    edge = float4(normalize(mix(plain, n, 0.35)), open);
     float facing = dot(n, l.light.xyz), sky = dot(n, l.up.xyz) * 0.5 + 0.5;
     float3 around = AROUND + m.soft * AROUND_SOFT;
     float3 lit = saturate((facing + around) / (1.0 + around));

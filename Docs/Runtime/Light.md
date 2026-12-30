@@ -320,11 +320,18 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.
   mercy on middling darkness, which lit the rim nearly everywhere), so a character deep in a shadow has
   hardly any but one in a merely dim place most of it, and at each pixel how much darker the legs are than the body, so
   a leg standing in a hard shadow has none.
-- **With the light at each pixel it goes by the surface** (`back_light`): it stands beside and a little behind the body,
-  grows around it toward its edge, and takes the material's colour, with a little sheen at the very edge. Following the
-  outline, it was a pale line of one width beside an evenly lit body, and around a crate's flat sides it looked cut out;
-  now a crate has one lit side. All over that side a sheen would be a grey veil. The outline only holds it back on folds
-  inside the body. The next points are about the light without it (`--no-model-light`).
+- **With the light at each pixel it stands on the side the body is lit from** (`toward_shading`), which the shadows' light
+  decides, not the scenery: in the Messiah battle that light comes from the right, but the scenery is brighter left of most heroes.
+  An edge that shines on the dark side of a body looks like a glow of the body's own. The scenery still gives the colour
+  and strength, and the side where the shadows' light comes from the front.
+- **On bodies it then has two colours** (`body_rim`), to set simple shapes off a detailed background: the scenery's, purer, on
+  the lit side, and a cool one, much dimmer, on the other; as strong as the first, that one is a glow again. The outline says
+  where it lies, the way the surface turns how strong it is: by the surface alone it showed on folds inside the body,
+  by the outline alone it was a line of one width. It is an accent on the upper body, growing from above the knees to the chest:
+  with light around the legs and boots too, a body seemed to hover over the ground. A body lying down has none.
+- **On crates, weapons and other flat things** (`back_light`) it is a light beside and a little behind them, in the material's colour with a
+  little sheen at the very edge: one lit side. All over that side a sheen would be a grey veil, and following the
+  outline it looked cut out. The next points are about the light without the one at each pixel (`--no-model-light`).
 - **It follows the outline of the whole figure**, brightest right at the outline and fading softly inward: a light, not
   a drawn line. Taken from the angle of the original's flat faces instead, it broke into short lines of different widths on a detailed
   body (Trantigne's gear), and lit folds and the arm's edge against the chest; only a smooth, large one (Garcia) had it

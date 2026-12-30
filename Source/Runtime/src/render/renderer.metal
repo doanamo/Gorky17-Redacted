@@ -62,12 +62,19 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 #define RIM_LEGS 0.5
 // The rim light where it goes by the surface (`back_light`): how much of it, and how much farther in the outline counts.
 #define RIM_TURNED 0.7
-#define RIM_WIDE 4.0
+#define RIM_WIDE 1.5
+// On a body: from which share of its height it grows, to where it is whole, and the height it has at least there (game pixels), so
+// one lying on the ground has none.
+#define RIM_KNEES 0.32
+#define RIM_CHEST 0.68
+#define RIM_LOW 30.0
 // The light at each pixel, the materials and the place's colour (render/model_light.rs, `Look`).
 struct Look { float4 on; float4 light; float4 up; float4 steps[3]; float4 place; };
 struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; uint4 flame; uint4 flame_fades; float4 flame_across; float4 flame_along; float4 flame_line; uint4 mist; float4 finer; Look look; };
 struct Out;
-static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint> outlines, texture2d<float> slopes, texture2d<float> surfaces, thread float &edge);   // model_light.metal
+static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint> outlines, texture2d<float> slopes, texture2d<float> surfaces, thread float4 &edge);   // model_light.metal
+static float back_light(constant Shading &s, float3 n);
+static float3 body_rim(constant Shading &s, float3 c, float3 own, float3 rim, float3 n, float near, float far);
 static float3 fire_laid(float3 behind, float3 glow, float2 through);    // fire.metal
 // The moon's, of the clouds' rays (`fragment_apply_light`).
 constant float3 RAY_COLOUR = float3(0.62, 0.78, 1.0);
@@ -97,13 +104,13 @@ constant float3 RIM_TAPS[] = {
 };
 
 // How much of the rim light falls at `at` (twin pixels), 0 to 1: by how much of the ground toward
-// the light, `rim_from.z` game pixels far (`RIM_TAPS`), lies outside the object's outline, to a power:
-// brightest at the outline, falling off from the first pixel. So the light follows the outline of
+// the light, `rim_from.z` game pixels far (`RIM_TAPS`), lies outside the object's outline, to a power (`from`: the light's side, or the one opposite):
+// brightest at the outline, falling off from the first pixel. (`from`: the light's side, or the one opposite it.) So the light follows the outline of
 // the whole figure, as wide on a thin arm as on a broad back and thinning where the outline turns
 // from the light; an arm before the body, a pocket or a fold has none. Another body in front is no outline.
 // A held weapon (an odd number, its holder's the even one before) belongs to the figure's outline,
 // but has its own too, so a gun held before the body is lit along its length.
-static float rim_light(constant Shading &s, texture2d<uint> outlines, float3 at, float wider, float power) {
+static float rim_light(constant Shading &s, texture2d<uint> outlines, float3 at, float2 from, float wider, float power) {
     constexpr sampler nearest(coord::normalized, address::clamp_to_edge, filter::nearest);
     float2 size = float2(outlines.get_width(), outlines.get_height());
     float2 here = at.xy * s.scale.xy / float2(GAME_W, 480.0) * size;       // in `outlines`' texels
@@ -111,10 +118,10 @@ static float rim_light(constant Shading &s, texture2d<uint> outlines, float3 at,
     float reach = wider * s.rim_from.z * size.y / 480.0, open = 0.0, all = 0.0;
     for (int i = 0; i < 16; i++) {
         float3 tap = RIM_TAPS[i];
-        float2 way = float2(s.rim_from.x * tap.x - s.rim_from.y * tap.y, s.rim_from.y * tap.x + s.rim_from.x * tap.y);
+        float2 way = float2(from.x * tap.x - from.y * tap.y, from.y * tap.x + from.x * tap.y);
         float2 p = here + reach * way;
         // Not downward: the light stands above, so a sole or another underside has none.
-        float w = tap.z * (1.0 - smoothstep(0.0, 0.35 * length(tap.xy), way.y));
+        float w = tap.z * (from.y > 0.0 ? 1.0 : 1.0 - smoothstep(0.0, 0.35 * length(tap.xy), way.y));
         // The four texels around it, blended: single ones would show as steps in the line.
         float2 f = fract(p - 0.5);
         uint4 t = outlines.gather(nearest, p / size);
@@ -222,7 +229,7 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
     }
     // The rim light falls on the material without the game's specular colour, a shot's flash.
     float3 light = scenery_light(s, in.position.xy), own = c.rgb;
-    float edge = 0.0;
+    float4 edge = float4(0.0, 0.0, 1.0, 1.0);
     if (any(s.look.on.xyz > 0.0)) c.rgb = model_light(c.rgb, in, s, outlines, slopes, surfaces, edge);
     if (s.specular != 0) c.rgb += in.specular.rgb;
     c.rgb = s.light.w != 0.0 ? light * 0.5 : c.rgb * light;
@@ -238,20 +245,31 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
         // And weaker down the legs, as light from above: as strong from head to foot it was a line
         // drawn around the figure.
         float high = mix(RIM_LEGS, 1.0, smoothstep(0.1, 0.75, above / max(s.rim_from.w, 1.0)));
-        float3 rim = s.rim.rgb * shade * high * smoothstep(0.0, RIM_ROOT, above);
+        float3 rim = s.rim.rgb * shade * smoothstep(0.0, RIM_ROOT, above);
         // With the light at each pixel, by how the surface is turned; the outline only tells folds inside the body from its edge.
         bool turned = s.look.on.x > 0.0;
-        if (any(rim > 0.0)) rim *= turned ? RIM_TURNED * edge * ((uint(s.look.up.w) & 1) != 0 ? mix(0.3, 1.0, rim_light(s, outlines, in.position.xyz, RIM_WIDE, 1.0)) : 1.0) : rim_light(s, outlines, in.position.xyz, 1.0, 4.0) * 1.35;
-        // Partly on the material's own colour as drawn unlit, partly a sheen, for black clothes.
-        // On cloth darker than a middling one (RIM_DARKEST) it dims only half as much as the cloth, in
-        // its tint: as bright as on the middling one, it looked painted on black.
-        float3 cloth = RIM_SHEEN + (1.0 - RIM_SHEEN) * 4.0 * pow(saturate(own), 2.2);
-        // Little of its colour: a sheen has the light's (a rusty barrel's rim was orange).
-        // Over a whole side of a crate that sheen is a grey veil: there it is the material's colour, with a sheen at the very edge.
-        rim *= turned ? 4.0 * pow(saturate(own), 2.2) + RIM_SHEEN * edge * edge : mix(float3(luminance(cloth)), cloth, 0.35) * max(1.0, pow(RIM_DARKEST / luminance(cloth), 0.5));
-        // Added so that it nears white softly: a plain sum was cut off there on bright textures.
-        float3 under = pow(saturate(c.rgb), 2.2);
-        c.rgb = s.light.w == 2.0 ? pow(rim, 1.0 / 2.2) : pow(1.0 - (1.0 - under) * exp(-rim), 1.0 / 2.2);
+        if (turned && (uint(s.look.up.w) & 1) != 0) {
+            // In two colours, an accent on the upper body: around the legs too, bodies glowed and hovered over the ground.
+            rim *= smoothstep(RIM_KNEES, RIM_CHEST, above / max(s.rim_from.w, RIM_LOW));
+            bool some = any(rim > 0.0);
+            float near = some ? rim_light(s, outlines, in.position.xyz, s.rim_from.xy, RIM_WIDE, 1.0) : 0.0;
+            float far = some ? rim_light(s, outlines, in.position.xyz, -s.rim_from.xy, RIM_WIDE, 1.0) : 0.0;
+            c.rgb = body_rim(s, c.rgb, own, rim, edge.xyz, near, far);
+        } else {
+            float lit_side = turned ? back_light(s, edge.xyz) * edge.w : 0.0;
+            rim *= high;
+            if (any(rim > 0.0)) rim *= turned ? RIM_TURNED * lit_side : rim_light(s, outlines, in.position.xyz, s.rim_from.xy, 1.0, 4.0) * 1.35;
+            // Partly on the material's own colour as drawn unlit, partly a sheen, for black clothes.
+            // On cloth darker than a middling one (RIM_DARKEST) it dims only half as much as the cloth, in
+            // its tint: as bright as on the middling one, it looked painted on black.
+            float3 cloth = RIM_SHEEN + (1.0 - RIM_SHEEN) * 4.0 * pow(saturate(own), 2.2);
+            // Little of its colour: a sheen has the light's (a rusty barrel's rim was orange).
+            // Over a whole side of a crate that sheen is a grey veil: there it is the material's colour, with a sheen at the very edge.
+            rim *= turned ? 4.0 * pow(saturate(own), 2.2) + RIM_SHEEN * lit_side * lit_side : mix(float3(luminance(cloth)), cloth, 0.35) * max(1.0, pow(RIM_DARKEST / luminance(cloth), 0.5));
+            // Added so that it nears white softly: a plain sum was cut off there on bright textures.
+            float3 under = pow(saturate(c.rgb), 2.2);
+            c.rgb = s.light.w == 2.0 ? pow(rim, 1.0 / 2.2) : pow(1.0 - (1.0 - under) * exp(-rim), 1.0 / 2.2);
+        }
     }
     Shaded o;
     float depth = in.position.z;
