@@ -86,7 +86,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 
 ## Lighting
 - **Light from the scenery**: characters, their weapons and items on the ground take the scenery's light and colour: darker in shadow (the legs most; hardly on ground only a little dim), brighter and tinted on lit ground, brighter in ground mist. `render/scenery_light.rs`. Off: `--no-scenery-light` (`--scenery-light-strength`).
-- **Rim light**: a back-light on the edges of characters' upper bodies, in the scenery's colour on their lit side and cool on the other, alike on all, and on weapons, chests, barrels and crates' sides: none in the dark. `render/scenery_light.rs`. Off: `--no-rim-light` (`--rim-light-strength`).
+- **Rim light**: a back-light on the edges of characters' upper bodies, in the scenery's colour on their lit side, by a strong light a soft cool one opposite, and on weapons, chests, barrels and crates; none in the dark. `render/scenery_light.rs`. Off: `--no-rim-light` (`--rim-light-strength`).
 - **Light on the models**: light and shade form bodies at each pixel, from where their shadows come, darker where limbs and gear meet; flat before. As bright on the whole. `render/model_light.rs`. Off: `--no-model-light` (`--model-light-strength`).
 - **The place's colour**: the scenery's colour falls on whole bodies, weapons and crates: the laboratory's cyan, a street's yellow. `render/scenery_light.rs`. Off: `--no-place-colour` (`--place-colour-strength`).
 - **Materials**: cloth, skin, leather and metal look like what they are, monsters are wet flesh and bone, with relief where folds and ribs are painted. `render/materials.rs`. Off: `--no-model-materials` (`--model-materials-strength`).

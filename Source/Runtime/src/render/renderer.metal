@@ -43,7 +43,7 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 // `legs` a grid of LEG_COLUMNS × LEG_ROWS lights over the legs (row by row from the feet up),
 // `feet.xy` its first row's middle in game pixels and `feet.zw` its spacing; above its last row
 // the light gives way to the body's within one more row. `scale.xy`: game pixels per twin pixel.
-// `rim`: the light along its outline (linear), where `scale.z` is above 0: the object's number in
+// `rim`: the light along its outline (linear), its w how much of it is wanted (`--rim-light-strength`, in the rest already), where `scale.z` is above 0: the object's number in
 // `outlines` (`fragment_outline`); `rim_from.xy` where it stands (right, down), z how far it
 // reaches into the body and w how tall that is (game pixels). `flame`, on the flame over a burning
 // character (render/flame.rs; `flame_fades.x` above 0): the places (half their number in
@@ -62,11 +62,6 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 #define RIM_LEGS 0.5
 // The rim light where it goes by the surface (`back_light`): how much of it.
 #define RIM_TURNED 0.7
-// On a body: from which share of its height it grows, to where it is whole, and the height it has at least there (game pixels), so
-// one lying on the ground has none.
-#define RIM_KNEES 0.32
-#define RIM_CHEST 0.55
-#define RIM_LOW 30.0
 // The light at each pixel, the materials and the place's colour (render/model_light.rs, `Look`).
 struct Look { float4 on; float4 light; float4 up; float4 steps[3]; float4 place; };
 struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; uint4 flame; uint4 flame_fades; float4 flame_across; float4 flame_along; float4 flame_line; uint4 mist; float4 finer; Look look; };
@@ -74,8 +69,8 @@ struct Out;
 static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint> outlines, texture2d<float> slopes, texture2d<float> surfaces, thread float4 &edge);   // model_light.metal
 static float back_light(constant Shading &s, float3 n);
 static float body_rim_width(constant Shading &s, float3 at);
-static float3 body_rim_light(float3 rim);
-static float3 body_rim(constant Shading &s, float3 c, float3 own, float3 rim, float3 n, float near, float far);
+static float body_rim_high(constant Shading &s, float3 at);
+static float3 body_rim(constant Shading &s, float3 c, float3 own, float3 rim, float high, float3 n, float near, float far);
 static float3 fire_laid(float3 behind, float3 glow, float2 through);    // fire.metal
 // The moon's, of the clouds' rays (`fragment_apply_light`).
 constant float3 RAY_COLOUR = float3(0.62, 0.78, 1.0);
@@ -250,13 +245,13 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
         // With the light at each pixel, by how the surface is turned; the outline only tells folds inside the body from its edge.
         bool turned = s.look.on.x > 0.0;
         if (turned && (uint(s.look.up.w) & 1) != 0) {
-            // In two colours, an accent on the upper body: around the legs too, bodies glowed and hovered over the ground.
-            rim = body_rim_light(rim) * smoothstep(RIM_KNEES, RIM_CHEST, above / max(s.rim_from.w, RIM_LOW));
-            bool some = any(rim > 0.0);
+            rim = s.rim.rgb * shade;
+            float tall = body_rim_high(s, in.position.xyz);
+            bool some = tall > 0.0 && any(rim > 0.0);
             float wide = body_rim_width(s, in.position.xyz) / max(s.rim_from.z, 1e-3);
             float near = some ? rim_light(s, outlines, in.position.xyz, s.rim_from.xy, wide, 1.0) : 0.0;
             float far = some ? rim_light(s, outlines, in.position.xyz, -s.rim_from.xy, wide, 1.0) : 0.0;
-            c.rgb = body_rim(s, c.rgb, own, rim, edge.xyz, near, far);
+            c.rgb = body_rim(s, c.rgb, own, rim, tall, edge.xyz, near, far);
         } else {
             float lit_side = turned ? back_light(s, edge.xyz) * edge.w : 0.0;
             rim *= high;

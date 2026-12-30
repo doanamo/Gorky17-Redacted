@@ -25,7 +25,7 @@
 //! outline in the bodies the pass draws (`Renderer::draw_outlines`) and fades the light
 //! where the light above is dark: a leg in a hard shadow has none. It goes by the mean of the cells
 //! in view at that moment, not the running one. With the light at each pixel it stands on the side
-//! that light comes from (`toward_shading`), on bodies with a dim cool one opposite it and none on the legs
+//! that light comes from (`toward_shading`), on bodies with a soft cool one opposite it by a strong light, and none on the legs
 //! (model_light.metal, `body_rim`), on flat things by how the surface is turned (`back_light`).
 //!
 //! **What is lit:** on the location's screen, what `object_draw` draws for a character's body
@@ -58,6 +58,7 @@ use bridge::world::WorldObject;
 use bridge::caller;
 
 use crate::game::motion::walk_ease::steps_ahead;
+use crate::render::shadows::map::SCREEN_DEPTH;
 use crate::platform::mac::cursor::{Frame as SpriteFrame, guest_frame};
 use crate::render::renderer::Vertex;
 
@@ -198,6 +199,8 @@ const RIM_HEIGHT: (f32, f32) = (0.25, 0.8);
 const RIM_MOST: f32 = 2.5;
 /// How fast it follows a character's surroundings, in seconds, so it glides as one walks.
 const RIM_SECONDS: f32 = 0.5;
+/// `Last::middle` until its first frame has shown it: a person's.
+const MIDDLE: f32 = 0.6;
 /// A body's height (game pixels) until its first frame has shown it.
 const HEIGHT: f32 = 60.0;
 
@@ -293,6 +296,10 @@ struct Last {
     /// in this one (game pixels).
     height: f32,
     reached: f32,
+    /// How high above the ground the middle of its points is, in a person's heights (eased), and those of this frame so far:
+    /// their sum and how many. Not its top: a crawling monster's raised arms would make its trunk a leg.
+    middle: f32,
+    rises: [f32; 2],
     /// The widest any of its draws has been (game pixels; kept, so a pose doesn't change its light).
     wide: f32,
     /// The side its rim light is for, 1 right, -1 left (`side_of`); where that light stands on its
@@ -404,8 +411,8 @@ thread_local! {
     static OBJECT: Cell<Option<WorldObject>> = const { Cell::new(None) };
     /// The last mesh faces call came from a lit model's part (`object_draw`'s parts).
     static PART: Cell<bool> = const { Cell::new(false) };
-    /// Each shadow caster's feet on screen (game pixels), as last found.
-    static FEET: RefCell<HashMap<WorldObject, [f32; 2]>> = RefCell::new(HashMap::new());
+    /// Each shadow caster's feet on screen (game pixels) and their depth there, as last found.
+    static FEET: RefCell<HashMap<WorldObject, [f32; 3]>> = RefCell::new(HashMap::new());
 }
 
 /// Whether anything needs the lit bodies: the light on the characters, the rim light or a flame
@@ -480,12 +487,12 @@ pub fn body_part() -> Option<Character> {
     CHARACTER.get().filter(|_| PART.get())
 }
 
-/// A shadow caster's feet on screen (render/shadows/penumbra.rs).
-pub fn note_feet(object: Option<WorldObject>, x: f32, y: f32) {
+/// A shadow caster's feet on screen and how far before the camera they are (render/shadows/penumbra.rs).
+pub fn note_feet(object: Option<WorldObject>, [x, y]: [f32; 2], far: f32) {
     if let Some(o) = object.filter(|_| on()) {
         FEET.with_borrow_mut(|f| {
             if f.len() < 256 || f.contains_key(&o) {
-                f.insert(o, [x, y]);
+                f.insert(o, [x, y, far * SCREEN_DEPTH]);
             }
         });
     }
@@ -502,6 +509,9 @@ pub struct Light {
     /// The feet on screen (game pixels, before the world's shift) and the grid's spacing.
     pub feet: [f32; 2],
     pub spacing: [f32; 2],
+    /// The feet's depth in the picture, and how high above them the middle of the body is (`Last::middle`).
+    pub feet_depth: f32,
+    pub middle: f32,
     /// The object whose outline the draw is part of (all it draws is one shape), and the light
     /// along it.
     pub outline: Option<WorldObject>,
@@ -559,8 +569,11 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
     let object = OBJECT.get();
     let view = crate::render::zoom::View::now();
     let at = object.and_then(|o| FEET.with_borrow(|f| f.get(&o).copied())).or_else(|| {
-        vertices.iter().max_by(|a, b| a.y.total_cmp(&b.y)).map(|v| [v.x, v.y])
+        vertices.iter().max_by(|a, b| a.y.total_cmp(&b.y)).map(|v| [v.x, v.y, v.z])
     });
+    let (at, feet_depth) = (at.map(|[x, y, _]| [x, y]), at.map_or(0.0, |a| a[2]));
+    let rises = at.and_then(|[x, y]| crate::render::model_light::heights([x, y, feet_depth], vertices));
+    let mut middle = MIDDLE;
     let light = if !s.scenery_light && !s.rim_light && !s.place_colour { None } else { STATE.with_borrow_mut(|st| {
         st.update(now);
         let mean = st.mean?.map(f32::exp);
@@ -574,14 +587,20 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
         let spread = spread_of(wide);
         let mut height = HEIGHT;
         if let Some(l) = before {
+            middle = l.middle;
             if l.frame == st.frame {
                 l.reached = l.reached.max(top);
                 l.wide = wide;
+                l.rises = rises.map_or(l.rises, |r| [l.rises[0] + r[0], l.rises[1] + r[1]]);
                 if l.place == place {
                     return Some(l.light);
                 }
             }
             height = if l.frame == st.frame { l.height } else { l.reached }.max(8.0);
+            if l.frame != st.frame && l.rises[1] > 0.0 {
+                let now = l.rises[0] / l.rises[1];
+                middle = if l.middle == MIDDLE { now } else { l.middle + (now - l.middle) * st.follow };
+            }
         }
         let cells = st.cells.as_ref()?;
         let mist = MIST_LIGHT * crate::render::mist::amount();
@@ -649,14 +668,14 @@ pub fn light(kind: u32, index_at: u32, vertices: &[Vertex]) -> Option<Light> {
         let (body, legs) = if s.scenery_light { (body, legs) } else { ([1.0; 3], [[1.0; 3]; LEG_COLUMNS * LEG_ROWS]) };
         if let Some(o) = object {
             if st.last.len() < 256 || st.last.contains_key(&o) {
-                st.last.insert(o, Last { frame: st.frame, place, light: (body, legs, lit), height, reached: top, wide, side, angle, speed, walk: walking, left, pace });
+                st.last.insert(o, Last { frame: st.frame, place, light: (body, legs, lit), height, reached: top, middle, rises: rises.unwrap_or_default(), wide, side, angle, speed, walk: walking, left, pace });
             }
         }
         Some((body, legs, lit))
     }) };
     let unlit = light.is_none();
     let light = light.unwrap_or(([1.0; 3], [[1.0; 3]; LEG_COLUMNS * LEG_ROWS], Rim::default()));
-    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0 * view.zoom, LEG_SPACING.1 * view.zoom], outline: object, rim: (s.rim_light && !unlit && object.is_some()).then_some(light.2.on(KIND.get())), fading: false, over_body: false, is_thing: !matches!(KIND.get(), Kind::Body) || object.is_some_and(|o| !o.is_fighter()), place: light.2.place, debug: match debug { _ if unlit => 0, 0 => 0, 3 => 2, _ => 1 } })
+    Some(Light { body: light.0, legs: light.1, feet: at.unwrap_or([0.0, f32::MAX]), spacing: [LEG_SPACING.0 * view.zoom, LEG_SPACING.1 * view.zoom], feet_depth, middle, outline: object, rim: (s.rim_light && !unlit && object.is_some()).then_some(light.2.on(KIND.get())), fading: false, over_body: false, is_thing: !matches!(KIND.get(), Kind::Body) || object.is_some_and(|o| !o.is_fighter()), place: light.2.place, debug: match debug { _ if unlit => 0, 0 => 0, 3 => 2, _ => 1 } })
 }
 
 impl State {

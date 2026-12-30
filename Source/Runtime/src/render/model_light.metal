@@ -5,20 +5,23 @@
 constant float SKY_LEAST = 0.36, SKY = 0.42, SUN = 0.86, WHOLE = 1.05;
 // The same for wet flesh, which shines besides, and for a crate's or a gun's flat faces, each all lit or all dark.
 constant float WHOLE_WET = 0.76, WHOLE_FLAT = 0.72;
-// How far light and relief may go, as logarithms, on the darkest and on the brightest paint: at most to 0.7 and 0.58
+// How far light and relief may go, as logarithms, on the darkest and on the brightest paint: at most to 0.66 and 0.52
 // of the colour, and to 1.3 and 1.27 times it. Unlike by more, dark skins got brighter and pale ones darker on the whole.
 constant float SHINE_MOST = 0.7;
-constant float2 DARKER = float2(0.36, 0.55), BRIGHTER = float2(0.26, 0.24);
+constant float2 DARKER = float2(0.42, 0.65), BRIGHTER = float2(0.26, 0.24);
 // How far the light goes around a body, on cloth and more on skin and flesh; there the red goes furthest.
 constant float AROUND = 0.30;
 constant float3 AROUND_SOFT = float3(0.45, 0.16, 0.10);
 
 // How bright a body's rim light is on the side it is lit from and on the other, and the colour that one leans to.
-constant float RIM_TOWARD = 2.2, RIM_AWAY = 1.15;
+constant float RIM_TOWARD = 2.9, RIM_AWAY = 0.8;
 // How far it reaches into the body, as a share of a person's height.
-constant float RIM_REACH = 0.036;
+constant float RIM_REACH = 0.034;
 // The least of each colour in it, against its brightness.
 constant float RIM_PUREST = 0.16;
+// Between which heights it grows, against the middle of the body, and the least that middle counts as (of a person's height), so one lying on
+// the ground has none.
+constant float RIM_KNEES = 0.5, RIM_WAIST = 0.85, RIM_LOW = 0.2;
 constant float3 RIM_COOL = float3(0.25, 0.85, 1.75);
 
 // Where `shadowing` looks around a point: a spiral over a disc.
@@ -81,14 +84,26 @@ static float back_light(constant Shading &s, float3 n) {
     return toward * toward * (1.0 - saturate(n.z));
 }
 
+// A person's height in game pixels at depth `d`. (`light.w` is what 3.2 of the models' lengths are, a person 27: model_light.rs.)
+static float person_seen(constant Look &l, float d) {
+    return 8.4 * l.light.w / max(length(step_seen(l, float3(1.0, 0.0, 0.0), d)), 1e-6);
+}
+
 // How far a body's rim light reaches into it, in game pixels at `at`: a share of a person's height there, so it is as wide on
-// everyone in a battle however near the camera is, wider on a monster larger than a person and narrower on a small one,
+// everyone in a battle however near the camera is, wider on a larger monster and narrower on a small one,
 // whose thin limbs it would cover.
 static float body_rim_width(constant Shading &s, float3 at) {
-    // (`light.w` is what 3.2 of the models' lengths are, a person 27: model_light.rs, `REACH`.)
-    float person = 8.4 * s.look.light.w / max(length(step_seen(s.look, float3(1.0, 0.0, 0.0), at.z)), 1e-6);
-    float tall = s.rim_from.w / max(person, 1.0);
-    return RIM_REACH * person * (tall > 1.0 ? sqrt(tall) : clamp(tall / 0.8, 0.4, 1.0));
+    float tall = s.look.steps[2].w / 0.6;
+    return RIM_REACH * person_seen(s.look, at.z) * (tall > 1.0 ? sqrt(tall) : clamp(tall / 0.8, 0.4, 1.0));
+}
+
+// How much of its rim light a body has at `at`: an accent on the upper body, none on the legs, where bodies glowed and hovered over the ground. By the
+// true height above the feet, as from above much of a crawling body is drawn below them, against the middle of the body.
+static float body_rim_high(constant Shading &s, float3 at) {
+    constant Look &l = s.look;
+    float2 off = at.xy * s.scale.xy - 0.5 - s.feet.xy;
+    float high = dot(step_seen(l, float3(off, at.z - l.steps[1].w), at.z), l.up.xyz) / (8.4 * l.light.w);
+    return smoothstep(RIM_KNEES, RIM_WAIST, high / max(l.steps[2].w, RIM_LOW));
 }
 
 // The colour `c`, as bright, with at least a share of each of the three in it: a yellow light on yellow skin is neon.
@@ -105,23 +120,26 @@ static float3 body_rim_light(float3 rim) {
     return l > 0.0 ? rim / l * pow(l, 0.3) * smoothstep(0.0, 0.3, l) : 0.0;
 }
 
-// The rim light on a body, on the colour `c` as lit, `own` as painted, its surface facing `n`: an accent in two colours, the
-// scenery's from the side the body is lit from and a cool one from the other. Where it lies goes by the
-// figure's outline, so it is as wide on an arm as on a back and folds inside have none; how strong it is there by how the
-// surface turns, so it is no drawn line. `near`: how near the outline is toward the light, `far` away from it (0 to 1).
-static float3 body_rim(constant Shading &s, float3 c, float3 own, float3 rim, float3 n, float near, float far) {
-    float side = dot(n.xy, normalize(float2(s.rim_from.x, -s.rim_from.y) + 1e-5));
-    float toward = pow(near, 2.0) * mix(0.45, 1.0, smoothstep(0.0, 0.7, side));
-    float away = pow(far, 2.0) * mix(0.45, 1.0, smoothstep(0.0, 0.7, -side));
+// The rim light on a body, on the colour `c` as lit, `own` as painted, its surface facing `n`; `rim`: the scenery's light for it, `high`: how
+// much of it is left at this height. The first is on the side the body is lit from, nearly alike on everyone, as characters
+// side by side had edges of different styles, and gone only in the dark. The second, a softer cool one on the other side, comes
+// with a strong light alone. Where they lie goes by the figure's outline, so they are as wide on an arm as on a back and folds inside have
+// none; how strong they are there by how the surface turns, so they are no drawn line. `near`: how near the outline is toward the light, `far`
+// away from it (0 to 1).
+static float3 body_rim(constant Shading &s, float3 c, float3 own, float3 rim, float high, float3 n, float near, float far) {
+    float side = dot(n.xy, normalize(float2(s.rim_from.x, -s.rim_from.y) + 1e-5)), l = luminance(rim) / max(s.rim.w, 0.01);
+    // An outline aslant to the light is as near as one across it, and a flat wing seen from the front has its edge too.
+    near = saturate(1.55 * near);
+    float first = RIM_TOWARD * smoothstep(0.0, 0.12, l) * pow(max(l, 1e-4), 0.15) * pow(near, 2.6) * mix(0.7, 1.0, smoothstep(0.0, 0.7, side));
+    float second = RIM_AWAY * smoothstep(0.35, 1.5, l) * pow(far, 1.6) * mix(0.35, 1.0, smoothstep(0.0, 0.7, -side));
     // A purer light than the scenery's: grey on black cloth is a veil.
-    float bright = luminance(rim);
-    float3 light = max(mix(float3(bright), rim, 1.9), 0.0), cool = bright * mix(s.look.place.rgb, RIM_COOL, 0.6);
-    // In the cloth's own colour, or it is a grey veil, but not much less on black cloth than on skin; more over bright
-    // paint, where it hardly showed.
+    float3 light = max(mix(float3(1.0), rim / max(luminance(rim), 1e-4), 1.9), 0.0), cool = mix(s.look.place.rgb, RIM_COOL, 0.6);
+    // In the cloth's own colour, or it is a grey veil, but not much less on black cloth than on skin; the first paler and stronger over
+    // bright paint, where it hardly showed, but at its very edge alone, or it floods the body.
     float3 under = pow(saturate(c), 2.2), paint = pow(saturate(own), 2.2) + 0.01;
     float shade = luminance(paint);
-    float3 on = mix(float3(1.0), paint / shade, 0.65) * (0.12 + 0.85 * sqrt(shade)) * (1.0 + 1.5 * luminance(under));
-    float3 add = body_rim_colour(on * light) * RIM_TOWARD * toward + body_rim_colour(on * cool) * RIM_AWAY * away;
+    float3 on = mix(float3(1.0), paint / shade, mix(0.65, 0.15, smoothstep(0.04, 0.2, shade))) * (0.12 + 1.0 * sqrt(shade));
+    float3 add = s.rim.w * high * (body_rim_colour(on * light) * first * (1.0 + min(12.0 * luminance(under), 4.5) * near * near) + body_rim_colour(on * cool) * second);
     // Added so that it nears white softly.
     return s.light.w == 2.0 ? pow(add, 1.0 / 2.2) : pow(1.0 - (1.0 - under) * exp(-add), 1.0 / 2.2);
 }
@@ -155,7 +173,7 @@ static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint>
     Material m = { float2(0.0), 0.0, 0.0, 0.0, 0.0 };
     if (materials > 0.0) {
         float4 surface = surfaces.sample(smooth, in.uv);
-        m = { slopes.sample(smooth, in.uv).xy * 2.0 * materials, surface.x, surface.y, surface.z * materials, surface.w * materials };
+        m = { slopes.sample(smooth, in.uv).xy * 2.5 * materials, surface.x, surface.y, surface.z * materials, surface.w * materials };
         // The texture's sides on the surface (Mikkelsen 2010: from the pixels beside, without tangents).
         float2 u = float2(dfdx(in.uv.x), dfdy(in.uv.x)), v = float2(dfdx(in.uv.y), dfdy(in.uv.y));
         float3 r1 = cross(down, plain), r2 = cross(plain, across);
@@ -194,7 +212,7 @@ static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint>
     // The relief as a light from the side would show it, brighter on one slope as it is darker on the other: straight from
     // the front, light shows none.
     float3 total = 1.0;
-    if (materials > 0.0) total *= 1.0 + (l.place.w != 0.0 ? 1.1 : 0.45) * clamp(dot(n - plain, normalize(float3(l.light.xy + 0.7 * l.up.xy, 0.05))), -0.8, 0.8);
+    if (materials > 0.0) total *= 1.0 + (l.place.w != 0.0 ? 1.35 : 0.6) * clamp(dot(n - plain, normalize(float3(l.light.xy + 0.7 * l.up.xy, 0.05))), -0.8, 0.8);
     // Without the light at each pixel the relief still shows, by how much it changes the light.
     if (l.on.x > 0.0) total *= max(mix(float3(1.0), form, l.on.x * ((uint(l.up.w) & 1) != 0 ? 1.0 : 0.6)), 0.0);
     else if (materials > 0.0) total *= (0.6 + 0.6 * saturate((facing + AROUND) / (1.0 + AROUND)) + 0.2 * sky) / (0.6 + 0.6 * saturate((dot(plain, l.light.xyz) + AROUND) / (1.0 + AROUND)) + 0.2 * (dot(plain, l.up.xyz) * 0.5 + 0.5));

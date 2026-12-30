@@ -10,7 +10,7 @@
 //! the further the object is from the middle of the projection (a battle's reaches far beyond the screen).
 
 use crate::render::fire::Ways;
-use crate::render::renderer::Vector4;
+use crate::render::renderer::{Vector4, Vertex};
 use crate::render::shadows::map::Light as Shadowing;
 use bridge::models::{MESH_TRANSFORM, VIEW_TRANSFORM};
 
@@ -19,6 +19,7 @@ const LIGHT: [f32; 3] = [-0.45, 0.75, 0.5];
 /// How far around a point limbs and gear darken it, in the models' own lengths (a person is about 27 tall in them; the
 /// world's differ from location to location): an eighth of a person's height.
 const REACH: f32 = 3.2;
+const PERSON: f32 = 27.0;
 
 /// How the camera shows the world.
 #[derive(Clone, Copy)]
@@ -70,6 +71,12 @@ impl View {
         (whole.abs() > 1e-12).then(|| View { axes, steps: std::array::from_fn(|k| columns[k].map(|v| v / whole * pixel[k])), perspective })
     }
 
+    /// What lies `way` (game pixels right and down, and depth) from a point at `depth` in the viewer's axes (model_light.metal, `step_seen`).
+    fn step(&self, way: [f32; 3], depth: f32) -> [f32; 3] {
+        let far = if self.perspective { depth } else { 1.0 };
+        std::array::from_fn(|i| (self.steps[0][i] * way[0] + self.steps[1][i] * way[1]) * far + self.steps[2][i] * way[2])
+    }
+
     /// A way of the world in the viewer's axes.
     fn seen(&self, way: [f32; 3]) -> [f32; 3] {
         self.axes.map(|axis| dot(axis, way))
@@ -87,7 +94,8 @@ pub struct Look {
     light: Vector4,
     /// The world's up, and 1 for a model whose normals come with its points, with twice `--model-light-debug`.
     up: Vector4,
-    /// `View::steps`; the first's last 1 with perspective.
+    /// `View::steps`; their last ones 1 with perspective, the feet's depth and how high the body's middle is above them
+    /// (`scenery_light::Light`).
     steps: [Vector4; 3],
     /// The place's colour, as bright as white; its last 1 for the monsters' wet flesh.
     place: Vector4,
@@ -112,16 +120,34 @@ pub fn look(light: &crate::render::scenery_light::Light, number: u32, smooth: bo
     let [x, y, z] = lit_from(&view);
     let [a, b, c] = unit(view.seen([0.0, 1.0, 0.0])).unwrap_or([0.0, 1.0, 0.0]);
     let [r, g, blue] = light.place;
-    let part = MESH_TRANSFORM.matrix().values();
-    let across = [part[0], part[1], part[2]];
-    let steps = view.steps.map(|[x, y, z]| [x, y, z, view.perspective as u32 as f32]);
+    let [across, down, deep] = view.steps;
+    let with = |[x, y, z]: [f32; 3], w: f32| [x, y, z, w];
+    let steps = [with(across, view.perspective as u32 as f32), with(down, light.feet_depth), with(deep, light.middle)];
     Look {
         on: [share(s.model_light, s.model_light_strength), share(materials, s.model_materials_strength), share(s.place_colour && r + g + blue > 0.0, s.place_colour_strength), number as f32],
-        light: [x, y, z, REACH * dot(across, across).sqrt()],
+        light: [x, y, z, reach()],
         up: [a, b, c, (smooth as u32 + 2 * s.model_light_debug) as f32],
         steps,
         place: [r, g, blue, wet as u32 as f32],
     }
+}
+
+/// How high above the `feet` (on screen, with their depth) the points of a draw are, in a person's heights: their sum and how
+/// many. None without the light at each pixel.
+pub fn heights(feet: [f32; 3], points: &[Vertex]) -> Option<[f32; 2]> {
+    let s = crate::state();
+    let view = View::now().filter(|_| s.direct3d && s.model_light)?;
+    let up = unit(view.seen([0.0, 1.0, 0.0]))?;
+    let person = PERSON / REACH * reach();
+    let sum: f32 = points.iter().map(|v| dot(view.step([v.x - feet[0], v.y - feet[1], v.z - feet[2]], v.z), up) / person).filter(|h| h.is_finite()).sum();
+    Some([sum, points.len() as f32])
+}
+
+/// `REACH` in the world's lengths, for the part being drawn.
+fn reach() -> f32 {
+    let part = MESH_TRANSFORM.matrix().values();
+    let across = [part[0], part[1], part[2]];
+    REACH * dot(across, across).sqrt().max(1e-6)
 }
 
 /// The way to the light that shades the object being drawn, in the viewer's axes.

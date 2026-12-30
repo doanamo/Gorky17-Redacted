@@ -877,7 +877,7 @@ fn mesh_faces_timed(faces: Option<MeshFaces>, count: i32) {
     let to_camera = |p: [f32; 3]| apply(&ma, ta, apply(&mb, tb, p));
     if let Some((who, true)) = fading {
         if let Some((at, depth)) = crate::render::shadows::penumbra::feet_of_fading(who, to_camera) {
-            crate::render::scenery_light::note_feet(Some(who), at[0], at[1]);
+            crate::render::scenery_light::note_feet(Some(who), at, depth);
             FADING_FEET.set(Some((who, at, depth)));
         }
     }

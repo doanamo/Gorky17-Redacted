@@ -324,18 +324,22 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.
   decides, not the scenery: in the Messiah battle that light comes from the right, but the scenery is brighter left of most heroes.
   An edge that shines on the dark side of a body looks like a glow of the body's own. The scenery still gives the colour
   and strength, and the side where the shadows' light comes from the front.
-- **On bodies it then has two colours** (`body_rim`), to set simple shapes off a detailed background: the scenery's, purer, on
-  the lit side, and a dimmer cool one on the other; as strong as the first, that one is a glow again. The outline says
-  where it lies, the way the surface turns how strong it is: by the surface alone it showed on folds inside the body,
-  by the outline alone it was a line of one width. It is an accent on the upper body, growing from above the knees to the waist:
-  with light around the legs and boots too, a body seemed to hover over the ground. A body lying down has none.
-- **It is alike on everyone in a battle.** Its width goes by a person's height on the screen there, not by game pixels: how near
+- **On bodies there are two** (`body_rim`), to set simple shapes off a detailed background. The first, in the scenery's colour made
+  purer, is on the lit side and always there but in the dark. The second, a cool one opposite it, is softer, comes only
+  with a strong light and is always the weaker: as strong as the first, it is a glow of the body's own again. The outline says
+  where they lie, the way the surface turns how strong they are: by the surface alone they showed on folds inside the body,
+  by the outline alone they were lines of one width.
+- **They are an accent on the upper body:** with light around the legs and boots too, a body seemed to hover over the ground.
+  What a leg is goes by the true height above the feet (`body_rim_high`; the feet's place and depth are the shadow caster's), against the mean height
+  of the body's points. On the screen, a battle seen from above draws much of a crawling body below its feet, and against
+  its top the Stinger's raised arms made all its trunk a leg: it had no rim. A body lying down has none.
+- **The first is alike on everyone in a battle.** Its width goes by a person's height on the screen there, not by game pixels: how near
   the camera is differs by more than half from battle to battle, and on Messiah a hero's width hardly showed, so it is wider on
   large monsters, and narrower on small ones, whose thin limbs it covered. The strength from the scenery differs five times between
-  characters side by side, which looked like different styles, so it is evened out (`body_rim_light`), but still
-  gone in the dark. Black cloth gets not much less than skin. It has the cloth's own colour, as a grey sheen is a veil, with
-  a limit to how pure (`body_rim_colour`): a yellow light on yellow skin was neon. The depth of field still blurs it on
-  whoever stands out of focus.
+  characters side by side, which looked like different styles, so it is evened out. Black cloth gets not much less than skin,
+  and bright paint more and paler: on the Pain God's yellow skin a yellow light as strong as elsewhere can't be seen. It has the
+  cloth's own colour, as a grey sheen is a veil, with a limit to how pure (`body_rim_colour`): a yellow light on yellow skin was
+  neon. The depth of field still blurs it on whoever stands out of focus.
 - **On crates, weapons and other flat things** (`back_light`) it is a light beside and a little behind them, in the material's colour with a
   little sheen at the very edge: one lit side. All over that side a sheen would be a grey veil, and following the
   outline it looked cut out. The next points are about the light without the one at each pixel (`--no-model-light`).
