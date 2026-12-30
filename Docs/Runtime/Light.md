@@ -453,6 +453,15 @@ Direct3D (Metal) only, in battles, with the shadow maps. Modules: `render/lights
   metre thick (`EFFECT_THICK`): unlimited, a pillar would shade all that lies behind it on screen, however far. The first and last quarter metre
   don't count, or a surface shades itself by its depths' steps and what burns hides its own light. What stands out of the picture blocks nothing.
 - **It adds to what is painted** in linear light with a soft shoulder, before the mist, which is lit for itself.
+- **A strong light close by rules the body** (`shone_on`, `shone_dark`, `shone_rim`; `model_light::shines`), as eyes and cameras adapt to the
+  brightest: light only added left the side turned away as bright as before, so a flame beside a body looked pasted on. The light's share of
+  all that falls on the body, larger in a dark place, says how much the surfaces turned from it darken, how far the place's own two rims give
+  way, and how strong its own is, in its colour on its side. This happens where the bodies are drawn, before the pass adds the light.
+  - Up to three lights count at each pixel by their true way there, so the Stinger's two arms are lit from the ball between them. Lights
+    on opposite sides cancel out and leave no side dark.
+  - A weak light has no share however dark the place is (`SHONE_NEAR`), or a rifle's flash outlined everyone in the battle.
+  - A light within the body (its own fire, `WITHIN`) or of it (a stun gun's current) is on no side of it and is left out.
+  - One straight before or behind the body on screen gives little rim, as it has no side there.
 - **Limits:** the lights past the two strongest go through everything. None in walks, whose world is
   flattened. A light is a frame late, as in the mist, but for the muzzles'.
 - **Check:** a replay with shots and fire, with `--effect-lights` (a replay's own settings may leave it off) and

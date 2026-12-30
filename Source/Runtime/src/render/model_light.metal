@@ -24,6 +24,10 @@ constant float RIM_PUREST = 0.16;
 constant float RIM_KNEES = 0.5, RIM_WAIST = 0.85, RIM_LOW = 0.2;
 constant float3 RIM_COOL = float3(0.25, 0.85, 1.75);
 
+// The lights of attacks and fire on a body (`shone_on`): how strong they are where they are half of its light in a place as bright as
+// the picture's mean, how much of the rest they then take from the side turned away, their rim, and how strong they are before they count in full.
+constant float SHONE_HALF = 0.3, SHONE_DARK = 0.72, SHONE_RIM = 4.8, SHONE_NEAR = 0.7;
+
 // Where `shadowing` looks around a point: a spiral over a disc.
 constant int NEAR_TAPS = 28;
 
@@ -142,6 +146,50 @@ static float3 body_rim(constant Shading &s, float3 c, float3 own, float3 rim, fl
     float3 add = s.rim.w * high * (body_rim_colour(on * light) * first * (1.0 + min(12.0 * luminance(under), 4.5) * near * near) + body_rim_colour(on * cool) * second);
     // Added so that it nears white softly.
     return s.light.w == 2.0 ? pow(add, 1.0 / 2.2) : pow(1.0 - (1.0 - under) * exp(-add), 1.0 / 2.2);
+}
+
+// The lights of attacks and fire on a body at `at`, as one: the way to them, their colour, how strong they are there, and their
+// share of all its light, by how bright it is otherwise (`around`), as eyes adapt to the brightest: a flame counts for more in the dark.
+static Shone shone_on(constant Shading &s, float3 at, float around) {
+    constant Look &l = s.look;
+    float2 off = at.xy * s.scale.xy - 0.5 - s.feet.xy;
+    float3 here = step_seen(l, float3(off, at.z - l.steps[1].w), at.z);
+    Shone o = { float3(0.0), float3(0.0), 0.0, 0.0 };
+    for (int i = 0; i < SHINES; i++) {
+        float4 colour = l.shine_colours[i];
+        if (colour.w <= 0.0) break;
+        float3 way = l.shines[i].xyz - here;
+        float away = length(way), metres = away / colour.w, share = away * l.shines[i].w;
+        if (share >= 1.0) continue;
+        // As it falls off in effect_lights.metal.
+        float ends = 1.0 - share * share, strong = max3(colour.r, colour.g, colour.b) * ends * ends / (0.6 + 0.4 * metres * metres);
+        o.to += way / max(away, 1e-6) * strong;
+        o.colour += colour.rgb * strong;
+        o.strong += strong;
+    }
+    // Lights on two sides leave none dark.
+    float one = length(o.to) / max(o.strong, 1e-6);
+    o.to = o.to / max(length(o.to), 1e-6);
+    o.colour /= max(luminance(o.colour), 1e-4);
+    // (A far flash is weak however dark it is: who stands by has no part in it.)
+    o.share = one * smoothstep(0.0, SHONE_NEAR, o.strong) * o.strong / (o.strong + SHONE_HALF * clamp(around, 0.35, 1.5));
+    return o;
+}
+
+// What is left of the body's other light where its surface faces `n`.
+static float shone_dark(Shone o, float3 n) {
+    return 1.0 - SHONE_DARK * o.share * (1.0 - smoothstep(-0.4, 0.5, dot(n, o.to)));
+}
+
+// Their rim, as `body_rim`'s first, but by a stronger light stronger; hardly any of one straight before the body, which lights it whole.
+static float3 shone_rim(Shone o, float3 c, float3 own, float3 n, float near) {
+    near = saturate(1.55 * near);
+    float side = dot(n.xy, normalize(o.to.xy + 1e-5));
+    float rim = SHONE_RIM * o.share * (1.0 + 0.4 * min(o.strong, 3.0)) * pow(near, 2.2) * smoothstep(-0.1, 0.6, side) * smoothstep(0.2, 0.7, length(o.to.xy));
+    float3 under = pow(saturate(c), 2.2), paint = pow(saturate(own), 2.2) + 0.01;
+    float shade = luminance(paint);
+    float3 on = mix(float3(1.0), paint / shade, 0.3) * (0.2 + sqrt(shade));
+    return pow(1.0 - (1.0 - under) * exp(-body_rim_colour(on * o.colour) * rim), 1.0 / 2.2);
 }
 
 // How much light a surface as rough as `rough` throws back from `to_light` toward the viewer (GGX, its

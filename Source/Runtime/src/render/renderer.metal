@@ -63,13 +63,18 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 // The rim light where it goes by the surface (`back_light`): how much of it.
 #define RIM_TURNED 0.7
 // The light at each pixel, the materials and the place's colour (render/model_light.rs, `Look`).
-struct Look { float4 on; float4 light; float4 up; float4 steps[3]; float4 place; };
+#define SHINES 3
+struct Look { float4 on; float4 light; float4 up; float4 steps[3]; float4 place; float4 shines[SHINES]; float4 shine_colours[SHINES]; };
 struct Shading { uint textured; uint blend; uint specular; uint texture_alpha; float4 fill; float4 outline; float4 light; float4 feet; float4 scale; float4 legs[LEG_COLUMNS * LEG_ROWS]; float4 rim; float4 rim_from; uint4 flame; uint4 flame_fades; float4 flame_across; float4 flame_along; float4 flame_line; uint4 mist; float4 finer; Look look; };
 struct Out;
 static float3 model_light(float3 c, Out in, constant Shading &s, texture2d<uint> outlines, texture2d<float> slopes, texture2d<float> surfaces, thread float4 &edge);   // model_light.metal
 static float back_light(constant Shading &s, float3 n);
 static float body_rim_width(constant Shading &s, float3 at);
 static float body_rim_high(constant Shading &s, float3 at);
+struct Shone { float3 to; float3 colour; float share; float strong; };
+static Shone shone_on(constant Shading &s, float3 at, float around);
+static float shone_dark(Shone o, float3 n);
+static float3 shone_rim(Shone o, float3 c, float3 own, float3 n, float near);
 static float3 body_rim(constant Shading &s, float3 c, float3 own, float3 rim, float high, float3 n, float near, float far);
 static float3 fire_laid(float3 behind, float3 glow, float2 through);    // fire.metal
 // The moon's, of the clouds' rays (`fragment_apply_light`).
@@ -229,6 +234,12 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
     if (any(s.look.on.xyz > 0.0)) c.rgb = model_light(c.rgb, in, s, outlines, slopes, surfaces, edge);
     if (s.specular != 0) c.rgb += in.specular.rgb;
     c.rgb = s.light.w != 0.0 ? light * 0.5 : c.rgb * light;
+    // A strong light of an attack or a fire close by: against it the side turned away is dark.
+    Shone shone = { float3(0.0), float3(0.0), 0.0, 0.0 };
+    if (s.look.on.x > 0.0 && s.look.shine_colours[0].w > 0.0) {
+        shone = shone_on(s, in.position.xyz, luminance(pow(s.light.rgb, 2.2)));
+        if (s.light.w == 0.0) c.rgb *= shone_dark(shone, edge.xyz);
+    }
     if (s.scale.z != 0.0) {
         // Less on the legs by how much darker than the body they are (`light`, here linear), as on a leg
         // standing in a hard shadow. For the shadow the whole figure stands in, `rim` is dimmed
@@ -245,13 +256,18 @@ fragment Shaded fragment_3d(Out in [[stage_in]], texture2d<float> tex [[texture(
         // With the light at each pixel, by how the surface is turned; the outline only tells folds inside the body from its edge.
         bool turned = s.look.on.x > 0.0;
         if (turned && (uint(s.look.up.w) & 1) != 0) {
-            rim = s.rim.rgb * shade;
+            rim = s.rim.rgb * shade * (1.0 - 0.9 * shone.share);
             float tall = body_rim_high(s, in.position.xyz);
             bool some = tall > 0.0 && any(rim > 0.0);
             float wide = body_rim_width(s, in.position.xyz) / max(s.rim_from.z, 1e-3);
             float near = some ? rim_light(s, outlines, in.position.xyz, s.rim_from.xy, wide, 1.0) : 0.0;
             float far = some ? rim_light(s, outlines, in.position.xyz, -s.rim_from.xy, wide, 1.0) : 0.0;
             c.rgb = body_rim(s, c.rgb, own, rim, tall, edge.xyz, near, far);
+            // Then its light is the main rim, on its own side.
+            if (tall > 0.0 && shone.share > 0.01 && s.rim.w > 0.0 && s.rim_from.z > 0.0) {
+                float2 from = normalize(float2(shone.to.x, -shone.to.y) + 1e-5);
+                c.rgb = shone_rim(shone, c.rgb, own, edge.xyz, s.rim.w * tall * rim_light(s, outlines, in.position.xyz, from, wide, 1.0));
+            }
         } else {
             float lit_side = turned ? back_light(s, edge.xyz) * edge.w : 0.0;
             rim *= high;

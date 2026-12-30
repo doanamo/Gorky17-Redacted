@@ -20,6 +20,10 @@ const LIGHT: [f32; 3] = [-0.45, 0.75, 0.5];
 /// world's differ from location to location): an eighth of a person's height.
 const REACH: f32 = 3.2;
 const PERSON: f32 = 27.0;
+/// How many lights of attacks and fire fall on a body at once (model_light.metal's too), and how far beside its feet (metres) one goes from
+/// being within it to being on a side of it.
+const SHINES: usize = 3;
+const WITHIN: (f32, f32) = (0.3, 0.8);
 
 /// How the camera shows the world.
 #[derive(Clone, Copy)]
@@ -99,6 +103,10 @@ pub struct Look {
     steps: [Vector4; 3],
     /// The place's colour, as bright as white; its last 1 for the monsters' wet flesh.
     place: Vector4,
+    /// The strongest lights of attacks and fire on the body (`shines`): where, from its feet in the viewer's axes, and 1 / their reach;
+    /// their colour with their strength, and a metre.
+    shines: [Vector4; SHINES],
+    shine_colours: [Vector4; SHINES],
 }
 
 /// Whether models need any of it.
@@ -122,6 +130,7 @@ pub fn look(light: &crate::render::scenery_light::Light, number: u32, smooth: bo
     let [r, g, blue] = light.place;
     let [across, down, deep] = view.steps;
     let with = |[x, y, z]: [f32; 3], w: f32| [x, y, z, w];
+    let (shines, shine_colours) = shines(light, &view);
     let steps = [with(across, view.perspective as u32 as f32), with(down, light.feet_depth), with(deep, light.middle)];
     Look {
         on: [share(s.model_light, s.model_light_strength), share(materials, s.model_materials_strength), share(s.place_colour && r + g + blue > 0.0, s.place_colour_strength), number as f32],
@@ -129,6 +138,8 @@ pub fn look(light: &crate::render::scenery_light::Light, number: u32, smooth: bo
         up: [a, b, c, (smooth as u32 + 2 * s.model_light_debug) as f32],
         steps,
         place: [r, g, blue, wet as u32 as f32],
+        shines,
+        shine_colours,
     }
 }
 
@@ -148,6 +159,31 @@ fn reach() -> f32 {
     let part = MESH_TRANSFORM.matrix().values();
     let across = [part[0], part[1], part[2]];
     REACH * dot(across, across).sqrt().max(1e-6)
+}
+
+/// The lights of attacks and fire a body takes over (`Look::shines`): the strongest at its middle. A body holds its own fire within it, which is on
+/// no side of it, and a shocked one its current.
+fn shines(light: &crate::render::scenery_light::Light, view: &View) -> ([Vector4; SHINES], [Vector4; SHINES]) {
+    let (mut places, mut colours) = ([[0.0; 4]; SHINES], [[0.0; 4]; SHINES]);
+    let lights = crate::render::effect_lights::shines();
+    let Some(ways) = Ways::now().filter(|_| !lights.is_empty()) else { return (places, colours) };
+    let feet = ways.at([light.feet[0], light.feet[1], light.feet_depth]);
+    let mut on: Vec<(f32, Vector4, Vector4)> = lights.iter().filter(|l| l.of.is_none() || l.of != light.outline).filter_map(|l| {
+        let way: [f32; 3] = std::array::from_fn(|i| l.at[i] - feet[i]);
+        let aside = way[0].hypot(way[2]) / l.metre;
+        let free = ((aside - WITHIN.0) / (WITHIN.1 - WITHIN.0)).clamp(0.0, 1.0);
+        let far = aside.hypot(way[1] / l.metre - 1.0);
+        let ends = (1.0 - (far * l.metre / l.reach).powi(2)).max(0.0);
+        let strong = free * l.colour.iter().copied().fold(0.0, f32::max) * ends * ends / (0.6 + 0.4 * far * far);
+        let [x, y, z] = view.seen(way);
+        let [r, g, b] = l.colour.map(|c| c * free);
+        (strong > 0.004 && [x, y, z].iter().all(|v| v.is_finite())).then_some((strong, [x, y, z, 1.0 / l.reach], [r, g, b, l.metre]))
+    }).collect();
+    on.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (i, (_, place, colour)) in on.into_iter().take(SHINES).enumerate() {
+        (places[i], colours[i]) = (place, colour);
+    }
+    (places, colours)
 }
 
 /// The way to the light that shades the object being drawn, in the viewer's axes.

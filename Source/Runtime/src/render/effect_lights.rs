@@ -11,6 +11,8 @@
 //! and how the surface faces it. The two strongest lights throw shadows (`Slots`): each has a cube of depths
 //! around it with this frame's casters in it, and the painted scenery blocks it by its depths. All is counted in metres (`Ways::sides`), as a battle's camera stretches its axes.
 //!
+//! The bodies also turn dark on the side away from a strong light near them, and have its rim (`shines`, model_light.metal).
+//!
 //! In battles only: a walk's world is flattened. `--no-effect-lights`, `--effect-light-strength`
 //! (Runtime/Light.md, "Light from attacks and fire").
 
@@ -103,6 +105,17 @@ impl Placed {
     }
 }
 
+/// A light as the bodies drawn in the next frame see it (model_light.rs): where in the world, its colour with its
+/// strength, how far it reaches and what a metre is there, and whose body it is of.
+#[derive(Clone, Copy, Debug)]
+pub struct Shine {
+    pub at: Vector,
+    pub colour: [f32; 3],
+    pub reach: f32,
+    pub metre: f32,
+    pub of: Option<WorldObject>,
+}
+
 /// Which lights have the cubes: each cube's light, and how much of its shadow shows.
 #[derive(Clone, Copy, Default, Debug)]
 struct Slots([Option<(Vector, f32)>; CUBES]);
@@ -151,6 +164,7 @@ struct State {
 }
 
 thread_local! {
+    static SHINES: RefCell<Vec<Shine>> = const { RefCell::new(Vec::new()) };
     static STATE: RefCell<State> = RefCell::new(State::default());
 }
 
@@ -314,8 +328,17 @@ fn place(l: &Light, view: View, metres: Vector, size: [f32; 2]) -> Option<Placed
     placed.at.iter().all(|v| v.is_finite()).then_some(placed)
 }
 
+/// The lights the last frame had, for the bodies: they are drawn before this frame's are known.
+pub fn shines() -> Vec<Shine> {
+    if !here() {
+        return Vec::new();
+    }
+    SHINES.with_borrow(Vec::clone)
+}
+
 /// The frame's lights over its scene (render/shadows/penumbra.rs, `upload`), after the shadows and before the mist.
 pub fn pass() {
+    SHINES.with_borrow_mut(Vec::clear);
     if !here() {
         return;
     }
@@ -329,6 +352,12 @@ pub fn pass() {
         return;
     }
     let view = View::now();
+    SHINES.with_borrow_mut(|s| {
+        s.extend(lit.iter().filter_map(|l| place(l, view, metres, ways.size()).map(|p| (l, p))).map(|(l, p)| {
+            let metre = tall() / METRES_TALL;
+            Shine { at: ways.world(std::array::from_fn(|k| p.at[k] * metres[k])), colour: l.colour.map(|c| c * strength), reach: p.reach * metre, metre, of: l.shocked }
+        }));
+    });
     let mut placed: Vec<Placed> = lit.iter().filter_map(|l| place(l, view, metres, ways.size())).collect();
     placed.sort_by(|a, b| b.strength().total_cmp(&a.strength()));
     placed.truncate(MOST);

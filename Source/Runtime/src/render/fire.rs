@@ -654,6 +654,13 @@ impl Ways {
         Some([(x + 1.0) * 0.5 * self.size[0], (1.0 - y) * 0.5 * self.size[1], -c[2] * SCREEN_DEPTH])
     }
 
+    /// The place in the world of a point on screen (game pixels) at a depth there.
+    pub fn at(&self, [x, y, depth]: [f32; 3]) -> Vector {
+        let far = -depth / SCREEN_DEPTH;
+        let across = if self.flat { 1.0 } else { far } / self.scale;
+        self.world([(2.0 * x / self.size[0] - 1.0) * across, (1.0 - 2.0 * y / self.size[1]) * across, far])
+    }
+
     /// How long `l` of the world is along each of the camera's axes (a battle's camera stretches them unlike).
     pub fn sides(&self, l: f32) -> Vector {
         std::array::from_fn(|r| l * length([self.matrix[3 * r], self.matrix[3 * r + 1], self.matrix[3 * r + 2]]))
