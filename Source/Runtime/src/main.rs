@@ -73,6 +73,9 @@
 //!   --scenery-pictures <folder>  Metal (a study): the locations' scenery, animated too, from
 //!                      pictures upscaled outside the game, where the folder has one; where not, the scenery's own
 //!                      colours are written there to make it from (render/scenery_pictures.rs)
+//!   --scenery-model <file>  Metal (a study): the locations' scenery upscaled by the model
+//!                      4xNomosWebPhoto_RealPLKSR, its safetensors file, each time a location
+//!                      loads, which waits for it (render/nomos.rs)
 //!   --headless         a --background run that leaves the 3D models out of the picture, by far the
 //!                      most of its work (the Software Renderer draws the rest): for what the log
 //!                      answers. The game plays the same, frame for frame (testing/light_picture.rs)
@@ -497,6 +500,8 @@ pub struct State {
     pub dump_textures: Option<std::path::PathBuf>,
     /// --scenery-pictures FOLDER: a study (render/scenery_pictures.rs): scenery upscaled outside the game.
     pub scenery_pictures: Option<std::path::PathBuf>,
+    /// --scenery-model FILE: a study (render/nomos.rs): scenery upscaled by a model while a location loads.
+    pub scenery_model: Option<std::path::PathBuf>,
     /// --log-objects FIRST-LAST: a study, the objects' changed fields per drawing (testing/studies.rs).
     pub log_objects: Option<(u64, u64)>,
     /// --no-keep-chest-ammo: ammo taken from a chest is lost when the hero has no stack of it, as in
@@ -928,7 +933,7 @@ fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::Pat
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--vignette-strength", "--film-grain-strength", "--effect-light-strength", "--bloom-strength", "--colour-grade-strength", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--walk-speed", "--stun-gun-recharge", "--medusa-stun-recharge", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--refresh-rate", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--scenery-pictures", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--quit-after-script", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-detail-strength", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--cloud-shadow-debug", "--ground-mist-debug", "--rim-light-strength", "--cloud-shadow-strength", "--god-ray-strength", "--ground-mist-strength", "--fire-quality", "--floating-dust-strength", "--object-motion-blur-strength", "--object-motion-blur-debug", "--depth-of-field-strength", "--depth-of-field-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--original-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--vignette-strength", "--film-grain-strength", "--effect-light-strength", "--bloom-strength", "--colour-grade-strength", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--walk-speed", "--stun-gun-recharge", "--medusa-stun-recharge", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--refresh-rate", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--dump-textures", "--scenery-pictures", "--scenery-model", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--quit-after-script", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-detail-strength", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--cloud-shadow-debug", "--ground-mist-debug", "--rim-light-strength", "--cloud-shadow-strength", "--god-ray-strength", "--ground-mist-strength", "--fire-quality", "--floating-dust-strength", "--object-motion-blur-strength", "--object-motion-blur-debug", "--depth-of-field-strength", "--depth-of-field-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--original-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !option_values.contains(i)).map(|(_, a)| a.clone());
     let root = match &exe {
         Some(exe) => {
@@ -1403,6 +1408,7 @@ fn game() {
         log_slivers: flag("--log-slivers"),
         dump_textures: value("--dump-textures").map(std::path::PathBuf::from),
         scenery_pictures: value("--scenery-pictures").map(std::path::PathBuf::from),
+        scenery_model: value("--scenery-model").map(std::path::PathBuf::from),
         log_objects: value("--log-objects").and_then(|v| testing::studies::parse_range(&v)),
         original_chests: !on("--keep-chest-ammo"),
         pulsing_empty_chests: !on("--steady-empty-chests"),

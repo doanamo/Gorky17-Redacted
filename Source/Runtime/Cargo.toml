@@ -48,6 +48,12 @@ cpal = "0.18"
 ab_glyph = "0.2"
 # Deflate for PNG screenshots (display.rs); already in Cargo.lock through save_file.
 miniz_oxide = "0.8"
+# The model that upscales the scenery (render/nomos.rs), on the GPU of any system. Without its tuning
+# ("autotune") the convolutions are many times slower.
+burn = { version = "0.22.1", default-features = false, features = ["std", "wgpu", "autotune", "fusion"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+burn = { version = "0.22.1", default-features = false, features = ["metal"] }
 
 # Line numbers in the stack of a crash report (crash_report.rs): line tables only, so the code
 # is the same as without them.

@@ -30,6 +30,7 @@ pub mod deband;
 // Unsafe: Metal (objc2 bindings).
 #[allow(unsafe_code)]
 pub mod scenery_detail;
+pub mod nomos;
 pub mod scenery_pictures;
 pub mod shadows;
 pub mod scenery_light;

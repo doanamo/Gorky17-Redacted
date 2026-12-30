@@ -231,6 +231,13 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     picture where it changes nothing; how far it differs is its shape. That way unchanged parts neither show a seam nor
     flicker. In the original's art `01_port`'s fire at 1504, 606 lies about 3 pixels beside the map: sharper pictures
     show the edges of its rectangle more.
+  - **In the game itself** (`--scenery-model FILE`, `nomos.rs`): the same network in Burn, on Metal here and through wgpu
+    on other systems, from the author's safetensors file, each time a location loads. Its result is Core ML's to within
+    2 of 255. But it takes about six times as long as Core ML on the same GPU (through wgpu's own shaders ten times),
+    nearly all in the convolutions, so a large location's load waits for a minute. Without Burn's `autotune` feature it
+    uses its plainest convolution, many times slower still; with it, each start of the game first tries out the ways to
+    compute each kind of layer. The group normalization works on a whole tile, so a tile's size and place change its
+    result a little: a part made again must use the map's own tiles.
   - **Apple's low-latency scaler** (VideoToolbox, macOS 26) is softer than MetalFX, with stair-steps and halos.
 - **Kept the game's blits:** F1's original look and the Software Renderer (the original's way, on the CPU),
   `--no-skip-empty-locks`, the zoom with `--no-sharp-zoom`, the camera's row spans (`+0x40`, set by nothing seen), and
