@@ -31,4 +31,5 @@ fi
 game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
 test -x Build/Game || { echo "ReproWeapons: Build/Game missing: run Source/Build.sh first" >&2; exit 1; }
 rm -rf Build/Repro/Saves  # this run's own saves, never the player's
+Tools/ShareUpscalerCache.sh Build/Repro/Saves "$@"
 exec Build/Game --skip-videos --saves Build/Repro/Saves --level 01__port_bulldozer --repair-items "$actions" ${args[@]+"${args[@]}"} --game-folder "$game"

@@ -10,7 +10,7 @@
 #   (both: no window, focus or sound, for unattended repros while the user works on; --headless
 #   draws no models: Docs/Testing.md, "Game runs")
 # Game options go to the program (main.rs). Input frames are deterministic-run frames; without
-# --deterministic the game runs in real time in its window, where you can play on.
+# --deterministic the game runs in real time in its window, where you can play on (with the player's upscaled assets).
 # INPUT=file: another input script that starts the same way (default Battle.txt; WideBattleStep.txt).
 # Needs the built program (Build.sh: Build/Game) and the game folder chosen in the launcher.
 # The save is kept in Build/Repro/NewGameSave (each checkout makes its own; never in Saves/, the player's); every
@@ -46,6 +46,7 @@ fi
 
 rm -rf Build/Repro/Saves
 Tools/CopySave.sh "$KEPT" 1 Build/Repro/Saves
+Tools/ShareUpscalerCache.sh Build/Repro/Saves "$@"
 # An unattended run's script clicks at fixed places of the picture, also after a hero is selected or
 # walks: the original's camera unless asked for (the first of two switches counts).
 fixed=()

@@ -12,7 +12,7 @@
 #           (also from a worktree), the battle the player fought last
 #   POINT   `start`, `Nh` or `N heroes`, `Ne` or `N enemies`, `last h`, `last e` or `last`
 #   --then  quit (default; exit code 0, 3 when an action failed) or play (hand the battle over:
-#           the game runs in its window, not in the background)
+#           the game runs in its window, not in the background, with the player's upscaled assets)
 #   --resync  restore each recorded snapshot as its point is reached (after code changes)
 #   e.g. "I had a problem in the last enemies' turn":
 #        Source/Verify/Repro/ReplayBattle.sh latest --from "last enemies" > Build/Logs/Replay.txt 2>&1
@@ -79,5 +79,6 @@ fi
 [ $settings_given = no ] && options+=(--settings "$work/Replay/Settings.ini")
 [ $headless = yes ] && mode=--headless
 [ $then_play = no ] && options+=($mode)
+Tools/ShareUpscalerCache.sh "$work/Saves" "${options[@]}"
 
 exec "$P" --skip-videos --saves "$work/Saves" --replay "$work/Replay" ${start[@]+"${start[@]}"} "${options[@]}" --game-folder "$game"
