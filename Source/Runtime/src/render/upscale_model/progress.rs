@@ -1,4 +1,4 @@
-//! How much of the game is upscaled, for the main menu's label (version_label.rs): of the pictures in the list of all, those of the
+//! How much of the game is upscaled, for the menu's label (version_label.rs): of the pictures in the list of all, those of the
 //! kinds that are on, as the launcher's Upscaler tab counts them. The files are looked at once for each list
 //! read (soon.rs), then each picture is counted as it is kept (queue.rs).
 

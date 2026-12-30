@@ -3,9 +3,9 @@
 //! comparison_shots.rs; in the game's language, text_localization.txt) and the version ("v0.1") in the bottom
 //! right corner of the menu screen (the
 //! main menu, its submenus and the Escape menu), so the port and its version show in full screen
-//! too, where the window's title bar does not. In the main menu, not the Escape menu, a line above the look tells how much
-//! the AI upscaler has made ("upscaling assets - 610 of 1495", or "assets upscaled - …" while it rests), until all
-//! is made (upscale_model/progress.rs).
+//! too, where the window's title bar does not. A line above the look tells how much the AI upscaler has made
+//! ("upscaling assets - 610 of 1495 - 40%", or "assets upscaled - …" while it rests), until all is made
+//! (upscale_model/progress.rs).
 //!
 //! Drawn as the menu draws its items: first the shadow (the text in white with blend mode 3,
 //! which darkens, at the point moved away from the mouse as `menu_shadow_offset`, `f_00416270`,
@@ -21,12 +21,11 @@
 //! quad `draw_menu_text` gives `draw_sprite` for "i" is kept instead of drawn (`capture`, from the
 //! hook), then only its top part, the dot, is drawn, moved down onto the letters' line (a dot) or
 //! to the middle of the small letters and stretched wide (a dash). F is the font's "l" with two
-//! such bars (the font's "f" reads as a long s).
+//! such bars (the font's "f" reads as a long s). The percent sign is two small "o"s with a row of dots between them.
 
 use bridge::canvas::{MenuFont, draw_menu_text, menu_text_width};
 use bridge::input::{MOUSE_X, MOUSE_Y};
 use bridge::menu::{MENU_SHADOW_LIMIT, MENU_SHADOW_STRENGTH};
-use bridge::program::CURRENT_LEVEL;
 use bridge::renderer::{BLEND_ADD, BLEND_SHADOW, pop_blend_mode, renderer_is_software, push_blend_mode, set_blend_mode};
 use bridge::sprites::draw_sprite;
 use bridge::with_game_str;
@@ -69,6 +68,18 @@ const F_TOP_STRETCH: f32 = 4.5;
 const F_MID_STRETCH: f32 = 3.5;
 const F_EXTRA: f32 = 6.0;
 const F_SPACE: f32 = 2.0;
+/// A percent sign: the font's "o", `RING` times as large, at the upper left and the lower right, `RINGS_APART` to each side of the middle, and
+/// `SLASH` dots, `SLASH_DOT` times as wide, from the lower left to the upper right. The "o" lies between `RING_TOP` and `LINE_END` of its
+/// quad's height; a digit starts at `HIGH`.
+const RING: f32 = 0.68;
+const RINGS_APART: f32 = 4.5;
+const RING_TOP: f32 = 0.33;
+const LINE_END: f32 = 0.67;
+const HIGH: f32 = 0.13;
+const SLASH: usize = 10;
+const SLASH_DOT: f32 = 0.9;
+const SLASH_WIDE: f32 = 6.0;
+const PERCENT_WIDTH: f32 = 19.0;
 
 /// While set, `draw_sprite` (hooks.rs) keeps its quad in `QUAD` instead of drawing it.
 static CAPTURE: AtomicBool = AtomicBool::new(false);
@@ -104,16 +115,17 @@ fn width(font: MenuFont, text: &[u8], scale: f32) -> f32 {
     with_game_str(text, |text| menu_text_width(font, text) as f32 * scale)
 }
 
-/// A piece of a label: text, a dot, a dash or a capital F, centred on x.
+/// A piece of a label: text, a dot, a dash, a capital F or a percent sign, centred on x.
 enum Piece {
     Text(f32, Vec<u8>),
     Dot(f32),
     Dash(f32),
     CapitalF(f32),
+    Percent(f32),
 }
 
-/// The pieces of `text` (in the game's code page) from x 0, each "." a dot, each "-" a dash and
-/// each "F" a capital F, and the whole width.
+/// The pieces of `text` (in the game's code page) from x 0, each "." a dot, each "-" a dash,
+/// each "F" a capital F and each "%" a percent sign, and the whole width.
 fn layout(font: MenuFont, text: &[u8]) -> (Vec<Piece>, f32) {
     let mark = width(font, b"i", SCALE) * 0.5;
     let space = width(font, b"a a", SCALE) - width(font, b"aa", SCALE);
@@ -131,7 +143,7 @@ fn layout(font: MenuFont, text: &[u8]) -> (Vec<Piece>, f32) {
     let mut bytes = text.iter().copied().peekable();
     while let Some(c) = bytes.next() {
         match c {
-            b'.' | b'-' | b'F' => {
+            b'.' | b'-' | b'F' | b'%' => {
                 // The spaces before a dash or an F, and after a dash, are laid out here (`DASH_ROOM`,
                 // `F_SPACE`).
                 let mut spaces = 0;
@@ -148,6 +160,7 @@ fn layout(font: MenuFont, text: &[u8]) -> (Vec<Piece>, f32) {
                 let (w, piece): (f32, fn(f32) -> Piece) = match c {
                     b'.' => (dot, Piece::Dot),
                     b'-' => (dash, |x| Piece::Dash(x - DASH_LEFT)),
+                    b'%' => (PERCENT_WIDTH, Piece::Percent),
                     _ => (capital_f, Piece::CapitalF),
                 };
                 pieces.push(piece(x + w / 2.0));
@@ -182,6 +195,20 @@ fn draw_capital_f(font: MenuFont, x: f32, y: f32, level: u32) {
     }
 }
 
+/// Draws a percent sign centred on x at y.
+fn draw_percent(font: MenuFont, x: f32, y: f32, level: u32) {
+    for (side, glyph, end) in [(-1.0, RING_TOP, HIGH), (1.0, LINE_END, LINE_END)] {
+        let Some((qx, qy, w, h, colour, u0, v0, u1, v1, flag)) = letter(font, b"o", x + side * RINGS_APART, y, level) else { return };
+        let (wide, high) = ((w as f32 * RING).round() as i32, (h as f32 * RING).round() as i32);
+        let top = qy as f32 + h as f32 * (end - glyph * RING);
+        draw_sprite(qx + (w - wide) / 2, top.round() as i32, wide, high, colour, u0, v0, u1, v1, flag);
+    }
+    for i in 0..SLASH {
+        let up = i as f32 / (SLASH - 1) as f32;
+        draw_dot(font, x + (up - 0.5) * SLASH_WIDE, y, level, SLASH_DOT, LINE_END - DOT_MIDDLE + (HIGH - LINE_END) * up);
+    }
+}
+
 /// The shadow's move for a text centred at (x, y): as `menu_shadow_offset`, away from the mouse.
 fn shadow_offset(x: f32, y: f32) -> (f32, f32) {
     let (strength, limit) = (MENU_SHADOW_STRENGTH.get(), MENU_SHADOW_LIMIT.get());
@@ -211,6 +238,7 @@ fn draw_label(font: MenuFont, text: &[u8], left: f32, y: f32, right: bool) {
                 Piece::Dot(x) => draw_dot(font, x0 + x, y, level, 1.0, DOT_DROP),
                 Piece::Dash(x) => draw_dot(font, x0 + x, y, level, DASH_STRETCH, DASH_DROP),
                 Piece::CapitalF(x) => draw_capital_f(font, x0 + x, y, level),
+                Piece::Percent(x) => draw_percent(font, x0 + x, y, level),
             }
         }
     }
@@ -230,9 +258,9 @@ pub fn draw() {
     let words = &crate::state().texts;
     let look = words.get(original_look::drawn().text());
     draw_label(font, &[look, b" - ", words.get("look_key")].concat(), MARGIN, Y, false);
-    if let Some((made, all, works)) = upscale_model::progress::left().filter(|_| CURRENT_LEVEL.get().is_none()) {
+    if let Some((made, all, works)) = upscale_model::progress::left() {
         let what = words.get(if works { texts::UPSCALING_ASSETS } else { texts::ASSETS_UPSCALED });
-        let count = [made.to_string().as_bytes(), b" ", words.get(texts::OF), b" ", all.to_string().as_bytes()].concat();
+        let count = [made.to_string().as_bytes(), b" ", words.get(texts::OF), b" ", all.to_string().as_bytes(), b" - ", format!("{}%", made * 100 / all).as_bytes()].concat();
         draw_label(font, &[what, b" - ", &count].concat(), MARGIN, Y - LINE, false);
     }
     draw_label(font, format!("v{}", settings::VERSION).as_bytes(), frame_width as f32 - MARGIN, Y, true);

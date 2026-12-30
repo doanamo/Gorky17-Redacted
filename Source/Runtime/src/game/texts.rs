@@ -45,7 +45,7 @@ pub const QUICK_NONE: &str = "quick_none";
 /// The captions under the opening cinematic and on arrival in the port (render/caption.rs).
 pub const CAPTION_RUSSIA: &str = "caption_russia";
 pub const CAPTION_POLAND: &str = "caption_poland";
-/// The main menu's line on the AI upscaler: while it works, while it rests, and between the two numbers (version_label.rs).
+/// The menu's line on the AI upscaler: while it works, while it rests, and between the two numbers (version_label.rs).
 pub const UPSCALING_ASSETS: &str = "upscaling_assets";
 pub const ASSETS_UPSCALED: &str = "assets_upscaled";
 pub const OF: &str = "of";
