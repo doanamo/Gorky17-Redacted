@@ -35,6 +35,8 @@ const WAITING: usize = 300;
 enum Task {
     List,
     Fill,
+    /// Only what would be made soon in each location, for the reader (soon.rs).
+    Plan,
 }
 
 static TASK: OnceLock<Task> = OnceLock::new();
@@ -44,9 +46,15 @@ pub fn set_task(task: &str) -> bool {
     let task = match task {
         "list" => Task::List,
         "fill" => Task::Fill,
+        "plan" => Task::Plan,
         _ => return false,
     };
     TASK.set(task).is_ok()
+}
+
+/// Whether this run only tells the plans.
+pub fn tells_plans() -> bool {
+    TASK.get() == Some(&Task::Plan)
 }
 
 /// Whether this is such a run.
@@ -55,7 +63,7 @@ pub fn runs() -> bool {
 }
 
 /// The files of the game's archive dat/`folder`/`name`.
-fn archive(folder: &str, name: &str) -> Option<Archive> {
+pub fn archive(folder: &str, name: &str) -> Option<Archive> {
     let path = crate::game_files().join("dat").join(folder).join(name);
     Archive::open(&path).map_err(super::warn).ok()
 }
@@ -80,7 +88,7 @@ fn solid_texture(file: &[u8]) -> Option<((usize, usize), Vec<u32>)> {
         "p8" => {
             let (entries, texels) = rest.split_at_checked(1024)?;
             rest = texels;
-            entries.as_chunks::<4>().0.iter().map(|e| u32::from_be_bytes(*e) & 0xff_ffff).collect()
+            entries.as_chunks::<4>().0.iter().map(|e| u32::from_be_bytes(*e) & !0xff00_0000).collect()
         }
         // The 3Dfx's compressed colours: a texel is a brightness of 16 (4 bits) and one of four of two colour differences (2 bits
         // each); the table: the brightnesses, then the differences' red, green and blue.
@@ -115,10 +123,10 @@ pub fn loaded_textures() -> HashSet<String> {
     (0..bridge::renderer::TEXTURE_SLOT_COUNT).filter_map(crate::render::text_edges::slot_name).map(|n| base(&n)).collect()
 }
 
-/// The names of the textures the models' files in `other` give.
-fn model_textures(other: &mut Archive) -> HashSet<String> {
+/// The names of the textures the models' files in `other` give, of the `wanted` ones.
+fn model_textures(other: &mut Archive, wanted: impl Fn(&str) -> bool) -> HashSet<String> {
     let mut names = HashSet::new();
-    for file in other.names().iter().filter(|n| n.ends_with(".msh")) {
+    for file in other.names().iter().filter(|n| n.ends_with(".msh") && wanted(n)) {
         let Ok(data) = other.read(file) else { continue };
         let text = data.to_ascii_lowercase();
         for end in text.windows(4).enumerate().filter(|(_, w)| w == b".3df").map(|(i, _)| i + 4) {
@@ -131,7 +139,14 @@ fn model_textures(other: &mut Archive) -> HashSet<String> {
 
 /// The names of every model's textures.
 pub fn all_model_textures() -> HashSet<String> {
-    archive("common", "other.dat").map(|mut a| model_textures(&mut a)).unwrap_or_default()
+    archive("common", "other.dat").map(|mut a| model_textures(&mut a, |_| true)).unwrap_or_default()
+}
+
+/// The textures of the models of these names.
+pub fn textures_of_models(models: &HashSet<String>) -> Vec<(String, Source)> {
+    let Some(mut other) = archive("common", "other.dat") else { return Vec::new() };
+    let names = model_textures(&mut other, |file| models.contains(base(file).trim_end_matches(".msh")));
+    textures(names)
 }
 
 /// What the finer picture of `source` is kept as.
@@ -149,7 +164,7 @@ pub fn textures(names: HashSet<String>) -> Vec<(String, Source)> {
     }
     let Some(mut other) = archive("common", "other.dat") else { return Vec::new() };
     let mut of_models = OF_MODELS.lock().unwrap_or_else(|e| e.into_inner());
-    let of_models = of_models.get_or_insert_with(|| model_textures(&mut other));
+    let of_models = of_models.get_or_insert_with(|| model_textures(&mut other, |_| true));
     let files: Vec<_> = other.names().into_iter().filter(|n| n.ends_with(".3df")).filter(|n| of_models.contains(&base(n)) && names.contains(&base(n))).collect();
     let source = |file: String| {
         let (size, texels) = solid_texture(&other.read(&file).ok()?)?;
@@ -217,7 +232,7 @@ pub fn small_pictures(soon: bool) -> Vec<(Kind, Source)> {
 }
 
 /// The game's locations: the folders of its `dat`.
-fn locations() -> Vec<String> {
+pub fn locations() -> Vec<String> {
     let folders = std::fs::read_dir(crate::game_files().join("dat")).into_iter().flatten().flatten();
     let is_one = |folder: &Path| folder.join("sprite.dat").is_file() && folder.join("other.dat").is_file();
     let mut names: Vec<_> = folders.filter(|f| is_one(&f.path())).map(|f| f.file_name().to_string_lossy().into_owned()).filter(|n| !n.eq_ignore_ascii_case("common")).collect();
@@ -246,7 +261,7 @@ impl Run {
         }
         self.pictures.push(Picture { kind, location: location.into(), stem, tiles: tiles.count(), side: tiles.side });
         if self.task == Task::Fill {
-            finer::ask_to_keep(kind, name, source, set, self.counter.one());
+            finer::ask_to_keep(kind, name, source, set, Some(self.counter.one()), None);
             while self.counter.left() > WAITING {
                 std::thread::sleep(Duration::from_millis(50));
             }

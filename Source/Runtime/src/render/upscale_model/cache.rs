@@ -141,6 +141,12 @@ pub fn strips(bytes: &[u8], (w, h): (usize, usize), mut f: impl FnMut(usize, &[u
     Some(())
 }
 
+/// A strip `pack_strip` packed, of `rows` rows.
+pub fn unpacked(w: usize, rows: usize, packed: &[u8]) -> Option<Vec<u32>> {
+    let mut strip = vec![0; w * rows];
+    unpack_strip(w, packed, &mut strip).map(|_| strip)
+}
+
 fn unpack_strip(w: usize, packed: &[u8], strip: &mut [u32]) -> Option<()> {
     let differences = miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(packed, strip.len() * 3).ok()?;
     if differences.len() != strip.len() * 3 {

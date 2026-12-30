@@ -388,15 +388,18 @@ static float2 map_point(constant Plane &p, float2 game) { return p.camera + game
 static bool on_map(constant Plane &p, float2 at) { return all(at >= -p.past) && all(at <= p.map_size + p.past); }
 
 fragment float4 fragment_background_plane(Plain in [[stage_in]], constant Plane &p [[buffer(1)]],
-                                          constant float &finer_weight [[buffer(2)]],
-                                          texture2d<float> map [[texture(0)]], texture2d<float> finer [[texture(1)]]) {
+                                          constant float2 &finer_weight [[buffer(2)]],
+                                          texture2d<float> map [[texture(0)]], texture2d<float> finer [[texture(1)]],
+                                          texture2d<float> there [[texture(2)]]) {
     float2 game = in.position.xy * float2(GAME_W, 480.0) / p.size - p.shift;
     float2 at = map_point(p, game);
     if (any(game < p.clip_from) || any(game >= p.clip_to) || !on_map(p, at)) discard_fragment();
     constexpr sampler linear(filter::linear, address::clamp_to_edge);
     float3 c = map.sample(linear, at / p.map_size).rgb;
-    // The model's picture fading in (renderer.rs, `map_textures`).
-    if (finer_weight > 0.0) c = mix(c, finer.sample(linear, at / p.map_size).rgb, finer_weight);
+    // The model's picture fading in, or growing: then `there` has the weight of each 16 pixels' square (renderer.rs, `map_textures`).
+    float weight = finer_weight.x;
+    if (finer_weight.y > 0.0) weight *= there.sample(linear, at / 16.0 / float2(there.get_width(), there.get_height())).r;
+    if (weight > 0.0) c = mix(c, finer.sample(linear, at / p.map_size).rgb, weight);
     return float4(c, 1.0);
 }
 

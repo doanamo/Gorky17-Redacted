@@ -4,7 +4,9 @@
 //! What is asked for is looked up among the kept pictures on a thread of its own, and queued if it isn't there
 //! (queue.rs). A caller that no longer wants it drops it: it is made and kept all the same, for the next time.
 
-use super::{Kind, queue};
+use super::partly::Partly;
+use super::queue::{self, Ahead, Asked, Need, Wanted};
+use super::Kind;
 use super::tiles::Source;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -16,7 +18,7 @@ use std::time::{Duration, Instant};
 
 pub type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 
-const FADE: Duration = Duration::from_secs(2);
+pub const FADE: Duration = Duration::from_secs(2);
 const FADE_KEPT: Duration = Duration::from_millis(300);
 
 /// A finer picture asked for.
@@ -24,7 +26,18 @@ const FADE_KEPT: Duration = Duration::from_millis(300);
 pub struct Finer(Arc<Slot>);
 
 #[derive(Default)]
-pub struct Slot(OnceLock<Made>);
+pub struct Slot {
+    made: OnceLock<Made>,
+    /// A map's while it grows, and whole.
+    partly: OnceLock<Arc<Partly>>,
+}
+
+impl Slot {
+    /// There is a part of it, or more.
+    pub fn grows(&self, partly: &Arc<Partly>) {
+        let _ = self.partly.set(partly.clone());
+    }
+}
 
 struct Made {
     texture: Texture,
@@ -38,17 +51,22 @@ unsafe impl Sync for Made {}
 impl Finer {
     /// The picture, once it is there, and its weight against the usual one: 0 to 1.
     pub fn now(&self) -> Option<(&Texture, f32)> {
-        self.0.0.get().map(|m| (&m.texture, ramp(m.at, m.fade)))
+        self.0.made.get().map(|m| (&m.texture, ramp(m.at, m.fade)))
     }
 
     /// Whether it was only read.
     pub fn was_kept(&self) -> bool {
-        self.0.0.get().is_some_and(|m| m.fade == FADE_KEPT)
+        self.0.made.get().is_some_and(|m| m.fade == FADE_KEPT)
+    }
+
+    /// A map's parts, instead of `now`, if it was not there when it was asked for.
+    pub fn partly(&self) -> Option<&Arc<Partly>> {
+        self.0.partly.get()
     }
 }
 
 /// A fade's weight that began `at`: slow at both ends.
-fn ramp(at: Instant, fade: Duration) -> f32 {
+pub fn ramp(at: Instant, fade: Duration) -> f32 {
     let t = (at.elapsed().as_secs_f32() / fade.as_secs_f32()).min(1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -61,35 +79,37 @@ pub fn weight(at: Instant, kept: bool) -> f32 {
 /// Asks for `source` larger; `name` names its file. `set`: 0, or the number of the pictures shown only together, which are
 /// made one set after the other, after those of none (`next_set`). None where this kind isn't made finer.
 pub fn ask(kind: Kind, name: String, source: Source, set: u32) -> Option<Finer> {
-    if !super::on(kind) {
-        return None;
-    }
+    ask_for(kind, name, source, set, None)
+}
+
+/// The same for what is shown before any location: it comes first.
+pub fn ask_first(kind: Kind, name: String, source: Source) -> Option<Finer> {
+    ask_for(kind, name, source, 0, Some(Ahead { need: Need::Seen, order: 0, near: None }))
+}
+
+fn ask_for(kind: Kind, name: String, source: Source, set: u32, ahead: Option<Ahead>) -> Option<Finer> {
     let slot = Arc::new(Slot::default());
-    send(queue::Asked::new(kind, name, source, queue::Wanted::Shown(Arc::downgrade(&slot)), set))?;
+    send(Asked { kind, name, source, wanted: Wanted::Shown(Arc::downgrade(&slot)), set, ahead })?;
     Some(Finer(slot))
 }
 
-/// Asks for `source` only to have it made and kept, if it isn't yet; `left` goes once it is.
-pub fn ask_to_keep(kind: Kind, name: String, source: Source, set: u32, left: super::ahead::Left) {
-    if super::on(kind) {
-        send(queue::Asked::new(kind, name, source, queue::Wanted::Kept(left), set));
-    }
+/// Asks for `source` only to have it made and kept, if it isn't yet; `left` goes once it is. `ahead`: before the location shown now
+/// needs it.
+pub fn ask_to_keep(kind: Kind, name: String, source: Source, set: u32, left: Option<super::ahead::Left>, ahead: Option<Ahead>) {
+    send(Asked { kind, name, source, wanted: Wanted::Kept(left), set, ahead });
 }
 
-/// The same before anything needs it: it comes after all that is asked for otherwise.
-pub fn ask_ahead(kind: Kind, name: String, source: Source, set: u32, left: super::ahead::Left) {
-    if super::on(kind) {
-        send(queue::Asked::new(kind, name, source, queue::Wanted::Kept(left), set).ahead());
+fn send(asked: Asked) -> Option<()> {
+    if !super::on(asked.kind) {
+        return None;
     }
-}
-
-fn send(asked: queue::Asked) -> Option<()> {
-    static LOOK_UP: OnceLock<mpsc::Sender<queue::Asked>> = OnceLock::new();
+    static LOOK_UP: OnceLock<mpsc::Sender<Asked>> = OnceLock::new();
     let look_up = LOOK_UP.get_or_init(|| {
         let (send, asked) = mpsc::channel();
         queue::spawn("finer pictures", move || queue::look_up(asked));
         send
     });
+    queue::ASKED.fetch_add(1, Ordering::Relaxed);
     look_up.send(asked).ok()
 }
 
@@ -123,6 +143,35 @@ impl Uploader {
         let texture = crate::render::renderer::private_texture(&self.device, w, h, MTLTextureUsage::ShaderRead, levels).ok()?;
         Some(Upload { uploader: self, texture })
     }
+
+    /// Puts `colours` (0xAARRGGBB) into the rectangle (left, top, width, height) of `texture`'s level 0, which is BGRA 8 and private.
+    pub fn put(&self, texture: &Texture, [x, y, w, height]: [usize; 4], colours: &[u32]) -> Option<()> {
+        assert!(colours.len() == w * height && x + w <= texture.width() && y + height <= texture.height());
+        self.run(|blit| {
+            // SAFETY: the buffer is a copy of `colours`, as many as the rectangle has, which lies within level 0.
+            unsafe {
+                let buffer = self.device.newBufferWithBytes_length_options(NonNull::from(colours).cast(), size_of_val(colours), MTLResourceOptions::MTLResourceStorageModeShared)?;
+                blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                    &buffer, 0, w * 4, size_of_val(colours), MTLSize { width: w, height, depth: 1 }, texture, 0, 0, MTLOrigin { x, y, z: 0 },
+                );
+            }
+            Some(())
+        })
+    }
+
+    /// `work` done by the GPU, waited for.
+    fn run(&self, work: impl FnOnce(&ProtocolObject<dyn MTLBlitCommandEncoder>) -> Option<()>) -> Option<()> {
+        objc2::rc::autoreleasepool(|_| {
+            let commands = self.queue.commandBuffer()?;
+            let blit = commands.blitCommandEncoder()?;
+            let worked = work(&blit);
+            blit.endEncoding();
+            commands.commit();
+            // SAFETY: committed above.
+            unsafe { commands.waitUntilCompleted() };
+            worked
+        })
+    }
 }
 
 impl Upload<'_> {
@@ -130,16 +179,7 @@ impl Upload<'_> {
     pub fn rows(&self, y: usize, rows: &[u32]) -> Option<()> {
         let w = self.texture.width();
         let height = rows.len() / w;
-        self.run(|blit| {
-            // SAFETY: the buffer is a copy of `rows`; they lie within level 0, which is BGRA 8.
-            unsafe {
-                let buffer = self.uploader.device.newBufferWithBytes_length_options(NonNull::from(rows).cast(), size_of_val(rows), MTLResourceOptions::MTLResourceStorageModeShared)?;
-                blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
-                    &buffer, 0, w * 4, size_of_val(rows), MTLSize { width: w, height, depth: 1 }, &self.texture, 0, 0, MTLOrigin { x: 0, y, z: 0 },
-                );
-            }
-            Some(())
-        })
+        self.uploader.put(&self.texture, [0, y, w, height], rows)
     }
 
     /// The texture, once all rows are there.
@@ -150,28 +190,14 @@ impl Upload<'_> {
     /// All rows are there: the picture is handed to `slot`. `kept`: it was only read.
     pub fn finish(self, slots: &[Arc<Slot>], kept: bool) -> Option<()> {
         if self.texture.mipmapLevelCount() > 1 {
-            self.run(|blit| {
+            self.uploader.run(|blit| {
                 blit.generateMipmapsForTexture(&self.texture);
                 Some(())
             })?;
         }
         for slot in slots {
-            let _ = slot.0.set(Made { texture: self.texture.clone(), at: Instant::now(), fade: if kept { FADE_KEPT } else { FADE } });
+            let _ = slot.made.set(Made { texture: self.texture.clone(), at: Instant::now(), fade: if kept { FADE_KEPT } else { FADE } });
         }
         Some(())
-    }
-
-    /// `work` done by the GPU, waited for.
-    fn run(&self, work: impl FnOnce(&ProtocolObject<dyn MTLBlitCommandEncoder>) -> Option<()>) -> Option<()> {
-        objc2::rc::autoreleasepool(|_| {
-            let commands = self.uploader.queue.commandBuffer()?;
-            let blit = commands.blitCommandEncoder()?;
-            let worked = work(&blit);
-            blit.endEncoding();
-            commands.commit();
-            // SAFETY: committed above.
-            unsafe { commands.waitUntilCompleted() };
-            worked
-        })
     }
 }

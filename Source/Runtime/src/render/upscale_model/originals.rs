@@ -87,7 +87,7 @@ mod tests {
 
     #[test]
     fn a_location_comes_back_as_it_was() {
-        let colours = |n: usize, by: u32| Arc::new((0..n).map(|i| 0xff00_0000 | (i as u32).wrapping_mul(by) & 0xff_ffff).collect::<Vec<u32>>());
+        let colours = |n: usize, by: u32| Arc::new((0..n).map(|i| 0xff00_0000 | (i as u32).wrapping_mul(by)).collect::<Vec<u32>>());
         let map = colours(150 * 70, 0x01_0305);
         let frame = Source { picture: map.clone(), size: (150, 70), part: Some(([-3, 12], (20, 30), colours(600, 77))) };
         let pictures = vec![(Kind::Backgrounds, "01_port".to_string(), Source { picture: map, size: (150, 70), part: None }, 0), (Kind::AnimatedScenery, "frame".to_string(), frame, 5)];

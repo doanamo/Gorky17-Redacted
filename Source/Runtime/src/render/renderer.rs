@@ -689,6 +689,8 @@ struct BackgroundMap {
     finer: Option<Finer>,
     /// `texture` is the model's.
     is_finer: bool,
+    /// Where `finer` is there while it grows.
+    there: Option<MapThere>,
     /// The depth picture as the game's 16-bit values (R16 unorm, the map's size), and a copy for
     /// the CPU's few readers (`scenery_depth`). None: the location has none of the map's size.
     depths: Option<(Texture, Vec<u16>)>,
@@ -696,6 +698,22 @@ struct BackgroundMap {
     /// edges' soft form with the depth on the other side (the ground mist's scaling up).
     fine_depths: Option<Texture>,
     fine_edges: Option<Texture>,
+}
+
+/// Where a growing map is there: a texel for each of partly.rs' squares.
+struct MapThere {
+    texture: Texture,
+    columns: usize,
+    weights: Vec<u8>,
+}
+
+impl MapThere {
+    fn is_whole_in(&self, [left, top, right, bottom]: [i32; 4]) -> bool {
+        const SQUARE: i32 = crate::render::upscale_model::SQUARE as i32;
+        let squares = |from: i32, to: i32, count: usize| (from.max(0) / SQUARE) as usize..(to.max(0) as usize).div_ceil(SQUARE as usize).min(count);
+        let rows = squares(top, bottom, self.weights.len() / self.columns);
+        rows.into_iter().all(|y| squares(left, right, self.columns).all(|x| self.weights[y * self.columns + x] == 255))
+    }
 }
 
 /// The shader's `Plane`.
@@ -3686,22 +3704,49 @@ impl Renderer {
         covers(w, cols(), dx, [left, right], x, cx, map_w) && covers(h, H, dy, [top, bottom], y, cy, map_h)
     }
 
-    /// The map's colours, and the model's picture of them with its weight while that fades in.
-    fn map_textures(&mut self) -> Option<(Texture, Option<(Texture, f32)>)> {
+    /// The map's colours, and the model's picture of them with its weight while that fades in, or with where it is there (partly.rs) while
+    /// it grows.
+    fn map_textures(&mut self) -> Option<(Texture, Option<(Texture, f32)>, Option<Texture>)> {
         let map = self.background_map.as_mut()?;
+        if let Some(partly) = map.finer.as_ref().and_then(Finer::partly).cloned() {
+            if partly.is_settled() {
+                (map.texture, map.finer, map.is_finer, map.there) = (partly.texture.clone(), None, true, None);
+                return Some((map.texture.clone(), None, None));
+            }
+            let (columns, weights) = partly.weights();
+            let there = map.there.take().filter(|t| t.weights.len() == weights.len());
+            let mut there = match there {
+                Some(there) => there,
+                None => {
+                    let rows = weights.len() / columns;
+                    let texture = texture(&self.device, MTLPixelFormat::R8Unorm, columns, rows, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
+                    MapThere { texture, columns, weights: Vec::new() }
+                }
+            };
+            if there.weights != weights {
+                let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: columns, height: weights.len() / columns, depth: 1 } };
+                // SAFETY: one byte for each texel, in rows of `columns`. A frame still being drawn may take some of them already: they
+                // only rise a little each frame.
+                unsafe { there.texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, NonNull::new(weights.as_ptr() as *mut _).unwrap(), columns) };
+                there.weights = weights;
+            }
+            let mask = there.texture.clone();
+            map.there = Some(there);
+            return Some((map.texture.clone(), Some((partly.texture.clone(), 1.0)), Some(mask)));
+        }
         let finer = map.finer.as_ref().and_then(Finer::now).map(|(t, weight)| (t.clone(), weight));
         match finer {
             Some((t, 1.0..)) => {
                 (map.texture, map.finer, map.is_finer) = (t, None, true);
-                Some((map.texture.clone(), None))
+                Some((map.texture.clone(), None, None))
             }
-            finer => Some((map.texture.clone(), finer)),
+            finer => Some((map.texture.clone(), finer, None)),
         }
     }
 
-    /// Whether the map is shown as the model made it.
-    pub fn map_is_finer(&self) -> bool {
-        self.background_map.as_ref().is_some_and(|m| m.is_finer)
+    /// Whether the model's picture of the map is what shows in `rect` (left, top, right, bottom), all of it.
+    pub fn map_is_finer(&self, rect: [i32; 4]) -> bool {
+        self.background_map.as_ref().is_some_and(|m| m.is_finer || m.there.as_ref().is_some_and(|t| t.is_whole_in(rect)))
     }
 
     /// background_plane.rs, instead of the game's blit of the background's colours: draws the
@@ -3711,7 +3756,7 @@ impl Renderer {
     /// it finds, always finds the same.
     pub fn plane_colours(&mut self, target: Mem, depth: Option<Mem>, view: View, clip: [i32; 4]) -> bool {
         let Some(index) = self.target_index(target.surface) else { return false };
-        let Some((map, finer)) = self.map_textures() else { return false };
+        let Some((map, finer, there)) = self.map_textures() else { return false };
         let Some(params) = self.plane_params(view, clip) else { return false };
         fill_picture(target.pixels, target.pitch, PLANE_FILL);
         // The plane covers the picture but for the panel's rows: every pixel the game writes over
@@ -3731,11 +3776,12 @@ impl Renderer {
         }
         let covers = Covers { colours: self.plane_covers(&params), depths: false };
         let encoder = self.open_pass(target, depth, covers);
-        let weight = finer.as_ref().map_or(0.0, |f| f.1);
-        // SAFETY: texture 1 and buffer 2 are the shader's finer map and its weight.
+        let weight = [finer.as_ref().map_or(0.0, |f| f.1), there.is_some() as u32 as f32];
+        // SAFETY: textures 1 and 2 and buffer 2 are the shader's finer map, where it is there, and its weight and whether that counts.
         unsafe {
             encoder.setFragmentTexture_atIndex(Some(finer.as_ref().map_or(&map, |f| &f.0)), 1);
-            encoder.setFragmentBytes_length_atIndex(NonNull::from(&weight).cast(), 4, 2);
+            encoder.setFragmentTexture_atIndex(Some(there.as_ref().unwrap_or(&map)), 2);
+            encoder.setFragmentBytes_length_atIndex(NonNull::from(&weight).cast(), 8, 2);
         }
         self.encode_plane(&encoder, self.plane.of(&self.pass), &map, &params, self.depth_state(8, false));
         self.targets[index].covered = covers.colours;
@@ -4091,7 +4137,7 @@ impl Renderer {
         }
         self.committed("background map", &commands);
         let finer = if asked { finer::ask(Kind::Backgrounds, scenery_pictures::map_name(), Source { picture: values.clone(), size, part: None }, 0) } else { None };
-        Some(BackgroundMap { key, size, twins: self.size, texture, scale, finer, is_finer, depths, fine_depths, fine_edges })
+        Some(BackgroundMap { key, size, twins: self.size, texture, scale, finer, is_finer, there: None, depths, fine_depths, fine_edges })
     }
 
     /// Lock of a surface: if it has a twin (or is the Z-buffer) that the GPU drew into since,

@@ -102,6 +102,13 @@ fn frame() -> Option<(Frame, &'static mut Renderer)> {
     Some((Frame { view, clip }, renderer))
 }
 
+/// The part of the map in view: left, top, right, bottom.
+pub fn view() -> [i32; 4] {
+    let view = View::now();
+    let [[left, top], [right, bottom]] = [[0.0, 0.0], [crate::game::widescreen::active() as f32, 480.0]].map(|at| view.map_point(at));
+    [left.floor() as i32, top.floor() as i32, right.ceil() as i32, bottom.ceil() as i32]
+}
+
 /// The render target's and its Z-buffer's memory.
 fn target() -> Option<(Mem, Mem)> {
     match crate::state().ddraw.target_and_depth() {
@@ -174,6 +181,7 @@ pub fn skip_colour_lock() -> bool {
     if !renderer.plane_colours(t, Some(z), f.view, f.clip) {
         return false;
     }
+    crate::render::upscale_model::soon::look(view());
     for sprite in sprites() {
         draw_sprite(sprite, renderer, (t, z), &f);
     }
@@ -241,7 +249,9 @@ fn draw_sprite(sprite: BackgroundSprite, renderer: &mut Renderer, (t, z): (Mem, 
         (None, 1.0)
     };
     let (index_before, before) = before.unwrap_or_else(|| (index, now.clone()));
-    let finer = finer_frames(sprite, set, [index, index_before], at, renderer.map_is_finer());
+    let size = &now.0;
+    let on_finer = renderer.map_is_finer([at[0], at[1], at[0] + size.width as i32, at[1] + size.height as i32]);
+    let finer = finer_frames(sprite, set, [index, index_before], at, on_finer);
     renderer.plane_sprite(t, Some(z), [layer(&now), layer(&before)], weight, finer, f.view, f.clip);
 }
 

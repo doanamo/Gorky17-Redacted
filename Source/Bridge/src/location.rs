@@ -18,6 +18,13 @@ pub struct Level {
     boss_battle: Option<Var<i32>>,
 }
 
+impl Level {
+    /// The level as a world object (its script).
+    pub fn object(self) -> WorldObject {
+        WorldObject(self.0)
+    }
+}
+
 /// A background sprite (.ba, .aba: classes 0x50b6f8, 0x50b7bc, world objects): animated scenery
 /// the location draws on the CPU into its background's colours and depths
 /// (`background_sprite_draw`, `background_sprite_draw_depths`).

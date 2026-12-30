@@ -75,9 +75,10 @@
 //!                      colours are written there to make it from (render/scenery_pictures.rs)
 //!   --log-ai-upscaler  (with the setting ai-upscaler: render/upscale_model/) a line for each picture made, each loading
 //!                      screen's wait, and one a second: the game's frames, what they leave free and what was made of it
-//!   --ai-upscaler-cache <list|fill>  a hidden run that goes through every location and ends: lists every picture there is to
+//!   --ai-upscaler-cache <list|fill|plan>  a hidden run that goes through every location and ends: lists every picture there is to
 //!                      make for the launcher, or makes them all as the settings say, and keeps them in Saves/Cache
-//!                      (render/upscale_model/every_picture.rs). It writes nothing else into Saves/
+//!                      (render/upscale_model/every_picture.rs). It writes nothing else into Saves/. plan: loads nothing, and prints
+//!                      what would be made ahead in each location (soon.rs)
 //!   --quit-with-input  ends the program when its standard input ends (the launcher's runs: with the launcher)
 //!   --headless         a --background run that leaves the 3D models out of the picture, by far the
 //!                      most of its work (the Software Renderer draws the rest): for what the log
@@ -1117,7 +1118,7 @@ fn main() {
     let mut saves = saves;
     if let Some(i) = given.iter().position(|a| a == "--ai-upscaler-cache") {
         if !given.get(i + 1).is_some_and(|task| render::upscale_model::every_picture::set_task(task)) {
-            eprintln!("gorky17: fatal: --ai-upscaler-cache list or fill");
+            eprintln!("gorky17: fatal: --ai-upscaler-cache list, fill or plan");
             std::process::exit(1);
         }
         saves = upscaler_cache.join("Run");

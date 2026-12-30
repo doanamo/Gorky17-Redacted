@@ -1,6 +1,6 @@
 //! The animated scenery's frames made finer by the model (upscale_model/). Every frame of a background sprite is asked for as it
 //! lies on the map, so that it meets the map's finer picture without a seam. They are shown only together, once all are
-//! there and the map's own is: one by one, an animation would jump between the two looks. Until then, and while they fade
+//! there and the map's own is under them: one by one, an animation would jump between the two looks. Until then, and while they fade
 //! in, the usual ones are drawn, whose shapes stay (renderer.rs, `plane_sprite`).
 //!
 //! Scenery that moves (the observatory's bridge) keeps the frames made where it first stood still.
@@ -44,7 +44,7 @@ pub struct Map<'a> {
 }
 
 /// The finer pictures of `sprite`'s frames `numbers` (now and before), drawn with their corner at `at`, and their weight.
-/// `frame`: the size and the colours of a frame by its number (None: empty). `map_ready`: the map's own is shown.
+/// `frame`: the size and the colours of a frame by its number (None: empty). `map_ready`: the map's own is shown there.
 pub fn textures(sprite: (BackgroundSprite, SpriteSet), numbers: [u32; 2], at: [i32; 2], map: Map, map_ready: bool, frame: impl Fn(u32) -> Option<((usize, usize), Arc<Vec<u32>>)>) -> Option<([Texture; 2], f32)> {
     let mut all = ALL.lock().unwrap_or_else(|e| e.into_inner());
     if all.len() >= MOST || all.values().any(|f| f.map != map.key) {

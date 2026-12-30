@@ -10,8 +10,8 @@
 //! it is there, whoever asked mixes it in over two seconds. Only a loading screen may stay a little longer, so that the
 //! location's pictures are there from the start (`ai-upscaler-loading-wait`, ahead.rs).
 //!
-//! **Every picture of the game** can be made ahead: from the launcher (every_picture.rs), and by the game itself from its
-//! launch on, the main menu's background first (from_launch.rs).
+//! **Ahead of time:** the game makes what comes soon from its launch on (from_launch.rs, soon.rs, routes.rs), the launcher every
+//! picture there is (every_picture.rs).
 
 pub mod ahead;
 mod cache;
@@ -29,11 +29,16 @@ pub mod headroom;
 mod lanes;
 mod network;
 mod originals;
+#[allow(unsafe_code)] // Metal
+mod partly;
 mod queue;
+mod routes;
+pub mod soon;
 pub mod tiles;
 mod weights;
 
 pub use network::Model;
+pub use partly::SQUARE;
 pub use queue::{loading_begins, loading_ends, new_location};
 pub use settings::upscaler::Kind;
 use std::path::PathBuf;

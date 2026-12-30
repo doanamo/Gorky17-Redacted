@@ -2,4 +2,6 @@ The game's assets (backgrounds, textures, portraits, icons, interface) were made
 
 The first pass is done as the game draws (MetalFX): at once, and faithful to the original, but it can only sharpen what is there.
 
-The second pass is optional. A small neural network, running on your own computer, redraws each asset four times as large in each direction and adds fine detail: cobbles, rust, cloth, faces. It works from the game's original asset, not from the first pass. That takes too long to do while drawing, so each asset is upscaled once, in the background, and kept on your disk. Until it is ready you see the first pass; then the finished one fades in. The game works through all of them from the moment it starts, the ones you are about to see first. You can also upscale them all here, before you play.
+The second pass is optional. A small neural network, running on your own computer, redraws each asset four times as large in each direction and adds fine detail: cobbles, rust, cloth, faces. It works from the game's original asset, not from the first pass. That takes too long to do while drawing, so each asset is upscaled once, in the background, and kept on your disk. Until it is ready you see the first pass; then the finished one fades in.
+
+The game starts on this the moment you launch it. What you see comes first, then what you will soon need: nearby rooms, the rest of the map, the battles ahead and the next map. Once those are done your computer rests until you move on. You can also upscale all assets here, before you play.

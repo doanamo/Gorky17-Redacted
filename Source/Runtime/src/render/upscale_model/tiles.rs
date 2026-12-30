@@ -73,6 +73,13 @@ impl Tiles {
         self.needed.len()
     }
 
+    /// The part of the picture tile `i` is seen in, in its pixels: left, top, right, bottom.
+    pub fn covers(&self, i: usize) -> [i32; 4] {
+        let (x, y) = (counts(&self.x, self.needed[i].0, self.size.0), counts(&self.y, self.needed[i].1, self.size.1));
+        let [left, top, right, bottom] = self.region;
+        [(x.start / SCALE as isize).max(left), (y.start / SCALE as isize).max(top), (x.end / SCALE as isize).min(right), (y.end / SCALE as isize).min(bottom)].map(|v| v as i32)
+    }
+
     /// Tile `i` of `source`, mirrored at the picture's sides.
     pub fn cut(&self, source: &Source, i: usize) -> Vec<u32> {
         let (w, h) = self.size;
@@ -117,9 +124,62 @@ struct Strip {
 /// The tiles' results put together, in any order.
 pub struct Assembly {
     strips: Vec<Strip>,
+    /// The tiles added.
+    added: Vec<bool>,
+}
+
+/// Where a side of the picture is cut into what one tile makes alone and what it makes with the next: the fine pixels, and the tiles.
+fn cells(starts: &[isize], length: usize) -> Vec<(std::ops::Range<usize>, std::ops::RangeInclusive<usize>)> {
+    let last = starts.len() - 1;
+    let own = |i: usize| {
+        let all = counts(starts, i, length);
+        let from = if i > 0 { counts(starts, i - 1, length).end } else { 0 };
+        let to = if i < last { counts(starts, i + 1, length).start } else { all.end };
+        (from as usize..to as usize, i..=i)
+    };
+    let both = |i: usize| (counts(starts, i + 1, length).start as usize..counts(starts, i, length).end as usize, i..=i + 1);
+    (0..=last).flat_map(|i| [Some(own(i)), (i < last).then(|| both(i))]).flatten().filter(|(range, _)| !range.is_empty()).collect()
 }
 
 impl Assembly {
+    /// The cells of a whole picture (`cells`) all of whose tiles are added, `with` this one among them: left, top, width, height.
+    fn whole(&self, tiles: &Tiles, with: Option<usize>) -> Vec<[usize; 4]> {
+        let there = |x: usize, y: usize| tiles.needed.iter().zip(&self.added).any(|(at, added)| *added && *at == (x, y));
+        let with = with.map(|i| tiles.needed[i]);
+        let mut all = Vec::new();
+        for (down, rows) in cells(&tiles.y, tiles.size.1) {
+            for (across, columns) in cells(&tiles.x, tiles.size.0) {
+                let new = with.is_none_or(|(x, y)| columns.contains(&x) && rows.contains(&y));
+                if new && rows.clone().all(|y| columns.clone().all(|x| there(x, y))) {
+                    all.push([across.start, down.start, across.len(), down.len()]);
+                }
+            }
+        }
+        all
+    }
+
+    /// What is whole of a whole picture so far, a piece of at most `ROWS` rows at a time (left, top, width, height), from the strips packed and
+    /// those still open.
+    pub fn each_whole(&self, tiles: &Tiles, packed: &[Vec<u8>], mut f: impl FnMut([usize; 4], &[u32])) {
+        let ((w, h), cells) = (tiles.fine(), self.whole(tiles, None));
+        for (number, strip) in self.strips.iter().enumerate() {
+            let top = number * ROWS;
+            let rows = ROWS.min(h - top);
+            let finished = if strip.missing == 0 { super::cache::unpacked(w, rows, &packed[number]) } else { None };
+            for &[x, y, width, height] in &cells {
+                let (from, to) = (y.max(top), (y + height).min(top + rows));
+                if from < to && (finished.is_some() || !strip.sum.is_empty()) {
+                    let at = |y: usize| (y - top) * w + x;
+                    let colours: Vec<u32> = (from..to).flat_map(|y| match &finished {
+                        Some(all) => all[at(y)..][..width].to_vec(),
+                        None => strip.sum[at(y)..][..width].iter().map(colour).collect(),
+                    }).collect();
+                    f([x, from, width, to - from], &colours);
+                }
+            }
+        }
+    }
+
     /// Strips no tile reaches (a part's beyond the picture) go to `done` at once, black.
     pub fn new(tiles: &Tiles, mut done: impl FnMut(usize, Vec<u32>)) -> Assembly {
         let (w, h) = tiles.fine();
@@ -130,11 +190,13 @@ impl Assembly {
             }
             Strip { sum: Vec::new(), missing }
         });
-        Assembly { strips: strips.collect() }
+        Assembly { strips: strips.collect(), added: vec![false; tiles.needed.len()] }
     }
 
-    /// Adds tile `i`'s result. The strips it completes, 0xAARRGGBB, go to `done` with their number.
-    pub fn add(&mut self, tiles: &Tiles, i: usize, fine: &[u32], mut done: impl FnMut(usize, Vec<u32>)) {
+    /// Adds tile `i`'s result. The strips it completes, 0xAARRGGBB, go to `done` with their number; with `grows` (a whole
+    /// picture) what is whole now to `shown` before, as in `each_whole`.
+    pub fn add(&mut self, tiles: &Tiles, i: usize, fine: &[u32], grows: bool, mut shown: impl FnMut([usize; 4], &[u32]), mut done: impl FnMut(usize, Vec<u32>)) {
+        self.added[i] = true;
         let (ix, iy) = tiles.needed[i];
         let (w, h) = tiles.fine();
         let side = tiles.side * SCALE;
@@ -170,13 +232,29 @@ impl Assembly {
                     }
                 }
             }
+        }
+        for [x, y, width, height] in if grows { self.whole(tiles, Some(i)) } else { Vec::new() } {
+            for from in (y..y + height).step_by(ROWS) {
+                let to = (from - from % ROWS + ROWS).min(y + height);
+                let rows = from..to;
+                let colours: Vec<u32> = rows.flat_map(|y| self.strips[y / ROWS].sum[y % ROWS * w + x..][..width].iter().map(colour)).collect();
+                shown([x, from, width, to - from], &colours);
+            }
+        }
+        for number in tiles.strips(iy) {
+            let strip = &mut self.strips[number];
             strip.missing -= 1;
             if strip.missing == 0 {
-                let eight = |v: u16| (v as u32 + 128 >> 8).min(255);
-                done(number, std::mem::take(&mut strip.sum).into_iter().map(|[r, g, b]| 0xff00_0000 | eight(r) << 16 | eight(g) << 8 | eight(b)).collect());
+                done(number, std::mem::take(&mut strip.sum).iter().map(colour).collect());
             }
         }
     }
+}
+
+/// A weighted sum's colour, 0xAARRGGBB.
+fn colour([r, g, b]: &[u16; 3]) -> u32 {
+    let eight = |v: &u16| (*v as u32 + 128 >> 8).min(255);
+    0xff00_0000 | eight(r) << 16 | eight(g) << 8 | eight(b)
 }
 
 impl Tiles {
@@ -192,5 +270,38 @@ impl Tiles {
         let top = self.region[1] * SCALE as isize;
         let (from, to) = ((rows.start - top).max(0) as usize, (rows.end - top).clamp(0, self.fine().1 as isize) as usize);
         from / ROWS..to.div_ceil(ROWS)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_grows_to_what_it_is_whole() {
+        let (w, h) = (1000, 500);
+        let source = Source { picture: std::sync::Arc::new(vec![0; w * h]), size: (w, h), part: None };
+        let tiles = Tiles::new(&source);
+        let (fw, fh) = tiles.fine();
+        // Each tile of a colour of its own, in an order that leaves gaps.
+        let fine = |i: usize| vec![0xff00_0000 | (i as u32 * 40 + 10) << 8; (tiles.side * SCALE).pow(2)];
+        let mut order: Vec<usize> = (0..tiles.count()).collect();
+        order.rotate_left(tiles.count() / 2);
+        let (mut assembly, mut grown, mut whole) = (Assembly::new(&tiles, |_, _| {}), vec![0u32; fw * fh], vec![0u32; fw * fh]);
+        let mut packed = vec![Vec::new(); fh.div_ceil(ROWS)];
+        let put = |to: &mut Vec<u32>, [x, y, width, _]: [usize; 4], colours: &[u32]| {
+            colours.chunks_exact(width).enumerate().for_each(|(row, c)| to[(y + row) * fw + x..][..width].copy_from_slice(c));
+        };
+        for (n, &i) in order.iter().enumerate() {
+            // Watched only from the third on.
+            if n == 2 {
+                assembly.each_whole(&tiles, &packed, |rect, c| put(&mut grown, rect, c));
+            }
+            assembly.add(&tiles, i, &fine(i), n >= 2, |rect, c| put(&mut grown, rect, c), |s, strip| {
+                packed[s] = super::super::cache::pack_strip(fw, &strip);
+                whole[s * ROWS * fw..][..strip.len()].copy_from_slice(&strip);
+            });
+        }
+        assert!(grown == whole && whole.iter().all(|v| *v != 0));
     }
 }

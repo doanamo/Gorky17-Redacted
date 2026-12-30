@@ -253,8 +253,9 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     earlier game only has to be read: a map while its location loads, the others faded in quickly. The model gives colours
     only, so shapes, outlines and the depths' cut stay MetalFX's.
     - **Maps**, and **their animated scenery** (`finer_frames.rs`), each frame on the map's own tiles. An object's frames
-      change over together, once all are there and the map's is shown: one by one, the animation would flicker between
-      the two looks.
+      change over together, once all are there and the map under them is finer: one by one, the animation would flicker between
+      the two looks. A map shows what is there of it while it grows (`partly.rs`): where all tiles that overlap at a spot are done, that part
+      fades in, so there is never a join between tiles, only a soft edge to MetalFX's picture.
     - **Objects' and units' textures**: those without alpha, up to 256 pixels a side, drawn solid, once they no longer change.
     - **Items' icons and portraits**, where the window draws them enlarged.
   - **What it made is kept** in `Saves/Cache/`, a folder for each kind and a file a picture, named by its name, size and a key
@@ -264,8 +265,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     the launcher's Delete cache removes files.
   - **In the background** (`queue.rs`): the pictures are made while the game runs, at 120, 60 or 30 frames a second, in what
     each frame leaves free (`headroom.rs`; `--log-ai-upscaler` tells its state each second). The GPU's work is cut into steps
-    of a few tenths of a millisecond, a few of them a frame. The order is decided in one place (`queue.rs`, `Rank`): the location loaded last comes first, and in it what was asked for
-    first, with the animated scenery at the end, one object after the other. A small picture takes a smaller tile. `--save-screens`
+    of a few tenths of a millisecond, a few of them a frame. A small picture takes a smaller tile. `--save-screens`
     takes the time the queue would get: to see a fade, save few pictures.
     - **How much of the GPU is free can't be read off.** Metal's start and end times count a command buffer's waits, so the
       game looks busy for longer than its frame lasts. What tells is when the window's picture is finished
@@ -278,17 +278,29 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
       map takes minutes, or waits for a menu or a lower rate.
     - **Memory:** a location's animated scenery stays on the GPU at 4×, 64 bytes for each of the original's pixels: hundreds
       of megabytes in `01_port`.
-  - **What the next location needs goes first:** from the start of a loading screen nothing of earlier locations is worked at, and the tile
-    being made is given back within a step of the GPU or a layer of the CPU, whose whole tile takes seconds. A picture's finished tiles are
-    kept and it goes on from there later, with the same result to the bit. Once the location is loaded its pictures are asked for,
-    those queued before move up to it, and the rest goes on after them when the location is shown. Without a loading screen (after a
-    battle) the last location's come first in the same way, as they are asked for. Check: walk into a battle with an empty cache
-    (`Battle.txt`, `--log-ai-upscaler`): the lines "a loading screen: N pictures wait" and "a tile given back", then the battle's map.
-  - **Before a location is shown** (`ahead.rs`): its loading screen stays up to `--ai-upscaler-loading-wait` seconds for its map, animated
-    scenery, models' textures and the heroes' portraits. There is no game to leave anything to then, so the model gets the whole
+  - **The order** is decided in one place (`queue.rs`, `Need`), tile by tile as the camera moves. Needed now: the map's tiles in view
+    and its animations there, then the heroes' portraits and any other on the screen, the interface, the icons of what the party has, the
+    textures of the characters and objects that are there. Then what is needed soon: the other portraits and the rest of the interface (few and
+    small, and any may be opened next), what is seen on entering the locations next door, the rest of the map, the location's battles
+    still to come with their fighters, its other animations, the other items' icons, and the locations further on.
+    - **Only what comes soon is made** (`soon.rs`), then the GPU rests: the rest of this chapter's locations and the next chapter's way in and main
+      map. So the port brings the sewers and the museum, the museum the city, the city the laboratory. In the main menu it is the location
+      last played (`Saves/Cache/Location.txt`), else the port. The launcher can still make everything.
+    - **What comes soon is read from the game's scripts** (`routes.rs`; `Datamine.md`, "How the game's content is stored"), so the
+      nearest door and the nearest battle not fought yet come first. During a battle it is the plan of the location around it. The doors
+      from the museum's middle level to the city and to its balcony arrive at different places: the nearer one's is made first.
+    - Check: `--ai-upscaler-cache plan` prints the plan of every location without loading any; `--log-ai-upscaler` has "the plan at",
+      "begins <kind> <name>, <need>" and "all that comes soon is made".
+  - **What is needed now interrupts the rest:** the tile being made is given back within a step of the GPU or a layer of the CPU, whose
+    whole tile takes seconds. A picture's finished tiles are kept and it goes on from there later, with the same result to the bit.
+    From the start of a loading screen nothing of other locations is worked at until the new one is shown. Check: walk into a battle with
+    an empty cache (`Battle.txt`, `--log-ai-upscaler`): the lines "a loading screen: N pictures wait" and "a tile given back", then the
+    battle's map.
+  - **Before a location is shown** (`ahead.rs`): its loading screen stays up to `--ai-upscaler-loading-wait` seconds for what is needed now, not
+    for the map out of view. There is no game to leave anything to then, so the model gets the whole
     GPU. With `--no-ai-upscaler-while-playing` a picture is begun only then, before the main menu, during videos and in the run below.
-  - **From the launch on** (`from_launch.rs`): the main menu's background first, for which the menu waits as a loading screen would, then all
-    that isn't made yet, behind what any location asks for. The menu's background is `menu.msh`'s four textures, quarters of
+  - **From the launch on** (`from_launch.rs`): the main menu's background first, for which the menu waits as a loading screen would, then what
+    comes soon. The menu's background is `menu.msh`'s four textures, quarters of
     one 512×256 painting stretched to 4:3, multiplied onto grey; made apart they show the joins, so each is made as a
     part of the whole. (Single bright pixels on the joins are gaps in the mesh, there without the model too.) A location's pictures
     can be made before it is loaded only from copies: the game's own JPEG code makes them, and another decoder's would differ in
@@ -296,7 +308,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     game starts that run beside itself.
   - **During a video** the GPU is free but for a few pictures a second, so the model takes most of it, in steps of 3 ms at most. Check:
     `--log-video-waits` counts the same pictures and waits as without the model.
-  - **Every picture of the game** (`every_picture.rs`, `--ai-upscaler-cache <list|fill>`): a hidden run loads all locations one after
+  - **Every picture of the game** (`every_picture.rs`, `--ai-upscaler-cache <list|fill|plan>`): a hidden run loads all locations one after
     the other, on the deterministic clock, as the original's fades and location videos would otherwise wait in real time, and writes
     `Saves/Cache/Assets.txt`: each picture's cache name and its tiles, and this computer's pace. `fill` makes them too. A picture's
     key is of the colours the renderer uses, so the list holds for the settings that change those (`settings::upscaler::made_from`) and the
