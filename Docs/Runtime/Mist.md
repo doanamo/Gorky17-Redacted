@@ -58,8 +58,12 @@ drift, the scenery in the mist), `render/mist/flow.rs` (the fluid, the drift aro
   there is no scenery to read: such a character keeps the ground it had (the fitted one if it was never inside). Read as
   the far depth it stood a third of the depths' range under its feet, and whatever stood near it inside the frame,
   taking a share of that, sank into the mist for as long as the camera stayed there (the big crate's lower corners in
-  `01__port_park`, in the opening pan and when the camera goes to another hero). Check: `--log-shadow`, the `mist:
-  stands` lines (`kept` stays within a few depth steps, `seen None` outside the frame). Only pixels within 40 game
+  `01__port_park`, in the opening pan and when the camera goes to another hero). On a walking map the fitted ground is
+  the floor there, which may be another one than the character stands on: more than 0.025 (Z) from the ground the
+  shadows' line has at its depth, that line's is taken (`ground_under`). By the observatory's bridge the floors have the
+  room far below where the last of the party walks outside the frame; stood there, it bent the ground of all the mist,
+  and the bridge's shadow in it jumped whenever that place went from one floor to the other. Check: `--log-shadow`, the
+  `mist: stands` lines (`fitted` + `kept` stays within 0.03 of `depth`, `seen None` outside the frame). Only pixels within 40 game
   pixels of some feet are moved in full, none beyond 70 (1.8 times that in a battle). Only a caster's own pixels are,
   and stand on its feet's floor, told by the shadow pass's facing buffer (`of_caster`): a chest or a battle's tile
   marker is nearer than the scenery too, and moved by the feet nearest on screen its mist jumped as the characters

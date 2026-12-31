@@ -216,6 +216,9 @@ const LANDING: ([f32; 2], [f32; 3], f32) = ([1470.0, 170.0], [0.062, 0.074, 0.09
 /// How many of the depth picture's steps nearer than a character's feet the scenery there must be
 /// to count as hiding them.
 const HIDDEN: f32 = 8.0;
+/// A floor this far (Z units) from the ground the shadows' line has under a character is another one than
+/// it stands on: a character lies up to 0.015 off the line.
+const OTHER_FLOOR: f32 = 0.025;
 /// How fast a character's ground under its feet is followed, in seconds.
 const STANDS: f32 = 0.15;
 /// Game pixels a side of a cell of the painted light, and how far it is blurred (cells, three
@@ -507,8 +510,7 @@ pub fn pass() {
             state.stands.clear();
         }
         for (i, (&(who, at, depth), &seen)) in standing.iter().zip(&under).take(FEET).enumerate() {
-            // A walking map's ground there is the floor it stands on.
-            let fitted = floors.as_ref().map_or_else(|| ground.depth(view, found.size, at), |f| f.at(view.map_point(at)));
+            let fitted = ground_under(found, floors.as_deref(), view, at, depth);
             // Feet outside the frame have no scenery to stand on there: the character keeps what it
             // had (the fitted ground if it was never seen). Read as the far depth, as no scenery is,
             // it stood a third of the depths' range under its feet, and the characters near it
@@ -598,6 +600,16 @@ pub fn pass() {
     });
 }
 
+/// The ground's depth under feet at screen point `at`, `depth` from the camera, as fitted. On a walking map
+/// it is the floor there, unless that is another one, far below or above the feet: a platform or a bridge is
+/// no floor of the map's, and what the map shows past the frame's edge no measured depth puts right. Then it
+/// is the ground the shadows' line has at the feet's depth.
+fn ground_under(found: Found, floors: Option<&ground::Floors>, view: View, at: [f32; 2], depth: f32) -> f32 {
+    let ground = floors.map_or_else(|| found.ground.depth(view, found.size, at), |f| f.at(view.map_point(at)));
+    let line = crate::render::shadows::map::line_at(depth).filter(|line| found.ground.walk() && (ground - line).abs() > OTHER_FLOOR);
+    line.unwrap_or(ground)
+}
+
 /// The frame's mist on the body fading out whose depths were just drawn (whole_fade.rs): `feet` as
 /// shadows/map.rs finds them (`fading_light`). It stands on the ground as it did as a caster.
 pub fn on_fading(feet: Option<(WorldObject, [f32; 2], f32)>) {
@@ -606,7 +618,7 @@ pub fn on_fading(feet: Option<(WorldObject, [f32; 2], f32)>) {
     }
     let stands = feet.zip(ground::now()).map(|((who, at, depth), found)| {
         let view = View::now();
-        let fitted = ground::floors().map_or_else(|| found.ground.depth(view, found.size, at), |f| f.at(view.map_point(at)));
+        let fitted = ground_under(found, ground::floors().as_deref(), view, at, depth);
         let stands = fitted + STATE.with_borrow(|s| s.stands.get(&who).copied().unwrap_or(0.0));
         [at[0], at[1], stands - SCREEN_DEPTH * depth, stands]
     });

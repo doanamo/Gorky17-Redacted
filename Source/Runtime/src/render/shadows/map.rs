@@ -380,6 +380,14 @@ pub fn scenery_line(now: f64) -> Line {
     })
 }
 
+/// The scenery's Z of the ground at a camera depth, by the line the shadows use now; None until it is measured.
+pub fn line_at(depth: f32) -> Option<f32> {
+    with(|s| {
+        s.calibration.line?;
+        s.shown.map(|(line, _)| line.slope * depth + line.offset)
+    })
+}
+
 /// The line to use at `now` on the way from the one `shown` at an earlier time to `to`.
 fn follow_line(shown: Option<(Line, f64)>, to: Line, now: f64) -> Line {
     match shown {
