@@ -53,33 +53,34 @@
 - **Actions, where they end** (the one game function each player action calls; playback calls the same): walk
   `hero_walk_to` (`f_0048f610`, thiscall hero, x, y; the normal mode's ground click), attack `aim_mode_act`
   (`f_00452660`: `attack_start` with the aim mode's weapon, the mode cancelled when it starts; in the enemies' turn it
-  is a counter-attack, the aim mode entered by `counter_attack_start`), use an item `battle_use_healing_item`, push
-  `battle_push` (`f_0047bb60`), facing `fighter_face` (`f_0048f110`: the hero turned toward a square, a quarter turn at
-  a time; only from the facing mode's call `0x452fd0`, entered by clicking the active hero: the game also turns heroes
-  itself), defend `defend_button` (`f_004b2400`, also the battle's key), end of turn `end_turn_mode_enter`. Selecting a
-  hero is not an action: each action names its hero, who is selected first (`set_active_hero`). Only a selection the
-  turn ends with is noted, as `select HERO` before `end`, when the player's click on a hero (`normal_mode_click_object`)
-  or a portrait (`battle_panel_update`) left another hero active than playback would have: the active one at the turn's
-  start and at each action's start, or one the game selected by itself since (the defend button selects the next hero;
-  `set_active_hero` is hooked to tell its callers apart). The enemies' turn starts with that hero, and a level-up in it
-  shows that hero. Giving items, the inventory screen and the item list change only items (the battle's give,
-  `f_0047d810` and its mode, sets the owner and place, or opens the count dialog for ammo, and spends no action points):
-  they are noted as their result, `item NAME owner O place P count C [deleted]`, `hand HERO ITEM|-`,
-  `armour HERO ITEM|-`, before the next action and at the turn's end. So playback applies them when the game is ready
-  for that next action, not when the units are idle: in the enemies' turn the attacker stays busy until a counter-attack
-  and the level-up it brings are over, and a hero's attack can start with the attacker not busy, the round still to be
-  taken (the camera's close-up, "An attack's course"). A used-up item (thrown, a healing item used) is deleted by its
-  action and removed by the location's tick, often before its `deleted` line plays, which then has nothing left to do. **A
-  level-up** comes at the end of the attack that brings the experience (a weapon's method, `f_004cf490`, calls
-  `hero_add_experience` on the attacker): the stats popup opens as the current mode with 5 points a level, for the
-  active hero; for 150 ticks it takes no clicks, then each stat row 1-6 (health, walk range without buttons, luck,
-  accuracy, counter attack, calmness) has - and + (`level_up_take_point`, `level_up_add_point`: a point either way costs
-  one, within the stat's limits) and OK (`level_up_accept` adds the points to the stats, then the update plays "invgive"
-  and starts the closing slide, which puts the previous mode back). It is noted at OK as `levelup HERO P1 … P6`, the
-  points in each row; playback, once the screen takes clicks, puts them in through the same functions and does what OK
-  does. A replay recorded before level-ups were noted has no such line: its level-up is accepted with no points spent
-  (logged), so the playback goes on and the next boundary shows the stats the player chose. No mouse or key input is
-  recorded or made.
+  is a counter-attack, the aim mode entered by `counter_attack_start`), decline a counter-attack `aim_mode_cancel`
+  (`f_00452a00`, the right click, in the enemies' turn; `aim_mode_act` calls it too, once its attack has started), use
+  an item `battle_use_healing_item`, push `battle_push` (`f_0047bb60`), facing `fighter_face` (`f_0048f110`: the hero
+  turned toward a square, a quarter turn at a time; only from the facing mode's call `0x452fd0`, entered by clicking the
+  active hero: the game also turns heroes itself), defend `defend_button` (`f_004b2400`, also the battle's key), end of
+  turn `end_turn_mode_enter`. Selecting a hero is not an action: each action names its hero, who is selected first
+  (`set_active_hero`). Only a selection the turn ends with is noted, as `select HERO` before `end`, when the player's
+  click on a hero (`normal_mode_click_object`) or a portrait (`battle_panel_update`) left another hero active than
+  playback would have: the active one at the turn's start and at each action's start, or one the game selected by itself
+  since (the defend button selects the next hero; `set_active_hero` is hooked to tell its callers apart). The enemies'
+  turn starts with that hero, and a level-up in it shows that hero. Giving items, the inventory screen and the item list
+  change only items (the battle's give, `f_0047d810` and its mode, sets the owner and place, or opens the count dialog
+  for ammo, and spends no action points): they are noted as their result, `item NAME owner O place P count C [deleted]`,
+  `hand HERO ITEM|-`, `armour HERO ITEM|-`, before the next action and at the turn's end. So playback applies them when
+  the game is ready for that next action, not when the units are idle: in the enemies' turn the attacker stays busy
+  until a counter-attack and the level-up it brings are over, and a hero's attack can start with the attacker not busy,
+  the round still to be taken (the camera's close-up, "An attack's course"). A used-up item (thrown, a healing item
+  used) is deleted by its action and removed by the location's tick, often before its `deleted` line plays, which then
+  has nothing left to do. **A level-up** comes at the end of the attack that brings the experience (a weapon's method,
+  `f_004cf490`, calls `hero_add_experience` on the attacker): the stats popup opens as the current mode with 5 points a
+  level, for the active hero; for 150 ticks it takes no clicks, then each stat row 1-6 (health, walk range without
+  buttons, luck, accuracy, counter attack, calmness) has - and + (`level_up_take_point`, `level_up_add_point`: a point
+  either way costs one, within the stat's limits) and OK (`level_up_accept` adds the points to the stats, then the
+  update plays "invgive" and starts the closing slide, which puts the previous mode back). It is noted at OK as `levelup
+  HERO P1 … P6`, the points in each row; playback, once the screen takes clicks, puts them in through the same functions
+  and does what OK does. A replay recorded before level-ups were noted has no such line: its level-up is accepted with
+  no points spent (logged), so the playback goes on and the next boundary shows the stats the player chose. No mouse or
+  key input is recorded or made.
 - **The snapshot** is one property a line (`burning 2`, `hand repair_0_cw_axe`, `var hp 116`), in a block per object
   (`hero`, `enemy`, `item`, `object` and its name) after the battle-wide lines. A turn file holds the point and seed,
   then only the properties whose value differs from the base (`- KEY` for one an object no longer has), an object not in
@@ -116,16 +117,18 @@
   change squares off, then each placed: leaving clears a square whoever stands there, and both clear a hero's action
   cost), hands through `hero_update_held`, owners through `set_item_owner`; an object the snapshot lacks is marked
   deleted (a fighter or an obstacle also away and off the grid), as the game itself does with an exploding barrel
-  (`fighter_death` sets the mark at once; the blast is a call of its own, so a restore makes none). A unit dying at the
-  boundary (away, no health, its body still there) is put at the end of its fade-out, so the next tick removes it: its
-  queue of death steps is not recorded, and without them the body would stand there for good. The game never checks that
-  a unit it takes off the grid is on it: for one that is not (-1, -1), `unit_grid_remove`, and `unit_grid_move`, which
-  starts with it, clear a word before the grid's memory, whatever lies there (a model's faces: the Software Renderer
-  then stops at a null pointer). For an enemies' point the heroes' turn is then ended with `end_turn_button`, so the
-  enemies' start runs as the game does, and nothing of that heroes' turn is played again: its item lines would undo
-  later ones the snapshot holds (a hand changed twice). Every unit's squares are then checked to hold it, and every
-  field is read back and compared. The location's tick removes a deleted object (one also enabled) a tick or more later,
-  after the enemies' turn may have begun, so every comparison counts an object marked deleted as gone.
+  (`fighter_death` sets the mark at once; the blast is a call of its own, so a restore makes none), and an item also
+  loses its owner and place, as a used-up one does: `hero_threat_map` counts every weapon whose owner is the hero,
+  deleted or not, so a thrown knife still his would change the enemies' plans. A unit dying at the boundary (away, no
+  health, its body still there) is put at the end of its fade-out, so the next tick removes it: its queue of death steps
+  is not recorded, and without them the body would stand there for good. The game never checks that a unit it takes off
+  the grid is on it: for one that is not (-1, -1), `unit_grid_remove`, and `unit_grid_move`, which starts with it, clear
+  a word before the grid's memory, whatever lies there (a model's faces: the Software Renderer then stops at a null
+  pointer). For an enemies' point the heroes' turn is then ended with `end_turn_button`, so the enemies' start runs as
+  the game does, and nothing of that heroes' turn is played again: its item lines would undo later ones the snapshot
+  holds (a hand changed twice). Every unit's squares are then checked to hold it, and every field is read back and
+  compared. The location's tick removes a deleted object (one also enabled) a tick or more later, after the enemies'
+  turn may have begun, so every comparison counts an object marked deleted as gone.
 - **Why a turn plays the same:** the seed is set at each boundary and before each action. The game's own rand calls that
   only decide looks are made as often as time passes: a character's next animation (`character_pick_animation`,
   `f_00422f90`, when an animation ends), an animation's transition (`animation_player_tick`, `f_0044fae0`) and a
@@ -146,9 +149,12 @@
   never written back (addresses; an empty one reads "" or "(null)"). An action the player made while a unit was still
   turning plays after it has turned. A push needs a unit whose `movable` variable is set (no unit of the first battle or
   the hotel entrance has it). A hero's counter-attack is recorded and played like an attack (playback waits for the aim
-  mode `counter_attack_start` enters). A battle the player left by no action of its own (a save loaded, a new game,
-  the console's `level`) ends in `over left` like one a script leaves, and nothing played makes it end: at that line
-  the playback is done once the game waits for the player (`takes_input`).
+  mode `counter_attack_start` enters), and `decline HERO` when the player makes none. The attacker's
+  `ACTION_AWAIT_COUNTERS` waits for that choice without limit, so playback declines a counter-attack the replay has no
+  line for (one recorded before `decline` was, or one the recorded battle did not have) and says so in the log. A battle
+  the player left by no action of its own (a save loaded, a new game, the console's `level`) ends in `over left` like
+  one a script leaves, and nothing played makes it end: at that line the playback is done once the game waits for the
+  player (`takes_input`).
 - **Checking:** the `replay`, `levelup` and `hotel` groups (the first battle with `BattleReplay.txt` and a rocket
   launcher given before the battle; the port's heavy battle, whose restore shows a stray write before the grid as a
   crash, and the hotel entrance, both with `BattleEndTurns.txt`): played from the start and from each

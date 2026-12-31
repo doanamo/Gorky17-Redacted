@@ -387,6 +387,22 @@ pub fn aim_act(mode: BattleMode, hero: Unit, x: i32, y: i32) -> Flow<()> {
     Flow::Done(())
 }
 
+/// Hook on `aim_mode_cancel`: in the enemies' turn the player declines the counter-attack the
+/// game waits for (unless the mode is left because the counter-attack has started, `aim_act`).
+pub fn aim_cancel(mode: BattleMode) -> Flow<()> {
+    let declining = ENEMY_TURN_RUNNING.get() != 0 && bridge::caller() != battle::AIM_ACT_CANCEL;
+    let hero = battle::COUNTER_HERO.get().filter(|_| declining);
+    let seed = RAND_SEED.get();
+    if hero.is_some() {
+        before_action();
+    }
+    battle::aim_mode_cancel::original(mode);
+    if let Some(hero) = hero {
+        note(Action::Decline { hero: unit_name(hero) }, seed);
+    }
+    Flow::Done(())
+}
+
 /// Hook on `battle_use_healing_item`: an item the active hero used on the unit at (x, y).
 pub fn use_item(grid: Var<Option<battle::BattleGrid>>, user_x: i32, user_y: i32, x: i32, y: i32, item: Item) -> Flow<u32> {
     let seed = RAND_SEED.get();

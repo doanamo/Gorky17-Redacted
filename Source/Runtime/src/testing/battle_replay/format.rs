@@ -95,6 +95,9 @@ pub enum Action {
     /// The aim mode's click in the enemies' turn: a counter-attack, the mode already entered by
     /// the game with the hero's weapon.
     Counter { hero: String, weapon: String, x: i32, y: i32 },
+    /// `aim_mode_cancel` in the enemies' turn: the player left the aim mode, so the hero makes no
+    /// counter-attack.
+    Decline { hero: String },
     /// `battle_use_healing_item`: an item used on the unit at (x, y).
     Use { hero: String, item: String, x: i32, y: i32 },
     /// `battle_push`: the unit at (x, y) pushed away.
@@ -129,6 +132,7 @@ impl Action {
             Action::Walk { hero, .. }
             | Action::Attack { hero, .. }
             | Action::Counter { hero, .. }
+            | Action::Decline { hero }
             | Action::Use { hero, .. }
             | Action::Push { hero, .. }
             | Action::Face { hero, .. }
@@ -206,6 +210,7 @@ impl fmt::Display for Action {
             Action::Walk { hero, x, y } => write!(f, "walk {} {x} {y}", word(hero)),
             Action::Attack { hero, weapon, x, y } => write!(f, "attack {} {} {x} {y}", word(hero), word(weapon)),
             Action::Counter { hero, weapon, x, y } => write!(f, "counter {} {} {x} {y}", word(hero), word(weapon)),
+            Action::Decline { hero } => write!(f, "decline {}", word(hero)),
             Action::Use { hero, item, x, y } => write!(f, "use {} {} {x} {y}", word(hero), word(item)),
             Action::Push { hero, x, y } => write!(f, "push {} {x} {y}", word(hero)),
             Action::Face { hero, x, y } => write!(f, "face {} {x} {y}", word(hero)),
@@ -285,6 +290,7 @@ pub fn parse_line(line: &str) -> Result<Option<Line>, String> {
         "walk" => Action::Walk { hero: text(1)?, x: int(2)?, y: int(3)? },
         "attack" => Action::Attack { hero: text(1)?, weapon: text(2)?, x: int(3)?, y: int(4)? },
         "counter" => Action::Counter { hero: text(1)?, weapon: text(2)?, x: int(3)?, y: int(4)? },
+        "decline" => Action::Decline { hero: text(1)? },
         "use" => Action::Use { hero: text(1)?, item: text(2)?, x: int(3)?, y: int(4)? },
         "push" => Action::Push { hero: text(1)?, x: int(2)?, y: int(3)? },
         "face" => Action::Face { hero: text(1)?, x: int(2)?, y: int(3)? },
@@ -354,6 +360,7 @@ mod tests {
             Line::Act { action: Action::Walk { hero: "Cole".into(), x: 5, y: -2 }, seed: Some(7) },
             Line::Act { action: Action::Attack { hero: "Cole".into(), weapon: "su shotgun".into(), x: 3, y: 4 }, seed: Some(8) },
             Line::Act { action: Action::Counter { hero: "Ovitz".into(), weapon: "ov_pistol".into(), x: 1, y: 2 }, seed: Some(9) },
+            Line::Act { action: Action::Decline { hero: "Ovitz".into() }, seed: Some(11) },
             Line::Act { action: Action::Use { hero: "Cole".into(), item: "bandage_1".into(), x: 4, y: 4 }, seed: Some(1) },
             Line::Act { action: Action::Push { hero: "Cole".into(), x: 4, y: 5 }, seed: Some(2) },
             Line::Act { action: Action::Face { hero: "Cole".into(), x: 5, y: 5 }, seed: Some(3) },

@@ -517,6 +517,12 @@ pub fn restore(snapshot: &Snapshot) -> Vec<String> {
             unit.away().set(1);
             object.deleted().set(1);
         } else if let Some(item) = object.as_item() {
+            // As the game leaves a used-up item: no longer the hero's, whose weapons the enemies'
+            // planner counts by their owner (`hero_threat_map`), deleted ones too.
+            with_game_str(b"", |o| set_item_owner(item, o));
+            if let Some(place) = item.place().get() {
+                place.set(0);
+            }
             item.deleted().set(1);
         } else if !variables(*object).is_empty() {
             object.deleted().set(1);

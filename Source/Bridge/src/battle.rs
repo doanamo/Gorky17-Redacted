@@ -718,6 +718,9 @@ pub const COUNTER_REQUESTS: Var<i32> = Var::at(0x006c_1294);
 pub const COUNTERS_DUE: Var<u32> = Var::at(0x0059_2a6c);
 /// The hero counter-attacking now (none when none).
 pub const COUNTER_HERO: Var<Option<Unit>> = Var::at(0x006c_4ee4);
+/// Where `aim_mode_act` leaves the aim mode after the attack has started (its call of
+/// `aim_mode_cancel` returns here).
+pub const AIM_ACT_CANCEL: crate::Caller = crate::Caller(0x0045_269b);
 /// Where `fighter_take_hit` rolls a hit hero's counter-attack (its call of `rand` returns here).
 pub const COUNTER_ROLL: crate::Caller = crate::Caller(0x0049_14a4);
 /// The facing mode's call of `fighter_face` (the player turning a hero; the game also turns
@@ -794,8 +797,8 @@ pub fn aim_mode_act(mode: BattleMode, hero: Unit, x: i32, y: i32);
 #[game_function(0x0045_26a0, thiscall, sure, hook = replace)]
 pub fn aim_mode_draw(mode: BattleMode);
 
-/// Leaves the aiming mode: back to the previous mode (and the defend animation if a defend was on).
-#[game_function(0x0045_2a00, thiscall, sure)]
+/// Leaves the aiming mode: back to the previous mode (and the defend animation if a defend was on): a right click, the mode's weapon gone, or an attack that has started (AIM_ACT_CANCEL); in the enemies' turn it declines the counter-attack; hooked (battle_replay).
+#[game_function(0x0045_2a00, thiscall, sure, hook = replace)]
 pub fn aim_mode_cancel(mode: BattleMode);
 
 /// Per-frame update of a ground-click mode (cursor frame 5, tooltip 0x1fa): right click cancels; hooked (aim.rs).

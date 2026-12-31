@@ -25,7 +25,7 @@
 #   rocket   a rocket launcher put into a hero's hands fires in the first battle; the rocket, its trail and the explosion are drawn between ticks
 #   replay   battle replays: the first battle recorded, played back from its start
 #            and from each turn's snapshot, an item handed over mid-turn, barrels gone by a turn
-#   levelup  a battle replay with a level-up, also one in a counter-attack
+#   levelup  a battle replay with a level-up, also one in a counter-attack, and a counter-attack declined
 #   hotel    a battle replay of the hotel entrance, with several enemies' plans at once
 #   native   hand-written C on its own: generated pixel converters, the null-pointer guard
 #   recompiler  the recompiler's tests (Tools/Recompiler/TestRecompiler.sh)
@@ -737,6 +737,11 @@ group_levelup() {
     expect "level-up in a counter-attack: played" \
         "$(play "$d/counter.txt" "1 enemies" --deterministic --replay-to "2 heroes" --quit-after-frames 3500) $(grep -oE 'replay:   (sullivan: var (level|luck|accuracy)|su_am_pistol: var counter) f?[0-9]+' "$d/counter.txt" | sed 's/.* var //' | paste -sd, -)" \
         "code 0: restored turn 1 enemies: ok|2 turn boundaries compared, 1 differed accuracy f92,luck f34,level 3,counter 11"
+    # The same without the counter-attack's line: the game waits for the player, playback declines.
+    grep -v '^counter ' "$first_levelup/replay.txt" > "$counter/replay.txt"
+    expect "counter-attack with no line: declined" \
+        "$(play "$d/declined.txt" "1 enemies" --deterministic --replay-to "2 heroes" --quit-after-frames 3500 | cut -d: -f1) $(grep -c 'a counter-attack of sullivan the replay holds no line for: declined' "$d/declined.txt") $(grep -c 'replay: reached 2 heroes' "$d/declined.txt")" \
+        "code 0 1 1"
     wait $beside || true
     expect "attack with a close-up: one round used" "$(cat "$d/closeup_result.txt") $(grep -oE 'su_am_pistol: var counter [0-9]+' "$d/closeup.txt")" \
         "code 0: restored turn 2 heroes: ok|1 turn boundaries compared, 1 differed su_am_pistol: var counter 11"

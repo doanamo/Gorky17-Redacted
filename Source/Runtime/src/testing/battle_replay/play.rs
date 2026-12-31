@@ -12,7 +12,8 @@
 //!    the game is ready for it (the heroes' turn idle in the normal mode; a counter-attack when
 //!    the game has entered the aim mode for it), with the recorded seed set first. Item lines
 //!    are noted just before the action that follows them, and are applied once the game is ready
-//!    for that action. No mouse or key input is made.
+//!    for that action. No mouse or key input is made. A counter-attack the game waits for that
+//!    the replay holds no line for is declined, so the enemies' turn goes on.
 //! 4. **Checking:** at each turn boundary the live state is compared with the recorded snapshot
 //!    (`replay: turn P: N differences` and each one), then the recorded seed is set (with
 //!    `--replay-resync` the whole snapshot is restored).
@@ -22,7 +23,7 @@
 
 use super::format::{self, Action, Line, Point, PointArg, Side};
 use super::snapshot::{self, Snapshot};
-use bridge::battle::{self, Unit, AIM_MODE, CURRENT_MODE, DISTRACTOR_COUNT, ENEMY_TURN_RUNNING, GRID, NORMAL_MODE};
+use bridge::battle::{self, Unit, AIM_MODE, COUNTER_HERO, CURRENT_MODE, DISTRACTOR_COUNT, ENEMY_TURN_RUNNING, GRID, NORMAL_MODE};
 use bridge::crt::RAND_SEED;
 use bridge::heroes::{hero_update_held, set_active_hero, ACTIVE_HERO};
 use bridge::items::{set_item_owner, Item};
@@ -324,11 +325,21 @@ fn hero_named(name: &str) -> Option<Unit> {
     object_named(name).filter(|o| o.is_hero()).and_then(Unit::of)
 }
 
+/// The first line from `next` on that is no item line; none at the replay's end.
+fn following_line(lines: &[Line], next: usize) -> Option<&Line> {
+    lines[next.min(lines.len())..].iter().find(|l| !matches!(l, Line::Act { action, .. } if action.is_item_change()))
+}
+
 /// The action the item lines from `next` on were noted before (the line at `next` itself when it
 /// is no item line); none before a turn line, the battle's end or the replay's.
 fn following_action(lines: &[Line], next: usize) -> Option<&Action> {
-    let line = lines[next.min(lines.len())..].iter().find(|l| !matches!(l, Line::Act { action, .. } if action.is_item_change()));
-    if let Some(Line::Act { action, .. }) = line { Some(action) } else { None }
+    if let Some(Line::Act { action, .. }) = following_line(lines, next) { Some(action) } else { None }
+}
+
+/// The hero whose counter-attack the game waits for: the aim mode is on in the enemies' turn.
+fn counter_waiting() -> Option<String> {
+    let waiting = ENEMY_TURN_RUNNING.get() != 0 && CURRENT_MODE.get() == Some(AIM_MODE);
+    COUNTER_HERO.get().filter(|_| waiting).map(super::unit_name)
 }
 
 /// The location's tick in a battle: the next action, when the game is ready for it.
@@ -350,6 +361,24 @@ pub fn tick_battle(point: Point) {
         put(p);
         eprintln!("gorky17: replay: a level-up the replay holds no line for: accepted with no points spent");
         accept_level_up();
+        return;
+    }
+    // A counter-attack with no line of its own: declined in a replay recorded before that was
+    // noted, or one the recorded battle did not have. The game waits for the player there, so it
+    // is declined, and the next boundary shows any difference; where the recording stops, the
+    // playback is done.
+    if let Some(hero) = counter_waiting()
+        && !matches!(&following, Some(Action::Counter { hero: h, .. } | Action::Decline { hero: h }) if *h == hero)
+    {
+        if following_line(&p.lines, p.next).is_none_or(|l| matches!(l, Line::Over(how) if how == "left")) {
+            eprintln!("gorky17: replay: every action played (the recording stops at a counter-attack of {hero})");
+            finish(&mut p, 0);
+            put(p);
+        } else {
+            put(p);
+            eprintln!("gorky17: replay: a counter-attack of {hero} the replay holds no line for: declined");
+            battle::aim_mode_cancel(AIM_MODE);
+        }
         return;
     }
     let Some(line) = p.lines.get(p.next).cloned() else {
@@ -379,7 +408,7 @@ pub fn tick_battle(point: Point) {
     // close-up (its attacker not busy yet): the shot would then take its round from the count
     // just written.
     let ready = match &following {
-        Some(Action::Counter { .. }) => ENEMY_TURN_RUNNING.get() != 0 && CURRENT_MODE.get() == Some(AIM_MODE),
+        Some(Action::Counter { .. } | Action::Decline { .. }) => counter_waiting().is_some(),
         Some(Action::LevelUp { .. }) => level_up_waiting(),
         Some(_) => heroes_ready,
         None => super::all_idle(),
@@ -407,7 +436,7 @@ fn play_action(action: &Action, seed: Option<u32>) -> Result<(), String> {
     if let Some(name) = action.hero() {
         let hero = hero_named(name).ok_or("no such hero")?;
         let object = hero.object().as_hero().ok_or("not a hero")?;
-        if ACTIVE_HERO.get() != Some(object) && !matches!(action, Action::Counter { .. }) {
+        if ACTIVE_HERO.get() != Some(object) && !matches!(action, Action::Counter { .. } | Action::Decline { .. }) {
             // A selection of its own stands for the player's click (battle_replay::select).
             super::PLAYING.store(matches!(action, Action::Select { .. }), std::sync::atomic::Ordering::Relaxed);
             set_active_hero(object);
@@ -434,6 +463,10 @@ fn play_action(action: &Action, seed: Option<u32>) -> Result<(), String> {
         Action::Counter { x, y, .. } => {
             battle::aim_mode_act(AIM_MODE, hero()?, *x, *y);
             (CURRENT_MODE.get() != Some(AIM_MODE)).then_some(()).ok_or_else(|| "the game refused the counter-attack".into())
+        }
+        Action::Decline { .. } => {
+            battle::aim_mode_cancel(AIM_MODE);
+            (CURRENT_MODE.get() != Some(AIM_MODE)).then_some(()).ok_or_else(|| "the game stayed in the aim mode".into())
         }
         Action::Use { item, x, y, .. } => {
             let (hero, item) = (hero()?, item_named(item).ok_or("no such item")?);

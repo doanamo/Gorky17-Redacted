@@ -130,9 +130,10 @@
   `counterAttack` (10 for Sullivan, Trantigne and Ovitz, 5 for the other heroes' scripts). It sets `counter_pending` and
   counts COUNTER_REQUESTS; the attack's `ACTION_AWAIT_COUNTERS` then sets COUNTERS_DUE and waits; the main phase hands
   each hero over (`counter_attack_start`: its "defend_end" animation, then the aim mode with its weapon or fists) and
-  the player picks the target. A hit that lands while the turn is outside the main phase rolls nothing: in the original,
-  the pause after an attacking enemy (0x6c4ea4) is such a time. The `--level` party holds nothing, so no hero counters
-  there unless given a weapon (`--repair-items "900;equip cw_axe.s Sullivan"`).
+  the player picks the target, or declines with a right click (`aim_mode_cancel`); the enemies' turn waits for either. A
+  hit that lands while the turn is outside the main phase rolls nothing: in the original, the pause after an attacking
+  enemy (0x6c4ea4) is such a time. The `--level` party holds nothing, so no hero counters there unless given a weapon
+  (`--repair-items "900;equip cw_axe.s Sullivan"`).
 - **The overlays** (`battle_overlays_draw`, from the battle's draw): the commit fills one list each: the move range from
   the enemy's square, and at the attack square the attack's reach, the attacker's squares and the hit area (the planner
   overwrites the area while it searches). The queued steps switch them: 0x31 the move range, 0x32 the reach and the

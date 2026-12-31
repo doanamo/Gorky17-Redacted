@@ -192,6 +192,7 @@ pub fn install() {
         // (battle_replay).
         battle::hero_walk_to::replace(battle_replay::walk),
         battle::aim_mode_act::replace(battle_replay::aim_act),
+        battle::aim_mode_cancel::replace(battle_replay::aim_cancel),
         battle::battle_use_healing_item::replace(battle_replay::use_item),
         battle::battle_push::replace(battle_replay::push),
         battle::fighter_face::replace(battle_replay::face),
