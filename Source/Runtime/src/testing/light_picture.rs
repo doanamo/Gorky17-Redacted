@@ -78,9 +78,9 @@ const CHANGES: &[(&[&str], &[&str])] = &[
     (&["--enhanced-videos", "--video-"], &["--no-enhanced-videos"]),
 ];
 
-/// Off in a headless run too: it would work ahead there all the same. The runs that fill the upscaler's cache (`--ai-upscaler-cache`)
+/// Off in a headless run too: it would work ahead there all the same. The runs that fill the upscaler's cache (`--neural-upscaler-cache`)
 /// are headless and take the model from the settings file, so any of its switches counts as asking for it.
-const UPSCALER: (&[&str], &[&str]) = (&["--ai-upscale"], &["--no-ai-upscaler"]);
+const UPSCALER: (&[&str], &[&str]) = (&["--neural-upscale"], &["--no-neural-upscaler"]);
 
 /// The light picture's switches for a run with the command line `given`.
 pub fn switches(given: &[String]) -> Vec<String> {
@@ -105,16 +105,16 @@ mod tests {
         assert!(!has("--background --render-scale 0.5", "--metal-scale"));
         assert!(!has("--background --no-smaa", "--msaa"), "--no-smaa alone asks for multisampling");
         assert!(has("--background --bloom", "--no-vignette"), "the rest stays light");
-        assert!(has("--background --log-ai-upscaler", "--no-ai-upscaler"));
-        assert!(!has("--background --ai-upscaler", "--no-ai-upscaler"));
-        assert!(!has("--ai-upscaler-cache fill", "--no-ai-upscaler"), "the launcher's runs take the settings file's model");
+        assert!(has("--background --log-neural-upscaler", "--no-neural-upscaler"));
+        assert!(!has("--background --neural-upscaler", "--no-neural-upscaler"));
+        assert!(!has("--neural-upscaler-cache fill", "--no-neural-upscaler"), "the launcher's runs take the settings file's model");
     }
 
     #[test]
     fn the_switches_exist() {
         for s in switches(&[]).iter().filter(|s| s.starts_with("--no-")) {
             // The upscaler is off by default, but a settings file can turn it on.
-            let default = if s == "--no-ai-upscaler" { "false" } else { "true" };
+            let default = if s == "--no-neural-upscaler" { "false" } else { "true" };
             assert_eq!(settings::default(&s["--no-".len()..]), Some(default), "{s}: no setting that is {default} by default");
         }
     }

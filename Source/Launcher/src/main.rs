@@ -30,7 +30,7 @@ const TABS: &[(&str, &[&str])] = &[
     ("Start", &["Launcher"]),
     ("Saves", &[]),
     ("Display", &["Display", "Widescreen", "Picture", "Textures", "Effects", "Models", "Shadows", "Lighting", "Motion"]),
-    ("Upscaler", &["AI upscaler"]),
+    ("Upscaler", &["Neural upscaler"]),
     ("Gameplay", &["Tweaks", "AI", "Difficulty", "Battle pace", "Fixes"]),
     ("Interface", &["General", "Battle", "Inventory", "Input", "Developer"]),
     ("Audio", &["Audio", "Soundtrack"]),
@@ -174,7 +174,7 @@ struct Launcher {
     asked_error: Option<String>,
     /// The extraction from GOG's installer while it runs (installer.rs).
     extracting: Option<installer::Extraction>,
-    /// The AI upscaler's cache and the run that fills it (upscaler.rs).
+    /// The neural upscaler's cache and the run that fills it (upscaler.rs).
     upscaler: upscaler::Upscaler,
     /// Delete cache was clicked in the Upscaler tab, asking to confirm.
     deleting_cache: bool,
@@ -671,7 +671,7 @@ impl Launcher {
         }
     }
 
-    /// Starts a hidden run of the game that lists or makes the AI upscaler's pictures.
+    /// Starts a hidden run of the game that lists or makes the neural upscaler's pictures.
     fn start_upscaler(&mut self, task: upscaler::Task) {
         let started = self.check_game().and_then(|_| self.upscaler.start(task, &self.program, &self.root, self.trial.as_deref()));
         self.status = started.err().map(|e| (e, true));
@@ -700,8 +700,8 @@ impl Launcher {
         };
         ui.label(UPSCALER.trim());
         heading(ui, "Neural upscaler");
-        self.named_ui(ui, skin, &["ai-upscaler", "ai-upscaler-model", "ai-upscaler-precision"]);
-        let is_on = self.document.get("ai-upscaler") == "true";
+        self.named_ui(ui, skin, &["neural-upscaler", "neural-upscaler-model", "neural-upscaler-precision"]);
+        let is_on = self.document.get("neural-upscaler") == "true";
         let (counts, (size, unused)) = self.upscaler.counts(&self.document, &self.game_folder());
         if is_on && unused > 0 {
             let text = format!("The cache holds {} of assets made with another model or precision. They are not used now: delete the cache to free the space, or keep them if you may go back.", upscaler::bytes(unused));
@@ -722,7 +722,7 @@ impl Launcher {
         }
 
         heading(ui, "While you play");
-        self.named_ui(ui, skin, &["ai-upscaler-while-playing", "ai-upscaler-frame-rate", "ai-upscaler-loading-wait"]);
+        self.named_ui(ui, skin, &["neural-upscaler-while-playing", "neural-upscaler-frame-rate", "neural-upscaler-loading-wait"]);
     }
 
     /// How much of it is made, where it is kept, and the buttons that make the rest or delete it.

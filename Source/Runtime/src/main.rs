@@ -73,21 +73,21 @@
 //!   --scenery-pictures <folder>  Metal (a study): the locations' scenery, animated too, from
 //!                      pictures upscaled outside the game, where the folder has one; where not, the scenery's own
 //!                      colours are written there to make it from (render/scenery_pictures.rs)
-//!   --log-ai-upscaler  (with the setting ai-upscaler on: render/upscale_model/) a line for each picture made, each loading
+//!   --log-neural-upscaler  (with the setting neural-upscaler on: render/upscale_model/) a line for each picture made, each loading
 //!                      screen's wait, where the pictures are kept, and one a second: the game's frames, what they leave free and what was made of it
 //!   --own-upscaler-cache  a run in the window with --saves keeps its upscaled pictures there, starting from none, instead of
 //!                      using the player's (`upscaler_cache_folder`)
-//!   --log-upscaler-cache  writes what the AI upscaler kept, and what was on the screen before it was ready and why, to
+//!   --log-upscaler-cache  writes what the neural upscaler kept, and what was on the screen before it was ready and why, to
 //!                      Logs/UpscalerCache.txt in the saves folder, as the player's own runs from a checkout or worktree do by
 //!                      themselves (render/upscale_model/history.rs)
-//!   --ai-upscaler-cache <list|fill|plan>  a hidden run that goes through every location and ends: lists every picture there is to
+//!   --neural-upscaler-cache <list|fill|plan>  a hidden run that goes through every location and ends: lists every picture there is to
 //!                      make for the launcher, or makes them all as the settings say, and keeps them in Saves/Cache
 //!                      (render/upscale_model/every_picture.rs). It writes nothing else into Saves/. plan: loads nothing, and prints
 //!                      what would be made ahead in each location (soon.rs)
 //!   --quit-with-input  ends the program when its standard input ends (the launcher's runs: with the launcher)
 //!   --headless         a --background run that leaves the 3D models out of the picture, by far the
 //!                      most of its work (the Software Renderer draws the rest): for what the log
-//!                      answers. The game plays the same, frame for frame (testing/light_picture.rs). The AI upscaler
+//!                      answers. The game plays the same, frame for frame (testing/light_picture.rs). The neural upscaler
 //!                      is off, as in a light picture, unless one of its switches is given
 //!   --background       never take focus or show the window, no sound, the Mac's input ignored;
 //!                      the game runs as if active (repros and tests while the user works on).
@@ -954,31 +954,31 @@ fn health_scale(v: &str) -> Option<f32> {
     v.parse().ok().filter(|v: &f32| (0.1..=10.0).contains(v))
 }
 
-/// The AI upscaler, if the settings have one (render/upscale_model/).
+/// The neural upscaler, if the settings have one (render/upscale_model/).
 fn set_up_upscaler() {
     use render::upscale_model::{Kind, Model, Settings, set_up};
     // The original look and the Software Renderer draw the game's pictures as they are.
-    if !on("--ai-upscaler") {
+    if !on("--neural-upscaler") {
         return;
     }
     let kinds = [
-        (Kind::Backgrounds, on("--ai-upscaled-backgrounds")),
-        (Kind::AnimatedScenery, on("--ai-upscaled-animated-scenery")),
-        (Kind::Textures, on("--ai-upscaled-textures")),
-        (Kind::Portraits, on("--ai-upscaled-portraits")),
-        (Kind::ItemIcons, on("--ai-upscaled-item-icons")),
-        (Kind::Interface, on("--ai-upscaled-interface")),
+        (Kind::Backgrounds, on("--neural-upscaled-backgrounds")),
+        (Kind::AnimatedScenery, on("--neural-upscaled-animated-scenery")),
+        (Kind::Textures, on("--neural-upscaled-textures")),
+        (Kind::Portraits, on("--neural-upscaled-portraits")),
+        (Kind::ItemIcons, on("--neural-upscaled-item-icons")),
+        (Kind::Interface, on("--neural-upscaled-interface")),
     ];
     set_up(Settings {
-        model: setting("--ai-upscaler-model", Model::by_name),
+        model: setting("--neural-upscaler-model", Model::by_name),
         models: port_folder().join("Data/Upscalers"),
-        full: setting("--ai-upscaler-precision", |v| Some(v == "full")),
+        full: setting("--neural-upscaler-precision", |v| Some(v == "full")),
         kinds: Kind::ALL.into_iter().filter(|k| k.wanted(|s| kinds.iter().any(|(k, on)| k.setting() == s && *on))).collect(),
-        while_playing: on("--ai-upscaler-while-playing"),
-        frame_rate: setting("--ai-upscaler-frame-rate", |v| if v == "game" { Some(None) } else { v.parse().ok().map(Some) }),
-        loading_wait: std::time::Duration::from_secs(setting("--ai-upscaler-loading-wait", |v| v.parse().ok())),
+        while_playing: on("--neural-upscaler-while-playing"),
+        frame_rate: setting("--neural-upscaler-frame-rate", |v| if v == "game" { Some(None) } else { v.parse().ok().map(Some) }),
+        loading_wait: std::time::Duration::from_secs(setting("--neural-upscaler-loading-wait", |v| v.parse().ok())),
         cache: upscaler_cache(),
-        log: flag("--log-ai-upscaler"),
+        log: flag("--log-neural-upscaler"),
     });
     if logs_upscaler_cache() {
         let saves = &STARTUP.get().expect("started in main").saves;
@@ -986,7 +986,7 @@ fn set_up_upscaler() {
     }
 }
 
-/// Whether this run writes the AI upscaler's history. In a worktree .git is a file.
+/// Whether this run writes the neural upscaler's history. In a worktree .git is a file.
 fn logs_upscaler_cache() -> bool {
     let startup = STARTUP.get().expect("started in main");
     render::upscale_model::history::is_written_by(&startup.args, startup.root.join(".git").exists())
@@ -1007,7 +1007,7 @@ fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::Pat
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--vignette-strength", "--film-grain-strength", "--effect-light-strength", "--bloom-strength", "--colour-grade-strength", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--walk-speed", "--stun-gun-recharge", "--medusa-stun-recharge", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--refresh-rate", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--model-light-strength", "--model-light-debug", "--model-materials-strength", "--place-colour-strength", "--dump-textures", "--scenery-pictures", "--ai-upscaler-model", "--ai-upscaler-precision", "--ai-upscaler-frame-rate", "--ai-upscaler-loading-wait", "--ai-upscaler-cache", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--quit-after-script", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-detail-strength", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--cloud-shadow-debug", "--ground-mist-debug", "--rim-light-strength", "--cloud-shadow-strength", "--god-ray-strength", "--ground-mist-strength", "--fire-quality", "--floating-dust-strength", "--object-motion-blur-strength", "--object-motion-blur-debug", "--depth-of-field-strength", "--depth-of-field-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--original-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--vignette-strength", "--film-grain-strength", "--effect-light-strength", "--bloom-strength", "--colour-grade-strength", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--walk-speed", "--stun-gun-recharge", "--medusa-stun-recharge", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--refresh-rate", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--model-light-strength", "--model-light-debug", "--model-materials-strength", "--place-colour-strength", "--dump-textures", "--scenery-pictures", "--neural-upscaler-model", "--neural-upscaler-precision", "--neural-upscaler-frame-rate", "--neural-upscaler-loading-wait", "--neural-upscaler-cache", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--quit-after-script", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-detail-strength", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--cloud-shadow-debug", "--ground-mist-debug", "--rim-light-strength", "--cloud-shadow-strength", "--god-ray-strength", "--ground-mist-strength", "--fire-quality", "--floating-dust-strength", "--object-motion-blur-strength", "--object-motion-blur-debug", "--depth-of-field-strength", "--depth-of-field-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--original-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !option_values.contains(i)).map(|(_, a)| a.clone());
     let root = match &exe {
         Some(exe) => {
@@ -1021,12 +1021,12 @@ fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::Pat
     (exe, root, saves, settings)
 }
 
-/// Where the AI upscaler's pictures are kept. A run in the window has the player's, whatever saves it was given: someone plays it,
+/// Where the neural upscaler's pictures are kept. A run in the window has the player's, whatever saves it was given: someone plays it,
 /// and would wait while all is made again. Runs in the background keep to their own saves folder: they never write to the player's.
 fn upscaler_cache_folder(args: &[String], root: &std::path::Path, saves: &std::path::Path) -> std::path::PathBuf {
     let has = |switch: &str| args.iter().any(|a| a == switch);
     let players = root.join("Saves");
-    let own = has("--background") || has("--headless") || has("--ai-upscaler-cache") || has("--own-upscaler-cache") || !players.is_dir();
+    let own = has("--background") || has("--headless") || has("--neural-upscaler-cache") || has("--own-upscaler-cache") || !players.is_dir();
     ::settings::upscaler::folder(if own { saves } else { &players })
 }
 
@@ -1072,7 +1072,7 @@ struct Startup {
     exe: Option<String>,
     root: std::path::PathBuf,
     saves: std::path::PathBuf,
-    /// The AI upscaler's pictures (settings::upscaler).
+    /// The neural upscaler's pictures (settings::upscaler).
     upscaler_cache: std::path::PathBuf,
 }
 
@@ -1096,21 +1096,21 @@ pub fn port_folder() -> std::path::PathBuf {
     STARTUP.get().expect("started in main").root.clone()
 }
 
-/// Where the AI upscaler's pictures are kept.
+/// Where the neural upscaler's pictures are kept.
 pub fn upscaler_cache() -> std::path::PathBuf {
     STARTUP.get().expect("started in main").upscaler_cache.clone()
 }
 
-/// The options of a run beside this one that does the AI upscaler's `task` (--ai-upscaler-cache) in the same cache, for the same
+/// The options of a run beside this one that does the neural upscaler's `task` (--neural-upscaler-cache) in the same cache, for the same
 /// game and with the settings its pictures depend on.
 pub fn upscaler_run(task: &str) -> Vec<String> {
-    let mut run: Vec<String> = ["--ai-upscaler-cache", task, "--quit-with-input", "--game-folder"].map(String::from).into();
+    let mut run: Vec<String> = ["--neural-upscaler-cache", task, "--quit-with-input", "--game-folder"].map(String::from).into();
     run.push(game_files().display().to_string());
     if let Some(saves) = upscaler_cache().parent() {
         run.extend(["--saves".into(), saves.display().to_string()]);
     }
-    run.push(if on("--ai-upscaler") { "--ai-upscaler" } else { "--no-ai-upscaler" }.into());
-    for name in ["ai-upscaler-model", "ai-upscaler-precision"] {
+    run.push(if on("--neural-upscaler") { "--neural-upscaler" } else { "--no-neural-upscaler" }.into());
+    for name in ["neural-upscaler-model", "neural-upscaler-precision"] {
         run.extend([format!("--{name}"), setting(&format!("--{name}"), |v| Some(v.to_string()))]);
     }
     let switches = ::settings::upscaler::COLOURS;
@@ -1161,18 +1161,18 @@ fn setting<T>(name: &str, parse: impl Fn(&str) -> Option<T>) -> T {
 fn main() {
     // The settings file (settings.rs) before any switch is read: its settings are switches too.
     // A video dump (a study without the game) reads only the command line.
-    let mut given: Vec<String> = std::env::args().skip(1).collect();
+    let mut given = settings::with_new_names(&std::env::args().skip(1).collect::<Vec<_>>());
     let (exe, root, saves, settings) = paths(&given);
     let (mut light, mut light_args) = (Vec::new(), 0..0);
     // The upscaler's runs: as a check's, on the clock that waits for nothing, and what the game itself writes goes into the cache, not among the player's saves.
     let upscaler_cache = upscaler_cache_folder(&given, &root, &saves);
-    if given.iter().any(|a| a == "--log-ai-upscaler") {
+    if given.iter().any(|a| a == "--log-neural-upscaler") {
         eprintln!("gorky17: upscaler: pictures kept in {}", upscaler_cache.display());
     }
     let mut saves = saves;
-    if let Some(i) = given.iter().position(|a| a == "--ai-upscaler-cache") {
+    if let Some(i) = given.iter().position(|a| a == "--neural-upscaler-cache") {
         if !given.get(i + 1).is_some_and(|task| render::upscale_model::every_picture::set_task(task)) {
-            eprintln!("gorky17: fatal: --ai-upscaler-cache list, fill or plan");
+            eprintln!("gorky17: fatal: --neural-upscaler-cache list, fill or plan");
             std::process::exit(1);
         }
         saves = upscaler_cache.join("Run");

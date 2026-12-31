@@ -307,7 +307,7 @@ mod tests {
     #[test]
     fn only_the_players_runs_write_it() {
         let writes = |line: &str, checkout| is_written_by(&line.split_whitespace().map(String::from).collect::<Vec<_>>(), checkout);
-        assert!(writes("--fullscreen --ai-upscaler", true) && !writes("--ai-upscaler", false));
+        assert!(writes("--fullscreen --neural-upscaler", true) && !writes("--neural-upscaler", false));
         assert!(!writes("--background", true) && !writes("--saves Build/Saves", true) && !writes("--replay x", true));
         assert!(writes("--background --saves Build/Saves --log-upscaler-cache", false));
     }

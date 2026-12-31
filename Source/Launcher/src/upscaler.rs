@@ -1,5 +1,5 @@
-//! The AI upscaler's cache as the Upscaler tab shows it: how many of the game's pictures are made and how large they are on disk,
-//! and the game's hidden runs that list or make them all (the runtime's `--ai-upscaler-cache`). A run ends with the launcher:
+//! The neural upscaler's cache as the Upscaler tab shows it: how many of the game's pictures are made and how large they are on disk,
+//! and the game's hidden runs that list or make them all (the runtime's `--neural-upscaler-cache`). A run ends with the launcher:
 //! it reads its standard input until that ends. What it made by then is kept, so another goes on from there.
 
 use crate::game;
@@ -67,7 +67,7 @@ impl Upscaler {
     /// in bytes: all of it, and what was made with another model or precision.
     pub fn counts(&mut self, document: &Document, game: &Path) -> (Option<[Count; settings::upscaler::Kind::ALL.len()]>, (u64, u64)) {
         let on = |setting: &str| document.get(setting) == "true";
-        let [model, precision] = ["ai-upscaler-model", "ai-upscaler-precision"].map(|s| document.get(s));
+        let [model, precision] = ["neural-upscaler-model", "neural-upscaler-precision"].map(|s| document.get(s));
         let made_from = upscaler::made_from(game, on);
         let of = format!("{model} {precision} {made_from}");
         let stale = self.counted.as_ref().is_none_or(|c| c.of != of || self.run.is_some() && c.at.elapsed() > COUNTED);
@@ -103,7 +103,7 @@ impl Upscaler {
         let logs = root.join("Saves/Logs");
         let log = std::fs::create_dir_all(&logs).and_then(|_| std::fs::File::create(logs.join("Upscaler.txt")));
         let mut command = Command::new(program);
-        command.current_dir(root).args(["--ai-upscaler-cache", if task == Task::List { "list" } else { "fill" }, "--quit-with-input"]);
+        command.current_dir(root).args(["--neural-upscaler-cache", if task == Task::List { "list" } else { "fill" }, "--quit-with-input"]);
         if let Some(trial) = trial {
             command.arg("--settings").arg(trial);
         }

@@ -1,4 +1,4 @@
-//! What the runtime and the launcher both know of the AI upscaler (the section "AI upscaler" of the
+//! What the runtime and the launcher both know of the neural upscaler (the section "Neural upscaler" of the
 //! settings; the runtime's render/upscale_model/ does the work): its models, the kinds of pictures,
 //! where the finished ones are kept, and the list of every picture there is to make.
 //!
@@ -7,12 +7,12 @@
 //! whether a picture is done can be told from the names alone, and every model's lie side by side.
 //!
 //! **The list** (`List`) is written there by a run of the game that goes through all its locations
-//! (`--ai-upscaler-cache`), so the launcher can tell how much is done.
+//! (`--neural-upscaler-cache`), so the launcher can tell how much is done.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-/// A model to choose with `ai-upscaler-model`.
+/// A model to choose with `neural-upscaler-model`.
 pub struct Model {
     /// The setting's value.
     pub name: &'static str,
@@ -58,12 +58,12 @@ impl Kind {
     /// The setting that turns it on.
     pub fn setting(self) -> &'static str {
         match self {
-            Kind::Backgrounds => "ai-upscaled-backgrounds",
-            Kind::AnimatedScenery => "ai-upscaled-animated-scenery",
-            Kind::Textures => "ai-upscaled-textures",
-            Kind::Portraits => "ai-upscaled-portraits",
-            Kind::ItemIcons => "ai-upscaled-item-icons",
-            Kind::Interface => "ai-upscaled-interface",
+            Kind::Backgrounds => "neural-upscaled-backgrounds",
+            Kind::AnimatedScenery => "neural-upscaled-animated-scenery",
+            Kind::Textures => "neural-upscaled-textures",
+            Kind::Portraits => "neural-upscaled-portraits",
+            Kind::ItemIcons => "neural-upscaled-item-icons",
+            Kind::Interface => "neural-upscaled-interface",
         }
     }
 
@@ -230,10 +230,10 @@ mod tests {
 
     #[test]
     fn the_settings_name_the_models_and_kinds() {
-        let crate::Kind::Choice(choices) = crate::kind("ai-upscaler-model") else { panic!("ai-upscaler-model is a choice") };
+        let crate::Kind::Choice(choices) = crate::kind("neural-upscaler-model") else { panic!("neural-upscaler-model is a choice") };
         assert_eq!(choices, MODELS.map(|m| m.name));
         assert!(Kind::ALL.iter().all(|k| crate::setting(k.setting()).is_some()));
-        assert!(!Kind::AnimatedScenery.wanted(|s| s != "ai-upscaled-backgrounds"), "no moving parts on a background that isn't upscaled");
+        assert!(!Kind::AnimatedScenery.wanted(|s| s != "neural-upscaled-backgrounds"), "no moving parts on a background that isn't upscaled");
     }
 
     #[test]

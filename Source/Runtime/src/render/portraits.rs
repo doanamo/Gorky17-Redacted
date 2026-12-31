@@ -11,7 +11,7 @@
 //! or 92×85). The items' pictures there have two frames.
 //!
 //! **Items' icons** (item_icons.rs) and their shadows (`draw_shadow`) take the same way, and the
-//! interface's other whole sprites where the AI upscaler makes them finer (`draw_interface`).
+//! interface's other whole sprites where the neural upscaler makes them finer (`draw_interface`).
 //!
 //! **Finer small frames:** a hero's 39×47 frames (the battle panel, normal and greyed) are a
 //! coarser, separately coloured drawing of the dialogue frame's head. The window draws, in their

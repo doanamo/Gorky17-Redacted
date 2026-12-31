@@ -1,4 +1,4 @@
-//! An upscaler for small pictures with hard, stepped edges, such as a cursor of 30 pixels. The usual ones (MetalFX, the AI upscaler's
+//! An upscaler for small pictures with hard, stepped edges, such as a cursor of 30 pixels. The usual ones (MetalFX, the neural upscaler's
 //! models, which were trained on photographs) take the steps for detail and keep them. This one goes by the direction of the
 //! edges, as painters' filters do (coherence-enhancing filtering, Kyprianidis and Kang):
 //!

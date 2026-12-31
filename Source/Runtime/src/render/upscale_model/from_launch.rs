@@ -1,5 +1,5 @@
 //! From the game's launch on: first the main menu's background, logo and letters, which are waited for before the menu is shown, but no
-//! longer than a loading screen would (`ai-upscaler-loading-wait`); then what comes soon (soon.rs), while the start-up videos
+//! longer than a loading screen would (`neural-upscaler-loading-wait`); then what comes soon (soon.rs), while the start-up videos
 //! play, in the menu and while playing.
 //!
 //! **The menu's background** (`gfx_3d\menu.msh`) is four textures, which the game multiplies onto grey; its logo and letters are

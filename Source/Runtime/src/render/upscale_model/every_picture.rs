@@ -1,5 +1,5 @@
-//! Every picture of the game the model makes finer: listed (`--ai-upscaler-cache list`) so that the launcher can
-//! tell how many there are, or made and kept (`--ai-upscaler-cache fill`), so that none is left to be made while playing.
+//! Every picture of the game the model makes finer: listed (`--neural-upscaler-cache list`) so that the launcher can
+//! tell how many there are, or made and kept (`--neural-upscaler-cache fill`), so that none is left to be made while playing.
 //!
 //! A run of its own, without a window, does this on the main menu's first tick (`run`). The pictures must be the very ones the
 //! game asks for later, to the last bit, or they wouldn't be found:
@@ -41,7 +41,7 @@ enum Task {
 
 static TASK: OnceLock<Task> = OnceLock::new();
 
-/// At the start: `--ai-upscaler-cache`'s value. False if it is none.
+/// At the start: `--neural-upscaler-cache`'s value. False if it is none.
 pub fn set_task(task: &str) -> bool {
     let task = match task {
         "list" => Task::List,

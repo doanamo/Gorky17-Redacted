@@ -13,7 +13,7 @@
   game's. In cutscenes the game draws none (`cursor::visible`; `--trace-cursor`).
 - **Its picture** is made for the window's scale whenever the cursor or the scale changes (`upscale-cursor`,
   `render/cursors.rs`), from one 8 times the game's size, made once; without it, and at 1× or below, each screen pixel is the
-  area-weighted average of the game pixels it covers. MetalFX and the AI upscaler's models keep the steps of so small a
+  area-weighted average of the game pixels it covers. MetalFX and the neural upscaler's models keep the steps of so small a
   picture's edges: the models are trained on photographs, noisy, blurred or compressed, where a step is detail. The models made for
   sprites (4x SGI, NXbrz, Rebout Blend) have licences the port can't use (GPL, non-commercial), most as `.pth` only.
   - **Plain shapes are drawn** (`cursors/drawing.rs`, with `paint.rs`): the crosshairs (frames 1 and 7 to 16; the red part of
@@ -269,7 +269,7 @@
 
 ## Sharp edges for the 3D text
 - **Scope:** only the 3D battle text (`3d_msg`: a 256×256 ARGB 4444 texture, white letters ~25 texels tall in a grey
-  outline, shape in alpha). `3d_menu` has no alpha and is left to MetalFX and the AI upscaler (`Direct3D.md`, "From the launch on"); the pixel fonts are the next section's.
+  outline, shape in alpha). `3d_menu` has no alpha and is left to MetalFX and the neural upscaler (`Direct3D.md`, "From the launch on"); the pixel fonts are the next section's.
 - **Method** (`text_edges.rs`): signed distance fields for fill and outline, drawn one screen pixel sharp at any size;
   letters read bolder than the original's blurred ones. Traced from the texels, the letters kept the texel grid's steps
   on diagonals and curves ("z", "w"), so by default the shape is Oswald's letter (OFL, weight 700) in each character's
@@ -388,7 +388,7 @@
   upscaled once ("The interface drawn on the GPU"). Where the pass is painted instead (`--no-gpu-interface`,
   `--no-upscale-interface`, the original look) it is sharp, and at a render scale its pixels also go to the window as a
   layer at the window's resolution (`interface_layer`).
-- **The AI upscaler** (`ai-upscaled-interface`) makes every sprite of common's sprite.dat finer but the letters, the
+- **The neural upscaler** (`neural-upscaled-interface`) makes every sprite of common's sprite.dat finer but the letters, the
   captions, and the cursors and status icons, which are drawn anew ("The cursor", "The status icons"). Over the 3D scene its picture takes MetalFX's place in the sprite's look. On the other
   screens each whole sprite, the 640×480 background too, is noted, taken out and drawn again as a portrait is
   (`portraits::draw_interface`; "The portraits drawn again"); one drawn in part (a bar) stays in the picture MetalFX

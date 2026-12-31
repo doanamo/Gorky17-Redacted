@@ -19,7 +19,7 @@
 //!
 //! **Looks** (`Look`): a frame with how its shape is made (a portrait's fade and finer frame, a
 //! shadow's alpha), made once per decoded frame and keyed by its pixels; the window upscales a
-//! look once for each size it is drawn at, whatever part of it is drawn. The AI upscaler's picture of
+//! look once for each size it is drawn at, whatever part of it is drawn. The neural upscaler's picture of
 //! it, once made, takes that one's place (`Look::by_model`).
 
 use bridge::interface::MOUSE_SPRITES;

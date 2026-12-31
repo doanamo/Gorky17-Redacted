@@ -7,7 +7,7 @@
 //! the laboratory. In a battle it is that of the location around it, whose background comes in too. In the main menu
 //! it is only the location last played (`LAST`), or the first.
 //!
-//! **With a frame rate of its own** (`ai-upscaler-frame-rate`) all the rest of the game follows, the later locations first: the game keeps
+//! **With a frame rate of its own** (`neural-upscaler-frame-rate`) all the rest of the game follows, the later locations first: the game keeps
 //! to that rate (`frame_rate`; vsync.rs, clock.rs) until everything is made, then goes back to its own once and stays there. Resting
 //! between two locations would change the rate again and again.
 //!
@@ -181,7 +181,7 @@ fn plan(routes: &Routes, now: &Situation, centre: &str) -> Vec<Goal> {
     all
 }
 
-/// What would be made ahead in the main menu and in each location as one comes to it (`--ai-upscaler-cache plan`).
+/// What would be made ahead in the main menu and in each location as one comes to it (`--neural-upscaler-cache plan`).
 pub fn print_plans() {
     let routes = Routes::read(every_picture::locations());
     let tell = |here: Option<String>, centre: &str| {

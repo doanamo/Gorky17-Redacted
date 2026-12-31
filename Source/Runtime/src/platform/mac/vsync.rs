@@ -28,7 +28,7 @@
 //! `Flip` says which screen it is (`set_menu`), the next refresh asks the link. Only the rate:
 //! multisampling and the filter stay as they are (`low_power_active` is not affected).
 //!
-//! **The AI upscaler** may ask for at most 60 or 30 until all is upscaled (`ai-upscaler-frame-rate`, soon.rs).
+//! **The neural upscaler** may ask for at most 60 or 30 until all is upscaled (`neural-upscaler-frame-rate`, soon.rs).
 
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, NSObject};
@@ -124,7 +124,7 @@ pub fn set_menu(menu: bool) {
 }
 
 /// The display link's rate: 10 a second in the background; else by power: 30 in Low Power Mode,
-/// 60 on battery, at most 120 on AC power (a 60 Hz display still gets its 60). Menus: at most 60. `most`: what the AI upscaler asks for.
+/// 60 on battery, at most 120 on AC power (a 60 Hz display still gets its 60). Menus: at most 60. `most`: what the neural upscaler asks for.
 fn wanted_rate(background: bool, low_power: bool, on_ac: bool, menu: bool, most: Option<u32>) -> u32 {
     let power = if low_power {
         LOW_POWER_FPS

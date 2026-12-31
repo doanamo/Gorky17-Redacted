@@ -231,10 +231,10 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     picture where it changes nothing; how far it differs is its shape. That way unchanged parts neither show a seam nor
     flicker. In the original's art `01_port`'s fire at 1504, 606 lies about 3 pixels beside the map: sharper pictures
     show the edges of its rectangle more.
-  - **In the game itself** (the settings under "AI upscaler", `render/upscale_model/`; the launcher calls it the neural upscaler, or the second pass): the network without a library, on the
+  - **In the game itself** (the settings under "Neural upscaler", `render/upscale_model/`; the launcher also calls it the second pass): the network without a library, on the
     GPU, from the author's safetensors file in `Data/Upscalers/`, which `Source/Build.sh`
     downloads. `network.rs` writes each network down as a list of layers. A second engine runs it on the CPU (`cpu.rs`): the
-    reference for the GPU's, only in the tests. The three (`ai-upscaler-model`), all Philip Hofmann's:
+    reference for the GPU's, only in the tests. The three (`neural-upscaler-model`), all Philip Hofmann's:
     - **`nomos`** (4xNomosWebPhoto_RealPLKSR, CC-BY-4.0): the most detail, and the most invented.
     - **`nerve`** (4x_NERVE_OTF_gan, Apache-2.0): about a quarter of the work, as clean along edges, with fewer cracks on cobbles;
       grilles and gratings come out as slanted scratches.
@@ -248,7 +248,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     multiplications are then the smaller part and the order in memory decides: what neighbouring threads read has to
     lie together. Half precision is enough there (Winograd's points in full precision gain nothing). The CPU's result is
     that of Apple's engines to within 2 of 255 (NERVE's but for a tile's outermost pixels, which its margin covers), the GPU's in half
-    precision a few off at most. In full precision (`--ai-upscaler-precision full`, `layers.metal`'s `real`) it is the CPU's to within 1, for about three times
+    precision a few off at most. In full precision (`--neural-upscaler-precision full`, `layers.metal`'s `real`) it is the CPU's to within 1, for about three times
     the time. Check: `cargo test the_gpu_makes_what_the_cpu_does -- --nocapture`, needs the models' files.
   - **MetalFX first, then the model** (`finer.rs`): nothing waits for it. What is drawn shows MetalFX's upscale and asks for
     the model's; once that is there the shaders mix it in over two seconds, and it replaces MetalFX's. One kept from an
@@ -267,7 +267,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     half of 3 bytes a pixel, a file is read far faster than its picture is made, and a damaged one is made again. Only
     the launcher's Delete cache removes files.
   - **In the background** (`queue.rs`): the pictures are made while the game runs, at 120, 60 or 30 frames a second, in what
-    each frame leaves free (`headroom.rs`; `--log-ai-upscaler` tells its state each second). The GPU's work is cut into steps
+    each frame leaves free (`headroom.rs`; `--log-neural-upscaler` tells its state each second). The GPU's work is cut into steps
     of a few tenths of a millisecond, a few of them a frame. A small picture takes a smaller tile. `--save-screens`
     takes the time the queue would get: to see a fade, save few pictures.
     - **How much of the GPU is free can't be read off.** Metal's start and end times count a command buffer's waits, so the
@@ -294,25 +294,25 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     - **Only what comes soon is made** (`soon.rs`), then the GPU rests: the rest of this chapter's locations and the next chapter's way in and main
       map. So the port brings the sewers and the museum, the museum the city, the city the laboratory. In the main menu it is the location
       last played (`Saves/Cache/Location.txt`), else the port. The launcher can still make everything.
-    - **With `--ai-upscaler-frame-rate 60` or `30`** everything else follows (`Need::Rest`), and the game keeps to that rate until all of it
+    - **With `--neural-upscaler-frame-rate 60` or `30`** everything else follows (`Need::Rest`), and the game keeps to that rate until all of it
       is made (`soon::frame_rate`, used by vsync.rs and clock.rs), then returns to its own once. Capping it only while something soon needed
       is missing would change the rate many times in a playthrough. At 60 the model gets most of each frame. A cache that is complete
       at the start never caps it.
     - **What comes soon is read from the game's scripts** (`routes.rs`; `Datamine.md`, "How the game's content is stored"), so the
       nearest door and the nearest battle not fought yet come first. During a battle it is the plan of the location around it. The doors
       from the museum's middle level to the city and to its balcony arrive at different places: the nearer one's is made first.
-    - Check: `--ai-upscaler-cache plan` prints the plan of every location without loading any; `--log-ai-upscaler` has "the plan at",
+    - Check: `--neural-upscaler-cache plan` prints the plan of every location without loading any; `--log-neural-upscaler` has "the plan at",
       "begins <kind> <name>, <need>" and "all that comes soon is made".
   - **What is needed now interrupts the rest:** the tile being made is given back within a step of the GPU, as
     a whole one can take seconds while the game is played. A picture's finished tiles are kept and it goes on from there later, with the same result to the bit.
     From the start of a loading screen nothing of other locations is worked at until the new one is shown. Check: walk into a battle with
-    an empty cache (`Battle.txt`, `--log-ai-upscaler`): the lines "a loading screen: N pictures wait" and "a tile given back", then the
+    an empty cache (`Battle.txt`, `--log-neural-upscaler`): the lines "a loading screen: N pictures wait" and "a tile given back", then the
     battle's map.
-  - **Before a location is shown** (`ahead.rs`): its loading screen stays up to `--ai-upscaler-loading-wait` seconds for what is
+  - **Before a location is shown** (`ahead.rs`): its loading screen stays up to `--neural-upscaler-loading-wait` seconds for what is
     seen at once: the map and its animations in view, the panel with the party's portraits, the models. Not for the map out of view, nor
     for what the player has to open first (the inventory's icons). The game loads the location's background once more
     as the screen goes; that is no new location, or all asked for meanwhile would count as an earlier one's. There is no game to leave anything to then, so the model gets the whole
-    GPU. With `--no-ai-upscaler-while-playing` a picture is begun only then, before the main menu, during videos and in the run below.
+    GPU. With `--no-neural-upscaler-while-playing` a picture is begun only then, before the main menu, during videos and in the run below.
   - **From the launch on** (`from_launch.rs`): the main menu's background, logo and letters first, for which the menu waits as a loading screen would, then what
     comes soon. The menu's background is `menu.msh`'s four textures, quarters of
     one 512×256 painting stretched to 4:3, multiplied onto grey; made apart they show the joins, so each is made as a
@@ -333,7 +333,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     missing until all of it is there ("an animation, N frames left").
   - **During a video** the GPU is free but for a few pictures a second, so the model takes most of it, in steps of 3 ms at most. Check:
     `--log-video-waits` counts the same pictures and waits as without the model.
-  - **Every picture of the game** (`every_picture.rs`, `--ai-upscaler-cache <list|fill|plan>`): a hidden run loads all locations one after
+  - **Every picture of the game** (`every_picture.rs`, `--neural-upscaler-cache <list|fill|plan>`): a hidden run loads all locations one after
     the other, on the deterministic clock, as the original's fades and location videos would otherwise wait in real time, and writes
     `Saves/Cache/Assets.txt`: each picture's cache name and its tiles, and this computer's pace. `fill` makes them too. A picture's
     key is of the colours the renderer uses, so the list holds for the settings that change those (`settings::upscaler::made_from`) and the

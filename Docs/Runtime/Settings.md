@@ -37,7 +37,8 @@
 - **Renamed settings:** every file is read with an old name as its new one (the crate's `RENAMED`), unless it also gives
   the new one, so a replay recorded before a rename keeps that feature as recorded and the player's file is written with
   the new name. A value that is now two settings' (`SPLIT_VALUES`: `start-look = hardware`, now `original` with
-  `original-look = hardware`; `ai-upscaler = nomos`, now `true` with `ai-upscaler-model = nomos`) is read as both. A setting folded into another (`clean-loading-screen`, now part of widescreen)
+  `original-look = hardware`; `ai-upscaler = nomos`, now `neural-upscaler = true` with
+  `neural-upscaler-model = nomos`) is read as both. The command line takes the old names and values too (`with_new_names`). A setting folded into another (`clean-loading-screen`, now part of widescreen)
   has no new name: it is warned of and changes nothing.
 - **Which file:** `--settings FILE`, else `Settings.ini` in the saves folder (`--saves DIR` moves it too, so tests read
   their own, missing: the defaults); `--no-settings` reads none. The root is the parent of the exe's folder when an exe
@@ -69,13 +70,13 @@
   Effects, Models, Shadows, Lighting, Motion; Gameplay: Tweaks, AI, Difficulty, Battle pace, Fixes; Interface: General, Battle,
   Inventory, Input, Developer; Audio: Audio, Soundtrack; Video: Video, Enhanced video; the settings file lists the
   sections in the same order; the first section of Audio, Video and Replays shows as General, and Enhanced video as Enhanced)
-  the Upscaler tab (section AI upscaler) and Replays. In all of these but Start, Saves and Upscaler, each section of settings is closed until a click on its heading (a
+  the Upscaler tab (section Neural upscaler) and Replays. In all of these but Start, Saves and Upscaler, each section of settings is closed until a click on its heading (a
   chevron on its left) opens it; which are open is not remembered once the launcher closes. A setting the
   player changed (even to its default's value, until it is reverted) has its name marked, the default shown and a Revert button; a section with changes has its heading marked,
   their number and a Revert button for the whole section on its right, open or closed, and its tab is marked too. The
   game and soundtrack folders are never marked or reverted (their default is none chosen), and Revert all keeps them.
   Names come from the settings' own (`smooth-camera`: "Smooth camera"), so the launcher, the file and the command line
-  say the same (but `ai-` is "Neural" in the launcher, and the upscaler's models have their quality and speed beside them); each tab shows whole sections of the table. Inputs follow the setting's kind; text that the kind refuses
+  say the same (the upscaler's models have their quality and speed beside them in the launcher); each tab shows whole sections of the table. Inputs follow the setting's kind; text that the kind refuses
   is shown in red and not saved. It opens the player's `Saves/Settings.ini` as the game does (Source/Settings) and
   writes it at once, so the file lists every setting from the start; each change is saved at once. Settings in the
   crate's `MAC_ONLY` are hidden on other systems; those in `LAUNCHER_ONLY` (section Launcher, shown on the Start tab)
@@ -180,8 +181,8 @@
   (`open`, `explorer` or `xdg-open`).
 - **The Upscaler tab** (`upscaler.rs`, and `settings::upscaler`, which it shares with the runtime) opens with an explanation for
   players (`upscaler.txt`). It calls the drawing's own enlarging (`filter` and others, in the Display tab only) the first pass, the
-  AI upscaler ("Upscaled by a model instead" in `Runtime/Direct3D.md`) the second pass or the neural upscaler, and what they enlarge assets. How many are upscaled is told
-  from the cache's file names against its list, `Saves/Cache/Assets.txt`. A hidden run of the game (`--ai-upscaler-cache list`) writes that
+  neural upscaler ("Upscaled by a model instead" in `Runtime/Direct3D.md`) the second, and what they enlarge assets. How many are upscaled is told
+  from the cache's file names against its list, `Saves/Cache/Assets.txt`. A hidden run of the game (`--neural-upscaler-cache list`) writes that
   list when the tab is first shown without one that fits the settings. "Upscale everything now" starts the same run with
   `fill`. Its time is estimated from the tiles left, the model's times on an M6 (`MODELS`) and this computer's pace,
   which the run measures; while it runs, more and more from its own pace. The run ends with the launcher or Play, by a pipe to

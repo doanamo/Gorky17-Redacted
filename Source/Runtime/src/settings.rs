@@ -4,7 +4,7 @@
 //! runtime and the documents agree with the file: main.rs reads every setting with its kind,
 //! and Features.md names the same switches.
 
-pub use ::settings::{effective, on, original, player, read, value};
+pub use ::settings::{effective, on, original, player, read, value, with_new_names};
 
 #[cfg(test)]
 mod tests {

@@ -1,5 +1,5 @@
 //! A location's pictures made before it is shown: its loading screen stays until those it doesn't have yet are made, but
-//! no longer than the setting `ai-upscaler-loading-wait`. Meanwhile there is no game to leave anything to, so the
+//! no longer than the setting `neural-upscaler-loading-wait`. Meanwhile there is no game to leave anything to, so the
 //! model has the whole GPU (headroom.rs). What isn't done by then is made while the game is played.
 //!
 //! It waits only for what shows at once: the map and its animations in view, the party's portraits in the panel, the panel and the textures of the

@@ -125,7 +125,7 @@ impl Clock {
         Duration::from_secs(1) / self.rate() as u32
     }
 
-    /// The refreshes a second now: fewer while the AI upscaler asks for it, as vsync.rs does with a display's.
+    /// The refreshes a second now: fewer while the neural upscaler asks for it, as vsync.rs does with a display's.
     fn rate(&self) -> u64 {
         let most = if self.deterministic { None } else { crate::render::upscale_model::soon::frame_rate() };
         self.refresh_hz.min(most.map_or(u64::MAX, u64::from))

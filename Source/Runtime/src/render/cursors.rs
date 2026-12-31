@@ -1,5 +1,5 @@
 //! The mouse cursors drawn anew at `SCALE` times the game's size (`upscale-cursor`; `--no-upscale-cursor` for the game's pixels):
-//! small pictures whose edges are steps, which MetalFX and the AI upscaler's models keep. Those that are plain shapes are our
+//! small pictures whose edges are steps, which MetalFX and the neural upscaler's models keep. Those that are plain shapes are our
 //! own drawings (drawing.rs); the pointer, the hands, and any this file doesn't know are upscaled along their edges (smooth.rs).
 //!
 //! The Mac's cursor takes them (`at_size`, cursor.rs), and the window where the game draws its cursor itself (`look`, pictures.rs).

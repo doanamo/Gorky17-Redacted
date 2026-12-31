@@ -3,7 +3,7 @@
 //! comparison_shots.rs; in the game's language, text_localization.txt) and the version ("v0.1") in the bottom
 //! right corner of the menu screen (the
 //! main menu, its submenus and the Escape menu), so the port and its version show in full screen
-//! too, where the window's title bar does not. A line above the look tells how much the AI upscaler has made
+//! too, where the window's title bar does not. A line above the look tells how much the neural upscaler has made
 //! ("upscaling assets - 610 of 1495", or "assets upscaled - …" while it rests), until all is made
 //! (upscale_model/progress.rs).
 //!

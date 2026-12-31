@@ -79,6 +79,24 @@ pub const RENAMED: &[(&str, &str)] = &[
     ("better-decoy", "weaker-decoy"),
     ("start-in-original-look", "start-look"),
     ("blood-mist", "fluid-blood"),
+    ("ai-upscaler", "neural-upscaler"),
+    ("ai-upscaler-model", "neural-upscaler-model"),
+    ("ai-upscaler-precision", "neural-upscaler-precision"),
+    ("ai-upscaler-while-playing", "neural-upscaler-while-playing"),
+    ("ai-upscaler-frame-rate", "neural-upscaler-frame-rate"),
+    ("ai-upscaler-loading-wait", "neural-upscaler-loading-wait"),
+    ("ai-upscaled-backgrounds", "neural-upscaled-backgrounds"),
+    ("ai-upscaled-animated-scenery", "neural-upscaled-animated-scenery"),
+    ("ai-upscaled-textures", "neural-upscaled-textures"),
+    ("ai-upscaled-portraits", "neural-upscaled-portraits"),
+    ("ai-upscaled-item-icons", "neural-upscaled-item-icons"),
+    ("ai-upscaled-interface", "neural-upscaled-interface"),
+];
+
+/// Development switches that were renamed, which no settings file gives: (old name, new name).
+const RENAMED_SWITCHES: &[(&str, &str)] = &[
+    ("ai-upscaler-cache", "neural-upscaler-cache"),
+    ("log-ai-upscaler", "log-neural-upscaler"),
 ];
 
 /// Values an old name (`RENAMED`) gave that its new one says otherwise: (old name, value, new value).
@@ -94,10 +112,10 @@ const SPLIT_VALUES: &[(&str, &str, &str, &str, &str)] = &[
     ("start-look", "software", "original", "original-look", "software"),
     ("start-look", "hardware", "original", "original-look", "hardware"),
     // The model was the upscaler's own value; off chose none (empty: the default).
-    ("ai-upscaler", "off", "false", "ai-upscaler-model", ""),
-    ("ai-upscaler", "nomos", "true", "ai-upscaler-model", "nomos"),
-    ("ai-upscaler", "nerve", "true", "ai-upscaler-model", "nerve"),
-    ("ai-upscaler", "span", "true", "ai-upscaler-model", "span"),
+    ("neural-upscaler", "off", "false", "neural-upscaler-model", ""),
+    ("neural-upscaler", "nomos", "true", "neural-upscaler-model", "nomos"),
+    ("neural-upscaler", "nerve", "true", "neural-upscaler-model", "nerve"),
+    ("neural-upscaler", "span", "true", "neural-upscaler-model", "span"),
 ];
 
 /// The player's file's opening comment.
@@ -116,15 +134,13 @@ const HEADER: &str = "\
 ";
 
 impl Setting {
-    /// Its name for people: `smooth-camera` becomes "Smooth camera". The AI upscaler is the "Neural
-    /// upscaler" to them.
+    /// Its name for people: `smooth-camera` becomes "Smooth camera".
     pub fn label(&self) -> String {
         let words: Vec<String> = self
             .name
             .split('-')
             .map(|w| match w {
                 "msaa" | "smaa" | "fps" => w.to_ascii_uppercase(),
-                "ai" => "neural".into(),
                 "vsync" => "VSync".into(),
                 _ => w.into(),
             })
@@ -136,7 +152,7 @@ impl Setting {
 
     /// Its `value` for people: an upscaler's model with how good and how fast it is.
     pub fn value_label(&self, value: &'static str) -> &'static str {
-        upscaler::model(value).filter(|_| self.name == "ai-upscaler-model").map_or(value, |m| m.label)
+        upscaler::model(value).filter(|_| self.name == "neural-upscaler-model").map_or(value, |m| m.label)
     }
 }
 
@@ -263,11 +279,7 @@ pub fn player(path: &Path, legacy: &Path, write: bool) -> (Vec<String>, Vec<Stri
         if v == s.default {
             continue;
         }
-        match v.as_str() {
-            "true" => out.push(format!("--{}", s.name)),
-            "false" => out.push(format!("--no-{}", s.name)),
-            _ => out.extend([format!("--{}", s.name), v]),
-        }
+        out.extend(as_switch(s.name, &v));
     }
     if write && document.is_stale() {
         if let Err(e) = document.save() {
@@ -313,12 +325,53 @@ pub fn switches(text: &str) -> (Vec<String>, Vec<String>) {
                 let kind = if switch { "a value such as" } else { "true or false, not" };
                 problems.push(format!("{name} takes {kind} {}", if switch { d } else { value }));
             }
-            Some(_) if value == "true" => out.push(format!("--{name}")),
-            Some(_) if value == "false" => out.push(format!("--no-{name}")),
-            Some(_) => out.extend([format!("--{name}"), value.to_string()]),
+            Some(_) => out.extend(as_switch(name, value)),
         }
     }
     (out, problems)
+}
+
+/// The setting `name` with `value` as a switch: `--name`, `--no-name` or `--name VALUE`.
+fn as_switch(name: &str, value: &str) -> Vec<String> {
+    match value {
+        "true" => vec![format!("--{name}")],
+        "false" => vec![format!("--no-{name}")],
+        _ => vec![format!("--{name}"), value.to_string()],
+    }
+}
+
+/// The command line `args` with old names and values as `parse` reads them in a file: a renamed
+/// setting's switch as its new one, an old value as its new ones.
+pub fn with_new_names(args: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = args.iter().peekable();
+    while let Some(arg) = rest.next() {
+        let Some(switch) = arg.strip_prefix("--") else {
+            out.push(arg.clone());
+            continue;
+        };
+        let (no, old) = switch.strip_prefix("no-").map_or(("", switch), |name| ("no-", name));
+        let name = RENAMED.iter().chain(RENAMED_SWITCHES).find(|r| r.0 == old).map_or(old, |r| r.1);
+        let after = rest.peek().filter(|a| no.is_empty() && !a.starts_with("--"));
+        let given = after.map_or(if no.is_empty() { "true" } else { "false" }, |a| a.as_str());
+        let value = RENAMED_VALUES.iter().find(|v| (v.0, v.1) == (old, given)).map_or(given, |v| v.2);
+        let split = SPLIT_VALUES.iter().find(|v| (v.0, v.1) == (name, value));
+        if split.is_none() && value == given {
+            out.push(format!("--{no}{name}"));
+            continue;
+        }
+        if after.is_some() {
+            rest.next();
+        }
+        out.extend(as_switch(name, split.map_or(value, |v| v.2)));
+        if let Some(&(.., second, its)) = split
+            && !its.is_empty()
+            && !args.contains(&format!("--{second}"))
+        {
+            out.extend(as_switch(second, its));
+        }
+    }
+    out
 }
 
 /// Whether the on-or-off setting `switch` (`--name`) is on in `args`: the first of `--name` and
@@ -428,8 +481,13 @@ mod tests {
         assert_eq!(parse("start-in-original-look = true\n").0, [("start-look", "original"), ("original-look", "software")], "the old name's value as the new one says it");
         assert_eq!(parse("start-look = hardware\n").0, [("start-look", "original"), ("original-look", "hardware")], "an old value as the two settings say it");
         assert_eq!(parse("start-look = hardware\noriginal-look = software\n").0, [("start-look", "original"), ("original-look", "software")], "the second setting's own value wins");
-        assert_eq!(parse("ai-upscaler = span\n").0, [("ai-upscaler", "true"), ("ai-upscaler-model", "span")], "the model was the switch's value");
-        assert_eq!(parse("ai-upscaler = off\n").0, [("ai-upscaler", "false"), ("ai-upscaler-model", "")], "off chose no model");
+        assert_eq!(parse("ai-upscaler = span\n").0, [("neural-upscaler", "true"), ("neural-upscaler-model", "span")], "the model was the switch's value");
+        assert_eq!(parse("ai-upscaler = off\n").0, [("neural-upscaler", "false"), ("neural-upscaler-model", "")], "off chose no model");
+        let line = |line: &str| with_new_names(&line.split(' ').map(String::from).collect::<Vec<_>>()).join(" ");
+        assert_eq!(line("--ai-upscaler nerve --no-ai-upscaled-textures --ai-upscaler-frame-rate 30 --fps"), "--neural-upscaler --neural-upscaler-model nerve --no-neural-upscaled-textures --neural-upscaler-frame-rate 30 --fps");
+        assert_eq!(line("--ai-upscaler off --log-ai-upscaler --ai-upscaler-cache plan"), "--no-neural-upscaler --log-neural-upscaler --neural-upscaler-cache plan");
+        assert_eq!(line("--start-in-original-look --no-blood-mist"), "--start-look original --original-look software --no-fluid-blood");
+        assert_eq!(line("Game/gorky17.exe --neural-upscaler --neural-upscaler-model span --level 3"), "Game/gorky17.exe --neural-upscaler --neural-upscaler-model span --level 3", "new names stay as they are");
     }
 
     #[test]

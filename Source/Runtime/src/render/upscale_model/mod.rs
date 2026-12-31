@@ -1,4 +1,4 @@
-//! The AI upscaler (the settings `ai-upscaler` and those after it): the game's pictures made finer by a model. The locations'
+//! The neural upscaler (the settings `neural-upscaler` and those after it): the game's pictures made finer by a model. The locations'
 //! maps and their animated scenery, objects' and units' textures, items' icons, portraits and the interface, each
 //! kind with a switch of its own. There are three models to choose from (network.rs). Their networks are run here, without a library, on the GPU
 //! (gpu.rs, layers.metal). The same on the processor (cpu.rs) is the reference the GPU's pictures are checked against
@@ -8,7 +8,7 @@
 //! picture (finer.rs). That is made in the background, in the time the game's frames leave free (queue.rs, headroom.rs), in
 //! overlapping tiles (tiles.rs), and kept in `Saves/Cache/` (cache.rs), so each model makes it only once. When
 //! it is there, whoever asked mixes it in over two seconds. Only a loading screen may stay a little longer, so that the
-//! location's pictures are there from the start (`ai-upscaler-loading-wait`, ahead.rs).
+//! location's pictures are there from the start (`neural-upscaler-loading-wait`, ahead.rs).
 //!
 //! **Ahead of time:** the game makes what comes soon from its launch on (from_launch.rs, soon.rs, routes.rs), the launcher every
 //! picture there is (every_picture.rs).
@@ -158,7 +158,7 @@ fn fine((w, h): (usize, usize)) -> (usize, usize) {
     (w * SCALE, h * SCALE)
 }
 
-/// A line for `--log-ai-upscaler`.
+/// A line for `--log-neural-upscaler`.
 pub fn log(line: impl FnOnce() -> String) {
     if settings().is_some_and(|s| s.log) {
         eprintln!("gorky17: finer pictures: {}", line());
