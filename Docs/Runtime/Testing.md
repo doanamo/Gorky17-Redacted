@@ -166,7 +166,7 @@
   experience short of his next level through `--repair-items "…;experience Sullivan 1"`) is noted and played back, as is
   the selection of Ovitz the turn ends with (`select ovitz`); in `01__port_silos`, an edited turn with a barrel gone,
   another on its square and an enemy dying restores so, and Ovitz can push that barrel; edited copies of it check a
-  counter-attack that raises the level (`var counterAttack f100` makes it certain) and the ammo of a shot with the
+  counter-attack that raises the level (`var counterAttack f100` makes it certain, `var hp 30` lets the spider outlast it) and the ammo of a shot with the
   close-up (`enraged 1`); a copy whose base says 3 Distractors were made before plays back with that count.
 
 ## The developer console

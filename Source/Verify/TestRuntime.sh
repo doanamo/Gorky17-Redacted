@@ -166,7 +166,7 @@ group_smoke() {
         "${unit_tests[@]}" --no-run && exec bash -c 'taskpolicy -B -p $$; exec "$@"' _ "${unit_tests[@]}"
     ) > "$d/unit_tests.txt" 2>&1
     set -e
-    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "572 passed"
+    expect "unit tests passed"                 "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/unit_tests.txt" | grep -oE '[0-9]+ passed')" "577 passed"
     # The bridge's own tests (its calling conventions and the waits a continuation drops, on a
     # stand-in for guest memory and dispatch).
     set +e
@@ -184,7 +184,7 @@ group_smoke() {
     cargo test --offline --quiet --manifest-path Source/Settings/Cargo.toml > "$d/settings_tests.txt" 2>&1
     cargo test --offline --quiet --manifest-path Source/SaveFile/Cargo.toml > "$d/save_file_tests.txt" 2>&1
     set -e
-    expect "settings tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/settings_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "12 passed"
+    expect "settings tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/settings_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "14 passed"
     expect "save file tests passed"            "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/save_file_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "3 passed"
     # The runtime names no game address, register or offset (the bridge does): its DIFF lines, if any.
     set +e
@@ -718,13 +718,15 @@ group_levelup() {
     # Item lines are played with the action they were noted before. Two edited copies, Sullivan
     # with his pistol in hand (12 rounds) and the spider next to him, played side by side:
     # - he always counters and is one point short of level 3: the counter-attack's ammo line
-    #   comes before the level-up's while the spider stays busy until the level-up is over;
+    #   comes before the level-up's while the spider stays busy until the level-up is over
+    #   (given 30 health: the 2 left of it in the recording would not outlast the counter-attack,
+    #   and its death ends the battle before the level-up);
     # - he shoots enraged at a neighbour, which starts with the camera's close-up, the attacker
     #   not busy yet: the ammo line must not be played before the shot has taken its round.
     local pistol='item repair_0_cw_rocket_launcher\n  place 1\n  var place 1\nitem su_pistol\n  place 11\n  var place 11\nhero sullivan\n  hand su_pistol\n'
     local counter="$d/counter" closeup="$d/closeup" ammo='item su_am_pistol owner Sullivan place 1 count 11'
     rm -rf "$counter" "$closeup"; cp -R "$first_levelup" "$counter"; cp -R "$first_levelup" "$closeup"
-    printf "$pistol  var counterAttack f100\n  var experience 499\n" >> "$counter/turns/001-enemies.txt"
+    printf "$pistol  var counterAttack f100\n  var experience 499\nenemy 01b_sfinks\n  var hp 30\n" >> "$counter/turns/001-enemies.txt"
     awk -v ammo="$ammo" '{print} /^turn 1 enemies /{print "counter sullivan su_pistol 5 6"; print ammo; print "levelup sullivan 0 0 2 1 0 0"}' "$first_levelup/replay.txt" > "$counter/replay.txt"
     printf "$pistol  enraged 1\n" >> "$closeup/turns/002-heroes.txt"
     awk -v ammo="$ammo" '/^defend /{print "attack sullivan su_pistol 5 6"; print ammo; next} {print}' "$first_levelup/replay.txt" > "$closeup/replay.txt"
@@ -1149,7 +1151,7 @@ group_launcher() {
     set +e
     cargo test --release --offline --quiet --manifest-path Source/Launcher/Cargo.toml > "$d/launcher_tests.txt" 2>&1
     set -e
-    expect "launcher tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/launcher_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "28 passed"
+    expect "launcher tests passed"             "$(grep -oE 'test result: ok\. [0-9]+ passed; 0 failed' "$d/launcher_tests.txt" | head -1 | grep -oE '[0-9]+ passed')" "29 passed"
 }
 
 group_recompiler() {

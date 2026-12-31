@@ -296,9 +296,8 @@ mod tests {
     /// Faces stay smooth, the cloth beside them does not, and raw meat is the wettest.
     #[test]
     fn each_part_is_its_own_material() {
-        let skin = make("sullivan.3df", &vec![0xffc0_8050; 256 * 256], (256, 256)).surface;
-        let (face, trousers) = (skin[210 * 256 + 190], skin[40 * 256 + 200]);
-        assert!(face[3] < 40 && trousers[3] > 200 && face[1] > 120, "{face:?} {trousers:?}");
+        let [face, trousers] = [[190, 210], [200, 40]].map(|at| surface("sullivan.3df", at, [0.75, 0.5, 0.31]));
+        assert!(face.grain < 0.15 && trousers.grain > 0.8 && face.soft > 0.5, "{} {} {}", face.grain, trousers.grain, face.soft);
         let shine = |colour: [f32; 3]| surface("garcia.3df", [0, 0], colour).shine;
         let (meat, bone, hide) = (shine([0.63, 0.13, 0.1]), shine([0.5; 3]), shine([0.5, 0.38, 0.25]));
         assert!(meat > bone && bone > hide, "{meat} {bone} {hide}");
