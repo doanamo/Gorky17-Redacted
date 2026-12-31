@@ -25,9 +25,9 @@ pub struct Model {
 }
 
 pub const MODELS: [Model; 3] = [
-    Model { name: "nomos", label: "Nomos (High Quality, Slow)", file: "4xNomosWebPhoto_RealPLKSR.safetensors", tile: [302.0, 822.0] },
-    Model { name: "nerve", label: "Nerve (Medium, Moderate)", file: "4x_NERVE_OTF_gan.safetensors", tile: [85.0, 283.0] },
-    Model { name: "span", label: "Span (Low, Fast)", file: "4xNomosUni_span_multijpg.safetensors", tile: [28.0, 78.0] },
+    Model { name: "nomos", label: "Nomos (High Quality)", file: "4xNomosWebPhoto_RealPLKSR.safetensors", tile: [302.0, 822.0] },
+    Model { name: "nerve", label: "Nerve (Medium Quality)", file: "4x_NERVE_OTF_gan.safetensors", tile: [85.0, 283.0] },
+    Model { name: "span", label: "Span (Low Quality)", file: "4xNomosUni_span_multijpg.safetensors", tile: [28.0, 78.0] },
 ];
 
 /// The side of the tiles `Model::tile` is for.
