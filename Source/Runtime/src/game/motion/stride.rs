@@ -13,6 +13,9 @@
 //! animated attachments go together. The game's own players go on as they were: they decide the
 //! sounds, whose steps `start` keeps the legs in time with.
 //!
+//! A path can change the walk on the way (the balancing one on the port's plank): the new one has
+//! its own full speed, and blends in from the pose last drawn (`Change`).
+//!
 //! Part of `--smooth-walking`. With `--log-camera` a line per character and drawing.
 
 use super::feet::turning::{self, Instant, Turning};
@@ -26,6 +29,8 @@ use std::rc::Rc;
 
 /// The fewest ticks from the full stride to standing.
 const SETTLE: f32 = 9.0;
+/// How many ticks a walk takes to blend into another on the way.
+const CHANGE: f32 = 9.0;
 /// The walk's frame as it starts, at `rate` frames a tick: the game's own starts 10 frames late,
 /// ours is drawn 2.5 ticks behind.
 fn start(rate: f32) -> f32 {
@@ -54,6 +59,18 @@ struct Part {
     played: Option<Animation>,
     /// The pose without the walk, as last drawn.
     standing: Vec<f32>,
+    /// The pose the walk was last drawn in.
+    drawn: Vec<f32>,
+    /// The change from another walk under way.
+    change: Option<Change>,
+}
+
+/// A walk's animation changed for another on the way.
+#[derive(Clone)]
+struct Change {
+    /// The pose last drawn before, and when it was (`Moment::time`).
+    from: Vec<f32>,
+    time: f32,
 }
 
 /// A character's stride over the ticks, each value on the last tick and the one before.
@@ -270,7 +287,7 @@ impl Stride {
         let walking = character.walk_playing().get() != 0;
         if walking {
             let step = character.walk_velocity().coordinates().map(|v| v.get().powi(2)).iter().sum::<f32>().sqrt();
-            self.full = if self.walking { self.full.max(step) } else { step };
+            self.full = if self.walking && playing == self.parts[0].played { self.full.max(step) } else { step };
         }
         let full = self.full;
         let gap = tick.wrapping_sub(self.tick);
@@ -297,7 +314,7 @@ impl Stride {
         // World units moved in a frame of the walk at the original's speed.
         let moved = full / share;
         if walking && self.gait.as_ref().map(|g| Some(g.0)) != Some(playing) {
-            let gait = playing.zip(body.set().get_checked()).filter(|_| crate::state().planted_feet);
+            let gait = playing.zip(body.set().get_checked()).filter(|_| crate::state().planted_feet && !character.balances());
             self.gait = gait.map(|(walk, set)| (walk, Gait::of(character, set, walk).map(Rc::new)));
             self.feet = None;
         }
@@ -329,18 +346,19 @@ impl Stride {
             && let Some(x) = character.x().get_checked()
         {
             let (name, own) = playing.map_or(Default::default(), |a| (a.name().to_string_lossy(), body.frame().get() - a.first_frame().get()));
-            eprintln!("gorky17: stride: tick {tick} obj {:#x} game frame {own} drawn {frame:.2} share {share:.3} walking {walking} {name} blending {}{}", x.place(), body.blending().get(), self.arrival.map_or_else(String::new, |a| a.told(frame)));
+            eprintln!("gorky17: stride: tick {tick} obj {:#x} game frame {own} drawn {frame:.2} share {share:.3} walking {walking} {name} kind {} full {:.2} moves {way:.2} blending {}{}", x.place(), character.walk_kind().get(), self.full, body.blending().get(), self.arrival.map_or_else(String::new, |a| a.told(frame)));
         }
         for (i, player) in players(character) {
             let part = &mut self.parts[i];
             let Some(set) = player.set().get_checked() else { continue };
+            // Exact for days of play.
+            let time = (tick & 0xf_ffff) as f32 + f;
+            part.change(player, walking, time);
             part.stand(player, set.bone_count().get(), walking, self.leaving, f);
             let mut pose = part.pose(player, walking, frame, share).filter(|_| walking || self.leaving || share > 0.0);
             if i == 0 && let Some(gait) = &gait {
                 let ended = self.stopped.then(|| between(self.ended));
                 let (drawn, game) = (Stand::new(character, places.drawn), Stand::new(character, places.game));
-                // Exact for days of play.
-                let time = (tick & 0xf_ffff) as f32 + f;
                 // What the legs need now and will need, the feet before a walk's drawing, and the log's line.
                 let (mut sinks, mut ahead, mut walked, mut told) = (0.0, 0.0, None, None);
                 let log = crate::state().log_camera;
@@ -393,14 +411,38 @@ impl Stride {
                 // An attachment comes along with the body.
                 feet::sink(pose.get_or_insert_with(|| self.parts[i].standing.clone()), self.dip.down);
             }
-            if let Some(pose) = pose {
+            if let Some(mut pose) = pose {
+                let part = &mut self.parts[i];
+                part.blend_in(&mut pose, time);
                 give(player, &pose);
+                part.drawn = if walking { pose } else { Vec::new() };
             }
         }
     }
 }
 
 impl Part {
+    /// Notes that the game plays another walk than at the last drawing, itself a walk's.
+    fn change(&mut self, player: AnimationPlayer, walking: bool, time: f32) {
+        if !walking {
+            self.change = None;
+            self.drawn.clear();
+        } else if player.animation().get_checked() != self.played && !self.drawn.is_empty() {
+            self.change = Some(Change { from: std::mem::take(&mut self.drawn), time });
+        }
+    }
+
+    /// Blends `pose` in from the walk before.
+    fn blend_in(&mut self, pose: &mut Vec<f32>, time: f32) {
+        let Some(change) = &self.change else { return };
+        let share = (time - change.time) / CHANGE;
+        if !(0.0..1.0).contains(&share) || change.from.len() != pose.len() {
+            self.change = None;
+            return;
+        }
+        *pose = mix(&change.from, pose, smooth(share));
+    }
+
     /// Notes the pose without the walk, `fraction` of the tick on.
     fn stand(&mut self, player: AnimationPlayer, bones: u32, walking: bool, leaving: bool, fraction: f32) {
         self.played = player.animation().get_checked();

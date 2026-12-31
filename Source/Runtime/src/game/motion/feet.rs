@@ -30,7 +30,8 @@
 //! A turn on the spot: turning.rs.
 //!
 //! Only for models with two legs that can be told apart: the others (the hound on its four, Garcia,
-//! whose cement blocks aren't joined to his legs) keep stride.rs's pose.
+//! whose cement blocks aren't joined to his legs) keep stride.rs's pose. So does the
+//! balancing walk on the port's plank (`Character::balances`), whose crossing steps are the point of it.
 //! Off: `--no-planted-feet`. With `--log-camera` a line per walk says what was found, and one per
 //! drawing how far each foot moved over the ground.
 

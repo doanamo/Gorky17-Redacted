@@ -289,6 +289,10 @@ impl Character {
     /// Queues a call of the game function `call` with the character (`ACTION_CALLBACK`).
     pub fn queue_callback(self, call: crate::Function) {
         character_queue_callback(self, call.address());
+    /// Its usual walk is the balancing one (`walk_footbridge`), which a path's script (.pth) sets for
+    /// its way over a plank.
+    pub fn balances(self) -> bool {
+        self.walk_kind().get() == 15
     }
     /// The animation of its usual walk, as `character_play_walk` picks it with none queued.
     pub fn usual_walk(self) -> Option<crate::models::Animation> {

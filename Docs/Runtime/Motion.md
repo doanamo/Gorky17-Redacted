@@ -179,6 +179,11 @@ own pose blending already is. Player view and switches: `Features.md`.
   being the pose stood in before or the animation the game now plays, so what follows the walk (an attack too) takes
   over from the stride. The game's players run on untouched and make the footstep sounds; the stride starts some
   frames before the walk's first (7.5 at the original's speed), which keeps it in step with them. Animated attachments move with the body.
+- **A walk changed on the way:** a path between two places can have a script (`01_port/deska.pth`) that sets another
+  walk at its points (`ActorSetWalkAnimation`): on the port's plank `walk_footbridge`, the heroes' `kladka`, arms out and
+  one foot before the other, at a fifth of the usual speed. The full speed the legs are measured by is therefore each
+  walk's own, or the slow walk would hardly show in the pose, and the new walk blends in over 9 ticks. Its feet aren't
+  planted. The ladders have such scripts too, but at the port's the location cuts to the other end before the climb.
 - **The original's feet slide all the way:** the standing foot goes back only about two thirds as fast as the body goes
   on (a third to a half slower, by model; at a faster `--walk-speed` as much). Quicker steps alone would
   need four a second.
