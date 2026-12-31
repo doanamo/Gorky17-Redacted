@@ -349,7 +349,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "scenery-animation-depths",
         default: "true",
         kind: Kind::Switch,
-        description: "Fixes the depths of moving scenery (the observatory's bridge, the laboratory's train), which shadows, mist and light fall on: they move with its picture, and the bridge is solid ground. Off: as the original, they jump between its first and last picture while it moves.",
+        description: "Fixes the depths of moving scenery (the observatory's bridge, the laboratory's train), which shadows, mist and light fall on: they move with its picture, the bridge is solid ground, and the port's breaking boards are no hole. Off: as the original, they jump between its first and last picture while it moves.",
     },
     Setting {
         section: "Picture",

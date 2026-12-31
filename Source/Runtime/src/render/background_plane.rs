@@ -99,7 +99,7 @@ fn frame() -> Option<(Frame, &'static mut Renderer)> {
     let renderer = s.ddraw.metal.as_mut().filter(|r| r.plane_wanted())?;
     let size = (w as usize, h as usize);
     let colours = || map_colours(camera, w, h).map(|m| m.values.clone()).unwrap_or_else(|| Arc::new(picture(camera, w, h, Layer::Colours).iter().map(|&p| 0xff00_0000 | widen565(p)).collect()));
-    if !renderer.background_map(key, size, colours, || Some(picture(camera, w, h, Layer::Depths))) {
+    if !renderer.background_map(key, size, colours, || Some(depths_part(camera, [0, 0, w, h]))) {
         return None;
     }
     Some((Frame { view, clip }, renderer))
@@ -128,7 +128,8 @@ pub fn sprites() -> impl Iterator<Item = BackgroundSprite> {
 /// True when a background sprite writes depths of its own this frame: then the Z-buffer's Lock
 /// stays, for it.
 fn sprites_have_depths() -> bool {
-    sprites().any(|s| s.depth_sprites().get().is_some_and(|set| set.frame_count().get() > 0))
+    let boards = |s: BackgroundSprite| Some(crate::render::sprite_depths::boards::are(s.sprites().get()?, [s.x().get()?.get(), s.y().get()?.get()]));
+    sprites().any(|s| s.depth_sprites().get().is_some_and(|set| set.frame_count().get() > 0) || boards(s) == Some(true))
 }
 
 /// Hook on `lock_depths`: location_frame's depth pass, with the plane's depths drawn instead of
@@ -183,7 +184,7 @@ fn placed_sprites() -> Option<Vec<PlacedSprite>> {
     with_depths.filter(|(s, _)| s.hidden().get() == 0).map(|(sprite, depth_set)| {
         let (set, index) = (sprite.sprites().get()?, sprite.frame().get()?.get());
         let at = [sprite.x().get()?.get(), sprite.y().get()?.get()];
-        let depths = crate::render::sprite_depths::depths(Some(set), depth_set, index, at)?;
+        let depths = crate::render::sprite_depths::depths(Some(set), Some(depth_set), index, at)?;
         let frame = crate::platform::mac::cursor::guest_frame(set, index)?;
         let key = crate::render::pictures::plain(&frame).key;
         let (key, wide) = sprite_colours(&frame, key, at).map_or((key, None), |(key, wide)| (key, Some(wide)));
@@ -454,10 +455,10 @@ pub fn map_for_light() -> Option<(u64, usize, usize)> {
 
 /// The part `rect` of the map (left, top, right, bottom in map pixels, the ends exclusive,
 /// inside it), read from the game's memory: its colours (565) and depths (the Z-buffer's 16
-/// bits, `u16::MAX` where it has none).
+/// bits, `u16::MAX` where it has none), the port's boards whole (sprite_depths/boards.rs).
 pub fn map_part(rect: [usize; 4]) -> (Vec<u16>, Vec<u16>) {
     let rect = rect.map(|v| v as i32);
-    (part(CAMERA, rect, Layer::Colours), part(CAMERA, rect, Layer::Depths))
+    (part(CAMERA, rect, Layer::Colours), depths_part(CAMERA, rect))
 }
 
 /// The map's colours as the port draws them (0xAARRGGBB, opaque) and the 565 picture they stand
@@ -621,6 +622,13 @@ pub fn zoom_wide() -> impl Fn(usize, usize, &[u16], &mut [u32]) {
 /// the farthest where no piece lies).
 fn picture(camera: Camera, w: i32, h: i32, which: Layer) -> Vec<u16> {
     part(camera, [0, 0, w, h], which)
+}
+
+/// The map's depths in `rect` (as `part`), the port's boards whole as in its colours (sprite_depths/boards.rs).
+fn depths_part(camera: Camera, rect: [i32; 4]) -> Vec<u16> {
+    let mut depths = part(camera, rect, Layer::Depths);
+    crate::render::sprite_depths::boards::mend(&mut depths, rect, |rect| part(camera, rect, Layer::Depths));
+    depths
 }
 
 /// The part `rect` (left, top, right, bottom, the ends exclusive, inside the map) of the

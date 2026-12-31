@@ -237,7 +237,7 @@ impl Patch {
             if let Some(f) = colour_set.and_then(|s| guest_frame(s, frame)) {
                 draw_over(&mut colours, rect, &f, at);
             }
-            if let Some(f) = depth_set.and_then(|s| crate::render::sprite_depths::depths(colour_set, s, frame, at)) {
+            if let Some(f) = crate::render::sprite_depths::depths(colour_set, depth_set, frame, at) {
                 draw_over(&mut depths, rect, &f, at);
             }
         }

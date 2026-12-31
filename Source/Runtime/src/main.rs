@@ -670,8 +670,8 @@ pub struct State {
     /// (render/background_plane.rs).
     pub smooth_scenery_animation: bool,
     /// --no-scenery-animation-depths: the depths of moving scenery (the observatory's bridge, the
-    /// laboratory's train) jump between its first and last picture's as the game draws them
-    /// (render/sprite_depths.rs).
+    /// laboratory's train) jump between its first and last picture's as the game draws them, and the
+    /// port's boards that break have the water's (render/sprite_depths.rs).
     pub scenery_animation_depths: bool,
     /// --no-frozen-label: no "frozen" in the label over a frozen character, as in the
     /// original (status_label.rs).

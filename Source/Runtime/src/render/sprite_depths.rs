@@ -16,6 +16,9 @@
 //!   the floor's far below, are closed, and it is moved in depth so that its ends meet the ground they
 //!   join. It is painted up to 0.026 deeper than the feet on it, as far as a lower floor, which a
 //!   shadow does not reach.
+//! - **The port's boards** that break under Ovitz have no depths of their own (boards.rs).
+
+pub mod boards;
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -56,7 +59,7 @@ const UNDER_SOLES: f32 = 0.002;
 const OUTSIDE: f32 = 48.0;
 
 /// A sprite's depths for one of its pictures at one place.
-type Key = (Option<SpriteSet>, SpriteSet, u32, [i32; 2]);
+type Key = (Option<SpriteSet>, Option<SpriteSet>, u32, [i32; 2]);
 /// What was made for it: its depths, and the bridge it shows.
 type Made = (Option<Arc<Frame>>, Option<Bridge>);
 static MADE: LazyLock<Mutex<HashMap<Key, Made>>> = LazyLock::new(Default::default);
@@ -66,6 +69,7 @@ const MOST: usize = 256;
 /// A location was loaded: its sprites, map and links are others.
 pub fn background_loaded() {
     MADE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    boards::background_loaded();
 }
 
 /// Replace hook on `background_sprite_draw_depths`: the frame `depths` gives, written as the game does.
@@ -76,11 +80,9 @@ pub fn draw(sprite: BackgroundSprite) -> Flow {
     if sprite.hidden().get() != 0 {
         return Flow::Done(());
     }
-    let (Some(set), Some(x), Some(y), Some(index)) = (sprite.depth_sprites().get(), sprite.x().get(), sprite.y().get(), sprite.frame().get()) else {
-        return Flow::RunOriginal;
-    };
+    let (Some(x), Some(y), Some(index)) = (sprite.x().get(), sprite.y().get(), sprite.frame().get()) else { return Flow::RunOriginal };
     let at = [x.get(), y.get()];
-    let (Some(frame), Some(target)) = (depths(sprite.sprites().get(), set, index.get(), at), CAMERA.target().get()) else { return Flow::RunOriginal };
+    let (Some(frame), Some(target)) = (depths(sprite.sprites().get(), sprite.depth_sprites().get(), index.get(), at), CAMERA.target().get()) else { return Flow::RunOriginal };
     let c = CAMERA;
     let (dx, dy) = (at[0] - c.x().get(), at[1] - c.y().get());
     let (left, right) = (dx.max(c.clip_left().get()), (dx + frame.width as i32 - 1).min(c.clip_right().get()));
@@ -103,14 +105,19 @@ pub fn draw(sprite: BackgroundSprite) -> Flow {
 }
 
 /// The depths of picture `index` of a sprite with its corner at map point `at`: its depths' set's frame, or
-/// one made from its first and last (`scenery-animation-depths`) where it has fewer than pictures.
-pub fn depths(pictures: Option<SpriteSet>, depths: SpriteSet, index: u32, at: [i32; 2]) -> Option<Arc<Frame>> {
+/// one made from its first and last (`scenery-animation-depths`) where it has fewer than pictures. None if it has none.
+pub fn depths(pictures: Option<SpriteSet>, depths: Option<SpriteSet>, index: u32, at: [i32; 2]) -> Option<Arc<Frame>> {
+    let key = (pictures, depths, index, at);
+    let known = || MADE.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned();
+    if pictures.is_some_and(|set| boards::are(set, at)) {
+        return known().unwrap_or_else(|| keep(key, (boards::depths(index).map(Arc::new), None))).0;
+    }
+    let depths = depths?;
     let count = depths.frame_count().get();
     let game = || guest_frame(depths, index.checked_rem(count)?);
     let Some(set) = pictures.filter(|p| crate::state().scenery_animation_depths && count > 1 && count < p.frame_count().get()) else { return game() };
-    let key = (pictures, depths, index, at);
-    if let Some(made) = MADE.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-        return made.0.clone();
+    if let Some(made) = known() {
+        return made.0;
     }
     let started = std::time::Instant::now();
     let last = set.frame_count().get() - 1;
@@ -136,12 +143,17 @@ pub fn depths(pictures: Option<SpriteSet>, depths: SpriteSet, index: u32, at: [i
         }
         None => (game(), None),
     };
+    keep(key, made).0
+}
+
+/// `made`, kept for `key`.
+fn keep(key: Key, made: Made) -> Made {
     let mut all = MADE.lock().unwrap_or_else(|e| e.into_inner());
     if all.len() >= MOST {
         all.clear();
     }
     all.insert(key, made.clone());
-    made.0
+    made
 }
 
 /// The bridges the background sprites show now (`scenery-animation-depths`), for their shadows.
@@ -151,7 +163,7 @@ pub fn bridges() -> Vec<Bridge> {
     }
     let shown = crate::render::background_plane::sprites().filter(|s| s.hidden().get() == 0).filter_map(|s| {
         let at = [s.x().get()?.get(), s.y().get()?.get()];
-        let key = (s.sprites().get(), s.depth_sprites().get()?, s.frame().get()?.get(), at);
+        let key = (s.sprites().get(), Some(s.depth_sprites().get()?), s.frame().get()?.get(), at);
         depths(key.0, key.1, key.2, key.3);
         MADE.lock().unwrap_or_else(|e| e.into_inner()).get(&key)?.1.clone()
     });
@@ -178,18 +190,7 @@ fn at_picture(ends: &[Arc<Frame>; 2], pictures: &[Arc<Frame>; 2], shown: &Frame,
         })
         .collect();
     let end = [0, 1].map(|k| shown.pixels == pictures[k].pixels);
-    let present = |x: i32, y: i32| {
-        let (mut there, mut of) = (0, 0);
-        for v in (y - VOTES).max(0)..=(y + VOTES).min(h - 1) {
-            for u in (x - VOTES).max(0)..=(x + VOTES).min(w - 1) {
-                if let Some(s) = shows[(v * w + u) as usize] {
-                    there += s as i32;
-                    of += 1;
-                }
-            }
-        }
-        2 * there >= of
-    };
+    let present = |x: i32, y: i32| mostly(&shows, x, y, w, h);
     let moving = !end[0] && !end[1];
     // Folded away it has a gap, too: the ends of its halves still stick out.
     let gap = ramp.map(|r| {
@@ -224,6 +225,20 @@ fn at_picture(ends: &[Arc<Frame>; 2], pictures: &[Arc<Frame>; 2], shown: &Frame,
         })
         .collect();
     (Frame { width: shown.width, height: shown.height, pixels }, gap)
+}
+
+/// Whether at least half of the votes around a pixel (`VOTES` each way) say yes.
+fn mostly(votes: &[Option<bool>], x: i32, y: i32, w: i32, h: i32) -> bool {
+    let (mut yes, mut of) = (0, 0);
+    for v in (y - VOTES).max(0)..=(y + VOTES).min(h - 1) {
+        for u in (x - VOTES).max(0)..=(x + VOTES).min(w - 1) {
+            if let Some(vote) = votes[(v * w + u) as usize] {
+                yes += vote as i32;
+                of += 1;
+            }
+        }
+    }
+    2 * yes >= of
 }
 
 /// Whether two of a sprite's pixels (565, or none) show different things.

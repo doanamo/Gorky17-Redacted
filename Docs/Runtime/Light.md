@@ -223,11 +223,22 @@ background".
 - **So a bridge is made the ground they walk on:** what comes and goes in a sprite, lies on a plane and along a link is
   moved in depth so that its ends meet the map's depths at the link's, and its holes are closed. Past the ends it stays level,
   and all of it 0.002 deeper than the ground, not to cut into the soles.
+- **The port's boards that break under Ovitz** (`deski1`; `sprite_depths/boards.rs`) have no depths of their own. The map's picture shows them
+  whole, its depth picture broken: a hole as deep as the water, so the mist covered them and the legs of who stood there,
+  and a post behind them showed as a bright strip.
+  - **`01_port`'s depths tell height:** all of the walkway has one depth, the water another, and an upright post gets deeper
+    by the same amount with every pixel down.
+  - **Whole**, the boards have the walkway's depth in the map itself (the game draws the sprite only once they break): what
+    is wood in the first picture and differs from the last. Colour alone isn't enough: their shadow on the concrete goes with them.
+  - **Falling**, a piece is as deep as something hanging from the walkway's edge, or as Ovitz has fallen by then, else it
+    hides his feet. The depth eases from the pieces to what is around them, as the mist would show their outline in the
+    game's coarse pixels. Loaded with the boards broken, the map keeps its own depths.
 - **Check:** a save at the bridge with `--log-shadow`: the walkers' `ground` lines keep `off the line` under 0.006 and `scenery
   line` stays near slope 1. The extending bridge and the train: `--level 03_museum_observator --repair-items
   "400;scriptlet 03m_kladka"` and `--level 05_laboratory --repair-items "400;scriptlet 05l_ciuchcia"`; `sprite depths`
   lines tell each picture made, whether it is a bridge, and its gap, which gets narrower with every picture. With the
-  bridge out the scriptlet draws it in.
+  bridge out the scriptlet draws it in. The boards: `--level 01_port --repair-items "300;run end_of_bridge UseItem decha Sullivan"`
+  (with `--deterministic --skip-dialogues` they break at about frame 840; the scriptlet alone leaves Ovitz beside them).
 
 ## Light from the scenery
 Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.rs`; effect: `Features.md`.
