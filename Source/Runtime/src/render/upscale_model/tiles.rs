@@ -302,7 +302,7 @@ impl Tiles {
             let rows = near(top + (number * ROWS / SCALE + row) as isize, self.size.1);
             for column in 0..width / SCALE {
                 let mut columns = near(left + column as isize, self.size.0);
-                if columns.all(|x| rows.clone().all(|y| source.at(x, y) & 0xff_ffff == 0)) {
+                if columns.all(|x| rows.clone().all(|y| source.at(x, y) << 8 == 0)) {
                     line.chunks_mut(width).for_each(|fine| fine[column * SCALE..][..SCALE].fill(0xff00_0000));
                 }
             }
