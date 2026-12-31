@@ -195,7 +195,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   battle's boulders, and a battle tile beside a pipe ends along its own edge instead of the pipe's steps). The shadow
   pass tells characters from scenery by the same fine depths (`fine_scenery`: the fine map where the plane drew, the
   game pixel's where a sprite's own were painted); its scenery depths and its feet calibration stay at
-  the game's resolution.
+  the game's resolution, taken from the right side of an edge (`Light.md`, "Beside an edge").
 - **The animated scenery's depths are cut the same way** (`renderer/placed_sprites.rs`): its frame's depths are laid over the
   map's and its picture over the map's picture, and the map is cut again there, 16 game pixels beyond what changed. So
   everything that reads the map's fine depths has its edges too; painted into the depth twin by the Unlock, they were

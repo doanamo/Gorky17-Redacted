@@ -134,7 +134,7 @@ fragment float4 fragment_effect_lights(Plain in [[stage_in]], depth2d<float> dep
     float d = depth.read(uint2(pixel));
     float2 g = game_position(pixel + 0.5, f);
     bool body = d < 1.0 && before_scenery(g, d, scenery, fine, low, plane, s.fine_scenery != 0);
-    float3 p = camera_point(g, body ? d / 0.998 : lit_ground(g, s, feet, smooth), s) / float3(e.metres);
+    float3 p = camera_point(g, body ? d / 0.998 : lit_ground(g, d, scenery, s, feet, smooth), s) / float3(e.metres);
     float3 dx = dfdx(p), dy = dfdy(p), n = cross(dx, dy);
     if (d >= 1.0) return float4(0.0, 0.0, 0.0, d);
     if (dot(n, p) > 0.0) n = -n;

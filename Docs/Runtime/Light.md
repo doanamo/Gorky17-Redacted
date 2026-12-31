@@ -88,6 +88,11 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
   on between the pixels along that line. The same goes for the half-resolution light's upscale: it goes by whether a
   pixel is a character's or the scenery's, and only then by depth. Check: `--level 01_port_castle` (and `04_city_shop`,
   `01_port_chief`) with `--shadow-strength 2`, the shadow's edges at the feet.
+- **Beside an edge, the depth of the surface seen** (`seen_scenery`): this ground is worked out from the game's depths, whose
+  hulls stick out over the floor beside what they belong to. Where the upscaled depths say a pixel is floor and the
+  game's there are the thing before it, the ground is carried on from the nearest game pixels on the surface seen; else the
+  shadow stops short in steps of a game pixel. Attacks' light takes the same ground. Check: a hero's shadow beside the panel of the
+  observatory's telescope, or behind its bracket (`--level 03_museum_observator`, where the heroes come in).
 - **On the ground, the characters' own:** the painted depths agree with the ground the characters stand on only to within
   a step or so. Where they lie within 1 unit of it (fading out to 2.5), the shadow falls on the characters' ground itself;
   walls, crates and lower floors keep their painted depth.
