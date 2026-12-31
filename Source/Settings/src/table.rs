@@ -431,9 +431,9 @@ pub const SETTINGS: &[Setting] = &[
     Setting {
         section: "Neural upscaler",
         name: "neural-upscaler-model",
-        default: "nomos",
-        kind: Kind::Choice(&["nomos", "nerve", "span"]),
-        description: "Which neural network upscales the assets: nomos (the most detail, by far the slowest), nerve (close to it for about a quarter of the time) or span (softer, the fastest).",
+        default: "plksr",
+        kind: Kind::Choice(&["plksr", "nerve", "span"]),
+        description: "Which neural network upscales the assets: plksr (the most detail, by far the slowest), nerve (close to it for about a quarter of the time) or span (softer, the fastest).",
     },
     Setting {
         section: "Neural upscaler",

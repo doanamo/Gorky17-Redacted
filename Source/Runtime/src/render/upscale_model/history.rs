@@ -294,7 +294,7 @@ mod tests {
     #[test]
     fn it_stops_growing() {
         let mut told = Told::default();
-        let mut tell = |stored, listed: &str, stem: &str| told.is_new(stored, "01_port", listed, stem, "nomos half");
+        let mut tell = |stored, listed: &str, stem: &str| told.is_new(stored, "01_port", listed, stem, "plksr half");
         // One never kept is told a few times, one kept in between again.
         assert_eq!([0; 5].map(|_| tell(false, "yes", "frame-9x9-a")), [true, true, true, false, false]);
         assert!(tell(true, "yes", "frame-9x9-a") && tell(false, "yes", "frame-9x9-a"));
@@ -322,7 +322,7 @@ mod tests {
         };
         let mut told = Told::read(&[COLUMNS.join("\t"), line(MISSED, "a-1x1-1"), line(MISSED, "a-1x1-1"), line(MISSED, "a-1x1-1"), line(MISSED, "b-1x1-1")].join("\n"));
         assert!(!told.is_new(false, "01_port", "yes", "a-1x1-1", "span half"));
-        assert!(told.is_new(false, "01_port", "yes", "a-1x1-1", "nomos half"));
+        assert!(told.is_new(false, "01_port", "yes", "a-1x1-1", "plksr half"));
         assert!(told.is_new(false, "01_port", "yes", "b-1x1-1", "span half"));
     }
 }

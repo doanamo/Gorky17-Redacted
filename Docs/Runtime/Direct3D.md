@@ -254,13 +254,14 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   - **In the game itself** (the settings under "Neural upscaler", `render/upscale_model/`; the launcher also calls it the second pass): the network without a library, on the
     GPU, from the author's safetensors file in `Data/Upscalers/`, which `Source/Build.sh`
     downloads. `network.rs` writes each network down as a list of layers. A second engine runs it on the CPU (`cpu.rs`): the
-    reference for the GPU's, only in the tests. The three (`neural-upscaler-model`), all Philip Hofmann's:
-    - **`nomos`** (4xNomosWebPhoto_RealPLKSR, CC-BY-4.0): the most detail, and the most invented.
+    reference for the GPU's, only in the tests. The three (`neural-upscaler-model`), all Philip Hofmann's, are
+    named after the network's design, not the pictures it was trained on (Nomos, for two of them):
+    - **`plksr`** (4xNomosWebPhoto_RealPLKSR, CC-BY-4.0): the most detail, and the most invented.
     - **`nerve`** (4x_NERVE_OTF_gan, Apache-2.0): about a quarter of the work, as clean along edges, with fewer cracks on cobbles;
       grilles and gratings come out as slanted scratches.
     - **`span`** (4xNomosUni_span_multijpg, CC-BY-4.0): about a tenth, clean but softer, little detail added. Its file holds each
       convolution twice: `eval_conv`, the one meant for running it, is out of date and gives noise; the branches it is trained with, joined, are right.
-    - **Not used:** 4xNomos2_hq_mosr is little faster than `nomos` and, trained on clean pictures, sharpens the maps' JPEG blocks
+    - **Not used:** 4xNomos2_hq_mosr is little faster than `plksr` and, trained on clean pictures, sharpens the maps' JPEG blocks
       and speckles them; 2xNomosUni_compact_multijpg is hardly faster than `span`, softer, and only 2×.
   - **How they are run:** nearly all the work
     is convolutions, and both engines take the same two exact shortcuts: Winograd's F(4×4, 3×3) for the 3×3 ones, a
@@ -315,7 +316,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   - **The order** is decided in one place (`queue.rs`, `Need`), tile by tile as the camera moves. Needed now: the map's tiles in view,
     the textures of the characters and objects that are there, the map's animations in view, the heroes' portraits and any other on the screen,
     the interface, the icons of what the party has. The models come before the animations because they are few: a location's take
-    seconds, the frames of its animations minutes with `nomos` while playing. One animation is finished before the next is begun, the nearest to
+    seconds, the frames of its animations minutes with `plksr` while playing. One animation is finished before the next is begun, the nearest to
     the middle of the view first, as none shows before its last frame is made. Each object is one animation: its sprite set holds a
     single sequence, a loop or a door, lever or hatch that moves once (.ba, .aba). Then what is needed soon: the other portraits and the rest of the interface (few and
     small, and any may be opened next), what is seen on entering the locations next door, the rest of the map, the location's battles
@@ -392,7 +393,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
       `--log-neural-upscaler` ("a tile made before", "is the same as"), and the files of a `fill` with and without must be equal.
   - **General libraries don't do this:** Burn computes the convolutions plainly and took four times as long as our GPU
     engine, and Core ML is only about a quarter faster than it.
-  - **A tile's size and place change `nomos`'s result** a little, as its group normalization works on the whole tile: a part made
+  - **A tile's size and place change `plksr`'s result** a little, as its group normalization works on the whole tile: a part made
     again must use the map's own tiles. The other two see no further than about 32 pixels.
   - **Apple's low-latency scaler** (VideoToolbox, macOS 26) is softer than MetalFX, with stair-steps and halos.
 - **Kept the game's blits:** F1's original look and the Software Renderer (the original's way, on the CPU),

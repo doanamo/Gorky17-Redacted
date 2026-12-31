@@ -99,10 +99,12 @@ const RENAMED_SWITCHES: &[(&str, &str)] = &[
     ("log-ai-upscaler", "log-neural-upscaler"),
 ];
 
-/// Values an old name (`RENAMED`) gave that its new one says otherwise: (old name, value, new value).
+/// Values that are called otherwise now: (name, value, new value). Under a setting's present name it
+/// holds for its old names (`RENAMED`) too, under an old name only for that one.
 const RENAMED_VALUES: &[(&str, &str, &str)] = &[
     ("start-in-original-look", "true", "software"),
     ("start-in-original-look", "false", "improved"),
+    ("neural-upscaler-model", "nomos", "plksr"),
 ];
 
 /// Values of a setting that are now a value of it and one of a second setting: (name, value, new
@@ -113,7 +115,7 @@ const SPLIT_VALUES: &[(&str, &str, &str, &str, &str)] = &[
     ("start-look", "hardware", "original", "original-look", "hardware"),
     // The model was the upscaler's own value; off chose none (empty: the default).
     ("neural-upscaler", "off", "false", "neural-upscaler-model", ""),
-    ("neural-upscaler", "nomos", "true", "neural-upscaler-model", "nomos"),
+    ("neural-upscaler", "nomos", "true", "neural-upscaler-model", "plksr"),
     ("neural-upscaler", "nerve", "true", "neural-upscaler-model", "nerve"),
     ("neural-upscaler", "span", "true", "neural-upscaler-model", "span"),
 ];
@@ -176,8 +178,13 @@ pub fn defaults() -> Vec<(&'static str, &'static str)> {
     SETTINGS.iter().map(|s| (s.name, s.default)).collect()
 }
 
+/// The `value` the setting `name` has when it is given as `given`, its own or an old name.
+fn new_value<'a>(given: &str, name: &str, value: &'a str) -> &'a str {
+    RENAMED_VALUES.iter().find(|v| (v.0 == given || v.0 == name) && v.1 == value).map_or(value, |v| v.2)
+}
+
 /// The settings in a settings file's text: (name, value), an old name as its new one
-/// (`RENAMED`), an old value as its new ones (`SPLIT_VALUES`), and the lines that are no setting.
+/// (`RENAMED`), an old value as its new ones (`RENAMED_VALUES`, `SPLIT_VALUES`), and the lines that are no setting.
 pub fn parse(text: &str) -> (Vec<(&str, &str)>, Vec<String>) {
     let (settings, problems) = parse_lines(text);
     let given = |name: &str| settings.iter().any(|&(n, _)| n == name);
@@ -186,8 +193,8 @@ pub fn parse(text: &str) -> (Vec<(&str, &str)>, Vec<String>) {
         .iter()
         .filter_map(|&(name, value)| match RENAMED.iter().find(|r| r.0 == name) {
             Some(&(_, new)) if given(new) => None,
-            Some(&(_, new)) => Some((new, RENAMED_VALUES.iter().find(|v| (v.0, v.1) == (name, value)).map_or(value, |v| v.2))),
-            None => Some((name, value)),
+            Some(&(_, new)) => Some((new, new_value(name, new, value))),
+            None => Some((name, new_value(name, name, value))),
         })
         .flat_map(|(name, value)| match SPLIT_VALUES.iter().find(|v| (v.0, v.1) == (name, value)) {
             Some(&(_, _, new, second, its)) => [Some((name, new)), (!has_value(second)).then_some((second, its))],
@@ -354,7 +361,7 @@ pub fn with_new_names(args: &[String]) -> Vec<String> {
         let name = RENAMED.iter().chain(RENAMED_SWITCHES).find(|r| r.0 == old).map_or(old, |r| r.1);
         let after = rest.peek().filter(|a| no.is_empty() && !a.starts_with("--"));
         let given = after.map_or(if no.is_empty() { "true" } else { "false" }, |a| a.as_str());
-        let value = RENAMED_VALUES.iter().find(|v| (v.0, v.1) == (old, given)).map_or(given, |v| v.2);
+        let value = new_value(old, name, given);
         let split = SPLIT_VALUES.iter().find(|v| (v.0, v.1) == (name, value));
         if split.is_none() && value == given {
             out.push(format!("--{no}{name}"));
@@ -483,9 +490,15 @@ mod tests {
         assert_eq!(parse("start-look = hardware\noriginal-look = software\n").0, [("start-look", "original"), ("original-look", "software")], "the second setting's own value wins");
         assert_eq!(parse("ai-upscaler = span\n").0, [("neural-upscaler", "true"), ("neural-upscaler-model", "span")], "the model was the switch's value");
         assert_eq!(parse("ai-upscaler = off\n").0, [("neural-upscaler", "false"), ("neural-upscaler-model", "")], "off chose no model");
+        for old in ["neural-upscaler-model = nomos\n", "ai-upscaler-model = nomos\n"] {
+            assert_eq!(parse(old).0, [("neural-upscaler-model", "plksr")], "the model's old name: {old}");
+        }
+        assert_eq!(parse("ai-upscaler = nomos\n").0, [("neural-upscaler", "true"), ("neural-upscaler-model", "plksr")], "the model's old name as the switch's value");
         let line = |line: &str| with_new_names(&line.split(' ').map(String::from).collect::<Vec<_>>()).join(" ");
         assert_eq!(line("--ai-upscaler nerve --no-ai-upscaled-textures --ai-upscaler-frame-rate 30 --fps"), "--neural-upscaler --neural-upscaler-model nerve --no-neural-upscaled-textures --neural-upscaler-frame-rate 30 --fps");
         assert_eq!(line("--ai-upscaler off --log-ai-upscaler --ai-upscaler-cache plan"), "--no-neural-upscaler --log-neural-upscaler --neural-upscaler-cache plan");
+        assert_eq!(line("--neural-upscaler-model nomos --ai-upscaler-model nomos --fps"), "--neural-upscaler-model plksr --neural-upscaler-model plksr --fps");
+        assert_eq!(line("--ai-upscaler nomos"), "--neural-upscaler --neural-upscaler-model plksr");
         assert_eq!(line("--start-in-original-look --no-blood-mist"), "--start-look original --original-look software --no-fluid-blood");
         assert_eq!(line("Game/gorky17.exe --neural-upscaler --neural-upscaler-model span --level 3"), "Game/gorky17.exe --neural-upscaler --neural-upscaler-model span --level 3", "new names stay as they are");
     }

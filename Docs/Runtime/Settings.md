@@ -36,9 +36,11 @@
   Studies without the game (`--dump-video`) read no file.
 - **Renamed settings:** every file is read with an old name as its new one (the crate's `RENAMED`), unless it also gives
   the new one, so a replay recorded before a rename keeps that feature as recorded and the player's file is written with
-  the new name. A value that is now two settings' (`SPLIT_VALUES`: `start-look = hardware`, now `original` with
+  the new name. A renamed value (`RENAMED_VALUES`: `neural-upscaler-model = nomos`, now `plksr`) is read as the new one;
+  the kept pictures' file names still say `nomos` (`Model::kept`), so none is made again. A value that
+  is now two settings' (`SPLIT_VALUES`: `start-look = hardware`, now `original` with
   `original-look = hardware`; `ai-upscaler = nomos`, now `neural-upscaler = true` with
-  `neural-upscaler-model = nomos`) is read as both. The command line takes the old names and values too (`with_new_names`). A setting folded into another (`clean-loading-screen`, now part of widescreen)
+  `neural-upscaler-model = plksr`) is read as both. The command line takes the old names and values too (`with_new_names`). A setting folded into another (`clean-loading-screen`, now part of widescreen)
   has no new name: it is warned of and changes nothing.
 - **Which file:** `--settings FILE`, else `Settings.ini` in the saves folder (`--saves DIR` moves it too, so tests read
   their own, missing: the defaults); `--no-settings` reads none. The root is the parent of the exe's folder when an exe

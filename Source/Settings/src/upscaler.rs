@@ -3,7 +3,7 @@
 //! where the finished ones are kept, and the list of every picture there is to make.
 //!
 //! **The cache** is a folder (`folder`) with one for each kind. A picture's file is named after the
-//! picture (its stem: a name, its size and a hash of its colours), the model and the precision, so
+//! picture (its stem: a name, its size and a hash of its colours), the model (`Model::kept`) and the precision, so
 //! whether a picture is done can be told from the names alone, and every model's lie side by side.
 //!
 //! **The list** (`listed`) of every picture there is to make comes with the port, as the game's files never change:
@@ -21,6 +21,8 @@ pub struct Model {
     pub name: &'static str,
     /// Its name in the launcher: how good and how fast it is.
     pub label: &'static str,
+    /// Its name in the kept pictures' file names. It must not change: they would all be made again.
+    pub kept: &'static str,
     /// Its file in `Data/Upscalers/` (Source/Build.sh, `UPSCALE_MODELS`).
     pub file: &'static str,
     /// Milliseconds for a tile of `TILE`² pixels on an M6: the GPU in half and in full precision.
@@ -28,9 +30,9 @@ pub struct Model {
 }
 
 pub const MODELS: [Model; 3] = [
-    Model { name: "nomos", label: "Nomos (High Quality)", file: "4xNomosWebPhoto_RealPLKSR.safetensors", tile: [302.0, 822.0] },
-    Model { name: "nerve", label: "Nerve (Medium Quality)", file: "4x_NERVE_OTF_gan.safetensors", tile: [85.0, 283.0] },
-    Model { name: "span", label: "Span (Low Quality)", file: "4xNomosUni_span_multijpg.safetensors", tile: [28.0, 78.0] },
+    Model { name: "plksr", label: "PLKSR (High Quality)", kept: "nomos", file: "4xNomosWebPhoto_RealPLKSR.safetensors", tile: [302.0, 822.0] },
+    Model { name: "nerve", label: "Nerve (Medium Quality)", kept: "nerve", file: "4x_NERVE_OTF_gan.safetensors", tile: [85.0, 283.0] },
+    Model { name: "span", label: "Span (Low Quality)", kept: "span", file: "4xNomosUni_span_multijpg.safetensors", tile: [28.0, 78.0] },
 ];
 
 /// The side of the tiles `Model::tile` is for.
@@ -91,8 +93,9 @@ pub fn file(cache: &Path, kind: Kind, stem: &str, model: &str, precision: &str) 
     cache.join(kind.folder()).join(file_name(stem, model, precision))
 }
 
-fn file_name(stem: &str, model: &str, precision: &str) -> String {
-    format!("{stem}-{model}-{precision}.g17p")
+fn file_name(stem: &str, name: &str, precision: &str) -> String {
+    let kept = model(name).map_or(name, |m| m.kept);
+    format!("{stem}-{kept}-{precision}.g17p")
 }
 
 /// Another kept picture of the same size and colours as the one for `file`, made the same way: only their names differ.
@@ -237,6 +240,7 @@ mod tests {
     fn the_settings_name_the_models_and_kinds() {
         let crate::Kind::Choice(choices) = crate::kind("neural-upscaler-model") else { panic!("neural-upscaler-model is a choice") };
         assert_eq!(choices, MODELS.map(|m| m.name));
+        assert_eq!(MODELS.map(|m| file_name("a", m.name, "half")), ["a-nomos-half.g17p", "a-nerve-half.g17p", "a-span-half.g17p"], "the kept pictures are found");
         assert!(Kind::ALL.iter().map(|k| k.setting()).chain(REMADE).chain([REUSE]).all(|s| crate::setting(s).is_some()));
         assert!(!Kind::AnimatedScenery.wanted(|s| s != "neural-upscaled-backgrounds"), "no moving parts on a background that isn't upscaled");
     }

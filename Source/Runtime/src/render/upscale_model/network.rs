@@ -2,7 +2,7 @@
 //! `SCALE` times as large each way. All are by Philip Hofmann, from the safetensors files he published, which hold only
 //! names and numbers; Source/Build.sh downloads them.
 //!
-//! - **Nomos** (4xNomosWebPhoto_RealPLKSR, CC-BY-4.0): the most detail, by far the most work. The only one with
+//! - **PLKSR** (4xNomosWebPhoto_RealPLKSR, CC-BY-4.0): the most detail, by far the most work. The only one with
 //!   large convolutions and a normalization over the whole tile.
 //! - **NERVE** (4x_NERVE_OTF_gan, Apache-2.0): near it for about a quarter of the time.
 //! - **SPAN** (4xNomosUni_span_multijpg, CC-BY-4.0): clean and softer, for about a tenth. Where black and white alternate from
@@ -13,13 +13,13 @@ use super::weights::{Conv, FEATURES, File, LARGE, LARGE_SIDE, OUTPUTS};
 /// A model to choose with the setting `neural-upscaler-model`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Model {
-    Nomos,
+    Plksr,
     Nerve,
     Span,
 }
 
 impl Model {
-    const ALL: [Model; 3] = [Model::Nomos, Model::Nerve, Model::Span];
+    const ALL: [Model; 3] = [Model::Plksr, Model::Nerve, Model::Span];
 
     pub fn by_name(name: &str) -> Option<Model> {
         Model::ALL.into_iter().find(|m| m.known().name == name)
@@ -34,7 +34,7 @@ impl Model {
     pub fn read(self, bytes: &[u8]) -> Option<Network> {
         let file = File::open(bytes)?;
         match self {
-            Model::Nomos => nomos(&file),
+            Model::Plksr => plksr(&file),
             Model::Nerve => nerve(&file),
             Model::Span => span(&file),
         }
@@ -105,7 +105,7 @@ pub const CUBIC: [[f32; 4]; 4] = [
     [-0.109_863_28, 0.749_511_7, 0.426_269_53, -0.065_917_97],
 ];
 
-fn nomos(file: &File) -> Option<Network> {
+fn plksr(file: &File) -> Option<Network> {
     const BLOCKS: usize = 28;
     let [source, x, wide, y, z, result] = [0, 1, 2, 3, 4, 5];
     let mut layers = vec![Layer::Convolve { conv: file.conv("feats.0", 3, FEATURES, 3)?, from: source, to: x, finish: Finish::Nothing }];

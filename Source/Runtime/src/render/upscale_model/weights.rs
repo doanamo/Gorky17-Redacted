@@ -3,7 +3,7 @@
 
 use super::fourier::{Complex, LANES, SIDE, transform_square};
 
-/// The channels Nomos's features have, and those its large convolution takes of them.
+/// The channels PLKSR's features have, and those its large convolution takes of them.
 pub const FEATURES: usize = 64;
 pub const LARGE: usize = 16;
 /// The large convolution's side.
