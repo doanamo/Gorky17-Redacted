@@ -1396,6 +1396,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "General",
+        name: "idle-lines-in-turn",
+        default: "true",
+        kind: Kind::Switch,
+        description: "When you do nothing for a minute, Sullivan, Ovitz and Trantigne take turns in random order to say their line, whichever hero is selected. Off: as the original, only the selected hero says theirs.",
+    },
+    Setting {
+        section: "General",
         name: "auto-heal-button",
         default: "true",
         kind: Kind::Switch,

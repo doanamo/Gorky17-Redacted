@@ -14,7 +14,7 @@ use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_pr
 use crate::game::items::{bag_rows, bomb_damage, chest_take, count_dialog, dynamic_loot, empty_chests, gas_antidote, give_counts, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, spare_ammo, stun_guns, walk_heal};
 use crate::game::menus::{battle_return, console, continue_game, loading, loading_fade, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
 use crate::game::motion::{area_markers, blood, camera, camera_return, claw_lift, effects, facing_arrows, popup_slide, screen_rects, shock_fade, square_marks, ui_mouse};
-use crate::game::{party_level, span_patch, texts, walk_corners};
+use crate::game::{idle_lines, party_level, span_patch, texts, walk_corners};
 use crate::game::widescreen::{self, CopyUse, wide_menu};
 use crate::platform::mac::cursor;
 use crate::state;
@@ -690,6 +690,8 @@ pub fn install() {
             widescreen::message_draw(this)
         }),
         canvas::screen_rect_draw::replace(widescreen::game_over_picture),
+        // The heroes' idle lines in turn (idle_lines.rs).
+        dialogue::walk_mode_idle_check::replace(idle_lines::check),
         dialogue::dialogue_tick::replace(dialogue_skip::tick),
         dialogue::dialogue_draw::replace(|this| widescreen::dialogue_draw(this, || dialogue::dialogue_draw::original(this))),
         dialogue::dialogue_box_draw::replace(|this| widescreen::dialogue_draw(this, || dialogue::dialogue_box_draw::original(this))),

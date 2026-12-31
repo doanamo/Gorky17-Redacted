@@ -197,6 +197,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Weapon levels to 20**: weapon levels go on past 10 (33 hits for 11, 103 for 20), damage rising 5% of the weapon's own a level as up to 10 (125% at 15, 150% at 20), shown in the aiming cards; the inventory keeps the base damage. `weapon_levels.rs`. Off: `--no-higher-weapon-levels`.
 - **Damage at both strikes**: Garcia's two slashes, the Sphinx's two bites and the Squeaker's double strike deal half their damage at each strike, with a number for each, instead of all of it at the first. `double_hit.rs`. Off: `--no-split-double-hits`.
 - **Time Bombs can be shot**: any damage (a shot, a blow, a blast) sets off a Time Bomb a hero has placed, also one after another, and shots, the enemies' too, pass over it; the museum battle's large bomb stays as it was. `time_bombs.rs`. Off: `--no-shoot-time-bombs`.
+- **Idle lines in turn**: after a minute without input out of battle, Sullivan, Ovitz or Trantigne says their idle line, whoever is selected, in random order but each who is there once a round; the original leaves it to the selected hero. `idle_lines.rs`. Off: `--no-idle-lines-in-turn`.
 
 ## Battle
 - **Simultaneous enemy moves**: enemies plan as others move, walk together if ways don't cross, aim ahead; attacks one by one (risky last, Incubus throws free); effects, arrivals together, blasts 0.3, effect deaths 0.4 s apart; fallen not awaited. `enemy_moves.rs`. Off: `--no-simultaneous-enemies`.

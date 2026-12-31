@@ -138,6 +138,22 @@
 - **Port** (`speaker_name.rs`): only the name, told by its caller, is drawn further right. Check: `--level 01_port
   --skip-dialogues --save-screens`, frames 500 to 600 (Sullivan's long lines with the arrow).
 
+## The heroes' idle lines
+- **Original:** the walk mode counts the ticks since the last key or held mouse button (moving the mouse is neither);
+  after a minute (`IDLE_TICKS`) the count starts again and the active hero says an idle line, so it comes back every
+  minute (`walk_mode_idle_check` `f_00451110`). The count stands still with fewer than two heroes in the party, so in a
+  location the leader enters alone (`DisableHeroes`) nobody speaks; battles have a mode of their own, which never runs
+  it. The line is the dialogue `idle_<code>_01.dlg`, the code being the hero's two letters (`hero_code` `f_004594a0`).
+  Only `su`, `ov` and `tr` exist, so with any other hero active nothing is said. Ovitz first plays his animation
+  "medicine", and a callback queued behind it starts his line.
+- **Port** (`idle_lines.rs`): the game's own check runs until the time is up, then one of Sullivan, Ovitz and Trantigne
+  speaks, whoever is active: in rounds, each who is there once in random order, and never the same hero twice in a row
+  unless there alone. One not in the party is skipped (`PARTY`, which leaves out the dead, the away and the not present).
+  The order comes from the clock, not from the game's `rand`, whose numbers the battles share, so it is the same in each
+  `--deterministic` run. A speaker who is not the active hero gets their own portrait and name, and Ovitz's animation and
+  callback go into his own action queue. Check: a headless run with `--skip-dialogues` on a save with the three, 13000
+  frames without input; the log's "idle line" lines name the speaker and the active hero.
+
 ## The fade after a battle
 - **What the game does:** Close on the summary fades the battle to grey, loads the location (the grey battle stands
   still meanwhile), draws it once as it will be (its interface included, the summary gone), copies that frame and

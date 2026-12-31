@@ -286,6 +286,10 @@ impl Character {
             known
         })
     }
+    /// Queues a call of the game function `call` with the character (`ACTION_CALLBACK`).
+    pub fn queue_callback(self, call: crate::Function) {
+        character_queue_callback(self, call.address());
+    }
     /// The animation of its usual walk, as `character_play_walk` picks it with none queued.
     pub fn usual_walk(self) -> Option<crate::models::Animation> {
         let kind = self.walk_kind().get().unsigned_abs();
@@ -473,7 +477,7 @@ pub fn character_queue_draw_state();
 pub fn character_queue_end_state();
 
 /// A character's death: sets `away`, then queues the animation "death" (`ACTION_PLAY_THROUGH`), a step
-/// that waits for its end (0x1b), an `ACTION_WAIT` of the tuning variable actor_fade_delay's
+/// that waits for its end (`ACTION_AWAIT_ANIMATION`), an `ACTION_WAIT` of the tuning variable actor_fade_delay's
 /// ticks and `ACTION_START_FADE`; the party is rebuilt when it is a hero (f_00481ce0).
 #[game_function(0x0042_5340, untyped, sure)]
 pub fn character_die();
@@ -678,6 +682,10 @@ pub fn character_registered_animation();
 #[game_function(0x0042_8980, untyped, sure)]
 pub fn character_queue_play();
 
+/// Thiscall on a character (function): queues `ACTION_CALLBACK`.
+#[game_function(0x0042_8b40, thiscall, sure)]
+pub fn character_queue_callback(this: Character, function: u32);
+
 /// Thiscall on a character (function, value): queues `ACTION_CALL`.
 #[game_function(0x0042_8b90, untyped, sure)]
 pub fn character_queue_call();
@@ -685,6 +693,10 @@ pub fn character_queue_call();
 /// Thiscall on a character (ticks): queues `ACTION_WAIT`.
 #[game_function(0x0042_8c00, untyped, sure)]
 pub fn character_queue_wait();
+
+/// Thiscall on a character: queues `ACTION_AWAIT_ANIMATION`.
+#[game_function(0x0042_8d80, thiscall, sure)]
+pub fn character_queue_await_animation(this: Character);
 
 /// How large the location draws its characters' models: `character_draw_model` gives it to
 /// `set_model_transform` for every character alike, so a model's size over it compares characters.
@@ -789,6 +801,10 @@ pub const ACTION_ATTACK_END: u32 = 6;
 pub const ACTION_PLAY: u32 = 0x14;
 /// A queued step that plays an animation by name and lasts until it has ended (a death's).
 pub const ACTION_PLAY_THROUGH: u32 = 0x13;
+/// A queued step that lasts until the animation playing has ended.
+pub const ACTION_AWAIT_ANIMATION: u32 = 0x1b;
+/// A queued step that calls a function (at +4) with the character; done at once.
+pub const ACTION_CALLBACK: u32 = 0x1e;
 /// A queued step that calls a function (at +4) with the character and a value (+8): an attack's
 /// hit is `attack_effect_start`; done at once.
 pub const ACTION_CALL: u32 = 0x1f;

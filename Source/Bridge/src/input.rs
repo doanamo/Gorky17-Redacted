@@ -48,6 +48,10 @@ pub fn input_message_handler();
 #[game_function(0x0040_4250, cdecl, sure, hook = replace)]
 pub fn key_pressed(key: u32) -> u32;
 
+/// The first game key number pressed this tick, 0 for none (key 0 is not looked at), looked for from the lowest up, or from the highest down with `from_lowest` 0.
+#[game_function(0x0040_4270, cdecl, sure)]
+pub fn any_key_pressed(from_lowest: u32) -> u32;
+
 /// True if one of the mask's mouse buttons (0 any) is held down, or was pressed or clicked since the last clear.
 #[game_function(0x0040_47c0, cdecl, sure)]
 pub fn mouse_button_held(mask: u32) -> u32;
