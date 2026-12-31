@@ -1,5 +1,5 @@
 //! Testing and looking into the game: studies that print or save what the running game does
-//! (`studies`, `texture_study`, `pacing`), the frame rate overlay, item repairs for repros
+//! (`studies`, `texture_study`, `depth_study`, `pacing`), the frame rate overlay, item repairs for repros
 //! (`save_repair`), battle replays (`battle_replay`), the `weaken`, `hurt` and `control` console commands,
 //! dialogues that move on by themselves (`dialogue_skip`), what input scripts can wait for
 //! (`script_events`) and the light picture of background runs (`light_picture`).
@@ -8,6 +8,9 @@ pub mod studies;
 // Unsafe: Metal (objc2 bindings).
 #[allow(unsafe_code)]
 pub mod texture_study;
+// Unsafe: Metal (objc2 bindings).
+#[allow(unsafe_code)]
+pub mod depth_study;
 pub mod pacing;
 // Unsafe: getrusage for the process's CPU time.
 #[allow(unsafe_code)]

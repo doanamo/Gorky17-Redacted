@@ -570,167 +570,198 @@ fragment EdgeDepth fragment_plane_depth_edges(Plain in [[stage_in]], constant Pl
     return o;
 }
 
-// The depth picture's lowest and highest depth within `radius` game pixels across (x), then down
-// (y): where `recut_depths` must look for an edge.
-kernel void depth_range_x(texture2d<float> depths [[texture(0)]], texture2d<float, access::write> out [[texture(1)]],
-                          constant int &radius [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
-    if (g.x >= out.get_width() || g.y >= out.get_height()) return;
-    int last = int(depths.get_width()) - 1;
-    float lo = 1.0, hi = 0.0;
-    for (int x = int(g.x) - radius; x <= int(g.x) + radius; x++) {
-        float d = depths.read(uint2(clamp(x, 0, last), g.y)).r;
-        lo = min(lo, d);
-        hi = max(hi, d);
+// The background's depths upscaled `scale` times (scenery_depths.rs), their edges cut again along the upscaled colours: the
+// game's depth picture is a rough hull of its scenery, blocky and off by several pixels. Around each of its pixels it has up
+// to four layers (`recut_layers`): one surface each, whatever its slope. With one alone a fine pixel takes the bilinear blend of
+// the 2 x 2 nearest game pixels, its depth steps smoothed. With more, each game pixel within `radius` votes for its layer
+// (`recut_votes`), with a weight for how alike its colour is to this pixel's and how close it is, the game's own layer ahead (`prior`,
+// `trust`: where colours tell little, the hull stays); the layer with the most votes among the pixels around has it
+// (`recut_depths`), and its depth is that of the layer's game pixels nearest.
+//
+// Done for a rectangle of the map at a time. What the steps hand on holds it with a margin: the first texel lies at the map's fine
+// pixel `from` (or game pixel `low_from`), which may be beyond the map's sides. The results' first texel lies at `out_from`. A
+// kernel's grid begins at `grid_from`. `last`, `low_last`: the map's last pixels.
+struct Recut {
+    uint scale; float near; int radius; float colour; float space; float prior; float trust; float along;
+    int2 from; int2 low_from; int2 out_from; int2 last; int2 low_last;
+};
+// The texel of what the steps hand on for the map's fine pixel `q`, or the nearest on the map.
+static uint2 recut_texel(constant Recut &p, int2 q) { return uint2(clamp(q, int2(0), p.last) - p.from); }
+// Colours are compared by their square roots: most of the scenery is dark, and its edges differ by little there. Not down to black,
+// where the noise the model leaves would count.
+static float3 recut_colour(float3 c) { return sqrt(c + 0.02); }
+
+// For each game pixel the depths of the layers around it, the nearest first (0: no more), and its mean colour with its depth. A layer is begun by the
+// nearest pixel that lies on none yet.
+// `edges`: whether the depths around it differ by more than a surface.
+kernel void recut_layers(texture2d<float> depths [[texture(0)]], texture2d<float> edges [[texture(1)]], texture2d<float> fine_colours [[texture(2)]],
+                         texture2d<float, access::write> layers [[texture(3)]], texture2d<float, access::write> colours [[texture(4)]],
+                         constant Recut &p [[buffer(0)]], constant int2 &grid_from [[buffer(1)]], uint2 grid [[thread_position_in_grid]]) {
+    int2 g = int2(grid) + grid_from;
+    if (any(g < int2(0)) || any(g > p.low_last)) return;
+    uint2 to = uint2(g - p.low_from);
+    float3 sum = 0.0;
+    for (uint y = 0; y < p.scale; y++) {
+        for (uint x = 0; x < p.scale; x++) sum += recut_colour(fine_colours.read(uint2(g) * p.scale + uint2(x, y)).rgb);
     }
-    out.write(float4(lo, hi, 0.0, 0.0), g);
-}
-kernel void depth_range_y(texture2d<float> across [[texture(0)]], texture2d<float, access::write> out [[texture(1)]],
-                          constant int &radius [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
-    if (g.x >= out.get_width() || g.y >= out.get_height()) return;
-    int last = int(across.get_height()) - 1;
-    float lo = 1.0, hi = 0.0;
-    for (int y = int(g.y) - radius; y <= int(g.y) + radius; y++) {
-        float2 r = across.read(uint2(g.x, clamp(y, 0, last))).rg;
-        lo = min(lo, r.x);
-        hi = max(hi, r.y);
+    float own = depths.read(uint2(g)).r;
+    colours.write(float4(sum / float(p.scale * p.scale), own), to);
+    if (edges.read(uint2(g)).r == 0.0) {
+        layers.write(float4(max(own, 1.0 / 65535.0), 0.0, 0.0, 0.0), to);
+        return;
     }
-    out.write(float4(lo, hi, 0.0, 0.0), g);
+    constexpr int side = 17;
+    float d[side * side];
+    int count = 0;
+    int2 low = max(g - p.radius, int2(0)), high = min(g + p.radius, p.low_last);
+    bool one = true;
+    for (int y = low.y; y <= high.y; y++) {
+        for (int x = low.x; x <= high.x; x++) {
+            float v = depths.read(uint2(x, y)).r;
+            one = one && abs(v - own) <= p.near;
+            d[count++] = v;
+        }
+    }
+    float4 all = float4(max(own, 1.0 / 65535.0), 0.0, 0.0, 0.0);
+    for (int k = 1; k < 4 && !one; k++) {
+        float nearest = 1e9;
+        int i = 0;
+        for (int y = low.y; y <= high.y; y++) {
+            for (int x = low.x; x <= high.x; x++, i++) {
+                float v = d[i];
+                bool on = false;
+                for (int j = 0; j < k; j++) on = on || abs(v - all[j]) <= p.near;
+                int2 away = int2(x, y) - g;
+                float far = float(away.x * away.x + away.y * away.y);
+                if (!on && far < nearest) {
+                    nearest = far;
+                    all[k] = max(v, 1.0 / 65535.0);
+                }
+            }
+        }
+        if (nearest == 1e9) break;
+    }
+    layers.write(all, to);
 }
 
-// The background's depths upscaled `scale` times, once per location (background_plane.rs), their
-// edges cut again along the colours MetalFX upscaled (`fine_colours`, the size of `out`): the
-// game's depth picture is a rough hull of its scenery, blocky and off by several pixels. Each fine
-// pixel sits among the 2 x 2 nearest game pixels. With no depth edge within `radius` game pixels
-// (`range`, their lowest and highest depth), the four's bilinear blend: one surface, its depth
-// steps smoothed. Near an edge, the window's game pixels are split into a near and a far side
-// (by the middle of its range) and each votes for its side with a weight for how alike its
-// colour is (the fine colour at its centre, against this pixel's) and how close it is; the side
-// with more weight wins, the game's own side ahead (`prior`, `trust`: where colours tell
-// little, the hull stays), among the pixels around (`recut_depths`). The depth: the four nearest
-// on that side, blended, else that of the side's game pixels nearest.
-struct Recut { uint scale; float near; int radius; float colour; float space; float prior; float trust; float along; };
-// The first half: for each fine pixel how much of the votes its near side has (0..1), the depth it
-// has on the near side and on the far one, and the split between them (0: no edge near, one depth).
-kernel void recut_votes(texture2d<float> depths [[texture(0)]], texture2d<float> range [[texture(1)]],
-                        texture2d<float> fine_colours [[texture(2)]], texture2d<float, access::write> out [[texture(3)]],
-                        constant Recut &p [[buffer(0)]], uint2 q [[thread_position_in_grid]]) {
-    if (q.x >= out.get_width() || q.y >= out.get_height()) return;
-    int2 last = int2(depths.get_width() - 1, depths.get_height() - 1);
-    uint2 fine_last = uint2(fine_colours.get_width() - 1, fine_colours.get_height() - 1);
-    float s = float(p.scale);
-    float2 pg = (float2(q) + 0.5) / s;
+// The layer of `all` (0: none) nearest to depth `d`.
+static int recut_layer(float4 all, float d) {
+    float4 off = select(abs(all - d), float4(2.0), all == 0.0);
+    int best = 0;
+    for (int k = 1; k < 4; k++) if (off[k] < off[best]) best = k;
+    return best;
+}
+
+// For each fine pixel the depth it has on each layer (`out`; 0: no such), and the layer's share of the votes.
+kernel void recut_votes(texture2d<float> depths [[texture(0)]], texture2d<float> layers [[texture(1)]], texture2d<float> colours [[texture(2)]],
+                        texture2d<float> fine_colours [[texture(3)]],
+                        texture2d<float, access::write> out [[texture(4)]], texture2d<float, access::write> shares [[texture(5)]],
+                        constant Recut &p [[buffer(0)]], constant int2 &grid_from [[buffer(1)]], uint2 grid [[thread_position_in_grid]]) {
+    int2 q = int2(grid) + grid_from;
+    if (any(q < int2(0)) || any(q > p.last)) return;
+    uint2 to = uint2(q - p.from);
+    int2 last = p.low_last;
+    float2 pg = (float2(q) + 0.5) / float(p.scale);
     int2 gp = clamp(int2(floor(pg)), int2(0), last);
     float2 t = pg - 0.5;
     int2 i = int2(floor(t));
     float2 f = t - floor(t);
-    int2 at[4] = { clamp(i, int2(0), last), clamp(i + int2(1, 0), int2(0), last),
-                   clamp(i + int2(0, 1), int2(0), last), clamp(i + int2(1, 1), int2(0), last) };
     float w[4] = { (1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y };
     float d[4];
-    for (int k = 0; k < 4; k++) d[k] = depths.read(uint2(at[k])).r;
-    float2 r = range.read(uint2(gp)).rg;
-    if (r.y - r.x <= p.near) {
-        float z = w[0] * d[0] + w[1] * d[1] + w[2] * d[2] + w[3] * d[3];
-        out.write(float4(1.0, z, z, 0.0), q);
+    for (int k = 0; k < 4; k++) d[k] = depths.read(uint2(clamp(i + int2(k & 1, k >> 1), int2(0), last))).r;
+    float4 all = layers.read(uint2(gp - p.low_from));
+    if (all.y == 0.0) {
+        out.write(float4(max(w[0] * d[0] + w[1] * d[1] + w[2] * d[2] + w[3] * d[3], 1.0 / 65535.0), 0.0, 0.0, 0.0), to);
+        shares.write(float4(1.0, 0.0, 0.0, 0.0), to);
         return;
     }
-    float split = 0.5 * (r.x + r.y);
-    // Three depths near each other (a hole in a wall beside the ground): where the split leaves
-    // the four nearest on one side though an edge runs between them, that edge is the one to cut.
-    float lo = min(min(d[0], d[1]), min(d[2], d[3])), hi = max(max(d[0], d[1]), max(d[2], d[3]));
-    if (hi - lo > 4.0 * p.near && (lo >= split || hi < split)) split = 0.5 * (lo + hi);
-    float3 c = fine_colours.read(q).rgb;
-    // The votes by colour and place; and each side's depth here should none of the four nearest
-    // lie on it: of its game pixels nearest this place.
-    float score[2] = { 0.0, 0.0 }, depth[2] = { 0.0, 0.0 }, close[2] = { 0.0, 0.0 };
-    for (int dy = -p.radius; dy <= p.radius; dy++) {
-        for (int dx = -p.radius; dx <= p.radius; dx++) {
-            int2 n = gp + int2(dx, dy);
-            if (any(n < int2(0)) || any(n > last)) continue;
-            float dn = depths.read(uint2(n)).r;
-            float2 centre = float2(n) + 0.5;
-            float2 away = centre - pg;
-            float3 e = fine_colours.read(min(uint2(centre * s), fine_last)).rgb - c;
-            int side = dn < split ? 0 : 1;
-            score[side] += exp(-dot(e, e) / p.colour - dot(away, away) / p.space);
-            float nearby = exp(-0.5 * dot(away, away)) + 1e-30;
-            close[side] += nearby;
-            depth[side] += nearby * dn;
+    float3 c = recut_colour(fine_colours.read(uint2(q)).rgb);
+    float4 score = 0.0, depth = 0.0, close = 0.0;
+    int2 low = max(gp - p.radius, int2(0)), high = min(gp + p.radius, last);
+    for (int y = low.y; y <= high.y; y++) {
+        for (int x = low.x; x <= high.x; x++) {
+            float2 away = float2(x, y) + 0.5 - pg;
+            float far = dot(away, away);
+            // Hardly counts: a third of the square's pixels.
+            if (far > 58.0) continue;
+            float4 n = colours.read(uint2(int2(x, y) - p.low_from));
+            float3 e = n.rgb - c;
+            float nearby = exp(-0.5 * far) + 1e-30;
+            float4 on = float4(int4(0, 1, 2, 3) == recut_layer(all, n.a));
+            score += on * exp(-dot(e, e) / p.colour - far / p.space);
+            close += on * nearby;
+            depth += on * nearby * n.a;
         }
     }
-    float z[2], hull = 0.0;
-    for (int side = 0; side < 2; side++) {
-        float sum = 0.0, total = 0.0;
-        for (int k = 0; k < 4; k++) {
-            if ((d[k] < split ? 0 : 1) == side) {
-                sum += w[k] * d[k];
-                total += w[k];
-            }
-        }
-        z[side] = total > 0.0 ? sum / total : depth[side] / max(close[side], 1e-30);
-        if (side == 0) hull = total;
-    }
-    // The game's own side's head start, by how much of the four nearest lie on each side: by the
+    // The game's own layer's head start, by how much of the four nearest lie on each: by the
     // pixel's own game pixel alone the edge kept that pixel's corners wherever colours tell nothing.
     // And by a share of all the votes (`trust`): only colours that clearly differ move the edge.
-    float prior = p.prior + p.trust * (score[0] + score[1]);
-    float near_votes = score[0] + hull * prior, far_votes = score[1] + (1.0 - hull) * prior;
-    out.write(float4(near_votes / max(near_votes + far_votes, 1e-12), z[0], z[1], split), q);
+    float4 hull = 0.0, blend = 0.0;
+    for (int k = 0; k < 4; k++) {
+        int on = recut_layer(all, d[k]);
+        hull[on] += w[k];
+        blend[on] += w[k] * d[k];
+    }
+    score += hull * (p.prior + p.trust * dot(score, 1.0));
+    float4 z = select(depth / max(close, 1e-30), blend / max(hull, 1e-30), hull > 0.0);
+    out.write(select(max(z, 1.0 / 65535.0), float4(0.0), close == 0.0), to);
+    shares.write(score / max(dot(score, 1.0), 1e-12), to);
 }
 
-// How far a pixel settles its side across the edge, and how far around it looks for the way the
+// How far a pixel settles its layer across the edge, and how far around it looks for the way the
 // edge runs (game pixels).
 constant float EDGE_ACROSS = 0.4;
 constant float EDGE_AROUND = 1.5;
-constant int EDGE_STEPS = 7;  // each way, half a game pixel apart: two of `EDGE_AROUND`, and one for the slope
+constant int EDGE_SIDE = 8;  // the places it looks at each way, a game pixel apart, the pixel in their middle
 
-// The second half: a pixel's side is the one with more of the votes around it, not of its own
-// alone (a Gaussian among the pixels of the same edge, `EDGE_ACROSS` wide and up to `along` long
+// The share of the votes the layer at depth `z` has where the layers lie at `all` with `shares`.
+static float recut_share(float4 all, float4 shares, float z, float near) {
+    int k = recut_layer(all, z);
+    return abs(all[k] - z) <= near ? shares[k] : 0.0;
+}
+
+// A pixel's layer is the one with the most votes around it, not of its own
+// alone (a Gaussian, `EDGE_ACROSS` wide and up to `along` long
 // where the edge runs straight): each pixel voting for itself left the edge frayed, with hairs and
 // islands of a pixel or two on the wrong side, and a round Gaussian this narrow still left it
 // ragged where colours tell little (a ladder's rungs before a floor as dark as their shaded
-// edges). `out`: its depth on that side; `sides`: whether that is the near one, and its depth on the
-// other side (0: no edge near).
-kernel void recut_depths(texture2d<float> votes [[texture(0)]], texture2d<float, access::write> out [[texture(1)]],
-                         texture2d<float, access::write> sides [[texture(2)]],
-                         constant Recut &p [[buffer(0)]], uint2 q [[thread_position_in_grid]]) {
-    if (q.x >= out.get_width() || q.y >= out.get_height()) return;
-    float4 v = votes.read(q);
-    if (v.a == 0.0) {
-        out.write(float4(v.g), q);
-        sides.write(float4(1.0, 0.0, 0.0, 0.0), q);
+// edges).
+kernel void recut_depths(texture2d<float> layers [[texture(0)]], texture2d<float> shares [[texture(1)]],
+                         texture2d<float, access::write> out [[texture(2)]],
+                         constant Recut &p [[buffer(0)]], constant int2 &grid_from [[buffer(1)]], uint2 grid [[thread_position_in_grid]]) {
+    int2 q = int2(grid) + grid_from;
+    if (any(q < int2(0)) || any(q > p.last)) return;
+    uint2 to = uint2(q - p.from);
+    float4 all = layers.read(to), own = shares.read(to);
+    if (all.y == 0.0 && all.z == 0.0 && all.w == 0.0) {
+        out.write(float4(all.x), to);
         return;
     }
-    int2 last = int2(votes.get_width() - 1, votes.get_height() - 1);
-    // The near side's share of the votes around, every half game pixel (this pixel's where no edge
-    // is near). All on one side: so is this pixel.
-    float half_pixel = 0.5 * float(p.scale);
-    constexpr int side = 2 * EDGE_STEPS + 1;
-    float share[side * side];
-    float least = v.r, most = v.r;
-    for (int y = 0; y < side; y++) {
-        for (int x = 0; x < side; x++) {
-            int2 at = int2(q) + int2(round(float2(x - EDGE_STEPS, y - EDGE_STEPS) * half_pixel));
-            float4 n = votes.read(uint2(clamp(at, int2(0), last)));
-            float of = n.a == 0.0 ? v.r : n.r;
-            share[y * side + x] = of;
+    int top = 0;
+    for (int k = 1; k < 4; k++) if (own[k] > own[top]) top = k;
+    // That layer's share of the votes around. Most of them everywhere: it has this pixel.
+    float share[EDGE_SIDE * EDGE_SIDE];
+    float least = 1.0;
+    for (int y = 0; y < EDGE_SIDE; y++) {
+        for (int x = 0; x < EDGE_SIDE; x++) {
+            uint2 at = recut_texel(p, q + int2(round((float2(x, y) - 0.5 * float(EDGE_SIDE - 1)) * float(p.scale))));
+            float of = recut_share(layers.read(at), shares.read(at), all[top], p.near);
+            share[y * EDGE_SIDE + x] = of;
             least = min(least, of);
-            most = max(most, of);
         }
     }
-    if (least >= 0.5 || most < 0.5) {
-        bool near_side = least >= 0.5;
-        out.write(float4(near_side ? v.g : v.b), q);
-        sides.write(float4(near_side ? 1.0 : 0.0, near_side ? v.b : v.g, 0.0, 0.0), q);
+    if (least > 0.5) {
+        out.write(float4(all[top]), to);
         return;
     }
-    // The way the edge runs here: across it the votes change the most (their structure tensor).
+    // The way the edge runs here: across it the votes change the most (their structure tensor, of the squares between four places).
     float xx = 0.0, xy = 0.0, yy = 0.0;
-    for (int y = 1; y < side - 1; y++) {
-        for (int x = 1; x < side - 1; x++) {
-            int k = y * side + x;
-            float2 g = float2(share[k + 1] - share[k - 1], share[k + side] - share[k - side]);
-            float2 o = 0.5 * float2(x - EDGE_STEPS, y - EDGE_STEPS);
+    for (int y = 0; y < EDGE_SIDE - 1; y++) {
+        for (int x = 0; x < EDGE_SIDE - 1; x++) {
+            int k = y * EDGE_SIDE + x;
+            float falling = share[k + EDGE_SIDE + 1] - share[k], rising = share[k + 1] - share[k + EDGE_SIDE];
+            float2 g = float2(falling + rising, falling - rising);
+            float2 o = float2(x, y) - 0.5 * float(EDGE_SIDE - 2);
             float weight = exp(-dot(o, o) / (2.0 * EDGE_AROUND * EDGE_AROUND));
             xx += weight * g.x * g.x;
             xy += weight * g.x * g.y;
@@ -742,55 +773,70 @@ kernel void recut_depths(texture2d<float> votes [[texture(0)]], texture2d<float,
     float straight = apart / max(xx + yy, 1e-6);
     float angle = 0.5 * atan2(2.0 * xy, xx - yy);
     float2 across = float2(cos(angle), sin(angle)), along = float2(-across.y, across.x);
-    float spread = EDGE_ACROSS * float(p.scale);
-    float length = mix(EDGE_ACROSS, p.along, straight * straight) * float(p.scale);
-    int reach = int(ceil(2.2 * length));
-    float sum = 0.0, total = 0.0;
-    for (int dy = -reach; dy <= reach; dy++) {
-        for (int dx = -reach; dx <= reach; dx++) {
-            float2 o = float2(dx, dy);
-            float a = dot(o, across) / spread, l = dot(o, along) / length;
-            float far = a * a + l * l;
+    float length = mix(EDGE_ACROSS, p.along, straight * straight);
+    // Out to 2.2 times each spread: a fine pixel apart across the edge, half a game pixel along it.
+    float step_across = 1.0 / float(p.scale), step_along = max(0.5, step_across);
+    int wide = int(2.2 * EDGE_ACROSS / step_across), reach = int(2.2 * length / step_along);
+    float4 sum = 0.0;
+    for (int l = -reach; l <= reach; l++) {
+        for (int a = -wide; a <= wide; a++) {
+            // Every second line half a step on, or along an upright edge every second row would settle for itself.
+            float on = (float(l) + 0.5 * float(a & 1)) * step_along;
+            float2 o = float2(a * step_across / EDGE_ACROSS, on / length);
+            float far = dot(o, o);
             if (far > 4.84) continue;
-            float4 n = votes.read(uint2(clamp(int2(q) + int2(dx, dy), int2(0), last)));
-            if (n.a == 0.0 || abs(n.a - v.a) > p.near) continue;
+            uint2 at = recut_texel(p, q + int2(round((across * (a * step_across) + along * on) * float(p.scale))));
+            float4 there = layers.read(at), of = shares.read(at);
             float weight = exp(-0.5 * far);
-            sum += weight * n.r;
-            total += weight;
+            for (int k = 0; k < 4; k++) if (all[k] > 0.0) sum[k] += weight * recut_share(there, of, all[k], p.near);
         }
     }
-    bool near_side = sum / total >= 0.5;
-    out.write(float4(near_side ? v.g : v.b), q);
-    sides.write(float4(near_side ? 1.0 : 0.0, near_side ? v.b : v.g, 0.0, 0.0), q);
+    int best = 0;
+    for (int k = 1; k < 4; k++) if (sum[k] > sum[best]) best = k;
+    out.write(float4(all[best]), to);
 }
 
-// The edges' soft form, for what must meet the scenery softly (the ground mist): how much of what
-// is around a fine pixel lies on the near side (a Gaussian half a game pixel wide over `sides`:
-// 1/2 on the edge itself, 0 and 1 a game pixel off it), and its depth on the other side (0: no
-// edge near). Not the votes' own share: that is no measure of place, and far from 0 or 1 well off
-// an edge.
-kernel void recut_edges(texture2d<float> sides [[texture(0)]], texture2d<float, access::write> edges [[texture(1)]],
-                        constant Recut &p [[buffer(0)]], uint2 q [[thread_position_in_grid]]) {
-    if (q.x >= edges.get_width() || q.y >= edges.get_height()) return;
-    float2 v = sides.read(q).rg;
-    if (v.g == 0.0) {
-        edges.write(float4(1.0, 0.0, 0.0, 0.0), q);
+// The results: the depths, and their edges' soft form, for what must meet the scenery softly (the ground mist): the depth on the
+// other side of the nearest edge (0: none within a game pixel), and how much of what is around the pixel lies on the edge's near side
+// (a Gaussian half a game pixel wide: 1/2 on the edge itself, 0 and 1 a game pixel off it).
+kernel void recut_edges(texture2d<float> settled [[texture(0)]], texture2d<float> layers [[texture(1)]],
+                        texture2d<float, access::write> out [[texture(2)]], texture2d<float, access::write> edges [[texture(3)]],
+                        constant Recut &p [[buffer(0)]], constant int2 &grid_from [[buffer(1)]], uint2 grid [[thread_position_in_grid]]) {
+    int2 q = int2(grid) + grid_from;
+    if (any(q < int2(0)) || any(q > p.last)) return;
+    uint2 to = uint2(q - p.out_from);
+    float own = settled.read(uint2(q - p.from)).r;
+    out.write(float4(own), to);
+    if (layers.read(uint2(q / int(p.scale) - p.low_from)).y == 0.0) {
+        edges.write(float4(1.0, 0.0, 0.0, 0.0), to);
         return;
     }
-    int2 last = int2(sides.get_width() - 1, sides.get_height() - 1);
     float spread = 0.5 * float(p.scale);
     int reach = int(ceil(2.2 * spread));
-    float sum = 0.0, total = 0.0;
+    float other = 0.0, nearest = 1e9;
     for (int dy = -reach; dy <= reach; dy++) {
         for (int dx = -reach; dx <= reach; dx++) {
-            float2 n = sides.read(uint2(clamp(int2(q) + int2(dx, dy), int2(0), last))).rg;
-            // Beyond the edge's window: as this pixel.
+            float d = settled.read(recut_texel(p, q + int2(dx, dy))).r;
+            float far = float(dx * dx + dy * dy);
+            if (abs(d - own) > p.near && far < nearest) {
+                nearest = far;
+                other = d;
+            }
+        }
+    }
+    if (other == 0.0) {
+        edges.write(float4(1.0, 0.0, 0.0, 0.0), to);
+        return;
+    }
+    float middle = 0.5 * (own + other), sum = 0.0, total = 0.0;
+    for (int dy = -reach; dy <= reach; dy++) {
+        for (int dx = -reach; dx <= reach; dx++) {
             float weight = exp(-float(dx * dx + dy * dy) / (2.0 * spread * spread));
-            sum += weight * (n.g == 0.0 ? v.r : n.r);
+            sum += settled.read(recut_texel(p, q + int2(dx, dy))).r < middle ? weight : 0.0;
             total += weight;
         }
     }
-    edges.write(float4(sum / total, v.g, 0.0, 0.0), q);
+    edges.write(float4(sum / total, other, 0.0, 0.0), to);
 }
 
 // The scenery's depths for the shadow pass (render/shadows/map.rs) as the game's Z-buffer would

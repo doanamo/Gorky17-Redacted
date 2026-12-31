@@ -29,6 +29,7 @@ use super::network::Network;
 use super::ahead::Left;
 use super::history::{self, Event, Line};
 use super::{Kind, Settings, cache, every_picture, gpu, headroom, soon, warn};
+use crate::render::scenery_depths::GameDepths;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -721,6 +722,14 @@ fn stored(making: &Making, now: &mut Now, goes_on: bool) -> Vec<Line> {
     [Some(stored), missed].into_iter().flatten().collect()
 }
 
+/// The depths of the map that those `wanted` show.
+fn depths_of(wanted: &[Wanted]) -> Option<Arc<GameDepths>> {
+    wanted.iter().rev().find_map(|w| match w {
+        Wanted::Shown(slot) => slot.upgrade()?.depths(),
+        Wanted::Kept(_) => None,
+    })
+}
+
 /// Reads the kept picture `file` onto the GPU for those of `wanted` that still show it. False if there is none, or it is damaged.
 fn hand_out(uploader: &Uploader, file: &Path, source: &Source, kind: Kind, wanted: &[Wanted], kept: bool) -> bool {
     let slots = wanted.iter().filter_map(|w| match w {
@@ -733,18 +742,32 @@ fn hand_out(uploader: &Uploader, file: &Path, source: &Source, kind: Kind, wante
     }
     let Ok(bytes) = std::fs::read(file) else { return false };
     let size = super::fine(source.asked());
-    // Only a map is never drawn much smaller than it is.
-    let levels = !matches!(kind, Kind::Backgrounds | Kind::AnimatedScenery);
+    let damaged = || {
+        warn(format!("{} is damaged: made again", file.display()));
+        let _ = std::fs::remove_file(file);
+        history::damaged(file);
+        false
+    };
+    if kind == Kind::Backgrounds {
+        let Some(partly) = Partly::new(uploader, source.size, depths_of(wanted), kept) else { return true };
+        if cache::strips(&bytes, size, |i, strip| Some(partly.add(uploader, [0, i * ROWS, size.0, strip.len() / size.0], strip))).is_none() {
+            return damaged();
+        }
+        partly.cut(uploader);
+        partly.done();
+        let partly = Arc::new(partly);
+        slots.iter().for_each(|slot| slot.grows(&partly));
+        return true;
+    }
+    // Only scenery is never drawn much smaller than it is.
+    let levels = kind != Kind::AnimatedScenery;
     let Some(upload) = uploader.begin(size, levels) else {
         warn(format!("no texture of {}x{}", size.0, size.1));
         return true;
     };
     let read = cache::strips(&bytes, size, |i, strip| upload.rows(i * ROWS, strip)).is_some();
     if !read {
-        warn(format!("{} is damaged: made again", file.display()));
-        let _ = std::fs::remove_file(file);
-        history::damaged(file);
-        return false;
+        return damaged();
     }
     if upload.finish(&slots, kept).is_none() {
         warn("the GPU takes no picture".into());
@@ -915,7 +938,7 @@ fn put_together(results: mpsc::Receiver<Done>, uploader: &Uploader, settings: &S
         let part = &mut parts[at];
         // Shown from its first tile on where it is needed now; begun ahead of that, with all there is by then.
         if making.kind == Kind::Backgrounds && making.partly.get().is_none() && making.now().location == LOCATION.load(Ordering::Relaxed)
-            && let Some(partly) = Partly::new(uploader, making.source.size)
+            && let Some(partly) = Partly::new(uploader, making.source.size, depths_of(&making.now().wanted), false)
         {
             part.assembly.each_whole(&making.tiles, &part.strips, |rect, colours| partly.add(uploader, rect, colours));
             let _ = making.partly.set(Arc::new(partly));
@@ -934,6 +957,7 @@ fn put_together(results: mpsc::Receiver<Done>, uploader: &Uploader, settings: &S
             }
             strips[i] = cache::pack_strip(w, &strip);
         });
+        partly.inspect(|partly| partly.cut(uploader));
         {
             let mut now = making.now();
             now.open.retain(|t| *t != tile);

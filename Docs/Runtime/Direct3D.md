@@ -162,26 +162,30 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   10 pixels below the metal, the bracket's holes much smaller), so at a high scale characters were cut by edges that
   weren't the scenery's. Picking among the 2×2 nearest game pixels by colour moves an edge by one game pixel at most:
   not enough.
-- **The depths upscaled and cut again along the colours** (`recut_votes`, `recut_depths`, `recut_edges`, once with the colours, a fraction of a
-  second on the GPU for the biggest maps): each fine pixel lies among the 2×2 nearest game pixels. With no depth edge
-  within 8 game pixels (`depth_range_x`, `_y`: each game pixel's depth range there) it takes their bilinear blend: one
-  surface, its depth steps smoothed. Near an edge the window's game pixels are split into a near and a far side (by the
-  middle of its range) and each votes for its side, weighted by how alike its upscaled colour (the fine colour at its
-  centre) is to the pixel's and how close it is; the game's own side starts ahead, by a share of all the votes, so where
-  colours tell little the hull stays (by how much of the four nearest lie on each side: by the pixel's own game pixel alone the
-  edge kept that pixel's corners). A pixel's side is the one with more of the votes around it, not of its own
-  alone: each pixel deciding for itself left the edge frayed, with hairs and islands of a pixel or two on the wrong
-  side, which the ground mist showed at once. The votes are averaged over a Gaussian 0.4 game pixels wide and, where the
-  edge runs straight (the votes' structure tensor), 2.5 long along it: some hulls fit well but their colours tell little
-  (the ladder of `01__port_silos`: its rungs' shaded edges are as dark as the floor behind them), and a round Gaussian
-  with a small head start left those ragged, with holes in the rungs. Check both kinds after a change: that ladder and
-  the observatory's telescope. The depth is the four nearest on that side,
-  blended, else that of the side's game pixels nearest. Where three depths lie near each other (a hole in a wall beside
-  the ground) and the split leaves the four nearest on one side though they are far apart, the edge between them is
-  cut instead. Where the two sides' colours are close a wrong side is hard to see anyway.
+- **The depths upscaled and cut again along the colours** (`scenery_depths.rs`; `recut_layers`, `recut_votes`, `recut_depths`,
+  `recut_edges`): around each game pixel, within 8, the depths are sorted into up to four layers, one for each surface
+  whatever its slope (`recut_layers`). With one layer a fine pixel takes the bilinear blend of its 2×2 nearest game pixels:
+  one surface, its depth steps smoothed. With more, the game pixels around vote for their layers, weighted by how alike their
+  mean colour is to the fine pixel's and how close they are; the game's own layer starts ahead, by a share of all the votes, so where
+  colours tell little the hull stays. Colours are compared by their square roots, as most edges lie in the dark, but not down to
+  black, where a model's noise would count.
+  - **Layers, not a near and a far side:** split by the middle of the depths around it, a pixel where three surfaces
+    meet had another split than its neighbour, so the edge between them came out as barbs and islands, and steps smaller than the split's were
+    lost. A layer means the same in every pixel, whatever else is near.
+  - **A pixel's layer is the one with the most votes around it,** not of its own
+    alone: each pixel deciding for itself left the edge frayed, with hairs and islands of a pixel or two on the wrong
+    side, which the ground mist showed at once. The votes are averaged over a Gaussian 0.4 game pixels wide and, where the
+    edge runs straight (the votes' structure tensor), 2.5 long along it: some hulls fit well but their colours tell little,
+    and a round Gaussian left those ragged. Its depth is the four nearest on that layer,
+    blended, else that of the layer's game pixels nearest.
+  - **Check after a change** with `--dump-scenery-depths FOLDER` (`depth_study.rs`: the edges drawn over the colours, the game's own
+    beside them): the ladder of `01_port_silos` (its shaded edges as dark as what is behind them), the observatory's telescope
+    (a hull far off its picture, thin spokes and wires), and the quay and bushes of `01_port` (many surfaces close together), each with and without the neural upscaler.
+  - **Not the upscaler's model on the depths themselves** (not tried): what is wrong with them is where the edges lie, which only the colours
+    tell; and a blend of two depths is a surface between them.
 - **The edges' soft form is kept beside the depths** (`fine_edges`): how much of what is around a fine pixel lies on
-  the near side (the settled sides, blurred over half a game pixel: a half on the edge itself, 0 and 1 a game pixel
-  off it) and the pixel's depth on the other side. A depth is one side or the other, but what must meet the scenery
+  the near side (the depths' sides, blurred over half a game pixel: a half on the edge itself, 0 and 1 a game pixel
+  off it) and the depth on the other side. A depth is one side or the other, but what must meet the scenery
   softly (the ground mist) blends the two sides by it. The votes' own share is no such measure: it is far from 0 or 1
   well off an edge. With multisampling it also cuts within a pixel (`fragment_plane_depth_edges`, a second pass over the
   plane's depths): the samples across the edge get the other side's depth, so what stands behind scenery is antialiased
@@ -251,15 +255,20 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   - **MetalFX first, then the model** (`finer.rs`): nothing waits for it. What is drawn shows MetalFX's upscale and asks for
     the model's; once that is there the shaders mix it in over two seconds, and it replaces MetalFX's. One kept from an
     earlier game only has to be read: a map while its location loads, the others faded in quickly. The model gives colours
-    only, so shapes, outlines and the depths' cut stay MetalFX's.
+    only, so shapes and outlines stay MetalFX's; a map's depths are cut again along its picture (below).
     - **The first pass's settings don't matter to it** (`upscale_model::draws`): the model gets the original's pixels, and a kind it
       makes is drawn by the port's own way (the plane, the window's pictures) even where the setting for that is off or `--filter` isn't MetalFX.
       Those settings then only choose the colours shown until the model's are there: crisp blocks, or smooth for a map with
-      `--filter smooth`. Shapes and the depths' cut are MetalFX's even then, as they stay.
+      `--filter smooth`. Shapes, and the depths' first cut, are MetalFX's even then.
     - **Maps**, and **their animated scenery** (`finer_frames.rs`), each frame on the map's own tiles. An object's frames
       change over together, once all are there and the map under them is finer: one by one, the animation would flicker between
       the two looks. A map shows what is there of it while it grows (`partly.rs`): where all tiles that overlap at a spot are done, that part
       fades in, so there is never a join between tiles, only a soft edge to MetalFX's picture.
+      - **Its depths come with it:** the queue cuts a tile's depths along the model's colours before that part shows, in the time the game leaves
+        the GPU (`headroom.rs`), and half way through the fade they take the place of those cut along MetalFX's. The cut looks 16
+        pixels around, so a square of 16 is ready once its neighbours' colours are there, and what is cut in parts is what is cut whole
+        (`cargo test depths_cut_in_parts_are_those_cut_whole`). Squares with no depth edge in reach need no second cut. For this the
+        first pass makes the map 4× too, whatever the window's size, where the model's picture is to follow. A picture kept from an earlier game has its depths cut along it as the location loads.
     - **Objects' and units' textures**: those without alpha, up to 256 pixels a side, drawn solid, once they no longer change.
     - **Items' icons, portraits and the interface's sprites**, where the window draws them enlarged.
   - **What it made is kept** in the player's `Saves/Cache/`, also by a run in the window with other saves (`--saves`); one in the

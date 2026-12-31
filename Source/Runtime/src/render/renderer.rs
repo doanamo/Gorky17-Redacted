@@ -46,6 +46,7 @@ use objc2_metal::*;
 use std::collections::{BTreeMap, HashMap};
 use std::ptr::NonNull;
 
+use crate::render::scenery_depths::{Cutter, GameDepths};
 use crate::render::scenery_detail::SceneryDetail;
 use crate::render::scenery_pictures;
 use crate::render::model_light::Look;
@@ -127,7 +128,7 @@ pub struct TextureSource {
     pub facing_arrow: bool,
 }
 
-type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
+pub(crate) type Texture = Retained<ProtocolObject<dyn MTLTexture>>;
 type Pipeline = Retained<ProtocolObject<dyn MTLRenderPipelineState>>;
 pub(crate) type CommandBuffer = Retained<ProtocolObject<dyn MTLCommandBuffer>>;
 type Encoder = Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>;
@@ -524,19 +525,6 @@ pub const MARK: u16 = 0x0821;
 /// about 180 MB; a bigger scale is reached by sampling between its pixels.
 const PLANE_LIMIT: usize = 8192;
 
-/// `recut_depths`: how far around (game pixels) a fine pixel looks for the scenery's edge, how
-/// alike two colours must be to count (RGB distance, 0..1: about one spread apart counts a third
-/// as much), how close (game pixels), how much the game's own side counts before any colour and by
-/// how much of all the votes (colours that hardly differ, as a rung's shaded edge and the floor
-/// behind it, then leave the edge where the game has it), and how far along a straight edge its
-/// pixels settle their side together (game pixels).
-const RECUT_RADIUS: i32 = 8;
-const RECUT_COLOUR: f32 = 0.08;
-const RECUT_SPACE: f32 = 4.0;
-const RECUT_PRIOR: f32 = 0.5;
-const RECUT_TRUST: f32 = 0.4;
-const RECUT_ALONG: f32 = 2.5;
-
 /// At most this many background sprites' frames are kept upscaled (`plane_sprite`); past it
 /// they are all made again as they are drawn.
 const PLANE_SPRITES_KEPT: usize = 1024;
@@ -690,6 +678,8 @@ struct BackgroundMap {
     /// edges' soft form with the depth on the other side (the ground mist's scaling up).
     fine_depths: Option<Texture>,
     fine_edges: Option<Texture>,
+    /// How many of `finer`'s depths (partly.rs, `Part`) are copied into these two.
+    taken: usize,
 }
 
 /// Where a growing map is there: a texel for each of partly.rs' squares.
@@ -792,8 +782,8 @@ pub struct Renderer {
     /// The scenery's depths for the shadow pass from the map (`scenery_values`).
     plane_scenery: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
     /// The background's depths upscaled and their edges cut along its upscaled colours
-    /// (`make_background_map`): `depth_range_x`, `depth_range_y`, `recut_votes`, `recut_depths`, `recut_edges`.
-    depth_upscale: [Retained<ProtocolObject<dyn MTLComputePipelineState>>; 5],
+    /// (`make_background_map`).
+    depth_upscale: Cutter,
     targets: Vec<Target>,
     depth: Texture,
     /// The depth twin has been filled from guest memory (or cleared) at least once.
@@ -1124,7 +1114,7 @@ pub struct Shaders {
     /// A scorch mark over the plane (renderer/scorch.rs).
     scorch: Sampled,
     plane_scenery: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
-    depth_upscale: [Retained<ProtocolObject<dyn MTLComputePipelineState>>; 5],
+    depth_upscale: Cutter,
     paint_depth: Sampled,
     shrink: Pipeline,
     shrink_color: Pipeline,
@@ -1223,7 +1213,7 @@ impl Shaders {
         let kernel = |name: &str| {
             device.newComputePipelineStateWithFunction_error(&*function(&library, name)?).map_err(|e| format!("no pipeline {name}: {e}"))
         };
-        let depth_upscale = [kernel("depth_range_x")?, kernel("depth_range_y")?, kernel("recut_votes")?, kernel("recut_depths")?, kernel("recut_edges")?];
+        let depth_upscale = Cutter::new(kernel)?;
         let paint_depth = sampled("vertex_full", "fragment_paint_depth", MTLColorWriteMask::None)?;
         let shrink = pipeline("vertex_full", "fragment_shrink", &[MTLPixelFormat::BGRA8Unorm, MTLPixelFormat::RG32Float], None, MTLColorWriteMask::All)?;
         let shrink_color = pipeline("vertex_full", "fragment_shrink_color", &[MTLPixelFormat::BGRA8Unorm], None, MTLColorWriteMask::All)?;
@@ -3690,6 +3680,40 @@ impl Renderer {
         self.background_map.is_some()
     }
 
+    /// The map's depths cut along the model's picture take their place where that shows by now (partly.rs).
+    fn take_finer_depths(&mut self) {
+        let Some(map) = self.background_map.as_mut() else { return };
+        let Some(partly) = map.finer.as_ref().and_then(Finer::partly) else { return };
+        let parts = partly.parts(map.taken);
+        let (Some(depths), Some(edges), false) = (&map.fine_depths, &map.fine_edges, parts.is_empty()) else {
+            map.taken += parts.len();
+            return;
+        };
+        let Some(commands) = self.queue.commandBuffer() else { return };
+        let Some(blit) = commands.blitCommandEncoder() else { return };
+        for part in &parts {
+            let [x, y, width, height] = part.rect;
+            for (from, to) in [(&part.cut.depths, depths), (&part.cut.edges, edges)] {
+                // SAFETY: the part's textures have its rectangle's size, which lies in the map's: they are as large as the model's picture
+                // (`make_background_map`), and have the same formats.
+                unsafe {
+                    blit.copyFromTexture_sourceSlice_sourceLevel_sourceOrigin_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                        from, 0, 0, MTLOrigin { x: 0, y: 0, z: 0 }, MTLSize { width, height, depth: 1 }, to, 0, 0, MTLOrigin { x, y, z: 0 },
+                    );
+                }
+            }
+        }
+        blit.endEncoding();
+        commands.commit();
+        map.taken += parts.len();
+        // What is kept of the depths drawn last (`plane_depths`) is out of date.
+        self.plane_depth_state = None;
+        if self.log {
+            eprintln!("bridge: background map: {} rectangles of depths cut along the model's picture", parts.len());
+        }
+        self.committed("finer depths", &commands);
+    }
+
     /// The `Plane` parameters (the shader's) for the map seen in `view`, moved with the world,
     /// inside the clip rectangle `clip` (game pixels, inclusive; `moved_clip`).
     fn plane_params(&self, view: View, clip: [i32; 4]) -> Option<PlaneParams> {
@@ -3728,8 +3752,11 @@ impl Renderer {
     fn map_textures(&mut self) -> Option<(Texture, Option<(Texture, f32)>, Option<Texture>)> {
         let map = self.background_map.as_mut()?;
         if let Some(partly) = map.finer.as_ref().and_then(Finer::partly).cloned() {
-            if partly.is_settled() {
+            if partly.is_settled() && partly.parts(map.taken).is_empty() {
                 (map.texture, map.finer, map.is_finer, map.there) = (partly.texture.clone(), None, true, None);
+                if let (Some(folder), Some(fine), Some((_, low))) = (&crate::state().dump_scenery_depths, &map.fine_depths, &map.depths) {
+                    crate::testing::depth_study::dump(folder, &scenery_pictures::map_name(), "finer", &self.queue, &map.texture, fine, low, map.size);
+                }
                 return Some((map.texture.clone(), None, None));
             }
             let (columns, weights) = partly.weights();
@@ -3753,14 +3780,7 @@ impl Renderer {
             map.there = Some(there);
             return Some((map.texture.clone(), Some((partly.texture.clone(), 1.0)), Some(mask)));
         }
-        let finer = map.finer.as_ref().and_then(Finer::now).map(|(t, weight)| (t.clone(), weight));
-        match finer {
-            Some((t, 1.0..)) => {
-                (map.texture, map.finer, map.is_finer) = (t, None, true);
-                Some((map.texture.clone(), None, None))
-            }
-            finer => Some((map.texture.clone(), finer, None)),
-        }
+        Some((map.texture.clone(), None, None))
     }
 
     /// Whether the model's picture of the map is what shows in `rect` (left, top, right, bottom), all of it.
@@ -3817,6 +3837,7 @@ impl Renderer {
     /// frame's depths, the shadow pass and the CPU's readers take the scenery's depths from the
     /// map and those (`scenery_values`, `scenery_depth`), not from guest memory.
     pub fn plane_depths(&mut self, target: Mem, depth: Mem, view: View, clip: [i32; 4], locked: bool) -> bool {
+        self.take_finer_depths();
         let Some(map) = self.background_map.as_ref().and_then(|m| m.fine_depths.clone().or_else(|| m.depths.as_ref().map(|d| d.0.clone()))) else { return false };
         let Some(params) = self.plane_params(view, clip) else { return false };
         if locked {
@@ -4026,58 +4047,6 @@ impl Renderer {
         }
     }
 
-    /// Encodes the upscale of the depth picture `low` (R16, the map's size) `scale` times into
-    /// `commands`, its edges cut again along the colours MetalFX upscaled (`fine_colours`):
-    /// each game pixel's depth range within `RECUT_RADIUS` (`depth_range_x`, `_y`), then
-    /// each fine pixel's votes (`recut_votes`), then `recut_depths`: the depths, and
-    /// `recut_edges`: their edges' soft form. None if no texture for it.
-    fn encode_depth_upscale(&self, commands: &CommandBuffer, low: &Texture, fine_colours: &Texture, scale: usize) -> Option<(Texture, Texture)> {
-        let (lw, lh) = (low.width(), low.height());
-        let (w, h) = (lw * scale, lh * scale);
-        let ranges = [0, 1].map(|_| texture(&self.device, MTLPixelFormat::RG32Float, lw, lh, MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite, MTLStorageMode::Private).ok());
-        let [Some(across), Some(range)] = ranges else { return None };
-        let written = |format| texture(&self.device, format, w, h, MTLTextureUsage::ShaderRead | MTLTextureUsage::ShaderWrite, MTLStorageMode::Private).ok();
-        let (out, edges, sides, votes) = (written(MTLPixelFormat::R16Unorm)?, written(MTLPixelFormat::RG16Unorm)?, written(MTLPixelFormat::RG16Unorm)?, written(MTLPixelFormat::RGBA16Unorm)?);
-        let radius = RECUT_RADIUS;
-        // `Recut`: the scale; the depths one surface spans (two of the depth picture's steps on a
-        // floor, as the shadow pass's smoothing takes them); the window; the colours' and the
-        // place's spread (squared: colour distance in 0..1 RGB, place in game pixels); the game's
-        // own side's head start, fixed and as a share of the votes; the settling's length.
-        #[repr(C)]
-        struct Params(u32, f32, i32, f32, f32, f32, f32, f32);
-        let params = Params(scale as u32, 2.0 * 220.0 / 65535.0, radius, RECUT_COLOUR * RECUT_COLOUR, RECUT_SPACE * RECUT_SPACE, RECUT_PRIOR, RECUT_TRUST, RECUT_ALONG);
-        let encoder = commands.computeCommandEncoder()?;
-        let threads = MTLSize { width: 16, height: 16, depth: 1 };
-        // SAFETY: each kernel's textures and buffer 0, as its signature has them.
-        unsafe {
-            for (k, (from, to)) in [(low, &across), (&across, &range)].into_iter().enumerate() {
-                encoder.setComputePipelineState(&self.depth_upscale[k]);
-                encoder.setTexture_atIndex(Some(from), 0);
-                encoder.setTexture_atIndex(Some(to), 1);
-                encoder.setBytes_length_atIndex(NonNull::from(&radius).cast(), 4, 0);
-                encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: lw, height: lh, depth: 1 }, threads);
-            }
-            encoder.setComputePipelineState(&self.depth_upscale[2]);
-            encoder.setTexture_atIndex(Some(low), 0);
-            encoder.setTexture_atIndex(Some(&range), 1);
-            encoder.setTexture_atIndex(Some(fine_colours), 2);
-            encoder.setTexture_atIndex(Some(&votes), 3);
-            encoder.setBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of::<Params>(), 0);
-            encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: w, height: h, depth: 1 }, threads);
-            encoder.setComputePipelineState(&self.depth_upscale[3]);
-            encoder.setTexture_atIndex(Some(&votes), 0);
-            encoder.setTexture_atIndex(Some(&out), 1);
-            encoder.setTexture_atIndex(Some(&sides), 2);
-            encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: w, height: h, depth: 1 }, threads);
-            encoder.setComputePipelineState(&self.depth_upscale[4]);
-            encoder.setTexture_atIndex(Some(&sides), 0);
-            encoder.setTexture_atIndex(Some(&edges), 1);
-            encoder.dispatchThreads_threadsPerThreadgroup(MTLSize { width: w, height: h, depth: 1 }, threads);
-        }
-        encoder.endEncoding();
-        Some((out, edges))
-    }
-
     /// The scenery's depth at game pixel (`x`, `y`) as the game's Z-buffer `z` would hold it:
     /// with the plane's depths this frame (`plane_depths`), the map's (or a background sprite's
     /// written over it); else guest memory's.
@@ -4102,7 +4071,8 @@ impl Renderer {
     /// The whole background `values` (`size`, see `background_map`) on the GPU, upscaled by
     /// MetalFX to about the twins' scale (the next whole number up, kept under `PLANE_LIMIT`
     /// pixels a side), in a command buffer committed now, before the pass that samples it. With another `--filter` the
-    /// colours show as that has them until the model's are there; the depths are cut along MetalFX's all the same, as they stay.
+    /// colours show as that has them until the model's are there; the depths are cut along MetalFX's all the same,
+    /// and again along the model's as it comes (`take_finer_depths`).
     /// None if MetalFX can't and the model isn't wanted.
     fn make_background_map(&mut self, key: u64, size: (usize, usize), values: &std::sync::Arc<Vec<u32>>, depths: Option<Vec<u16>>) -> Option<BackgroundMap> {
         let (w, h) = size;
@@ -4115,7 +4085,8 @@ impl Renderer {
         let is_finer = kept.is_some();
         let asked = large && outside.is_none() && !is_finer;
         let made = outside.is_some() || is_finer;
-        let scale = if made { scenery_pictures::SCALE } else { (ratio.ceil() as usize).min(largest).max(1) };
+        // The model's picture takes this one's place bit by bit, and so do the depths cut along it: they are as large from the start.
+        let scale = if made || asked && crate::render::upscale_model::on(Kind::Backgrounds) { scenery_pictures::SCALE } else { (ratio.ceil() as usize).min(largest).max(1) };
         let started = std::time::Instant::now();
         let input = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
         replace(&input, w, h, values);
@@ -4160,30 +4131,31 @@ impl Renderer {
             }
             None => upscaler.iter().for_each(|u| u.encode_into(&commands, &source, &output)),
         }
-        // The depths as they are: 16-bit values the shaders read nearest, as the blit copies them;
-        // and upscaled as the colours, guided by them (`recut_depths`), for the depth twin.
-        let depths = depths.filter(|d| d.len() == w * h).and_then(|d| {
-            let t = texture(&self.device, MTLPixelFormat::R16Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
-            let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
-            // SAFETY: `d` holds w*h 16-bit values, rows of w*2 bytes.
-            unsafe { t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, NonNull::new(d.as_ptr() as *mut _).unwrap(), w * 2) };
-            Some((t, d))
-        });
-        let (fine_depths, fine_edges) = match (&depths, scale > 1) {
-            (Some((low, _)), true) => self.encode_depth_upscale(&commands, low, &output, scale).unzip(),
-            _ => (None, None),
-        };
-        // After the depths, which follow the colours' own edges.
+        // For the picture only: the depths follow the colours' own edges.
         let detail = crate::state().scenery_detail;
         let detailed = self.scenery_detail.as_ref().filter(|_| !made && filtered.is_none()).and_then(|d| d.add(&self.device, &commands, &source, &output, [0, 0], scale, detail));
-        let texture = filtered.or(detailed).unwrap_or(output);
+        let texture = filtered.or(detailed).unwrap_or_else(|| output.clone());
         commands.commit();
+        self.committed("background map", &commands);
+        // The depths as they are: 16-bit values the shaders read nearest, as the blit copies them;
+        // and upscaled as the colours, guided by them (`recut_depths`), for the depth twin.
+        let depths = depths.and_then(|d| Some((std::sync::Arc::new(GameDepths::new(&self.device, &self.depth_upscale, size, &d)?), d)));
+        let commands = self.queue.commandBuffer()?;
+        let cut = depths.as_ref().filter(|_| scale > 1).and_then(|(game, _)| game.whole(&self.device, &commands, &output, scale));
+        let (fine_depths, fine_edges) = cut.map(|c| (c.depths, c.edges)).unzip();
+        commands.commit();
+        self.committed("background depths", &commands);
         if self.log {
             eprintln!("bridge: background map {w}x{h} upscaled {scale}x for twins {}x{} ({:.1?} on the CPU)", self.size.0, self.size.1, started.elapsed());
         }
-        self.committed("background map", &commands);
-        let finer = if asked { finer::ask(Kind::Backgrounds, scenery_pictures::map_name(), Source { picture: values.clone(), size, part: None }, 0) } else { None };
-        Some(BackgroundMap { key, size, twins: self.size, texture, scale, finer, is_finer, there: None, depths, fine_depths, fine_edges })
+        if let (Some(folder), Some(fine), Some((_, low))) = (&crate::state().dump_scenery_depths, &fine_depths, &depths) {
+            let name = scenery_pictures::map_name();
+            crate::testing::depth_study::dump(folder, &name, if is_finer { "finer" } else { "first" }, &self.queue, &texture, fine, low, size);
+        }
+        let game = depths.as_ref().map(|d| d.0.clone());
+        let finer = if asked { finer::ask_map(scenery_pictures::map_name(), Source { picture: values.clone(), size, part: None }, game) } else { None };
+        let depths = depths.map(|(game, d)| (game.depths.clone(), d));
+        Some(BackgroundMap { key, size, twins: self.size, texture, scale, finer, is_finer, there: None, depths, fine_depths, fine_edges, taken: 0 })
     }
 
     /// Lock of a surface. The Z-buffer and a screen are kept as guest memory holds them, for `unlock`;
@@ -5500,7 +5472,7 @@ fn convert_texel(p: u32, masks: [u32; 4]) -> u32 {
     channel(masks[3], 255) << 24 | channel(masks[0], 0) << 16 | channel(masks[1], 0) << 8 | channel(masks[2], 0)
 }
 
-fn texture(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, w: usize, h: usize, usage: MTLTextureUsage, storage: MTLStorageMode) -> Result<Texture, String> {
+pub(crate) fn texture(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, w: usize, h: usize, usage: MTLTextureUsage, storage: MTLStorageMode) -> Result<Texture, String> {
     // SAFETY: plain descriptor setters.
     unsafe {
         let d = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, w, h, false);
@@ -5514,6 +5486,12 @@ fn texture(device: &ProtocolObject<dyn MTLDevice>, format: MTLPixelFormat, w: us
         }
         device.newTextureWithDescriptor(&d).ok_or_else(|| format!("no {w}x{h} texture"))
     }
+}
+
+/// The kernels that cut the scenery's depths, for a test.
+#[cfg(test)]
+pub(crate) fn depth_cutter() -> Result<Cutter, String> {
+    Shaders::original(640).map(|s| s.depth_upscale)
 }
 
 /// A BGRA 8 texture in GPU memory for `usage` and sampling, with a full set of mipmaps or none
