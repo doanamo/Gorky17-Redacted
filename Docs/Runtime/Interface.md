@@ -453,8 +453,9 @@
   scale differ (two to four large pixels an icon pixel), and a few items stand at another angle or proportion (axe,
   sabre, stiletto, yellow card), so no offset or scale fits all, and the large axe is cut off at its handle by its own
   frame. No other two-frame set of the game has such sizes.
-- **Port** (`render/item_icons.rs`): the icon's look has the large picture as its finer one, placed by the two shapes'
-  bounds, as large as fits the icon's with its proportions kept (a scale that keeps the area instead pushes the shotgun
+- **Port** (`render/item_icons.rs`): the window draws the icon as a part of the large picture (`pictures.rs`, `Cut`, as the heroes' portraits), upscaled
+  once for both, placed by the two shapes'
+  bounds (the part may go over the large picture's sides: nothing is drawn there), as large as fits the icon's with its proportions kept (a scale that keeps the area instead pushes the shotgun
   over the bag's border). Below the large picture's own pixels (about 2 to 4×) it is averaged down, as MetalFX only
   enlarges; at 1× the icon itself is drawn.
 - **The shadow** (`sprite_shadow_draw`, called by `fit_sprite_in_rect` after `draw_portrait` drew the icon) darkens the

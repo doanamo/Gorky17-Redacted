@@ -257,8 +257,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     - **The first pass's settings don't matter to it** (`upscale_model::draws`): the model gets the original's pixels, and a kind it
       makes is drawn by the port's own way (the plane, the window's pictures) even where the setting for that is off or `--filter` isn't MetalFX.
       Those settings then only choose the colours shown until the model's are there: crisp blocks, or smooth for a map with
-      `--filter smooth`. Shapes and the depths' cut are MetalFX's even then, as they stay. `--no-detailed-item-icons` has the
-      model make the small icons finer instead of the large pictures, so the list of all pictures depends on it.
+      `--filter smooth`. Shapes and the depths' cut are MetalFX's even then, as they stay.
     - **Maps**, and **their animated scenery** (`finer_frames.rs`), each frame on the map's own tiles. An object's frames
       change over together, once all are there and the map under them is finer: one by one, the animation would flicker between
       the two looks. A map shows what is there of it while it grows (`partly.rs`): where all tiles that overlap at a spot are done, that part
@@ -345,7 +344,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     game folder. Check: every file a game with its own `--saves` leaves in the cache is in the list. Not in it: what the game never
     loads with a location, such as textures of models that only a script brings in and that no `.msh` names.
     - **What the port draws anew isn't made** while the setting for that is on (`settings::upscaler::REMADE`): the heroes' smaller
-      portraits, drawn from the large one ("The portraits drawn again" in `Runtime/Interface.md`), the enemies' 92×85 pictures,
+      portraits and the items' small icons, drawn from the large ones ("The portraits drawn again" and "The items' icons" in `Runtime/Interface.md`), the enemies' 92×85 pictures,
       which only the battle summary shows, the status icons and the dialog for giving a stack. The list has them all, each with its setting,
       so it holds whichever are on, and the launcher, the menu's label and the game leave out the same ones. Where the game's own shows after
       all (an enemy without a new picture, a small portrait in a small window), it is made once it is drawn. The item list's panel and the

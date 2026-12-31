@@ -298,7 +298,7 @@ fn cut(frame: u32, from_large: bool, get: impl Fn(u32) -> Option<Arc<Frame>>) ->
         _ => return None,
     };
     let fade = fades(get(frame)?.width, get(frame)?.height);
-    Some(Cut { whole: Arc::new(portrait_look(&whole, false)), part, fade, grey })
+    Some(Cut { whole: Arc::new(portrait_look(&whole, false)), part, reduces: false, fade, grey })
 }
 
 /// Where `small` lies in `large`, a drawing of the same at its size or up to half as large again (x, y, width, height): the place and

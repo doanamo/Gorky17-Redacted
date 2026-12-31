@@ -19,7 +19,7 @@ use bridge::sprites::SpriteSet;
 use std::sync::Arc;
 
 use crate::platform::mac::cursor::{Frame, guest_frame};
-use crate::render::pictures::{Detail, Look};
+use crate::render::pictures::{Cut, Detail, Look};
 use crate::render::upscale_model::Kind;
 
 /// The frames of an item's set.
@@ -65,20 +65,22 @@ pub fn look(set: SpriteSet, frame: u32, f: &Arc<Frame>) -> Option<Arc<Look>> {
     if !is_icon(set, frame) {
         return None;
     }
-    Some(crate::render::pictures::look(f, || icon_look(f, large(set, f))))
+    Some(crate::render::pictures::look(f, || icon_look(f, large(set))))
 }
 
-fn icon_look(f: &Arc<Frame>, large: Option<Frame>) -> Look {
-    let detail = large.map(|frame| Detail { frame: Arc::new(frame), alpha: None, ready: None });
-    let first_pass = detail.is_some() || crate::state().upscale_interface;
-    Look::new(f.clone(), false, None, detail).by_model(Kind::ItemIcons).first_pass(first_pass)
+fn icon_look(f: &Arc<Frame>, large: Option<Arc<Frame>>) -> Look {
+    let whole = |large: Arc<Frame>| Arc::new(crate::render::pictures::whole_look(&large, Kind::ItemIcons).first_pass(true));
+    let cut = large.and_then(|l| Some(Cut { part: fit(f, &l)?.map(|v| v as f32), whole: whole(l), reduces: true, fade: false, grey: None }));
+    let first_pass = cut.is_some() || crate::state().upscale_interface;
+    Look { cut, ..Look::new(f.clone(), false, None, None).by_model(Kind::ItemIcons).first_pass(first_pass) }
 }
 
-/// The looks of an item's `frames`, all of its set's: the icon's and the large picture's. None for any other set's.
-pub fn looks_of(frames: &[Arc<Frame>]) -> Option<Vec<Look>> {
+/// What the model may be given of an item's `frames`, each with the setting that has another drawn in its place
+/// (`settings::upscaler::Picture::remade`). None for any other set's.
+pub fn sources_of(frames: &[Arc<Frame>]) -> Option<[(&Arc<Frame>, Option<&'static str>); 2]> {
     let [large, icon] = frames else { return None };
     let size = |f: &Frame| (f.width, f.height);
-    item_sizes(size(large), size(icon)).then(|| vec![icon_look(icon, detailed(icon, large)), crate::render::pictures::whole_look(large, Kind::ItemIcons)])
+    item_sizes(size(large), size(icon)).then_some([(large, None), (icon, Some("detailed-item-icons"))])
 }
 
 /// The shadow of `set`'s `frame` (decoded `f`) as the window draws it, for the look of the game's
@@ -87,18 +89,13 @@ pub fn shadow_detail(set: SpriteSet, frame: u32, f: &Frame) -> Option<Detail> {
     if !is_icon(set, frame) {
         return None;
     }
-    let (frame, alpha) = shadow(&large(set, f)?, f.height);
+    let (frame, alpha) = shadow(&fitted(f, &*large(set)?)?, f.height);
     Some(Detail { frame: Arc::new(frame), alpha: Some(alpha), ready: None })
 }
 
-/// `set`'s large picture fitted into its icon's frame `icon`. None with `--no-detailed-item-icons`.
-fn large(set: SpriteSet, icon: &Frame) -> Option<Frame> {
-    detailed(icon, &*guest_frame(set, LARGE)?)
-}
-
-/// What an icon is drawn from instead of its own frame: `large` fitted into it (`fit`), with `detailed-item-icons`.
-fn detailed(icon: &Frame, large: &Frame) -> Option<Frame> {
-    crate::state().detailed_item_icons.then(|| fit(icon, large)).flatten()
+/// `set`'s large picture, which its icon is drawn from. None with `--no-detailed-item-icons`.
+fn large(set: SpriteSet) -> Option<Arc<Frame>> {
+    crate::state().detailed_item_icons.then(|| guest_frame(set, LARGE)).flatten()
 }
 
 /// The bounds of a frame's drawn pixels: x0, y0, x1, y1 (the last two past them).
@@ -110,9 +107,9 @@ fn bounds(frame: &Frame) -> Option<[usize; 4]> {
     })
 }
 
-/// `large`'s shape on a frame of `icon`'s proportions, in `large`'s own pixels, where `icon` has
-/// its shape (the module's header).
-fn fit(icon: &Frame, large: &Frame) -> Option<Frame> {
+/// The part of `large` that stands for `icon`'s frame (x, y, width, height), in `large`'s pixels: of `icon`'s proportions, `large`'s
+/// shape in it where `icon` has its own (the module's header). It may go over `large`'s sides.
+fn fit(icon: &Frame, large: &Frame) -> Option<[i32; 4]> {
     let (i, l) = (bounds(icon)?, bounds(large)?);
     let size = |b: [usize; 4]| ((b[2] - b[0]) as f32, (b[3] - b[1]) as f32);
     let ((iw, ih), (lw, lh)) = (size(i), size(l));
@@ -124,13 +121,16 @@ fn fit(icon: &Frame, large: &Frame) -> Option<Frame> {
         (at.round().max(0.0) as usize).min(room.saturating_sub(length as usize))
     };
     let (left, top) = (corner(i[0], i[2], lw, width), corner(i[1], i[3], lh, height));
-    let mut pixels = vec![None; width * height];
-    for y in 0..(l[3] - l[1]).min(height) {
-        for x in 0..(l[2] - l[0]).min(width) {
-            pixels[(top + y) * width + left + x] = large.pixels[(l[1] + y) * large.width + l[0] + x];
-        }
-    }
-    Some(Frame { width, height, pixels })
+    Some([l[0] as i32 - left as i32, l[1] as i32 - top as i32, width as i32, height as i32])
+}
+
+/// The part of `large` that `fit` finds, as a frame.
+fn fitted(icon: &Frame, large: &Frame) -> Option<Frame> {
+    let [left, top, width, height] = fit(icon, large)?;
+    let (w, h) = (large.width as i32, large.height as i32);
+    let at = |x: i32, y: i32| if (0..w).contains(&x) && (0..h).contains(&y) { large.pixels[(y * w + x) as usize] } else { None };
+    let pixels = (0..width * height).map(|i| at(left + i % width, top + i / width)).collect();
+    Some(Frame { width: width as usize, height: height as usize, pixels })
 }
 
 /// The soft shadow of `picture`, which stands for an icon `icon_height` high: a frame of its size
@@ -171,19 +171,19 @@ mod tests {
     #[test]
     fn a_large_picture_lies_over_its_icons_shape() {
         // Margins of their own: the icon's shape at 10, 5, the large one's at its frame's corner.
-        let fitted = fit(&frame(40, 30, [10, 5, 30, 15]), &frame(60, 30, [0, 0, 60, 30])).unwrap();
-        assert_eq!((fitted.width, fitted.height), (120, 90));
-        assert_eq!(bounds(&fitted), Some([30, 15, 90, 45]));
+        let part = fitted(&frame(40, 30, [10, 5, 30, 15]), &frame(60, 30, [0, 0, 60, 30])).unwrap();
+        assert_eq!((part.width, part.height), (120, 90));
+        assert_eq!(bounds(&part), Some([30, 15, 90, 45]));
     }
 
     #[test]
     fn a_picture_of_other_proportions_stays_whole_in_the_frame() {
-        let fitted = fit(&frame(40, 40, [0, 0, 40, 40]), &frame(160, 40, [0, 0, 160, 40])).unwrap();
-        assert_eq!((fitted.width, fitted.height), (160, 160));
-        assert_eq!(bounds(&fitted), Some([0, 60, 160, 100]));
+        let part = fitted(&frame(40, 40, [0, 0, 40, 40]), &frame(160, 40, [0, 0, 160, 40])).unwrap();
+        assert_eq!((part.width, part.height), (160, 160));
+        assert_eq!(bounds(&part), Some([0, 60, 160, 100]));
         // Within the icon's shape, not only its frame.
-        let fitted = fit(&frame(40, 40, [0, 0, 10, 40]), &frame(80, 40, [0, 0, 80, 40])).unwrap();
-        assert_eq!((fitted.width, bounds(&fitted)), (320, Some([0, 140, 80, 180])));
+        let part = fitted(&frame(40, 40, [0, 0, 10, 40]), &frame(80, 40, [0, 0, 80, 40])).unwrap();
+        assert_eq!((part.width, bounds(&part)), (320, Some([0, 140, 80, 180])));
     }
 
     #[test]

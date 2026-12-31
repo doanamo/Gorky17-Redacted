@@ -76,12 +76,15 @@ pub struct Look {
     pub sharp: bool,
 }
 
-/// The part of a picture that a look is drawn from: a hero's smaller portraits from the large one (portraits.rs). The picture is
-/// upscaled once, whole, for all of them, and the shader does the rest.
+/// The part of a picture that a look is drawn from: a hero's smaller portraits from the large one (portraits.rs), an item's icon from
+/// its large picture (item_icons.rs). The picture is upscaled once, whole, for all of them, and the shader does the rest.
 pub struct Cut {
     pub whole: Arc<Look>,
-    /// The part, in the whole's pixels: x, y, width, height.
+    /// The part, in the whole's pixels: x, y, width, height. Where it goes over the whole's sides nothing is drawn.
     pub part: [f32; 4],
+    /// Drawn wherever the look is enlarged, its pixels averaged where the window gives the part fewer than it has; else only where it
+    /// gives at least those.
+    pub reduces: bool,
     /// The part's own sides fade out, as `Look::fade`.
     pub fade: bool,
     /// Drawn grey: its luminance times the first plus the second (0-1).
@@ -90,13 +93,17 @@ pub struct Cut {
 
 impl Cut {
     /// The size the whole is upscaled to where the part covers `out` pixels, and the part's corner in it, on whole pixels.
-    pub fn placed(&self, out: (usize, usize)) -> ((usize, usize), (usize, usize)) {
+    pub fn placed(&self, out: (usize, usize)) -> ((usize, usize), (i32, i32)) {
         let [x, y, w, h] = self.part;
-        let (sx, sy) = (out.0 as f32 / w, out.1 as f32 / h);
-        let of = |n: usize, s: f32, at: usize| ((n as f32 * s).round() as usize).max(at);
-        let size = (of(self.whole.frame.width, sx, out.0), of(self.whole.frame.height, sy, out.1));
-        let corner = |at: f32, s: f32, all: usize, out: usize| ((at * s).round().max(0.0) as usize).min(all - out);
-        (size, (corner(x, sx, size.0, out.0), corner(y, sy, size.1, out.1)))
+        // Along one side: the whole's length, and the part's start. A part within the whole stays so, however it is rounded.
+        let along = |start: f32, length: f32, whole: usize, out: usize| {
+            let scale = out as f32 / length;
+            let (all, at) = ((whole as f32 * scale).round().max(1.0) as i32, (start * scale).round() as i32);
+            let within = start >= 0.0 && start + length <= whole as f32;
+            if within { (all.max(out as i32) as usize, at.min(all.max(out as i32) - out as i32)) } else { (all as usize, at) }
+        };
+        let ((width, left), (height, top)) = (along(x, w, self.whole.frame.width, out.0), along(y, h, self.whole.frame.height, out.1));
+        ((width, height), (left, top))
     }
 }
 
@@ -104,7 +111,7 @@ impl Cut {
 pub type Ready = (Vec<u8>, Vec<u8>);
 
 /// A look's finer picture: an
-/// item's icon and its shadow from the item's large picture (item_icons.rs), a status icon's and a
+/// item's shadow from the item's large picture (item_icons.rs), a status icon's and a
 /// cursor's new drawing (status_icons.rs, cursors.rs).
 pub struct Detail {
     pub frame: Arc<Frame>,
@@ -143,9 +150,10 @@ impl Look {
         Look { sharp: !on, ..self }
     }
 
-    /// The part of another picture drawn instead at `out` pixels: where they are at least the part's.
+    /// The part of another picture drawn instead at `out` pixels.
     pub fn cut_at(&self, out: (usize, usize)) -> Option<&Cut> {
-        self.cut.as_ref().filter(|c| out.0 as f32 >= c.part[2] && out.1 as f32 >= c.part[3])
+        let enlarged = out.0 > self.frame.width && out.1 > self.frame.height;
+        self.cut.as_ref().filter(|c| c.reduces && enlarged || out.0 as f32 >= c.part[2] && out.1 as f32 >= c.part[3])
     }
 
     /// What the model is given of a look drawn at `out` pixels: its size and its colours.

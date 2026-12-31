@@ -2032,7 +2032,8 @@ impl Gpu {
     /// `--log-bridge` or `--log-frame-timing`, a line each); with its first pass off as crisp blocks (`Look::sharp`).
     fn textures(&self, look: &crate::render::pictures::Look, out: (usize, usize)) -> Option<(Retained<ProtocolObject<dyn MTLTexture>>, Retained<ProtocolObject<dyn MTLTexture>>)> {
         let mut cache = self.portraits.borrow_mut();
-        if let Some(made) = cache.textures.get(&(look.key, out.0, out.1)) {
+        let key = (look.key ^ look.sharp as u64, out.0, out.1);
+        if let Some(made) = cache.textures.get(&key) {
             return made.clone();
         }
         if cache.textures.len() >= PORTRAITS_KEPT {
@@ -2057,7 +2058,7 @@ impl Gpu {
         };
         let blocks = blocks.and_then(|(colour, shape)| upload(&colour, out, MTLTextureUsage::ShaderRead).zip(upload(&shape, out, MTLTextureUsage::ShaderRead)));
         if blocks.is_some() && look.by_model.is_none() {
-            cache.textures.insert((look.key, out.0, out.1), blocks.clone());
+            cache.textures.insert(key, blocks.clone());
             return blocks;
         }
         // Drawn at the frame's own size, there is nothing to upscale.
@@ -2089,7 +2090,7 @@ impl Gpu {
             Some((colour, _)) => made.map(|(_, shape)| (colour, shape)),
             None => made,
         };
-        cache.textures.insert((look.key, out.0, out.1), made.clone());
+        cache.textures.insert(key, made.clone());
         made
     }
 

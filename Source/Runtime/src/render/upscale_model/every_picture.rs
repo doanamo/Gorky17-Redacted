@@ -263,10 +263,9 @@ pub fn small_pictures(panel: bool) -> Vec<(Kind, Source, Option<&'static str>)> 
             let (size, colours) = crate::render::pictures::whole_look(frame, Kind::Portraits).finest_source();
             all.push((Kind::Portraits, Source { picture: Arc::new(colours), size, part: None }, enemys.or(remade)));
         }
-        for look in crate::render::item_icons::looks_of(&frames).into_iter().flatten() {
-            let Some(kind) = look.by_model else { continue };
-            let (size, colours) = look.finest_source();
-            all.push((kind, Source { picture: Arc::new(colours), size, part: None }, None));
+        for (frame, remade) in crate::render::item_icons::sources_of(&frames).into_iter().flatten() {
+            let (size, colours) = crate::render::pictures::whole_look(frame, Kind::ItemIcons).finest_source();
+            all.push((Kind::ItemIcons, Source { picture: Arc::new(colours), size, part: None }, remade));
         }
     }
     all
