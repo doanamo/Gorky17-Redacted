@@ -349,6 +349,13 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
       so it holds whichever are on, and the launcher, the menu's label and the game leave out the same ones. Where the game's own shows after
       all (an enemy without a new picture, a small portrait in a small window), it is made once it is drawn. The item list's panel and the
       heroes' greyed portraits are never made from the game's own and aren't listed.
+    - **What repeats is made once** (`--no-neural-upscaler-reuse`: each on its own), without changing a pixel. A frame of the animated scenery takes the
+      map's own tiles, and in many of them it changes nothing, or the same as another frame (the sewers most of all). A tile's key is of the
+      map, its place and the pixels changed in what the network is given of it (`Tiles::keys`); its result is held in memory while another
+      picture waits for the same, never on disk, as a finished picture has its tiles blended. So a repeat is made again where the first was done before
+      the other was asked for. `05__lab_lamare` and `05__lab_thelastbattle` have the same map: the kept one is copied under the other's name. No other
+      two maps are alike, and no battle's is a part of its location's. The list says how many of a picture's tiles repeat, for the time left. Check:
+      `--log-neural-upscaler` ("a tile made before", "is the same as"), and the files of a `fill` with and without must be equal.
   - **General libraries don't do this:** Burn computes the convolutions plainly and took four times as long as our GPU
     engine, and Core ML is only about a quarter faster than it.
   - **A tile's size and place change `nomos`'s result** a little, as its group normalization works on the whole tile: a part made

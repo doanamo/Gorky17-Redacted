@@ -18,6 +18,9 @@
 //!
 //! **The work:** a worker has the GPU make tile after tile; another thread puts the results together and packs them strip by strip,
 //! so that a picture never lies in memory whole. Both and the engine's memory are gone once there was nothing to do for `IDLE`.
+//!
+//! **A tile is made once** (`Settings::reuse`): many frames of an animation change nothing in one of their tiles, or the same as another frame.
+//! What was made of a tile is held for as long as another picture waits for the same (`State::results`).
 
 use super::finer::{Slot, Uploader};
 use super::partly::Partly;
@@ -130,6 +133,8 @@ struct Making {
     stem: String,
     source: Source,
     tiles: Tiles,
+    /// The tiles' keys (`Tiles::keys`); empty where none is looked for elsewhere.
+    keys: Vec<u64>,
     file: PathBuf,
     now: Mutex<Now>,
     /// What there is of it, shown while it grows: a map's.
@@ -340,7 +345,7 @@ impl Making {
 struct Done {
     making: Arc<Making>,
     tile: usize,
-    fine: Vec<u32>,
+    fine: Arc<Vec<u32>>,
 }
 
 struct State {
@@ -351,9 +356,34 @@ struct State {
     running: bool,
     /// A loading screen is up, until then at the latest: only the last location's are made.
     loading: Option<Instant>,
+    /// What was made of tiles that others wait for too, by their keys: at most `RESULTS`.
+    results: Vec<(u64, Arc<Vec<u32>>)>,
 }
 
 impl State {
+    /// Whether a picture waits for a tile of this key.
+    fn waits_for(&self, key: u64) -> bool {
+        self.making.iter().any(|m| m.keys.contains(&key) && m.now().left.iter().any(|&t| m.keys[t] == key))
+    }
+
+    /// Holds what was made of tile `tile` of `making` if another waits for the same, and lets go of what none waits for any more.
+    fn hold(&mut self, making: &Making, tile: usize, fine: &Arc<Vec<u32>>) {
+        let mut results = std::mem::take(&mut self.results);
+        results.retain(|(key, _)| self.waits_for(*key));
+        if let Some(&key) = making.keys.get(tile)
+            && results.len() < RESULTS && results.iter().all(|r| r.0 != key) && self.waits_for(key)
+        {
+            results.push((key, fine.clone()));
+        }
+        self.results = results;
+    }
+
+    /// What was made before of the same as tile `tile` of `making`.
+    fn made_before(&self, making: &Making, tile: usize) -> Option<Arc<Vec<u32>>> {
+        let key = making.keys.get(tile)?;
+        self.results.iter().find(|r| r.0 == *key).map(|r| r.1.clone())
+    }
+
     /// Whether only the last location's pictures may be worked at now.
     fn is_loading(&self) -> bool {
         self.loading.is_some_and(|until| Instant::now() < until)
@@ -402,8 +432,10 @@ impl Drop for Taken {
     }
 }
 
-static STATE: Mutex<State> = Mutex::new(State { making: Vec::new(), busy: 0, running: false, loading: None });
+static STATE: Mutex<State> = Mutex::new(State { making: Vec::new(), busy: 0, running: false, loading: None, results: Vec::new() });
 static CHANGED: Condvar = Condvar::new();
+/// The most tiles' results held for others: 16 MB each.
+const RESULTS: usize = 8;
 /// Counted up at each location loaded.
 static LOCATION: AtomicU32 = AtomicU32::new(0);
 /// When the last loading screen went.
@@ -420,6 +452,8 @@ pub static ASKED: AtomicUsize = AtomicUsize::new(0);
 /// The tiles done and the GPU's microseconds since the log's last line.
 static TILES_DONE: AtomicU32 = AtomicU32::new(0);
 static GPU_MICROSECONDS: AtomicU32 = AtomicU32::new(0);
+/// The tiles taken from `State::results` instead of made, in all.
+static REUSED: AtomicUsize = AtomicUsize::new(0);
 
 fn state() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
@@ -585,7 +619,7 @@ fn look_one_up(Asked { kind, name, source, wanted, set, ahead }: Asked, settings
         None => picture.1,
     };
     let stem = cache::stem(&name, source.asked(), key);
-    let file = settings.kept(kind, &stem);
+    let file = settings.kept_or_same(kind, &stem);
     let there = match &wanted {
         Wanted::Shown(_) => hand_out(uploader, &file, &source, kind, std::slice::from_ref(&wanted), true),
         Wanted::Kept(_) => file.exists(),
@@ -646,9 +680,10 @@ fn look_one_up(Asked { kind, name, source, wanted, set, ahead }: Asked, settings
     if tiles.count() == 0 {
         return;
     }
+    let keys = if settings.reuse && on_a_map(kind) { tiles.keys(&source, picture.1) } else { Vec::new() };
     let past = Past { asked: Instant::now(), planned: None, given_back: (0, String::new()), in_vain: false, damaged: history::was_damaged(&file), missed: None };
     let now = Mutex::new(Now { location, set, ahead, left: (0..tiles.count()).collect(), open: Vec::new(), started: None, wanted: vec![wanted], past });
-    let making = Making { kind, name, stem, tiles, source, file, now, partly: OnceLock::new() };
+    let making = Making { kind, name, stem, tiles, keys, source, file, now, partly: OnceLock::new() };
     if history::on() {
         let mut now = making.now();
         if ahead.is_some() {
@@ -748,6 +783,7 @@ fn run() {
         let mut s = state();
         // A worker that stopped leaves its picture unfinished: not taken up again.
         s.making.retain(|m| m.now().started.is_none());
+        s.results.clear();
         if s.making.is_empty() {
             s.running = false;
             return;
@@ -811,6 +847,16 @@ fn work(network: &Network, settings: &Settings, send: mpsc::SyncSender<Done>) ->
     let mut over = 0.0;
     'tiles: while let Some(taken) = take(settings) {
         let (making, tile) = (&taken.making, taken.tile);
+        let before = state().made_before(making, tile);
+        if let Some(fine) = before {
+            let reused = REUSED.fetch_add(1, Ordering::Relaxed) + 1;
+            super::log(|| format!("{:?} {}: a tile made before, {reused} in all", making.kind, making.stem));
+            state().hold(making, tile, &fine);
+            if send.send(Done { making: making.clone(), tile, fine }).is_err() {
+                break;
+            }
+            continue;
+        }
         engine.begin(&making.tiles.cut(&making.source, tile), making.tiles.side)?;
         while !engine.finished() {
             let (room, until) = headroom::gpu_turn(&mut frame);
@@ -831,7 +877,9 @@ fn work(network: &Network, settings: &Settings, send: mpsc::SyncSender<Done>) ->
             }
             over = left.clamp(-room, engine.next());
         }
-        if send.send(Done { making: making.clone(), tile, fine: engine.result() }).is_err() {
+        let fine = Arc::new(engine.result());
+        state().hold(making, tile, &fine);
+        if send.send(Done { making: making.clone(), tile, fine }).is_err() {
             break;
         }
     }

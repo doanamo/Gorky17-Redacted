@@ -977,6 +977,7 @@ fn set_up_upscaler() {
         while_playing: on("--neural-upscaler-while-playing"),
         frame_rate: setting("--neural-upscaler-frame-rate", |v| if v == "game" { Some(None) } else { v.parse().ok().map(Some) }),
         loading_wait: std::time::Duration::from_secs(setting("--neural-upscaler-loading-wait", |v| v.parse().ok())),
+        reuse: on("--neural-upscaler-reuse"),
         cache: upscaler_cache(),
         log: flag("--log-neural-upscaler"),
     });

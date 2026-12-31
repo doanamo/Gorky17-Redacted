@@ -288,6 +288,8 @@ struct Run {
     known: Option<List>,
     pictures: Vec<Picture>,
     seen: HashSet<(Kind, String)>,
+    /// The keys of the maps' tiles and their scenery's (`Tiles::keys`).
+    tiles: HashSet<u64>,
     counter: Counter,
 }
 
@@ -299,7 +301,10 @@ impl Run {
         if tiles.count() == 0 || source.asked().0 * source.asked().1 == 0 || !self.seen.insert((kind, stem.clone())) {
             return;
         }
-        self.pictures.push(Picture { kind, location: location.into(), stem, tiles: tiles.count(), side: tiles.side, remade });
+        let on_a_map = matches!(kind, Kind::Backgrounds | Kind::AnimatedScenery);
+        let keys = if on_a_map { tiles.keys(&source, cache::key(&source.picture)) } else { Vec::new() };
+        let repeated = keys.into_iter().filter(|key| !self.tiles.insert(*key)).count();
+        self.pictures.push(Picture { kind, location: location.into(), stem, tiles: tiles.count(), repeated, side: tiles.side, remade });
         if self.task == Task::Fill && !super::is_remade(remade) {
             finer::ask_to_keep(kind, name, source, set, Some(self.counter.one()), None);
             while self.counter.left() > WAITING {
@@ -336,7 +341,7 @@ pub fn run(load: impl Fn(&str)) {
     if let Err(e) = measure(&mut pace) {
         super::warn(format!("the speed can't be measured: {e}"));
     }
-    let mut run = Run { task, cache, known, pictures: Vec::new(), seen: HashSet::new(), counter: Counter::default() };
+    let mut run = Run { task, cache, known, pictures: Vec::new(), seen: HashSet::new(), tiles: HashSet::new(), counter: Counter::default() };
     if run.known.is_none() {
         // They were made from something else.
         let _ = std::fs::remove_dir_all(run.cache.join(settings::upscaler::ORIGINALS));

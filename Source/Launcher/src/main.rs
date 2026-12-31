@@ -700,7 +700,7 @@ impl Launcher {
         };
         ui.label(UPSCALER.trim());
         heading(ui, "Neural upscaler");
-        self.named_ui(ui, skin, &["neural-upscaler", "neural-upscaler-model", "neural-upscaler-precision"]);
+        self.named_ui(ui, skin, &["neural-upscaler", "neural-upscaler-model", "neural-upscaler-precision", settings::upscaler::REUSE]);
         let is_on = self.document.get("neural-upscaler") == "true";
         let (counts, (size, unused)) = self.upscaler.counts(&self.document, &self.game_folder());
         if is_on && unused > 0 {

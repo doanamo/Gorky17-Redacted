@@ -16,7 +16,7 @@ const MADE: u64 = 2;
 /// Deflate's effort: more saves little here.
 const LEVEL: u8 = 1;
 
-fn step(h: u64, v: u64) -> u64 {
+pub fn step(h: u64, v: u64) -> u64 {
     (h ^ v).wrapping_mul(0x100_0000_01b3).rotate_left(23)
 }
 

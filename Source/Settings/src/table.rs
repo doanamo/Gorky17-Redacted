@@ -437,6 +437,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Neural upscaler",
+        name: "neural-upscaler-reuse",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Upscales what repeats only once: the parts that stay the same from one picture of an animation to the next, and a background that two locations share. The result is the same, a little sooner. Off: each asset is upscaled in full on its own.",
+    },
+    Setting {
+        section: "Neural upscaler",
         name: "neural-upscaler-while-playing",
         default: "true",
         kind: Kind::Switch,

@@ -70,7 +70,7 @@ impl Upscaler {
         let [model, precision] = ["neural-upscaler-model", "neural-upscaler-precision"].map(|s| document.get(s));
         let made_from = upscaler::made_from(game, on);
         let remade = upscaler::REMADE.map(on);
-        let of = format!("{model} {precision} {remade:?} {made_from}");
+        let of = format!("{model} {precision} {remade:?} {} {made_from}", on(upscaler::REUSE));
         let stale = self.counted.as_ref().is_none_or(|c| c.of != of || self.run.is_some() && c.at.elapsed() > COUNTED);
         if stale {
             let list = List::read(&self.cache).filter(|l| l.of == made_from);

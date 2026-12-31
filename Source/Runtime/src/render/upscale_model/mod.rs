@@ -63,6 +63,8 @@ pub struct Settings {
     pub frame_rate: Option<u32>,
     /// The most a loading screen waits for the location's pictures.
     pub loading_wait: std::time::Duration,
+    /// What is the same as something made before is taken from there (`settings::upscaler::REUSE`).
+    pub reuse: bool,
     /// Where the pictures are kept.
     pub cache: PathBuf,
     /// A line a second.
@@ -82,6 +84,25 @@ impl Settings {
     fn kept(&self, kind: Kind, stem: &str) -> PathBuf {
         let way = self.way();
         settings::upscaler::file(&self.cache, kind, stem, way.model, way.precision)
+    }
+
+    /// The same, for one to be read or made: with `reuse` a map that isn't there yet is copied from another location's that is the same.
+    fn kept_or_same(&self, kind: Kind, stem: &str) -> PathBuf {
+        let file = self.kept(kind, stem);
+        if self.reuse && kind == Kind::Backgrounds && !file.exists()
+            && let Some(same) = settings::upscaler::same(&file)
+        {
+            // Under another name first, as cache::write.
+            let part = file.with_extension("part");
+            match std::fs::copy(&same, &part).and_then(|_| std::fs::rename(&part, &file)) {
+                Ok(()) => {
+                    log(|| format!("{stem} is the same as {}", same.display()));
+                    progress::made(kind, stem);
+                }
+                Err(e) => warn(format!("{}: {e}", file.display())),
+            }
+        }
+        file
     }
 }
 
@@ -155,7 +176,7 @@ pub fn kept_map(name: &str, size: (usize, usize), values: &[u32]) -> Option<fine
         return None;
     }
     let started = std::time::Instant::now();
-    let file = settings()?.kept(Kind::Backgrounds, &cache::stem(name, size, cache::key(values)));
+    let file = settings()?.kept_or_same(Kind::Backgrounds, &cache::stem(name, size, cache::key(values)));
     let bytes = std::fs::read(&file).ok()?;
     let uploader = finer::Uploader::new()?;
     let upload = uploader.begin(fine(size), false)?;

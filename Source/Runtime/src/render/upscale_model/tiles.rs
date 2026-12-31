@@ -75,6 +75,33 @@ impl Tiles {
         self.needed.len()
     }
 
+    /// What tells the tiles' inputs (`cut`) apart, `picture` being the key of the source's whole picture (cache.rs, `key`): those of the same
+    /// key are the same, so the network makes the same of them. A part's tile that nothing differs in from the picture has the key of the
+    /// picture's own.
+    pub fn keys(&self, source: &Source, picture: u64) -> Vec<u64> {
+        // The pixels a tile takes along a side, mirrored ones too.
+        let taken = |start: isize, length: usize| {
+            let all = (start..start + self.side as isize).map(|at| mirror(at, length));
+            all.fold((usize::MAX, 0), |(from, to), at| (from.min(at), to.max(at + 1)))
+        };
+        let whole = [self.size.0, self.size.1, self.side].into_iter().fold(picture, |h, v| super::cache::step(h, v as u64));
+        self.needed.iter().map(|&(column, row)| {
+            let mut key = [column, row].into_iter().fold(whole, |h, v| super::cache::step(h, v as u64));
+            let Some((at, (w, h), _)) = &source.part else { return key };
+            let within = |(from, to): (usize, usize), start: i32, length: usize| (from as i32).max(start)..(to as i32).min(start + length as i32);
+            for y in within(taken(self.y[row], self.size.1), at[1], *h) {
+                for x in within(taken(self.x[column], self.size.0), at[0], *w) {
+                    let place = y as usize * self.size.0 + x as usize;
+                    let colour = source.at(x as usize, y as usize);
+                    if colour != source.picture[place] {
+                        key = super::cache::step(super::cache::step(key, place as u64), colour as u64);
+                    }
+                }
+            }
+            key
+        }).collect()
+    }
+
     /// The part of the picture tile `i` is seen in, in its pixels: left, top, right, bottom.
     pub fn covers(&self, i: usize) -> [i32; 4] {
         let (x, y) = (counts(&self.x, self.needed[i].0, self.size.0), counts(&self.y, self.needed[i].1, self.size.1));
@@ -321,6 +348,28 @@ mod tests {
             });
         }
         assert!(grown == whole && whole.iter().all(|v| *v != 0));
+    }
+
+    #[test]
+    fn tiles_of_one_key_are_the_same() {
+        let (w, h) = (1000, 500);
+        let picture = std::sync::Arc::new((0..w * h).map(|i| i as u32 * 7).collect::<Vec<u32>>());
+        // A part over three columns of tiles, changed at some pixels only: in the middle, at the picture's right side, or nowhere.
+        let part = |changed: &[usize]| {
+            let (at, size) = ([300, 100], (700, 50));
+            let mut colours: Vec<u32> = (0..size.0 * size.1).map(|i| picture[(100 + i / size.0) * w + 300 + i % size.0]).collect();
+            changed.iter().for_each(|x| colours[20 * size.0 + x] = 1);
+            Source { picture: picture.clone(), size: (w, h), part: Some((at, size, std::sync::Arc::new(colours))) }
+        };
+        let whole = Source { picture: picture.clone(), size: (w, h), part: None };
+        let sources = [whole, part(&[]), part(&[300]), part(&[690]), part(&[300, 690])];
+        let all: Vec<(u64, Vec<u32>)> = sources.iter().flat_map(|s| {
+            let tiles = Tiles::new(s);
+            tiles.keys(s, 5).into_iter().enumerate().map(|(i, key)| (key, tiles.cut(s, i))).collect::<Vec<_>>()
+        }).collect();
+        for (a, b) in all.iter().flat_map(|a| all.iter().map(move |b| (a, b))) {
+            assert_eq!(a.0 == b.0, a.1 == b.1);
+        }
     }
 
     #[test]
