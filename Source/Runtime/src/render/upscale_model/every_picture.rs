@@ -253,8 +253,8 @@ pub fn small_pictures(panel: bool) -> Vec<(Kind, Source, Option<&'static str>)> 
             let status_icons = crate::render::status_icons::frames_of(&frames);
             for (i, frame) in frames.iter().enumerate().filter(|(i, _)| (file.as_str(), *i) != ITEM_LIST) {
                 let remade = if status_icons.contains(&i) { Some("detailed-status-icons") } else { (file == COUNT_DIALOG).then_some("new-item-transfer") };
-                let sources = crate::render::pictures::whole_look(frame, Kind::Interface).model_sources();
-                all.extend(sources.into_iter().map(|(size, colours)| (Kind::Interface, Source { picture: Arc::new(colours), size, part: None }, remade)));
+                let (size, colours) = crate::render::pictures::whole_look(frame, Kind::Interface).finest_source();
+                all.push((Kind::Interface, Source { picture: Arc::new(colours), size, part: None }, remade));
             }
             continue;
         }
@@ -262,7 +262,8 @@ pub fn small_pictures(panel: bool) -> Vec<(Kind, Source, Option<&'static str>)> 
         let looks = crate::render::portraits::looks_of(&frames).or_else(|| crate::render::item_icons::looks_of(&frames));
         for look in looks.into_iter().flatten() {
             let Some(kind) = look.by_model else { continue };
-            all.extend(look.model_sources().into_iter().map(|(size, colours)| (kind, Source { picture: Arc::new(colours), size, part: None }, remade)));
+            let (size, colours) = look.finest_source();
+            all.push((kind, Source { picture: Arc::new(colours), size, part: None }, remade));
         }
     }
     all

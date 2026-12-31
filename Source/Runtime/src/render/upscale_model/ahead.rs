@@ -85,7 +85,7 @@ fn portraits() -> (Vec<(Kind, Source)>, Vec<(Kind, Source)>) {
     let sets: HashSet<_> = party.filter_map(|h| h.portrait().get()).collect();
     let of = |frame: u32| {
         let looks = sets.iter().filter_map(move |set| look(*set, frame, &guest_frame(*set, frame)?));
-        looks.flat_map(|l| l.model_sources()).map(|(size, colours)| (Kind::Portraits, Source { picture: Arc::new(colours), size, part: None }))
+        looks.map(|l| l.finest_source()).map(|(size, colours)| (Kind::Portraits, Source { picture: Arc::new(colours), size, part: None }))
     };
     let others = (0..HERO_FRAMES.len() as u32).filter(|f| *f != SMALL_FRAME);
     (of(SMALL_FRAME).collect(), others.flat_map(of).collect())
@@ -99,6 +99,6 @@ fn items() -> Vec<(Kind, Source)> {
     let items = bridge::world::objects(4096).filter_map(|o| o.as_item()).filter(|i| i.owner().get_checked().is_some_and(|name| !name.to_bytes().is_empty()));
     let sets: HashSet<_> = items.filter_map(|i| i.sprite().get()).collect();
     let look = |set: bridge::sprites::SpriteSet| crate::render::item_icons::look(set, 1, &guest_frame(set, 1)?);
-    let sources = sets.into_iter().filter_map(look).flat_map(|l| l.model_sources());
+    let sources = sets.into_iter().filter_map(look).map(|l| l.finest_source());
     sources.map(|(size, colours)| (Kind::ItemIcons, Source { picture: Arc::new(colours), size, part: None })).collect()
 }

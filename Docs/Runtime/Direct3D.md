@@ -342,12 +342,14 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     the other, on the deterministic clock, as the original's fades and location videos would otherwise wait in real time, and writes
     `Saves/Cache/Assets.txt`: each picture's cache name and its tiles, and this computer's pace. `fill` makes them too. A picture's
     key is of the colours the renderer uses, so the list holds for the settings that change those (`settings::upscaler::made_from`) and the
-    game folder. Check: every file a game with its own `--saves` leaves in the cache is in the list. Not in it: what the game never
+    game folder. Check: every file a game with its own `--saves` leaves in the cache is in the list. Not in it, besides the two cases below: what the game never
     loads with a location, such as textures of models that only a script brings in and that no `.msh` names.
     - **What the port draws anew isn't made** while the setting for that is on (`settings::upscaler::REMADE`): the enemies' 92×85 pictures,
       which only the battle summary shows, the status icons and the dialog for giving a stack. The list has them all, each with its setting,
       so it holds whichever are on, and the launcher, the menu's label and the game leave out the same ones. Where the game's own shows after
       all (an enemy without a new picture), it is made once it is drawn. The item list's panel is never the game's own and isn't listed.
+    - **The heroes' 39×47 frames** aren't listed either: the window draws them from the dialogue frame ("The portraits drawn again" in
+      `Runtime/Interface.md`). Only a window too small for that draws the frames themselves, which are then made once they are drawn.
   - **General libraries don't do this:** Burn computes the convolutions plainly and took four times as long as our GPU
     engine, and Core ML is only about a quarter faster than it.
   - **A tile's size and place change `nomos`'s result** a little, as its group normalization works on the whole tile: a part made

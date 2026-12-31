@@ -125,14 +125,10 @@ impl Look {
         (size, colour.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect())
     }
 
-    /// `model_source` for every size the look can be drawn enlarged at.
-    pub fn model_sources(&self) -> Vec<((usize, usize), Vec<u32>)> {
-        let mut sources = vec![self.model_source((self.frame.width + 1, self.frame.height + 1))];
-        let largest = (usize::MAX, usize::MAX);
-        if self.source_size(largest) != sources[0].0 {
-            sources.push(self.model_source(largest));
-        }
-        sources
+    /// `model_source` of the finest picture the look is drawn from, to be made ahead. A hero's small frame itself, which only a
+    /// small window draws (portraits.rs), is made once it is drawn.
+    pub fn finest_source(&self) -> ((usize, usize), Vec<u32>) {
+        self.model_source((usize::MAX, usize::MAX))
     }
 
     /// What the window makes the look's textures of at `out` pixels, its finer picture or its
