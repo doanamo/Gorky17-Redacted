@@ -274,10 +274,13 @@ static RAND_CALLS: Mutex<Vec<(bridge::Caller, u32)>> = Mutex::new(Vec::new());
 static COSMETIC_SEED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
 /// The game's rand calls that only decide how things look and are made as often as time
-/// passes, not as the battle goes: the animations' choices (made as animations end) and the
-/// rockets' smoke trails (which outlive the attack).
+/// passes, not as the battle goes: the animations' choices (made as animations end), the rockets'
+/// smoke trails (which outlive the attack) and the flames' sprites (each frame they are drawn).
 fn cosmetic(caller: bridge::Caller) -> bool {
-    caller == bridge::characters::ANIMATION_PICK_RAND || caller == bridge::models::ANIMATION_SOUND_RAND || bridge::effects::SMOKE_TRAIL_RAND.contains(&caller)
+    caller == bridge::characters::ANIMATION_PICK_RAND
+        || caller == bridge::models::ANIMATION_SOUND_RAND
+        || bridge::effects::SMOKE_TRAIL_RAND.contains(&caller)
+        || bridge::effects::STREAM_DRAW_RAND.contains(&caller)
 }
 
 /// Hook on `rand` (before enemy_moves.rs's), in a battle: counts the call by its caller, and

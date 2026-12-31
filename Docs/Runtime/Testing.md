@@ -131,15 +131,17 @@
   turn may have begun, so every comparison counts an object marked deleted as gone.
 - **Why a turn plays the same:** the seed is set at each boundary and before each action. The game's own rand calls that
   only decide looks are made as often as time passes: a character's next animation (`character_pick_animation`,
-  `f_00422f90`, when an animation ends), an animation's transition (`animation_player_tick`, `f_0044fae0`) and a
-  rocket's smoke trail (`smoke_trail_update`, three calls a puff, living on after the attack). Their number depends on
-  how long the player thinks or a replay waits, and they shared the sequence with every hit roll, so a turn from the
-  same state and seed played differently. With recording on they take numbers of their own in a battle (the same formula
-  on a seed of its own) and the sequence advances only with the battle's rolls: turns play back exactly, with or without
-  `--deterministic`. A new such call, found through the replay's `rand` lines, joins them. `--no-record-battles` keeps
-  the original's shared sequence (the `cards` group's rocket rolls 69 instead of 70). Playback also waits, before each
-  action, until no fighter has a current action: an enemy still turning on the spot is not busy, but its facing (which
-  side and back hits use) is still changing.
+  `f_00422f90`, when an animation ends), an animation's transition (`animation_player_tick`, `f_0044fae0`), a
+  rocket's smoke trail (`smoke_trail_update`, three calls a puff, living on after the attack), and the sprites of a
+  flamethrower's or a hand spray's stream (`hand_stream_draw`, `hand_spray_draw`, three calls a particle each frame,
+  only while no simulated flame takes their place). Their number depends on how long the player thinks or a replay
+  waits, and they shared the sequence with every hit roll, so a turn from the same state and seed played differently.
+  With recording on they take numbers of their own in a battle (the same formula on a seed of its own) and the sequence
+  advances only with the battle's rolls: turns play back exactly, with or without `--deterministic`. A new such call,
+  found through the replay's `rand` lines, joins them. `--no-record-battles` keeps the original's shared sequence (the
+  `cards` group's rocket rolls 69 instead of 70). Playback also waits, before each action, until no fighter has a
+  current action: an enemy still turning on the spot is not busy, but its facing (which side and back hits use) is still
+  changing.
 - **Limits:** objects made during a battle (the Decoy's `Distractor`, an Incubus's delayed blasts, items a script or
   `--repair-items` makes) are not in the start save and can't be made again by a restore or playback, which report them
   missing; give a test's items before the battle, so its start save holds them. Games sharing a saves folder (the main

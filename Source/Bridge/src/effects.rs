@@ -721,6 +721,17 @@ pub fn particle_hit_init(
 #[game_function(0x004c_ce20, thiscall, guess, hook = replace)]
 pub fn particles_draw(this: Particles) -> u32;
 
+/// The rand calls of hand_stream_draw and hand_spray_draw (three a particle, each frame it is
+/// drawn): cosmetic.
+pub const STREAM_DRAW_RAND: [crate::Caller; 6] = [
+    crate::Caller(0x004a_02eb),
+    crate::Caller(0x004a_02fd),
+    crate::Caller(0x004a_0322),
+    crate::Caller(0x004a_102b),
+    crate::Caller(0x004a_103d),
+    crate::Caller(0x004a_1062),
+];
+
 /// Tick of a smoke trail (class 0x5094b0, behind rockets, the guided missile and the Fang's poison): adds a puff, jitters the 32 puffs of a ring at +0x320 (16 bytes each) by random steps (three rand calls a puff, `SMOKE_TRAIL_RAND`).
 #[game_function(0x004c_d2b0, untyped, guess)]
 pub fn smoke_trail_update();
