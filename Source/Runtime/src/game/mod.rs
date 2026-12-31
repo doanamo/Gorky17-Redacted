@@ -9,6 +9,7 @@ pub mod widescreen;
 pub mod span_patch;
 pub mod walk_corners;
 pub mod idle_lines;
+pub mod marker_positions;
 pub mod party_level;
 pub mod restored_lines;
 pub mod speaker_name;

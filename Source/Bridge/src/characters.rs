@@ -520,12 +520,22 @@ pub struct WalkGrid {
 
 /// A region of the location (a named polygon on the map that its scripts test).
 #[game_struct]
-pub struct WalkRegion {}
+pub struct WalkRegion {
+    /// Its point on the map, in pixels (an active area's marker stands there).
+    #[at(0x33c)]
+    point_x: i32,
+    #[at(0x340)]
+    point_y: i32,
+}
 
 impl WalkRegion {
     /// The location's region of that name.
     pub fn find(name: &[u8]) -> Option<WalkRegion> {
         crate::value::with_game_str(name, find_region)
+    }
+    /// Its name (kept at its start), for a log line.
+    pub fn name_text(self) -> String {
+        GameStr(self.0).to_string_lossy()
     }
     /// Whether a map point lies in it.
     pub fn contains(self, x: i32, y: i32) -> bool {
@@ -841,6 +851,10 @@ pub fn character_screen_rect(this: Character);
 /// Thiscall on a character (attachment name, model, mode, pictures, offset, turn, scale): hangs a model on the attachment (`Character::hung`), or with no model takes away the one hung there last; the step `ACTION_EFFECT` calls it. Mode 1 and 2 add the pictures' colours to the picture (a flash), 0 is a solid thing.
 #[game_function(0x0042_ac30, untyped, sure)]
 pub fn character_hang();
+
+/// Thiscall on a region (out: x, y, ints): its point on the map.
+#[game_function(0x0047_9380, untyped, sure)]
+pub fn region_point();
 
 /// Thiscall on a region (map x, y): whether the point lies in its polygon.
 #[game_function(0x0047_97f0, thiscall, sure)]

@@ -14,7 +14,7 @@ use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_pr
 use crate::game::items::{bag_rows, bomb_damage, chest_take, count_dialog, dynamic_loot, empty_chests, gas_antidote, give_counts, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, spare_ammo, stun_guns, walk_heal};
 use crate::game::menus::{battle_return, console, continue_game, loading, loading_fade, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
 use crate::game::motion::{area_markers, blood, camera, camera_return, claw_lift, effects, facing_arrows, popup_slide, screen_rects, shock_fade, square_marks, ui_mouse};
-use crate::game::{idle_lines, party_level, restored_lines, span_patch, texts, walk_corners};
+use crate::game::{idle_lines, marker_positions, party_level, restored_lines, span_patch, texts, walk_corners};
 use crate::game::widescreen::{self, CopyUse, wide_menu};
 use crate::platform::mac::cursor;
 use crate::state;
@@ -634,6 +634,7 @@ pub fn install() {
         // The developers' triangle on the floor: the flag that shows it also frees the camera from
         // the map's edges, which the smooth camera (zoomed) and the screen shake need.
         location::reference_triangle_draw::replace(|_| Flow::Done(())),
+        location::active_area_refresh::replace(marker_positions::refresh),
         location::active_area_draw::replace(|_| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),
         battle::selection_marks_draw::replace(|| if bare_screen::hidden() { Flow::Done(()) } else { square_marks::draw() }),
         battle::square_frame_draw::replace(|_, _, _, _, _| if bare_screen::hidden() { Flow::Done(()) } else { Flow::RunOriginal }),

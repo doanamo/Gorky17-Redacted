@@ -2,6 +2,7 @@
 
 use bridge_macros::{game_function, game_struct};
 use crate::{Caller, GameStr, Var};
+use crate::characters::WalkRegion;
 use crate::sprites::SpriteSet;
 use crate::value::fixed;
 use crate::world::WorldObject;
@@ -188,13 +189,34 @@ pub fn background_sprite_draw(this: BackgroundSprite);
 #[game_function(0x004b_4620, untyped, sure, hook = entry)]
 pub fn level_init();
 
+/// Thiscall: an active area's setup (vtable +0x20), once, as its location is entered for the first time: runs its script's `init`, finds its region by the name in its script (or a default) and takes its point from it; loads the marker's picture. Never run for an area made from a save.
+#[game_function(0x004b_d360, untyped, sure)]
+pub fn active_area_init();
+
+/// An active area's refresh (vtable +0x8c), each time its location is entered or loaded from a save: finds its region again by name, but leaves its point; hooked (marker_positions.rs).
+#[game_function(0x004b_d4f0, thiscall, sure, hook = replace)]
+pub fn active_area_refresh(this: ActiveArea);
+
 /// Tick of an active area (class 0x50e118, a place in a location to examine or use, or an exit: its script's funcID, isLevelSwitch, noHint, noExamine): every 10 ticks shows its marker (+0x2e8) while a hero stands within 250 units of its point (+0x2e0, +0x2e4, map pixels); hidden when its script says so or while 0x45bf90 answers yes.
 #[game_function(0x004b_d510, untyped, guess)]
 pub fn active_area_update();
 
 /// Late draw of an active area: sets AREA_MARKER_PULSE from the clock (QueryPerformanceCounter), then while its marker shows, strzalki.3df (four arrows pointing in) centred on its point less the camera, whole pixels wide and high (the pulse times AREA_MARKER_SIZE, truncated), dimmer as it grows, through draw_sprite (AREA_MARKER_SPRITE); area_markers.rs; hooked (bare_screen.rs).
 #[game_function(0x004b_d640, thiscall, sure, hook = replace)]
-pub fn active_area_draw(this: u32);
+pub fn active_area_draw(this: ActiveArea);
+
+/// An active area (class 0x50e118): a place in a location to examine or use, or an exit.
+#[game_struct]
+pub struct ActiveArea {
+    /// Its marker's point on the map, in pixels; set only by its setup, and not kept in saves.
+    #[at(0x2e0)]
+    x: i32,
+    #[at(0x2e4)]
+    y: i32,
+    /// Its region, found by name.
+    #[at(0x2f0)]
+    region: Option<WalkRegion>,
+}
 
 /// The active areas' marker pulse: (sin(seconds × a rate set at start) + 1) / 2 lifted into 0.5..1, set by every active_area_draw.
 pub const AREA_MARKER_PULSE: Var<f32> = Var::at(0x0052_b66c);

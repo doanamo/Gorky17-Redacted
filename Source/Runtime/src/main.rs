@@ -343,6 +343,9 @@ pub struct State {
     /// --no-fix-corner-walking: a walk round a blocked corner can get stuck, as in the original
     /// (walk_corners.rs).
     pub fix_corner_walking: bool,
+    /// --no-fix-marker-positions: in locations that come back from a save the markers on places to
+    /// examine or use are mostly missing, as in the original (marker_positions.rs).
+    pub fix_marker_positions: bool,
     /// --no-swap-stinger-sides: in the Stinger's battle the heroes start at the far end and the
     /// Stinger near the camera, as in the original (stinger_sides.rs).
     pub swap_stinger_sides: bool,
@@ -1469,6 +1472,7 @@ fn game() {
         stun_resistance: on("--stun-resistance"),
         gas_antidote: on("--working-gas-antidote"),
         fix_corner_walking: on("--fix-corner-walking"),
+        fix_marker_positions: on("--fix-marker-positions"),
         swap_stinger_sides: on("--swap-stinger-sides"),
         party_follows_levels: on("--party-follows-levels"),
         stun_guns: on("--stun-gun-darts"),

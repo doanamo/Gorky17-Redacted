@@ -500,7 +500,16 @@ The game's own flame: drawn with `--no-volumetric-fire`, in walks and past nine 
   pulse × 35 truncated (17 to 35), its corner the point less half that, dimmer as it grows. Its brightness changes each
   frame, but its size about every 30 ms, so at 60 fps or more it grows in steps about 30 times a second, each several
   screen pixels at the window's size, and an odd size puts it half a pixel off its point.
-- **Port** (`area_markers.rs`): the game's draw runs as it is; ddraw.rs stretches the quad of the marked `draw_sprite`
+- **Lost points (original bug):** an area takes its point from its region (a named polygon) only in its setup
+  (`active_area_init`), and a save keeps only the area's flag, bounding rectangle, deletion mark, enabled state and
+  name ID. A location that comes back from a save (`f_00411cd0`) runs only each object's refresh
+  (`active_area_refresh`), which finds the region again but not the point, so the point is whatever the memory held and
+  the marker mostly never shows. The location saved in can look right: loading enters it first, with the setup, and
+  the areas made from the save may land in the memory of the ones just freed.
+- **Port** (`marker_positions.rs`): the refresh also takes the point from the region, for any save; each point put right
+  is logged (`marker positions:`). Check: load a save made beside an exit to a location already visited, and click the
+  exit (`--headless --deterministic --load SLOT --input FILE`); `--no-fix-marker-positions` gives the original.
+- **Smooth size** (`area_markers.rs`): the game's draw runs as it is; ddraw.rs stretches the quad of the marked `draw_sprite`
   call about the area's point to the pulse's exact size (Metal only). A quad clipped at the screen's edge is left as it
   is.
 - **Checking:** `--level 01_port --skip-dialogues`: the marker by the first location's scaffolding, about 2300 frames in

@@ -1249,6 +1249,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "Fixes",
+        name: "fix-marker-positions",
+        default: "true",
+        kind: Kind::Switch,
+        description: "The pulsing markers on places to examine or use and on exits also show in locations visited before a save was loaded. Off: as the original, most are missing there.",
+    },
+    Setting {
+        section: "Fixes",
         name: "party-follows-levels",
         default: "true",
         kind: Kind::Switch,
