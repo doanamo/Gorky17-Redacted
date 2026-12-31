@@ -30,7 +30,9 @@
 //! panel's drawing, `panel_end`), each pixel of the cell still showing what the portrait left
 //! there is the window's to draw (`Picture::shown`); the portrait's own pixels among them get
 //! back what was under them, so neither the twin nor the interface layer has the pixel
-//! portrait. Pixels something drew over since (the bars over a hero who has acted, a tooltip)
+//! portrait. A picture that hides all under it (`Portrait::hides_all`: the inventory's background)
+//! stays instead: what was under it is the frame before, whose tooltip and location would show
+//! beside whatever is drawn over it. Pixels something drew over since (the bars over a hero who has acted, a tooltip)
 //! stay as the game drew them, and the window leaves them out. Portraits are taken out last
 //! drawn first, the letters among them (fonts.rs `strip_all`), so one drawn over another gives
 //! back the other's pixels. A twin keeps its
@@ -170,6 +172,13 @@ impl Portrait {
     /// Whether the window still draws any of the portrait's own pixels.
     fn any_shown(&self) -> bool {
         self.shown.iter().zip(&self.frame().pixels).any(|(&s, p)| s && p.is_some())
+    }
+
+    /// Whether the window's picture of it hides all under it, to its edges: a plain look, opaque
+    /// everywhere.
+    fn hides_all(&self) -> bool {
+        let look = self.whole.look.as_ref().expect("a portrait's look");
+        !look.fade && look.alpha.is_none() && look.cut.is_none() && look.detail.is_none() && look.frame.pixels.iter().all(Option::is_some)
     }
 
     /// Whether all it covers lies in `rect` (x0, y0, x1, y1).
@@ -407,18 +416,19 @@ fn index(p: &Portrait, i: usize, columns: usize) -> Option<usize> {
 
 /// Takes the portraits `drawn` out of `picture` (`columns` wide), last drawn first: the cell's
 /// pixels that still show what the drawing left are the window's (`shown`), and the
-/// portrait's own among them get back what was under them. The portraits with any of their own
-/// pixels shown.
+/// portrait's own among them get back what was under them, unless it hides that (`hides_all`).
+/// The portraits with any of their own pixels shown.
 pub fn strip(drawn: Vec<Drawn>, picture: &mut [u16], columns: usize) -> Vec<Portrait> {
     let mut out = Vec::new();
     for d in drawn.into_iter().rev() {
         let mut p = d.picture;
+        let stays = p.hides_all();
         for (i, cell) in d.cell.iter().enumerate() {
             let Some((under, after)) = *cell else { continue };
             let Some(at) = index(&p, i, columns).filter(|&at| at < picture.len()) else { continue };
             if picture[at] == after {
                 p.shown[i] = true;
-                if p.frame().pixels[i].is_some() {
+                if !stays && p.frame().pixels[i].is_some() {
                     picture[at] = under;
                 }
             }
@@ -499,7 +509,7 @@ fn shown_rects(p: &Portrait) -> Vec<[usize; 4]> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn picture(width: usize, height: usize, pixels: Vec<Option<u16>>) -> Portrait {
@@ -519,6 +529,13 @@ mod tests {
         (Drawn { pitch: 8, picture: p, cell }, screen)
     }
 
+    /// A portrait's one pixel drawn at `at` of a 4 wide picture, `after` over `under`; its frame has a transparent one beside it.
+    pub fn a_drawn_pixel([x, y]: [i32; 2], under: u16, after: u16) -> Drawn {
+        let mut p = picture(2, 1, vec![Some(after), None]);
+        (p.whole.x, p.whole.y) = (x, y);
+        Drawn { pitch: 8, picture: p, cell: vec![Some((under, after)), None] }
+    }
+
     #[test]
     fn a_portrait_is_taken_out_where_nothing_covers_it() {
         let (d, mut screen) = drawn();
@@ -528,6 +545,20 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].shown, vec![true, true, true, false]);
         assert_eq!(&screen[4..12], &[9, 9, 9, 9, 9, 9, 3, 9]);
+    }
+
+    /// The inventory's background, opaque everywhere: not what the frame before left under it.
+    #[test]
+    fn a_picture_that_hides_all_under_it_stays() {
+        let d = Drawn { pitch: 8, picture: picture(2, 2, vec![Some(5); 4]), cell: vec![Some((9, 5)); 4] };
+        let mut screen = vec![9u16; 16];
+        for at in [5, 6, 9] {
+            screen[at] = 5;
+        }
+        screen[10] = 3;
+        let kept = strip(vec![d], &mut screen, 4);
+        assert_eq!(kept[0].shown, vec![true, true, true, false]);
+        assert_eq!(&screen[4..12], &[9, 5, 5, 9, 9, 5, 3, 9]);
     }
 
     #[test]

@@ -391,7 +391,7 @@
   layer at the window's resolution (`interface_layer`).
 - **The neural upscaler** (`neural-upscaled-interface`) makes every sprite of common's sprite.dat finer but the letters, the
   captions, and the cursors and status icons, which are drawn anew ("The cursor", "The status icons"). Over the 3D scene its picture takes MetalFX's place in the sprite's look. On the other
-  screens each whole sprite, the 640×480 background too, is noted, taken out and drawn again as a portrait is
+  screens each whole sprite, the 640×480 background too, is noted and drawn again as a portrait is
   (`portraits::draw_interface`; "The portraits drawn again"); one drawn in part (a bar) stays in the picture MetalFX
   upscales whole. With `--no-upscale-interface` the window draws the interface all the same, as crisp blocks but for what the model has made. The menu's own background is left out, as the menu's 3D lies over it. Made apart, the panel's pieces still join without a seam.
 - **MetalFX unavailable:** sharp, as the other filters.
@@ -414,6 +414,12 @@
   bars, a tooltip or another portrait drawn over it stay on top; a later Lock's writes take their pixels out of the
   mask. Letters and portraits are taken out together, the last drawn first (`strip_all`): a letter over a portrait must
   give back the portrait's pixels before the portrait looks for them, or it leaves holes.
+- **A picture that hides all under it stays in the twin** (`hides_all`: the inventory's background, noted with the
+  neural upscaler on). What was under it is the frame before, so taken out it left that frame's location and tooltip in
+  the twin, which showed at the edges of whatever is drawn over the background and isn't noted: the tooltip's box, the
+  large item's shadow, the bars. For the same reason whether a kept letter was written over is told from guest memory,
+  before anything is taken out (`Shown::unlock`): from the picture after, an old tooltip's letters seemed untouched, and
+  showed through the new one's box.
 - **The upscale:** once per frame picture (by its pixels) and size drawn, MetalFX straight to the whole window pixels
   the portrait covers, drawn onto them one to one, on the window's queue (a fixed 4× resampled to the window's scale was
   visibly softer, most at 2×, where the mipmaps blend; MetalFX takes 8× as well); the transparent pixels take their

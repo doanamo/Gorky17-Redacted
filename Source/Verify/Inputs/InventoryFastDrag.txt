@@ -1,0 +1,28 @@
+# An item dragged in the inventory in jumps of several rows, so each tooltip overlaps the last one's
+# letters (Runtime/Items.md, "Inventory screen redraws"; InventoryDrag.txt moves too little to show
+# them): loads the new game save, opens the inventory, hovers two items, then drags the pistol over
+# the others to the hero. Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 287
+60 click left
+100 move 320 267
+110 click left
+200 move 20 450
+210 click left
+250 move 45 185
+270 move 50 90
+290 move 200 300
+300 move 120 93
+311 down left
+312 move 124 97
+316 move 131 106
+320 move 139 114
+324 move 146 123
+328 move 154 131
+332 move 161 140
+336 move 175 144
+340 move 195 146
+344 move 215 147
+348 move 235 149
+352 move 260 200
+356 move 280 300
+360 move 300 380

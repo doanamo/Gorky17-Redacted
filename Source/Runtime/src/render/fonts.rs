@@ -683,13 +683,13 @@ impl Shown {
     pub fn unlock(&mut self, drawn: Vec<Drawn>, portraits: Vec<crate::render::portraits::Drawn>, before: &[u16], after: &mut [u16], columns: usize, width: usize) {
         crate::render::portraits::written(&mut self.portraits, before, after, columns, width);
         self.pictures.retain(|p| !p.rect().is_some_and(|r| rect_written_over(r, before, after, columns, width)));
-        let (intact, new) = strip_all(&drawn, portraits, after, columns);
-        crate::render::portraits::keep(&mut self.portraits, new);
         let index = |l: &Letter, dx: i16, dy: i16| (l.y + dy as i32) as usize * columns + (l.x + dx as i32) as usize;
         // Kept letters most of whose pixels the game wrote since go: it erased them, drew them
         // again (then they come back among `drawn`) or covered them. One partly covered later
         // stays whole over what covers it (a tooltip's icon over a stack count's edge): the twin
-        // no longer has its pixel letter, so dropped it would vanish.
+        // no longer has its pixel letter, so dropped it would vanish. Told by what the game wrote,
+        // before anything is taken out: what was under a picture drawn since is an erased letter's
+        // own pixels, and with them back it seemed never written over.
         let changed = |l: &Letter, (_, ink): &(u64, Vec<(i16, i16)>)| {
             if ink.is_empty() {
                 let c = l.clip;
@@ -711,6 +711,8 @@ impl Shown {
                 k += 1;
             }
         }
+        let (intact, new) = strip_all(&drawn, portraits, after, columns);
+        crate::render::portraits::keep(&mut self.portraits, new);
         // A letter drawn again where it was replaces the kept one, so each is drawn once and in
         // the game's order (a shadow under its text); so does one drawn a few pixels from it,
         // the same letter moved (the credits scroll a pixel a frame: most of the kept letter's
@@ -1106,6 +1108,21 @@ mod tests {
         assert!(rect_written_over([18, 2, 35, 8], &before, &after, 40, 20));
         assert!(!rect_written_over([18, 2, 35, 8], &before, &before, 40, 20));
         assert!(!rect_written_over([25, 2, 35, 8], &before, &after, 40, 40));
+    }
+
+    /// A kept letter, one pixel, then a picture drawn over it and taken out again: the letter goes.
+    #[test]
+    fn a_letter_under_a_picture_taken_out_is_dropped() {
+        let letter = Letter { x: 1, y: 1, width: 1, height: 1, clip: [0, 0, 3, 3], font: 1, code: b'i', char: 'i', colour: 7, limit: 4 };
+        let mut shown = Shown { ink: vec![(1, vec![(0, 0)])], letters: vec![letter], ..Shown::default() };
+        let mut before = vec![9u16; 16];
+        before[5] = 7;
+        let mut after = before.clone();
+        after[5] = 3;
+        let over = crate::render::portraits::tests::a_drawn_pixel([1, 1], 7, 3);
+        shown.unlock(Vec::new(), vec![over], &before, &mut after, 4, 4);
+        assert_eq!(after[5], 7, "the picture is taken out");
+        assert!(shown.letters.is_empty());
     }
 
     #[test]

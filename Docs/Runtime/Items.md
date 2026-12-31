@@ -329,3 +329,6 @@
   neighbours as far as the filter reads, or tooltip and drag fringes stay behind (`render/renderer.rs`).
 - **Check:** `Tools/Analysis/Scripts/CheckTwin.py` compares a saved twin (`frame_N_full.png`) with its game picture
   scaled by the sharp filter; a drag of `InventoryDrag.txt` leaves no stale pixel, in widescreen and in real time too.
+- **With the neural upscaler** (`--neural-upscaler --metal-scale 2 --save-screens`), `InventoryFastDrag.txt` at frames 326
+  to 332: `_shown` has no scraps of letters at the tooltip's upper edge, and `_full` has the inventory's background and
+  nothing of the location. The model's own pictures are drawn only without `--deterministic`.
