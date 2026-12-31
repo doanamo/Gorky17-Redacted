@@ -6,8 +6,8 @@ scenery past what 4:3 shows; the interface keeps its 4:3 layout, scaled or centr
 
 ## Widths: surfaces, frames, window
 - **Surfaces are sized once,** at start-up for the widest display (up to 960); each frame uses only the width it needs.
-- **Only the location and main menu widen;** other screens stay 640, centred with bars. A window always shows exactly
-  the original.
+- **Only the location and main menu widen;** other screens stay 640, centred with bars (the inventory over the
+  location, below). A window always shows exactly the original.
 - **The game recomputes the view centre while drawing** from the renderer's own width, so that width changes along with
   the projection's and Lock's.
 - **Between frames the active width is 640 again:** mouse, sound and update code use the last drawn frame's width.
@@ -121,6 +121,18 @@ scenery past what 4:3 shows; the interface keeps its 4:3 layout, scaled or centr
   edges.
 - **Level-up:** the stats popup slides in from x 700 and eases out in ever smaller steps, which a wide frame would show;
   it ends centred and starts fully off the right edge. No test group covers it; input `WideLevelUp.txt`.
+
+## The inventory over the location
+- **The inventory's frame stays 640,** so its mouse and drawing are the original's; the window draws the location's last
+  frame behind it (`display::Behind`). Its interface is not in it only because the window draws that itself
+  (`render/pictures.rs`): with the interface painted into the frame (`--no-gpu-interface`, no upscaled interface) the
+  bars stay black.
+- **The picture is a still,** kept from the copies handed to the window, which are otherwise reused.
+- **A 640 frame leaves the surface's other columns unwritten,** so a wide frame's letters and pictures there never count
+  as drawn over: `Shown::unlock` drops what lies past the frame, or the stats popup stays over the inventory.
+- **Check:** `INPUT=Source/Verify/Inputs/WideStatsInventory.txt Source/Verify/Repro/ReproBattle.sh --background
+  --deterministic --widescreen-width 854 --no-wide-menu --metal --metal-scale 2 --save-screens DIR --screens-from 290
+  --screens-every 50 --quit-after-frames 520`: frame 400's `_shown` has the location at both sides and no popup.
 
 ## Drawing over the panel layer
 - **The layer hides later draws** (tooltips, the quick-save toast, cursor text, software cursor) that go into the frame:

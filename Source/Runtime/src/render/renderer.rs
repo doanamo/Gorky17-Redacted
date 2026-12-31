@@ -518,7 +518,7 @@ enum Drawn {
 /// The game's current screen (`program::CURRENT_SCREEN`): 1 a location (battles too), 3 the
 /// main menu (and the in-game menu).
 use bridge::world::WorldObject;
-use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION as LOCATION_SCREEN, SCREEN_MENU as MENU_SCREEN};
+use bridge::program::{CURRENT_SCREEN, SCREEN_INVENTORY, SCREEN_LOCATION as LOCATION_SCREEN, SCREEN_MENU as MENU_SCREEN};
 
 /// How far (in game pixels) a filter reads around a pixel: bilinear 1, Catmull-Rom 2; MetalFX
 /// doesn't say, so a safe 4.
@@ -962,6 +962,9 @@ pub struct Renderer {
     /// The pictures handed to the window, copies of the front twin, each with the frame it last
     /// held: reused once the window's queue is done with that frame (display.rs, `Metal`).
     shown: Vec<(Texture, u64)>,
+    /// The last wide location frame handed to the window, for behind the inventory
+    /// (`behind_inventory`).
+    behind: Option<crate::platform::mac::display::Behind>,
     /// The frames handed to the window so far, and the copies made for them (`--log-bridge`).
     frames: u64,
     shown_made: u64,
@@ -1484,6 +1487,7 @@ impl Renderer {
             paint_scratch: PaintScratch::default(),
             studied: std::collections::HashSet::new(),
             shown: Vec::new(),
+            behind: None,
             frames: 0,
             shown_made: 0,
             shrunk_color,
@@ -4467,7 +4471,7 @@ impl Renderer {
             // twin gets (fonts.rs, pictures.rs).
             let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);
             let portraits = crate::render::portraits::take_drawn(surface.pitch, cols(), H);
-            self.targets[i].letters.unlock(drawn, portraits, &before, &mut after, cols());
+            self.targets[i].letters.unlock(drawn, portraits, &before, &mut after, cols(), (crate::game::widescreen::active() as usize).min(cols()));
             if self.draw_fade(surface, depth) {
                 self.recycle([before, after]);
                 return;
@@ -4618,7 +4622,7 @@ impl Renderer {
         let (w, h) = (copy.width(), copy.height());
         if let Some(width) = shown {
             let columns = crate::platform::mac::display::Columns { width: (width as usize).min(cols()), of: cols() };
-            let (w, h) = crate::game::menus::comparison_shots::size_for(columns.width);
+            let (w, h) = crate::game::menus::comparison_shots::size_for(crate::platform::mac::display::shown_behind().map_or(columns.width, |b| b.columns.width));
             // The Mac's cursor too, which the window shows over the frame, placed by the same fit.
             let mut bgra = crate::platform::mac::display::render_shown(&copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), w, h).map_err(std::io::Error::other)?;
             let (x, y, _, fit_h) = crate::platform::mac::display::fit_picture(columns.width as u32, w as u32, h as u32);
@@ -4636,8 +4640,10 @@ impl Renderer {
         // render/scale.rs).
         if let Some(s) = self.fixed_scale {
             let s = s.clamp(1.0, 8.0);
-            let (width, height) = ((crate::game::widescreen::active() as f32 * s).round() as usize, (H as f32 * s).round() as usize);
-            if height != h || self.saved_letters.as_ref().is_some_and(|l| !l.is_empty()) || crate::platform::mac::display::shown_layer_waiting(columns.width) || crate::platform::mac::display::dark() > 0.0 || crate::platform::mac::display::shown_fade_waiting() {
+            let behind = crate::platform::mac::display::shown_behind();
+            let across = behind.as_ref().map_or(crate::game::widescreen::active() as usize, |b| b.columns.width);
+            let (width, height) = ((across as f32 * s).round() as usize, (H as f32 * s).round() as usize);
+            if height != h || behind.is_some() || self.saved_letters.as_ref().is_some_and(|l| !l.is_empty()) || crate::platform::mac::display::shown_layer_waiting(columns.width) || crate::platform::mac::display::dark() > 0.0 || crate::platform::mac::display::shown_fade_waiting() {
                 let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().replacen("_full", "_shown", 1));
                 crate::platform::mac::display::save_shown(&path.with_file_name(name), &copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), width, height);
             }
@@ -4735,6 +4741,7 @@ impl Renderer {
             self.end_pass();
         }
         let i = self.target_index(front.surface).expect("front twin");
+        let behind = self.behind_inventory();
         let (shown, frame) = self.copy_for_window(i);
         self.log_timing();
         // The frame uses the first `active()` of the twin's columns (widescreen.rs).
@@ -4748,9 +4755,38 @@ impl Renderer {
         crate::render::portraits::drop_drawn();
         crate::render::pictures::drop_drawn();
         self.saved_letters = Some(letters.clone());
-        crate::platform::mac::display::submit_texture(shown, frame, columns, interface, letters);
+        self.keep_location(&shown, frame, columns);
+        crate::platform::mac::display::submit_texture(shown, frame, columns, interface, letters, behind);
         self.follow_window(front, back, depth);
         self.follow_power(front, back, depth);
+    }
+
+    /// The location's last frame for the window to draw behind this one, the inventory's
+    /// (widescreen.rs, `LOCATION_BEHIND`). Out of `shown` from here on, so no frame is copied
+    /// over it while the inventory is open.
+    fn behind_inventory(&mut self) -> Option<crate::platform::mac::display::Behind> {
+        use crate::game::widescreen;
+        if !widescreen::enabled() || CURRENT_SCREEN.get() == LOCATION_SCREEN {
+            return None;
+        }
+        if CURRENT_SCREEN.get() != SCREEN_INVENTORY {
+            self.behind = None;
+        }
+        let behind = self.behind.clone()?;
+        self.shown.retain(|(t, _)| *t != behind.texture.0);
+        Some(behind)
+    }
+
+    /// Keeps the frame just copied for the window (`behind_inventory`) if it is a wide one of the
+    /// location without its interface (drawn by the window, render/pictures.rs).
+    fn keep_location(&mut self, shown: &Texture, frame: u64, columns: crate::platform::mac::display::Columns) {
+        use crate::game::widescreen;
+        if !widescreen::enabled() || CURRENT_SCREEN.get() != LOCATION_SCREEN {
+            return;
+        }
+        let bare = widescreen::LOCATION_BEHIND.load(std::sync::atomic::Ordering::Relaxed) && crate::render::pictures::interface_enabled();
+        self.behind = (bare && columns.width > widescreen::NARROW as usize)
+            .then(|| crate::platform::mac::display::Behind { texture: crate::platform::mac::display::SharedTexture(shown.clone()), frame, columns });
     }
 
     /// Target `i`'s picture copied into a texture for the window, which the game's queue signals
@@ -5061,6 +5097,7 @@ impl Renderer {
         next.frames = self.frames;
         next.shown_made = self.shown_made;
         next.shown = std::mem::take(&mut self.shown);
+        next.behind = self.behind.take();
         next.timing = std::mem::replace(&mut self.timing, (Vec::new(), None, std::time::Duration::ZERO));
         next.exact_depth = self.exact_depth.take();
         *self = next;

@@ -205,6 +205,13 @@ pub const SETTINGS: &[Setting] = &[
         description: "The level-up screen slides in to the middle. Off: it stops left of the middle.",
     },
     Setting {
+        section: "Widescreen",
+        name: "location-behind-inventory",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Shows the location beside the inventory, without the battle panel. Off: black bars. Needs the upscaled interface.",
+    },
+    Setting {
         section: "Picture",
         name: "metal",
         default: "true",

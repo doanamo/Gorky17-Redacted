@@ -432,9 +432,9 @@ pub fn strip(drawn: Vec<Drawn>, picture: &mut [u16], columns: usize) -> Vec<Port
 }
 
 /// An Unlock of a twin that keeps `kept` (`before`: guest memory at the Lock, `after`: now,
-/// `columns` wide, nothing taken out of it yet): the pixels written since go from the kept
-/// portraits, and a kept one with none of its own pixels left, or `covered` since, goes.
-pub fn written(kept: &mut Vec<Portrait>, before: &[u16], after: &[u16], columns: usize) {
+/// `columns` wide, the first `width` the frame's, nothing taken out of it yet): the pixels written
+/// since or right of the frame go from the kept portraits, and a kept one with none of its own pixels left, or `covered` since, goes.
+pub fn written(kept: &mut Vec<Portrait>, before: &[u16], after: &[u16], columns: usize, width: usize) {
     if before.len() != after.len() {
         kept.clear();
     }
@@ -443,7 +443,7 @@ pub fn written(kept: &mut Vec<Portrait>, before: &[u16], after: &[u16], columns:
     }
     for p in kept.iter_mut() {
         for i in 0..p.shown.len() {
-            if p.shown[i] && index(p, i, columns).is_some_and(|at| before.get(at) != after.get(at)) {
+            if p.shown[i] && index(p, i, columns).is_some_and(|at| at % columns >= width || before.get(at) != after.get(at)) {
                 p.shown[i] = false;
             }
         }
@@ -535,11 +535,11 @@ mod tests {
         let (d, mut screen) = drawn();
         let mut kept = Vec::new();
         let before = screen.clone();
-        written(&mut kept, &before, &screen, 4);
+        written(&mut kept, &before, &screen, 4, 4);
         keep(&mut kept, strip(vec![d], &mut screen, 4));
         let before = screen.clone();
         screen[5] = 1;
-        written(&mut kept, &before, &screen, 4);
+        written(&mut kept, &before, &screen, 4, 4);
         assert_eq!(kept[0].shown, vec![false, true, true, true]);
         screen[9] = 1;
         screen[10] = 1;
@@ -547,7 +547,7 @@ mod tests {
         let mut after = before.clone();
         after[9] = 2;
         after[10] = 2;
-        written(&mut kept, &before, &after, 4);
+        written(&mut kept, &before, &after, 4, 4);
         assert!(kept.is_empty());
     }
 

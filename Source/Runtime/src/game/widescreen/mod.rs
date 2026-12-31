@@ -1310,6 +1310,10 @@ fn level_up_shift(x: f32, start: f32, target: f32, w: f32) -> f32 {
     drawn - x
 }
 
+/// The location's last picture, without its interface, stays beside the inventory's 640 frame
+/// (render/renderer.rs, `behind_inventory`); `--no-location-behind-inventory`: black bars.
+pub static LOCATION_BEHIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 /// `--no-centred-level-up`: the level-up screen as on a 640 screen (it shows at x 700 before it
 /// slides in and stops left of the middle).
 pub static ORIGINAL_LEVEL_UP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

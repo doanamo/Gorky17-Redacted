@@ -6,6 +6,8 @@ use crate::{GameStr, Var};
 /// The screen draw_screen draws (1: the location, battles too).
 pub const CURRENT_SCREEN: Var<u32> = Var::at(0x0053_d0c8);
 pub const SCREEN_LOCATION: u32 = 1;
+/// The inventory screen.
+pub const SCREEN_INVENTORY: u32 = 2;
 /// The menu screen (the main menu and the in-game Escape menu).
 pub const SCREEN_MENU: u32 = 3;
 /// The ticks main_loop has run (30 a second).

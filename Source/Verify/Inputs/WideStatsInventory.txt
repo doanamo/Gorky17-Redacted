@@ -1,0 +1,15 @@
+# The inventory opened over the character stats popup in a wide frame (ReproBattle.sh
+# --widescreen-width 854 --no-wide-menu): loads the new game save, opens the stats popup at the
+# frame's right edge, then the inventory, whose 640 frame must show nothing of the popup, only the
+# location at its sides, and closes it again. Coordinates are in the 854 frame, the inventory's in
+# its own 640. Format: input.rs, parse_script. Frames are deterministic-run frames.
+50 move 320 287     # main menu: onto "load"
+60 click left
+100 move 320 267    # slot 1 ("new game")
+110 click left      # loads it
+200 move 787 456    # the stats button of the scaled panel
+210 click left      # the popup slides in
+300 move 71 447     # the backpack button
+310 click left      # the inventory opens (screen 2), a 640 screen
+400 move 200 400    # off the items
+450 key escape      # closes it

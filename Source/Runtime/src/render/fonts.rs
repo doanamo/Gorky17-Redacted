@@ -678,9 +678,11 @@ impl Shown {
     /// and pictures go when most of their rectangle is written (the inventory drawn over the
     /// location's last frame: its panel, HP and the hero's brackets stayed over the inventory).
     /// The portraits drawn since (`portraits`) go the same way (`strip_all`).
-    pub fn unlock(&mut self, drawn: Vec<Drawn>, portraits: Vec<crate::render::portraits::Drawn>, before: &[u16], after: &mut [u16], columns: usize) {
-        crate::render::portraits::written(&mut self.portraits, before, after, columns);
-        self.pictures.retain(|p| !p.rect().is_some_and(|r| rect_written_over(r, before, after, columns)));
+    /// Only the first `width` columns are the frame's: what a wider frame before it left past them
+    /// goes too (the stats popup at a wide location's right edge stayed beside the inventory).
+    pub fn unlock(&mut self, drawn: Vec<Drawn>, portraits: Vec<crate::render::portraits::Drawn>, before: &[u16], after: &mut [u16], columns: usize, width: usize) {
+        crate::render::portraits::written(&mut self.portraits, before, after, columns, width);
+        self.pictures.retain(|p| !p.rect().is_some_and(|r| rect_written_over(r, before, after, columns, width)));
         let (intact, new) = strip_all(&drawn, portraits, after, columns);
         crate::render::portraits::keep(&mut self.portraits, new);
         let index = |l: &Letter, dx: i16, dy: i16| (l.y + dy as i32) as usize * columns + (l.x + dx as i32) as usize;
@@ -692,11 +694,11 @@ impl Shown {
             if ink.is_empty() {
                 let c = l.clip;
                 let r = [l.x.max(c[0]), l.y.max(c[1]), (l.x + l.width).min(c[2] + 1), (l.y + l.height).min(c[3] + 1)];
-                return rect_written_over(r, before, after, columns);
+                return rect_written_over(r, before, after, columns, width);
             }
             let written = ink.iter().filter(|&&(dx, dy)| {
                 let i = index(l, dx, dy);
-                before.get(i) != after.get(i)
+                l.x + dx as i32 >= width as i32 || before.get(i) != after.get(i)
             });
             before.len() != after.len() || written.count() * 2 > ink.len()
         };
@@ -782,15 +784,16 @@ impl Shown {
 }
 
 /// Whether the game wrote most of the pixels of rectangle `r` (x0, y0, x1, y1, the last two past
-/// it) between `before` and `after` (`columns` wide), or the pictures differ in size.
-fn rect_written_over(r: [i32; 4], before: &[u16], after: &[u16], columns: usize) -> bool {
-    if before.len() != after.len() {
+/// it) that lie in the frame, the first `width` of the pictures' `columns`, between `before` and
+/// `after`; true too when it lies wholly right of the frame, or the pictures differ in size.
+fn rect_written_over(r: [i32; 4], before: &[u16], after: &[u16], columns: usize, width: usize) -> bool {
+    if before.len() != after.len() || r[0] >= width as i32 {
         return true;
     }
     let rows = (before.len() / columns.max(1)) as i32;
     // Cut to the picture before going unsigned: a letter wholly left of it (noted in a picture
     // left unread) ends below 0.
-    let (x0, y0, x1, y1) = (r[0].max(0), r[1].max(0), r[2].min(columns as i32), r[3].min(rows));
+    let (x0, y0, x1, y1) = (r[0].max(0), r[1].max(0), r[2].min(width.min(columns) as i32), r[3].min(rows));
     if x0 >= x1 || y0 >= y1 {
         return false;
     }
@@ -1090,8 +1093,19 @@ mod tests {
     #[test]
     fn a_rectangle_left_of_the_picture_is_not_written_over() {
         let (before, after) = (vec![0u16; 40 * 10], vec![1u16; 40 * 10]);
-        assert!(!rect_written_over([-70, 2, -58, 8], &before, &after, 40));
-        assert!(rect_written_over([-5, 2, 3, 8], &before, &after, 40));
+        assert!(!rect_written_over([-70, 2, -58, 8], &before, &after, 40, 40));
+        assert!(rect_written_over([-5, 2, 3, 8], &before, &after, 40, 40));
+    }
+
+    /// A 20 wide frame in 40 columns, after a wider one: only its own columns are written.
+    #[test]
+    fn a_rectangle_past_a_narrower_frame_is_written_over() {
+        let before = vec![0u16; 40 * 10];
+        let after: Vec<u16> = (0..40 * 10).map(|i| (i % 40 < 20) as u16).collect();
+        assert!(rect_written_over([25, 2, 35, 8], &before, &after, 40, 20));
+        assert!(rect_written_over([18, 2, 35, 8], &before, &after, 40, 20));
+        assert!(!rect_written_over([18, 2, 35, 8], &before, &before, 40, 20));
+        assert!(!rect_written_over([25, 2, 35, 8], &before, &after, 40, 40));
     }
 
     #[test]

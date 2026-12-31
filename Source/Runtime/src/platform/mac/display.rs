@@ -81,8 +81,8 @@ enum Frame {
     /// covers across, of which the frame shows the first `width` (widescreen.rs); the panel
     /// layer; and the interface pass's pixels (`columns.of` × 480, 0xAARRGGBB, alpha where the
     /// game wrote) drawn at the window's resolution over it (render scale, render/renderer.rs).
-    /// And the letters the window draws again over it all (render/fonts.rs).
-    Texture(SharedTexture, u64, Columns, Option<Layer>, Option<Vec<u32>>, Arc<Shown>),
+    /// And the letters the window draws again over it all (render/fonts.rs), and the frame behind it.
+    Texture(SharedTexture, u64, Columns, Option<Layer>, Option<Vec<u32>>, Arc<Shown>, Option<Behind>),
     /// The original hardware look's frame (render/original_look.rs): the texture, its frame number
     /// and columns, its pixels enlarged as the `Picture`'s are, not smoothed.
     Original(SharedTexture, u64, Columns),
@@ -175,8 +175,27 @@ pub struct Columns {
 
 /// A Metal texture handed between threads. Metal objects may be used from any thread (Apple's
 /// documentation); the bindings don't mark them so.
+#[derive(Clone)]
 pub struct SharedTexture(pub Retained<ProtocolObject<dyn MTLTexture>>);
 unsafe impl Send for SharedTexture {}
+
+/// An earlier, wider frame of the Direct3D path the window draws behind a narrower one, where
+/// black bars would be: the location's behind the inventory (render/renderer.rs,
+/// `behind_inventory`). Its texture, frame number and columns, as `Frame::Texture`'s.
+#[derive(Clone)]
+pub struct Behind {
+    pub texture: SharedTexture,
+    pub frame: u64,
+    pub columns: Columns,
+}
+
+/// The frame behind the last one `submit_texture` handed over, for `save_shown`.
+static SHOWN_BEHIND: Mutex<Option<Behind>> = Mutex::new(None);
+
+/// The frame the window draws behind the last one handed over, if any.
+pub fn shown_behind() -> Option<Behind> {
+    SHOWN_BEHIND.lock().unwrap().clone()
+}
 
 /// The window's layer handed to the presenter thread. A CAMetalLayer's drawables may be taken
 /// and presented from any thread (Apple's documentation); the main thread only sets its size.
@@ -1133,9 +1152,11 @@ pub fn shown_layer_waiting(frame_width: usize) -> bool {
     SHOWN_LAYER.lock().unwrap().as_ref().is_some_and(|l| l.frame_width == frame_width)
 }
 
-/// `letters`: the pixel fonts' letters the window draws again (render/fonts.rs).
-pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: u64, columns: Columns, interface: Option<Vec<u32>>, letters: Arc<Shown>) {
+/// `letters`: the pixel fonts' letters the window draws again (render/fonts.rs). `behind`: the
+/// frame drawn behind this one.
+pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: u64, columns: Columns, interface: Option<Vec<u32>>, letters: Arc<Shown>, behind: Option<Behind>) {
     *LAST.lock().unwrap() = None;
+    *SHOWN_BEHIND.lock().unwrap() = behind.clone();
     let layer = NEXT_LAYER.lock().unwrap().take();
     // Its pixels only for a picture of the frame: --save-screens, F2, F3 (with the interface on
     // the GPU it has none).
@@ -1145,7 +1166,7 @@ pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: 
         Some((FadePicture::Frame(t), alpha)) => Some((SharedTexture(t.0.clone()), *alpha)),
         _ => None,
     };
-    *FRAME.lock().unwrap() = Some((Frame::Texture(SharedTexture(texture), frame, columns, layer, interface, letters), fade, dark(), holding()));
+    *FRAME.lock().unwrap() = Some((Frame::Texture(SharedTexture(texture), frame, columns, layer, interface, letters, behind), fade, dark(), holding()));
     wake_presenter();
 }
 
@@ -1243,6 +1264,7 @@ pub fn render_shown_with(texture: &ProtocolObject<dyn MTLTexture>, columns: Colu
             *gpu.layer_letters.borrow_mut() = Some((l.letters.clone(), l.order));
             l.width
         });
+        *gpu.behind.borrow_mut() = shown_behind();
         gpu.render_offscreen_overlay(width, height, columns.width, layer, None, Some((texture, columns.of)), interface, letters, false, fade, dark)
     })
 }
@@ -1440,6 +1462,8 @@ pub struct Gpu {
     /// The letters of the panel layer uploaded last (`upload_layer`), drawn over it.
     /// and its place in the drawing order (`Layer::order`).
     layer_letters: std::cell::RefCell<Option<(Arc<Shown>, u64)>>,
+    /// The frame `draw` puts behind the next one it draws, which takes it.
+    behind: std::cell::RefCell<Option<Behind>>,
     /// The frame's panel layer has no pixels (`Layer::pixels`): only its letters are drawn.
     layer_empty: std::cell::Cell<bool>,
     /// The pictures drawn again (`picture_quads`): the pipeline (blended) and their textures.
@@ -1684,7 +1708,7 @@ impl Gpu {
         let texture = Self::texture(&device, MTLPixelFormat::B5G6R5Unorm, MTLTextureUsage::ShaderRead)?;
         let layer_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
         let interface_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
-        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, texture, layer, layer_textures, interface_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default(), fade, fade_texture, dark, text, atlas: Default::default(), layer_letters: Default::default(), layer_empty: Default::default(), picture, portraits: Default::default() })
+        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, texture, layer, layer_textures, interface_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default(), fade, fade_texture, dark, text, atlas: Default::default(), layer_letters: Default::default(), behind: Default::default(), layer_empty: Default::default(), picture, portraits: Default::default() })
     }
 
     /// A WIDEST × 480 texture in memory the CPU can also read and write (Apple GPUs share it).
@@ -1760,6 +1784,12 @@ impl Gpu {
             return self.draw_video(target, columns, video);
         }
         let (x, y, w, h) = fit_picture(columns.width as u32, target.width() as u32, target.height() as u32);
+        // The wider frame behind it, where it reaches past this one at the same height (not in a
+        // target of this one's own shape, such as a window or a save's picture).
+        let behind = self.behind.borrow_mut().take().filter(|b| finished.is_some() && !original && b.columns.width > columns.width).and_then(|b| {
+            let place = fit_picture(b.columns.width as u32, target.width() as u32, target.height() as u32);
+            (place.1 == y && place.3 == h && place.2 > w).then_some((b, place))
+        });
         // The whole number each game pixel is blown up by before the edges are smoothed, and the
         // share of the texture's width the frame uses (the shaders' `Params`).
         // The original hardware look's pixels are smaller than the game's at a raised resolution.
@@ -1777,7 +1807,7 @@ impl Gpu {
         }
         let commands = self.queue.commandBuffer()?;
         // The newest of the textures read: the game's queue signals them in order.
-        let newest = finished.map(|(_, n)| n).max(fade.and_then(|(_, t)| t).map(|(_, n, _)| n));
+        let newest = finished.map(|(_, n)| n).max(fade.and_then(|(_, t)| t).map(|(_, n, _)| n)).max(behind.as_ref().map(|(b, _)| b.frame));
         if let (Some(frame), Ok(metal)) = (newest, metal()) {
             commands.encodeWaitForEvent_value(ProtocolObject::from_ref(&*metal.ready), frame);
         }
@@ -1792,6 +1822,24 @@ impl Gpu {
             Some(_) if !original => &self.smooth,
             _ => &self.pipeline,
         });
+        if let Some((b, (x, y, w, h))) = &behind {
+            // Drawn as the frame itself is: made by the same path at the same height.
+            let share = b.columns.width as f32 / b.columns.of as f32;
+            let smaller = crate::render::scale::bicubic() && (b.texture.0.height() as u32) < *h;
+            let params = if smaller { [share, crate::render::scale::filter_c()] } else { [prescale, share] };
+            encoder.setRenderPipelineState(if smaller { &self.upscale_filter } else { &self.smooth });
+            encoder.setViewport(MTLViewport { originX: *x as f64, originY: *y as f64, width: *w as f64, height: *h as f64, znear: 0.0, zfar: 1.0 });
+            // SAFETY: as below, with the texture of the frame behind.
+            unsafe {
+                encoder.setFragmentTexture_atIndex(Some(&*b.texture.0), 0);
+                encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), 8, 0);
+                encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+            }
+            encoder.setRenderPipelineState(match finished {
+                Some(_) if upscaled => &self.upscale_filter,
+                _ => &self.smooth,
+            });
+        }
         encoder.setViewport(MTLViewport { originX: x as f64, originY: y as f64, width: w as f64, height: h as f64, znear: 0.0, zfar: 1.0 });
         // SAFETY: texture index 0 is the shader's `picture`, buffer 0 its `Params` (8 bytes);
         // 3 vertices make the triangle.
@@ -2629,12 +2677,16 @@ impl Presenter {
             return false;
         }
         let original = matches!(frame, Frame::Original(..));
+        *self.gpu.behind.borrow_mut() = match &frame {
+            Frame::Texture(.., behind) => behind.clone(),
+            _ => None,
+        };
         let (finished, columns, layer, interface, video, letters) = match frame {
             Frame::Picture(picture, width, layer, video, shown) => {
                 self.gpu.upload_sized(&picture, width);
                 (None, Columns { width, of: crate::game::widescreen::WIDEST as usize }, layer, None, video, shown)
             }
-            Frame::Texture(t, n, columns, layer, interface, letters) => (Some((t.0, n)), columns, layer, interface, None, Some(letters)),
+            Frame::Texture(t, n, columns, layer, interface, letters, _) => (Some((t.0, n)), columns, layer, interface, None, Some(letters)),
             Frame::Original(t, n, columns) => (Some((t.0, n)), columns, None, None, None, None),
         };
         let interface = interface.map(|pixels| self.gpu.upload_interface(&pixels)).is_some();
