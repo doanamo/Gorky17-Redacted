@@ -39,7 +39,7 @@
 //! counter or the tick count), the burning ground's grid (fixed cells, frames by tick), the
 //! lightning (new random bolts each tick), effects that grow by an integer counter (and the
 //! enemies' growing beam: a new jittered point each tick), and anything whose value jumps (more
-//! than JUMP units in a tick: spawned, reused).
+//! than `characters::jump` units in a tick: spawned, reused).
 //! `--no-smooth-projectiles` turns all of this off (the original). With `--log-camera`, a line per drawing:
 //! the objects and places blended.
 
@@ -51,8 +51,9 @@ use bridge::{Flow, Place, Var, place};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
-/// A larger move in one tick is a jump (a new effect at a reused place), not motion. The fastest
-/// projectiles move about 10 units a tick (the rocket 8.3).
+/// A larger move in one tick on the screen (pixels) is a jump, not motion. In the world the limit is the
+/// characters' (`characters::jump`, by the location's scale): a new effect at a reused place. The fastest
+/// projectiles move about 10 units a tick (the rocket 8.3) at a scale of 1.
 const JUMP: f32 = 64.0;
 /// A larger turn in one tick is not blended.
 const TURN: f32 = 2.0;
@@ -63,7 +64,7 @@ const MOST_PARTICLES: u32 = 4096;
 /// What a value is, for blending.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Value {
-    /// x, y, z (three floats): a jump of more than JUMP is not blended.
+    /// x, y, z (three floats): a jump of more than `characters::jump` is not blended.
     Point,
     /// A float such as a size or an alpha.
     Scalar,
@@ -193,14 +194,15 @@ fn blend(kinds: &[Value], previous: &[f32], current: &[f32], fraction: f32) -> [
     v
 }
 
-/// True if the values moved too far in one tick to be motion (or are not numbers).
-fn jumped(kinds: &[Value], previous: &[f32], current: &[f32]) -> bool {
+/// True if the values moved too far in one tick to be motion (a point more than `far`), or are not numbers.
+fn jumped(kinds: &[Value], previous: &[f32], current: &[f32], far: f32) -> bool {
     let mut i = 0;
     for &k in kinds {
         for j in i..i + k.width() {
             let d = (current[j] - previous[j]).abs();
             let bad = match k {
-                Value::Point | Value::Pixels => !(d <= JUMP),
+                Value::Point => !(d <= far),
+                Value::Pixels => !(d <= JUMP),
                 Value::Spin => !(d <= TURN),
                 Value::Angle | Value::Scalar | Value::Staged => !d.is_finite(),
                 Value::Stage => d != 0.0,
@@ -260,7 +262,7 @@ fn track(key: Place, kinds: &[Value], now: &[f32], tick: u32, fraction: f32) -> 
             t.current = fresh;
         }
         t.tick = tick;
-        if jumped(kinds, &t.previous[..n], &t.current[..n]) {
+        if jumped(kinds, &t.previous[..n], &t.current[..n], super::characters::jump()) {
             t.previous = t.current;
         }
         blend(kinds, &t.previous[..n], &t.current[..n], fraction)
@@ -448,7 +450,7 @@ pub fn after_draw() {
 
 #[cfg(test)]
 mod tests {
-    use super::{blend, jumped, Value};
+    use super::{JUMP, Value, blend, jumped};
 
     #[test]
     fn blends_points_angles_and_pixels() {
@@ -459,9 +461,9 @@ mod tests {
         assert_eq!(&blend(&k, &a, &b, 1.0)[..4], &b);
         assert_eq!(&blend(&k, &a, &b, f32::NAN)[..4], &b);
         assert_eq!(&blend(&k, &a, &b, 0.0)[..4], &a);
-        assert!(!jumped(&k, &a, &b));
-        assert!(jumped(&k, &a, &[400.0, -50.0, 0.0, 1.0]));
-        assert!(jumped(&k, &a, &[f32::NAN, 0.0, 0.0, 1.0]));
+        assert!(!jumped(&k, &a, &b, JUMP));
+        assert!(jumped(&k, &a, &[400.0, -50.0, 0.0, 1.0], JUMP));
+        assert!(jumped(&k, &a, &[f32::NAN, 0.0, 0.0, 1.0], JUMP));
         // An angle across the turn: the shorter way.
         let half = blend(&[Value::Angle], &[6.2], &[0.1], 0.5)[0];
         assert!((half - 6.2 - (0.1 + std::f32::consts::TAU - 6.2) / 2.0).abs() < 1e-4);
@@ -469,9 +471,9 @@ mod tests {
         // A message's colour fading to 0, then its alpha at 1 in the next stage: not blended
         // (the blend would show the text nearly transparent for a tick).
         let staged = [Value::Staged, Value::Stage];
-        assert!(jumped(&staged, &[0.03, 2.0], &[1.0, 3.0]));
-        assert!(!jumped(&staged, &[0.5, 2.0], &[0.4, 2.0]));
-        assert!(jumped(&[Value::Spin], &[0.0], &[3.0]));
-        assert!(!jumped(&[Value::Spin], &[0.0], &[0.5]));
+        assert!(jumped(&staged, &[0.03, 2.0], &[1.0, 3.0], JUMP));
+        assert!(!jumped(&staged, &[0.5, 2.0], &[0.4, 2.0], JUMP));
+        assert!(jumped(&[Value::Spin], &[0.0], &[3.0], JUMP));
+        assert!(!jumped(&[Value::Spin], &[0.0], &[0.5], JUMP));
     }
 }

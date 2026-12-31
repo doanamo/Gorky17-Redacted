@@ -15,7 +15,7 @@
 //! the blend of where the last two ticks left them, by the game's fraction (the angle the
 //! shorter way round); after the drawing the tick's values are put back (unless the drawing
 //! changed them itself), so the game's decisions see the original's state. Not blended: a move
-//! of more than JUMP units or a turn of more than TURN radians in one tick (a character placed
+//! of more than `jump` units or a turn of more than TURN radians in one tick (a character placed
 //! somewhere), values changed outside a tick. Several ticks between drawings (a slow frame, up
 //! to MAX_GAP): the move over them is spread evenly (`after_gap`), so the blend goes on.
 //!
@@ -53,7 +53,8 @@ pub fn walker() -> Option<WorldObject> {
     ACTIVE_HERO.get().filter(|_| BATTLE_RUNNING.get() == 0).map(Hero::object)
 }
 
-/// A larger move in one tick is a jump, not walking (walking moves about 5 units a tick).
+/// A larger move in one tick is a jump, not walking (walking moves about 5 units a tick), where a
+/// location's scale is 1 or less.
 const JUMP: f32 = 64.0;
 /// A larger turn in one tick is not blended (turning moves about 0.1 radians a tick).
 const TURN: f32 = 1.5;
@@ -63,6 +64,13 @@ const UNDER_WAY: f32 = 0.7;
 
 /// Most ticks between two drawings that are still taken as one slow stretch of walking.
 pub const MAX_GAP: u32 = 8;
+
+/// The longest move in one tick that isn't a jump, in the location's units: on the largest maps
+/// (`WALK_SCALE` 7.83 in `04__city_mfd`) a walk's step onto a square is
+/// longer than `JUMP`.
+pub fn jump() -> f32 {
+    JUMP * WALK_SCALE.get().max(1.0)
+}
 
 #[derive(Clone, Copy)]
 struct Track {
@@ -125,7 +133,7 @@ fn blend(previous: [f32; 4], current: [f32; 4], fraction: f32) -> [f32; 4] {
 /// The values a tick before `now`, when `gap` ticks passed since `old` was seen (drawings
 /// skipped them: a slow frame): the move spread evenly, so the blend goes on from where the
 /// last drawing left off. Without it the character showed the new values at once and then stood
-/// still until the next tick (a turning enemy stuttered). A move of more than JUMP or TURN over
+/// still until the next tick (a turning enemy stuttered). A move of more than `jump` or TURN over
 /// the whole gap is a placement: no blend.
 fn after_gap(old: [f32; 4], now: [f32; 4], gap: u32) -> [f32; 4] {
     if jumped(old, now) {
@@ -141,7 +149,7 @@ fn after_gap(old: [f32; 4], now: [f32; 4], gap: u32) -> [f32; 4] {
 }
 
 fn jumped(previous: [f32; 4], current: [f32; 4]) -> bool {
-    (0..3).any(|i| (current[i] - previous[i]).abs() > JUMP) || turn(previous[3], current[3]).abs() > TURN
+    (0..3).any(|i| (current[i] - previous[i]).abs() > jump()) || turn(previous[3], current[3]).abs() > TURN
 }
 
 /// Before the location's drawing: tracks every character and, with `blend`, sets the values
@@ -169,7 +177,7 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
                 let mut corner = false;
                 if walker && crate::state().planted_feet {
                     // One placed elsewhere faces there at once.
-                    if tracks.get(&here).is_some_and(|t| (0..3).any(|i| (now[i] - t.current[i]).abs() > JUMP)) {
+                    if tracks.get(&here).is_some_and(|t| (0..3).any(|i| (now[i] - t.current[i]).abs() > jump())) {
                         BEHIND.with(|behind| behind.borrow_mut().remove(&here));
                     }
                     let step = character.walk_speed().get() * WALK_SCALE.get() * walk_speed::share();
@@ -194,7 +202,7 @@ pub fn before_draw(tick: u32, fraction: f32, blend_now: bool) {
                     let (eased, places) = PLACES.with(|places| {
                         let mut places = places.borrow_mut();
                         let places = places.entry(here).or_insert_with(|| Places::new(tick, place));
-                        (places.eased(tick, place, walk_ease::walks(character), (JUMP, MAX_GAP)), *places)
+                        (places.eased(tick, place, walk_ease::walks(character), (jump(), MAX_GAP)), *places)
                     });
                     now[..3].copy_from_slice(&eased);
                     if crate::state().planted_feet {

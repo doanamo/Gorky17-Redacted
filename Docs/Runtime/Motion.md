@@ -127,7 +127,11 @@ own pose blending already is. Player view and switches: `Features.md`.
 ## Characters between ticks
 - **Original:** characters (battles included) and ground items move only on ticks (about 5 units a tick walking; units ≈
   map pixels); poses are blended, positions and facing are not.
-- **Port:** position and angle (shorter way round) are blended; a big move or turn in one tick is a placement. After
+- **A location has its own scale** (`WALK_SCALE`, `MODEL_SCALE` in step with it; read from its file): 0.24 in
+  the museum guard's battle, 7.83 in `04__city_mfd`, where a hero walks 36 to 41 units a tick and nearly 80 onto a square.
+  Any limit in world units has to go by it.
+- **Port:** position and angle (shorter way round) are blended; a big move or turn in one tick is a placement (64 units,
+  times the location's scale where that is over 1: `characters::jump`, for projectiles and effects too). After
   slow frames (2–8 ticks) the move is spread over the gap; this is covered by a unit test only, and camera and effects
   still restart their tracks after a gap.
 - **A held character** (the Cutter Pill lifts its target on its claw, the Hornet on its sting): the holder's draw state
