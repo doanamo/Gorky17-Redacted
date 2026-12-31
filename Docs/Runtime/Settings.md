@@ -182,13 +182,12 @@
 - **The Upscaler tab** (`upscaler.rs`, and `settings::upscaler`, which it shares with the runtime) opens with an explanation for
   players (`upscaler.txt`). It calls the drawing's own enlarging (`filter` and others, in the Display tab only) the first pass, the
   neural upscaler ("Upscaled by a model instead" in `Runtime/Direct3D.md`) the second, and what they enlarge assets. How many are upscaled is told
-  from the cache's file names against its list, `Saves/Cache/Assets.txt`. A hidden run of the game (`--neural-upscaler-cache list`) writes that
-  list when the tab is first shown without one that fits the settings. "Upscale everything now" starts the same run with
-  `fill`. Its time is estimated from the tiles left, the model's times on an M6 (`MODELS`) and this computer's pace,
-  which the run measures; while it runs, more and more from its own pace. The run ends with the launcher or Play, by a pipe to
+  from the cache's file names against the list that comes with the port (`Data/upscaler_assets.txt`), so opening the tab starts nothing. "Upscale everything now"
+  starts a hidden run of the game's program (`--neural-upscaler-cache fill`). Its time is estimated from the tiles left, the model's times on an M6 (`MODELS`) and
+  this computer's speed, which the first such run measures (`Saves/Cache/Speed.txt`); while it runs, more and more from its own pace. The run ends when the
+  game or a replay is started and with the launcher, by a pipe to
   its standard input (`--quit-with-input`), so a launcher that crashes leaves none behind; what is done is kept, and its output is in
-  `Saves/Logs/Upscaler.txt`. With another model or precision chosen, the tab tells how much of the cache is of no use now and suggests deleting it. Delete cache removes the originals too, but not the list;
-  the game makes them again at its next start.
+  `Saves/Logs/Upscaler.txt`. With another model or precision chosen, the tab tells how much of the cache is of no use now and suggests deleting it.
 - **Replays:** `Replays/` newest first, each with its `picture.bmp` (a blank "No screenshot" of the same size when it
   has none), level, recording time, the game build that recorded it (`built`, `commit` and `port-version`, when the
   replay has them) and a turn to start at: Play restores that turn and hands the battle over

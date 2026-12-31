@@ -671,22 +671,18 @@ impl Launcher {
         }
     }
 
-    /// Starts a hidden run of the game that lists or makes the neural upscaler's pictures.
-    fn start_upscaler(&mut self, task: upscaler::Task) {
-        let started = self.check_game().and_then(|_| self.upscaler.start(task, &self.program, &self.root, self.trial.as_deref()));
+    /// Starts making the neural upscaler's missing pictures (a hidden run of the game's program).
+    fn start_upscaler(&mut self) {
+        let started = self.check_game().and_then(|_| self.upscaler.start(&self.program, &self.root, self.trial.as_deref()));
         self.status = started.err().map(|e| (e, true));
     }
 
     /// Follows that run, whatever tab is shown.
     fn poll_upscaler(&mut self, ctx: &egui::Context) {
-        if let Some((task, result)) = self.upscaler.poll() {
-            self.status = match (task, result) {
-                (_, Err(e)) => Some((e, true)),
-                (upscaler::Task::Fill, Ok(())) => Some(("All chosen assets are upscaled.".into(), false)),
-                (upscaler::Task::List, Ok(())) => return,
-            };
+        if let Some(result) = self.upscaler.poll() {
+            self.status = Some(result.map_or_else(|e| (e, true), |()| ("All chosen assets are upscaled.".into(), false)));
         }
-        if self.upscaler.task().is_some() {
+        if self.upscaler.runs() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
@@ -715,10 +711,9 @@ impl Launcher {
         let kinds = settings::upscaler::Kind::ALL;
         for kind in kinds {
             self.named_ui(ui, skin, &[kind.setting()]);
-            if let Some(count) = counts.map(|c| c[kind as usize]) {
-                ui.label(if is_on { format!("{} of {} assets upscaled ({})", count.done, count.all, upscaler::percent(count.done, count.all)) } else { format!("{} assets", count.all) });
-                ui.add_space(8.0);
-            }
+            let count = counts[kind as usize];
+            ui.label(if is_on { format!("{} of {} assets upscaled ({})", count.done, count.all, upscaler::percent(count.done, count.all)) } else { format!("{} assets", count.all) });
+            ui.add_space(8.0);
         }
 
         heading(ui, "While you play");
@@ -726,53 +721,34 @@ impl Launcher {
     }
 
     /// How much of it is made, where it is kept, and the buttons that make the rest or delete it.
-    fn cache_ui(&mut self, ui: &mut egui::Ui, skin: &Skin, is_on: bool, counts: Option<[settings::upscaler::Count; settings::upscaler::Kind::ALL.len()]>, size: u64) {
-        let task = self.upscaler.task();
+    fn cache_ui(&mut self, ui: &mut egui::Ui, skin: &Skin, is_on: bool, counts: upscaler::Counts, size: u64) {
+        let runs = self.upscaler.runs();
         let wanted = settings::upscaler::Kind::ALL.into_iter().filter(|k| k.wanted(|s| self.document.get(s) == "true"));
-        let total = counts.map(|counts| wanted.fold(settings::upscaler::Count::default(), |sum, kind| {
+        let total = wanted.fold(settings::upscaler::Count::default(), |sum, kind| {
             let count = counts[kind as usize];
             settings::upscaler::Count { done: sum.done + count.done, all: sum.all + count.all, left: sum.left + count.left }
-        }));
-        match total {
-            None if task.is_some() => {
-                ui.label("Going through the game to count its assets…");
-                skin::progress_bar(ui, Some(skin), self.upscaler.listed());
-            }
-            None => {
-                ui.horizontal(|ui| {
-                    ui.label("The game's assets have not been counted yet.");
-                    if skin.button(ui, "Count").on_hover_text("Goes through the game without showing it").clicked() {
-                        self.start_upscaler(upscaler::Task::List);
-                    }
-                });
-                // The first look at the tab counts them by itself.
-                if self.check_game().is_ok() && self.upscaler.wants_list() {
-                    self.start_upscaler(upscaler::Task::List);
-                }
-            }
-            Some(total) if is_on => {
-                skin::progress_bar(ui, Some(skin), upscaler::part(total.done, total.all));
-                ui.label(match total.all - total.done {
-                    0 => format!("All {} assets chosen below are upscaled.", total.all),
-                    _ if task == Some(upscaler::Task::Fill) => format!("{} of the {} assets chosen below are upscaled: {} left.", total.done, total.all, upscaler::time(self.upscaler.time_left(total.left))),
-                    _ => format!("{} of the {} assets chosen below are upscaled. Doing the rest now takes {}.", total.done, total.all, upscaler::time(total.left)),
-                });
-            }
-            Some(total) => {
-                ui.label(format!("The neural upscaler is off. It would upscale {} assets of the kinds chosen below.", total.all));
-            }
+        });
+        if is_on {
+            skin::progress_bar(ui, Some(skin), upscaler::part(total.done, total.all));
+            ui.label(match total.all - total.done {
+                0 => format!("All {} assets chosen below are upscaled.", total.all),
+                _ if runs => format!("{} of the {} assets chosen below are upscaled: {} left.", total.done, total.all, upscaler::time(self.upscaler.time_left(total.left))),
+                _ => format!("{} of the {} assets chosen below are upscaled. Doing the rest now takes {}.", total.done, total.all, upscaler::time(total.left)),
+            });
+        } else {
+            ui.label(format!("The neural upscaler is off. It would upscale {} assets of the kinds chosen below.", total.all));
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if task == Some(upscaler::Task::Fill) {
+            if runs {
                 if skin.button(ui, "Stop").on_hover_text("What is done is kept").clicked() {
                     self.upscaler.stop();
                 }
             } else {
-                let missing = total.is_none_or(|t| t.done < t.all);
+                let missing = total.done < total.all;
                 let hint = "Upscales every asset that is missing, in the background. It uses the graphics chip or the processor fully meanwhile. Starting the game or closing the launcher stops it; what is done is kept, and it goes on from there the next time.";
-                if skin.enabled_button(ui, is_on && missing && task.is_none(), "Upscale everything now").on_hover_text(hint).clicked() {
-                    self.start_upscaler(upscaler::Task::Fill);
+                if skin.enabled_button(ui, is_on && missing, "Upscale everything now").on_hover_text(hint).clicked() {
+                    self.start_upscaler();
                 }
             }
             if self.deleting_cache {
@@ -788,7 +764,7 @@ impl Launcher {
                 if skin.button(ui, "Cancel").clicked() {
                     self.deleting_cache = false;
                 }
-            } else if skin.enabled_button(ui, size > 0 && task.is_none(), "Delete cache").on_hover_text("Deletes the assets of every model (asks first). They can be made again.").clicked() {
+            } else if skin.enabled_button(ui, size > 0 && !runs, "Delete cache").on_hover_text("Deletes the assets of every model (asks first). They can be made again.").clicked() {
                 self.deleting_cache = true;
             }
             if skin.button(ui, "Open folder").on_hover_text("Shows the cache in the system's file manager").clicked()

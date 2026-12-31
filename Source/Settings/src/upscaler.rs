@@ -6,11 +6,14 @@
 //! picture (its stem: a name, its size and a hash of its colours), the model and the precision, so
 //! whether a picture is done can be told from the names alone, and every model's lie side by side.
 //!
-//! **The list** (`List`) is written there by a run of the game that goes through all its locations
-//! (`--neural-upscaler-cache`), so the launcher can tell how much is done.
+//! **The list** (`listed`) of every picture there is to make comes with the port, as the game's files never change:
+//! `Data/upscaler_assets.txt`, written by `Tools/Analysis/Scripts/UpscalerAssets.py`. It holds names, sizes and hashes, nothing of the pictures
+//! themselves: those are read from the player's own game. It tells what is to be made and how much that is, not when: the game goes by
+//! where the party is, the launcher makes them one after the other.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 /// A model to choose with `neural-upscaler-model`.
 pub struct Model {
@@ -78,10 +81,6 @@ impl Kind {
     }
 }
 
-/// The cache's folder for the locations' own pictures, kept to be upscaled before the player gets there, and their files' extension.
-pub const ORIGINALS: &str = "Originals";
-pub const ORIGINAL: &str = "g17o";
-
 /// The cache in the `saves` folder.
 pub fn folder(saves: &Path) -> PathBuf {
     saves.join("Cache")
@@ -109,8 +108,6 @@ pub fn same(file: &Path) -> Option<PathBuf> {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Picture {
     pub kind: Kind,
-    /// The location it is made in; empty for the pictures no location is needed for.
-    pub location: String,
     pub stem: String,
     /// The tiles it takes, how many of them are the same as one of a picture before it in the list, and their side.
     pub tiles: usize,
@@ -118,6 +115,8 @@ pub struct Picture {
     pub side: usize,
     /// The setting that has something drawn anew in its place (one of `REMADE`): with it on, this one isn't made.
     pub remade: Option<&'static str>,
+    /// Where the game has it at all: the settings its colours depend on, `!` before one that is off, and the release's language (`language:pl`).
+    only: Vec<&'static str>,
 }
 
 /// The settings that have pictures of the game drawn anew.
@@ -126,62 +125,45 @@ pub const REMADE: [&str; 5] = ["upscale-portraits", "detailed-item-icons", "deta
 /// The setting that has what is the same as something made before taken from there: tiles (`Picture::repeated`) and whole maps (`same`).
 pub const REUSE: &str = "neural-upscaler-reuse";
 
-/// Every picture there is to make.
-#[derive(Clone, PartialEq, Debug, Default)]
-pub struct List {
-    /// What the pictures were made from (`made_from`): of anything else the list is out of date.
-    pub of: String,
-    /// How long this computer's GPU takes against `Model::tile`; 0: not measured.
-    pub pace: f64,
-    pub pictures: Vec<Picture>,
+/// A line of the list: kind, stem, tiles, repeated, side, remade, only.
+fn picture(line: &'static str) -> Option<Picture> {
+    let mut fields = line.split('\t');
+    let folder = fields.next()?;
+    let kind = Kind::ALL.into_iter().find(|k| k.folder() == folder)?;
+    let stem = fields.next()?.to_string();
+    let mut number = || fields.next()?.parse::<usize>().ok();
+    let (tiles, repeated, side) = (number()?, number()?, number()?);
+    let (remade, only) = (fields.next()?, fields.next()?);
+    Some(Picture { kind, stem, tiles, repeated, side, remade: REMADE.into_iter().find(|s| *s == remade), only: only.split_whitespace().collect() })
 }
 
-/// The settings the pictures' colours depend on.
+/// Every picture there is to make of the game in `language` (release.rs), `on` telling each setting's value.
+pub fn listed(language: Option<&str>, on: impl Fn(&str) -> bool) -> impl Iterator<Item = &'static Picture> {
+    static ALL: LazyLock<Vec<Picture>> = LazyLock::new(|| include_str!("../../../Data/upscaler_assets.txt").lines().filter_map(picture).collect());
+    let holds = move |only: &&'static str| match (only.strip_prefix("language:"), only.strip_prefix('!')) {
+        (Some(name), _) => language == Some(name),
+        (_, Some(setting)) => !on(setting),
+        _ => on(only),
+    };
+    ALL.iter().filter(move |p| p.only.iter().all(&holds))
+}
+
+fn speed_file(cache: &Path) -> PathBuf {
+    cache.join("Speed.txt")
+}
+
+/// How long this computer's GPU takes against `Model::tile`, if a run that made pictures measured it (`write_speed`).
+pub fn speed(cache: &Path) -> Option<f64> {
+    std::fs::read_to_string(speed_file(cache)).ok()?.trim().parse().ok().filter(|s: &f64| s.is_finite() && *s > 0.0)
+}
+
+pub fn write_speed(cache: &Path, speed: f64) -> std::io::Result<()> {
+    std::fs::create_dir_all(cache)?;
+    std::fs::write(speed_file(cache), speed.to_string())
+}
+
+/// The settings the pictures' colours depend on (`Picture::only`).
 pub const COLOURS: [&str; 3] = ["full-colour", "deblock-scenery", "smooth-mcfadden-shirt"];
-
-/// What `List::of` says for the game in the folder `game`, `on` telling each setting's value: `COLOURS`, and the number of the way they are listed.
-pub fn made_from(game: &Path, on: impl Fn(&str) -> bool) -> String {
-    let game = std::fs::canonicalize(game).unwrap_or_else(|_| game.to_path_buf());
-    let colours = COLOURS.map(|s| on(s).to_string()).join(" ");
-    format!("10 {colours} {}", game.display())
-}
-
-impl List {
-    fn path(cache: &Path) -> PathBuf {
-        cache.join("Assets.txt")
-    }
-
-    /// The list in the `cache`; none before one was written.
-    pub fn read(cache: &Path) -> Option<List> {
-        let text = std::fs::read_to_string(List::path(cache)).ok()?;
-        let mut lines = text.lines();
-        let of = lines.next()?.to_string();
-        let pace = lines.next()?.split(' ').next()?.parse().ok()?;
-        let picture = |line: &str| {
-            let mut fields = line.split('\t');
-            let folder = fields.next()?;
-            let kind = Kind::ALL.into_iter().find(|k| k.folder() == folder)?;
-            let mut text = || fields.next().map(String::from);
-            let (location, stem) = (text()?, text()?);
-            let mut number = || text()?.parse::<usize>().ok();
-            let (tiles, repeated, side, remade) = (number()?, number()?, number()?, text()?);
-            Some(Picture { kind, location, stem, tiles, repeated, side, remade: REMADE.into_iter().find(|s| *s == remade) })
-        };
-        Some(List { of, pace, pictures: lines.map(picture).collect::<Option<_>>()? })
-    }
-
-    /// Writes it (a temporary file renamed over it, so it is read whole).
-    pub fn write(&self, cache: &Path) -> std::io::Result<()> {
-        let mut text = format!("{}\n{}\n", self.of, self.pace);
-        for p in &self.pictures {
-            text += &format!("{}\t{}\t{}\t{}\t{}\t{}\t{}\n", p.kind.folder(), p.location, p.stem, p.tiles, p.repeated, p.side, p.remade.unwrap_or_default());
-        }
-        std::fs::create_dir_all(cache)?;
-        let temporary = cache.join("Assets.new");
-        std::fs::write(&temporary, text)?;
-        std::fs::rename(&temporary, List::path(cache))
-    }
-}
 
 /// How the pictures are made: the settings' values.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -199,34 +181,34 @@ pub struct Count {
     pub left: f64,
 }
 
-/// Every kind's count (in `Kind::ALL`'s order), by the files in the `cache`, `on` telling each setting's value (`Picture::remade`).
-pub fn count(cache: &Path, list: &List, way: Way, on: impl Fn(&str) -> bool) -> [Count; Kind::ALL.len()] {
+/// Every kind's count (in `Kind::ALL`'s order), of the `list` by the files in the `cache`, `on` telling each setting's value (`Picture::remade`).
+pub fn count<'a>(cache: &Path, list: impl Iterator<Item = &'a Picture>, way: Way, on: impl Fn(&str) -> bool) -> [Count; Kind::ALL.len()] {
     let there = Kind::ALL.map(|kind| {
         let files = std::fs::read_dir(cache.join(kind.folder())).into_iter().flatten().flatten();
         files.map(|f| f.file_name().to_string_lossy().into_owned()).collect::<HashSet<_>>()
     });
     let tile = model(way.model).map_or(0.0, |m| m.tile[(way.precision == "full") as usize]);
-    let pace = Some(list.pace).filter(|p| *p > 0.0).unwrap_or(1.0);
+    let speed = speed(cache).unwrap_or(1.0);
     let reuse = on(REUSE);
     let mut counts = [Count::default(); Kind::ALL.len()];
-    for p in list.pictures.iter().filter(|p| !p.remade.is_some_and(&on)) {
+    for p in list.filter(|p| !p.remade.is_some_and(&on)) {
         let kind = p.kind as usize;
         counts[kind].all += 1;
         if there[kind].contains(&file_name(&p.stem, way.model, way.precision)) {
             counts[kind].done += 1;
         } else {
             let tiles = if reuse { p.tiles - p.repeated.min(p.tiles) } else { p.tiles };
-            counts[kind].left += tiles as f64 * tile * pace * (p.side * p.side) as f64 / (TILE * TILE) as f64 / 1e3;
+            counts[kind].left += tiles as f64 * tile * speed * (p.side * p.side) as f64 / (TILE * TILE) as f64 / 1e3;
         }
     }
     counts
 }
 
-/// The kept pictures' files in the `cache`, of every model and kind, the originals', and those a stopped run left half written.
+/// The kept pictures' files in the `cache`, of every model and kind, and those a stopped run left half written.
 fn kept(cache: &Path) -> impl Iterator<Item = std::fs::DirEntry> {
     let folders = std::fs::read_dir(cache).into_iter().flatten().flatten().map(|f| f.path());
     let files = folders.flat_map(|folder| std::fs::read_dir(folder).into_iter().flatten().flatten());
-    files.filter(|f| f.path().extension().is_some_and(|e| e == "g17p" || e == ORIGINAL || e == "part"))
+    files.filter(|f| f.path().extension().is_some_and(|e| e == "g17p" || e == "part"))
 }
 
 /// The bytes they take: all, and those made another `way` than now, which are of no use then.
@@ -234,12 +216,12 @@ pub fn size(cache: &Path, way: Way) -> (u64, u64) {
     let ending = file_name("", way.model, way.precision);
     kept(cache).fold((0, 0), |(all, unused), f| {
         let bytes = f.metadata().map_or(0, |m| m.len());
-        let used = f.file_name().to_string_lossy().ends_with(&ending) || f.path().extension().is_some_and(|e| e == ORIGINAL);
+        let used = f.file_name().to_string_lossy().ends_with(&ending);
         (all + bytes, if used { unused } else { unused + bytes })
     })
 }
 
-/// Deletes them all. The list stays: it is still right.
+/// Deletes them all.
 pub fn delete(cache: &Path) -> Result<(), String> {
     for file in kept(cache).map(|f| f.path()) {
         std::fs::remove_file(&file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -275,25 +257,34 @@ mod tests {
     fn what_is_done_is_counted() {
         let cache = std::env::temp_dir().join(format!("upscaler-count-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&cache);
-        let picture = |kind, stem: &str| Picture { kind, location: "01_port".into(), stem: stem.into(), tiles: 2, repeated: 1, side: TILE, remade: None };
-        let list = List { of: "game".into(), pace: 2.0, pictures: vec![picture(Kind::Backgrounds, "a"), picture(Kind::Backgrounds, "b"), picture(Kind::Portraits, "a"), Picture { remade: Some(REMADE[0]), ..picture(Kind::Portraits, "b") }] };
-        list.write(&cache).unwrap();
-        assert_eq!(List::read(&cache), Some(list.clone()));
+        let picture = |kind, stem: &str| Picture { kind, stem: stem.into(), tiles: 2, repeated: 1, side: TILE, remade: None, only: Vec::new() };
+        let list = [picture(Kind::Backgrounds, "a"), picture(Kind::Backgrounds, "b"), picture(Kind::Portraits, "a"), Picture { remade: Some(REMADE[0]), ..picture(Kind::Portraits, "b") }];
+        assert_eq!(speed(&cache), None);
+        write_speed(&cache, 2.0).unwrap();
         let done = file(&cache, Kind::Backgrounds, "a", "span", "half");
         std::fs::create_dir_all(done.parent().unwrap()).unwrap();
         std::fs::write(&done, b"1234").unwrap();
         let way = Way { model: "span", precision: "half" };
-        let counts = count(&cache, &list, way, |s| s == REMADE[0]);
+        let counts = count(&cache, list.iter(), way, |s| s == REMADE[0]);
         let full_way = Way { precision: "full", ..way };
-        let (full, bytes) = (count(&cache, &list, full_way, |_| false), (size(&cache, way), size(&cache, full_way)));
+        let (full, bytes) = (count(&cache, list.iter(), full_way, |_| false), (size(&cache, way), size(&cache, full_way)));
         delete(&cache).unwrap();
-        let reused = count(&cache, &list, way, |s| s == REUSE);
-        let (after, list_after) = (size(&cache, way), List::read(&cache));
+        let reused = count(&cache, list.iter(), way, |s| s == REUSE);
+        let after = size(&cache, way);
         std::fs::remove_dir_all(&cache).unwrap();
         assert_eq!((counts[0].done, counts[0].all, counts[3].done, counts[3].all), (1, 2, 0, 1));
         assert!((counts[0].left - 2.0 * 2.0 * MODELS[2].tile[0] / 1e3).abs() < 1e-9, "a picture of two tiles at half the speed");
         assert_eq!(reused[0].left, counts[0].left, "one tile of each of two pictures, as two of one");
         assert_eq!((full[0].done, full[3].all, bytes, after), (0, 2, ((4, 0), (4, 4)), (0, 0)));
-        assert_eq!(list_after, Some(list), "the list stays");
+    }
+
+    #[test]
+    fn the_list_is_read_whole() {
+        let lines = include_str!("../../../Data/upscaler_assets.txt").lines();
+        assert!(lines.clone().all(|line| picture(line).is_some_and(|p| (p.remade.is_some() == !line.split('\t').nth(5).unwrap().is_empty()) && p.side > 0)));
+        let known = |only: &&str| only.starts_with("language:") || crate::setting(only.trim_start_matches('!')).is_some();
+        assert!(lines.filter_map(picture).all(|p| p.only.iter().all(known)));
+        let count = |language, full: bool| listed(language, |s| s != "full-colour" || full).filter(|p| p.kind == Kind::Backgrounds).count();
+        assert!(count(Some("en"), true) > 0 && count(Some("en"), true) == count(None, false), "the same maps in other colours");
     }
 }

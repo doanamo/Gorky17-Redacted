@@ -109,19 +109,15 @@ fn smooth(p: &[[f32; 3]], w: usize, h: usize, rows: std::ops::Range<usize>) -> V
     out
 }
 
-/// Bands of rows deblocked side by side (a band is whole chroma blocks high, so no block
-/// spans two).
-const THREADS: usize = 4;
-
 /// Deblocks the picture `values` (`w` × `h`, 0xAARRGGBB, as the JPEG with `tables` decoded it)
-/// in place, opaque.
-pub fn deblock(values: &mut [u32], w: usize, h: usize, tables: &JpegTables) {
+/// in place, opaque, in `threads` bands of rows side by side (a band is whole chroma blocks high, so no block spans two).
+pub fn deblock(values: &mut [u32], w: usize, h: usize, tables: &JpegTables, threads: usize) {
     if w == 0 || h == 0 || values.len() != w * h {
         return;
     }
     let decoded: Vec<[f32; 3]> = values.iter().map(|&v| ycc(v)).collect();
     let side = if tables.half_chroma { 16 } else { 8 };
-    let band = h.div_ceil(side).div_ceil(THREADS) * side;
+    let band = h.div_ceil(side).div_ceil(threads) * side;
     std::thread::scope(|scope| {
         for (i, chunk) in values.chunks_mut(band * w).enumerate() {
             let decoded = &decoded;
@@ -240,7 +236,7 @@ mod tests {
         let (w, h) = (16, 8);
         let mut values: Vec<u32> = (0..w * h).map(|i| if i % w < 8 { 0xff28_2828 } else { 0xff2c_2c2c }).collect();
         let tables = JpegTables { luma: [16; 64], chroma: [16; 64], half_chroma: false };
-        deblock(&mut values, w, h, &tables);
+        deblock(&mut values, w, h, &tables, 4);
         let grey = |x: usize| (values[3 * w + x] >> 8 & 0xff) as i32;
         assert!(grey(8) - grey(7) < 4, "the step at the block edge: {} {}", grey(7), grey(8));
         assert!(grey(0) >= 38 && grey(15) <= 46);

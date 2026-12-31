@@ -14,7 +14,7 @@
 const RINGS: [i32; 5] = [2, 4, 8, 16, 32];
 const PER_RING: usize = 8;
 /// Bands of rows smoothed side by side.
-const THREADS: usize = 4;
+pub const THREADS: usize = 4;
 
 /// 0x00RRGGBB's 565 step in each channel (the 8-bit value's high bits).
 fn steps(v: u32) -> [i32; 3] {
@@ -36,13 +36,13 @@ fn offsets() -> Vec<[i32; 2]> {
 /// Smooths `values` (`w` × `h`, 0xAARRGGBB; each value's colour narrows to its 565 step) in
 /// place where `rough` is true, from the values as they were; the others stay. The result is
 /// opaque where smoothed.
-pub fn deband(values: &mut [u32], rough: &[bool], w: usize, h: usize) {
+pub fn deband(values: &mut [u32], rough: &[bool], w: usize, h: usize, threads: usize) {
     if w == 0 || h == 0 || values.len() != w * h || rough.len() != w * h || !rough.contains(&true) {
         return;
     }
     let before = values.to_vec();
     let offsets = offsets();
-    let band = h.div_ceil(THREADS).max(1);
+    let band = h.div_ceil(threads).max(1);
     std::thread::scope(|scope| {
         for (i, chunk) in values.chunks_mut(band * w).enumerate() {
             let (before, offsets) = (&before, &offsets);
@@ -86,7 +86,7 @@ fn smoothed(p: &[u32], w: usize, h: usize, x: usize, y: usize, offsets: &[[i32; 
 
 #[cfg(test)]
 mod tests {
-    use super::deband;
+    use super::{THREADS, deband};
     use crate::render::full_colour::narrow;
     use crate::render::renderer::widen565;
 
@@ -96,7 +96,7 @@ mod tests {
         let (w, h) = (64, 4);
         let pixels: Vec<u16> = (0..w * h).map(|i| if i % w < 32 { 0x18e3 } else { 0x2104 }).collect();
         let mut values: Vec<u32> = pixels.iter().map(|&p| 0xfe00_0000 | widen565(p)).collect();
-        deband(&mut values, &vec![true; w * h], w, h);
+        deband(&mut values, &vec![true; w * h], w, h, THREADS);
         for (v, p) in values.iter().zip(&pixels) {
             assert_eq!(narrow(*v), *p);
             assert_eq!(v >> 24, 0xff);
@@ -113,11 +113,11 @@ mod tests {
         let pixels: Vec<u16> = (0..w * h).map(|i| if i % w < 8 { 0x0000 } else { 0xffff }).collect();
         let mut values: Vec<u32> = pixels.iter().map(|&p| 0xff00_0000 | widen565(p)).collect();
         let before = values.clone();
-        deband(&mut values, &vec![true; w * h], w, h);
+        deband(&mut values, &vec![true; w * h], w, h, THREADS);
         assert_eq!(values, before);
         let mut values: Vec<u32> = (0..w * h).map(|i| 0xff00_0000 | (i as u32 % w as u32) * 0x0101_01).collect();
         let before = values.clone();
-        deband(&mut values, &vec![false; w * h], w, h);
+        deband(&mut values, &vec![false; w * h], w, h, THREADS);
         assert_eq!(values, before);
     }
 }

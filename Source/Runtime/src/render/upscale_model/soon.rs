@@ -14,16 +14,14 @@
 //! It is made anew when the party has walked some way, a battle was fought or the location changed. The portraits, the interface and the
 //! items' icons are few and needed anywhere: they are asked for once, at the start.
 //!
-//! The pictures of locations not loaded come from where the run that lists all keeps them (originals.rs). Where they aren't there, or were
-//! made from something else, the game starts such a run beside itself: without a window, once, some seconds long. It ends with the game.
+//! The pictures of locations not loaded are read from the game's files (location_files.rs), on this thread of low priority, one location at
+//! a time and only while something of the list of all (`settings::upscaler::listed`) is missing: with everything kept there is nothing to do.
 
 use super::ahead::Counter;
 use super::queue::{self, Ahead, Need};
 use super::routes::{Routes, is_battle};
-use super::{Kind, every_picture, finer, history, originals, progress, settings};
-use settings::upscaler::{List, made_from};
+use super::{Kind, every_picture, finer, history, location_files, progress, settings};
 use std::collections::HashSet;
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -52,7 +50,7 @@ struct Situation {
     off: HashSet<String>,
 }
 
-/// Every picture of the game is made: once so, for the rest of the run.
+/// Every picture of the list is made, or can't be: once so, for the rest of the run.
 static ALL_MADE: AtomicBool = AtomicBool::new(false);
 
 /// The most frames a second now, for the upscaler's sake.
@@ -198,6 +196,15 @@ pub fn print_plans() {
     }
 }
 
+/// Looks at what is missing, before anything else: with nothing the game keeps its own frame rate from the start.
+pub fn start() {
+    progress::count();
+    ALL_MADE.store(progress::is_complete(), Ordering::Relaxed);
+    if history::on() {
+        history::list(super::listed().map(|p| p.stem.clone()));
+    }
+}
+
 /// Makes what comes soon for as long as the game runs, on a thread of its own.
 pub fn work() {
     let Some(settings) = settings() else { return };
@@ -209,41 +216,20 @@ pub fn work() {
     let cache = crate::upscaler_cache();
     let routes = Routes::read(every_picture::locations());
     super::log(|| format!("the ways between the locations read in {:.0} ms", started.elapsed().as_secs_f64() * 1e3));
-    let of = made_from(&crate::game_files(), |setting| crate::on(&format!("--{setting}")));
-    let read = || List::read(&cache).filter(|l| l.of == of);
-    let mut list = read();
-    let tell = |list: &Option<List>| list.iter().for_each(|l| {
-        history::list(l.pictures.iter().map(|p| (p.stem.clone(), p.location.to_lowercase())));
-        progress::count(l);
-    });
-    tell(&list);
-    let has_all = |list: &List| list.pictures.iter().map(|p| &p.location).filter(|l| !l.is_empty()).collect::<HashSet<_>>().into_iter().all(|l| originals::are_there(&cache, l));
-    let mut run = if list.as_ref().is_some_and(has_all) { None } else { list_beside() };
-    let nothing_missing = |list: &List| list.pictures.iter().all(|p| !super::is_wanted(p) || settings.kept(p.kind, &p.stem).exists());
-    if run.is_none() && list.as_ref().is_some_and(nothing_missing) {
-        ALL_MADE.store(true, Ordering::Relaxed);
-    }
     let locations: Vec<String> = every_picture::locations().iter().map(|l| l.to_lowercase()).collect();
     let mut centre = std::fs::read_to_string(cache.join(LAST)).map_or(FIRST.into(), |name| name.trim().to_string());
     let mut last: Option<Situation> = None;
     let mut waited = false;
+    // The locations with nothing left to make.
+    let mut finished = HashSet::new();
     loop {
-        if let Some(beside) = &mut run
-            && let Ok(Some(ended)) = beside.try_wait()
-        {
-            super::log(|| format!("the run that lists the game's pictures ended: {ended}"));
-            (run, list, last) = (None, read(), None);
-            tell(&list);
-        }
-        let now = situation().clone();
-        if last.as_ref() == Some(&now) {
-            let now = situation();
-            // Woken by a change, else to see whether the run beside ended.
-            let quiet = if run.is_some() { EVERY } else { Duration::from_secs(60) };
-            drop(CHANGED.wait_timeout_while(now, quiet, |s| Some(&*s) == last.as_ref()));
+        let now = situation();
+        if last.as_ref() == Some(&*now) {
+            drop(CHANGED.wait_while(now, |s| Some(&*s) == last.as_ref()));
             waited = true;
             continue;
         }
+        drop(now);
         // While the party walks or a location comes up, not each step.
         if waited {
             std::thread::sleep(Duration::from_millis(300));
@@ -265,28 +251,35 @@ pub fn work() {
         }
         super::log(|| format!("the plan at {} {:?}: {}", now.here.as_deref().unwrap_or("the menu"), now.party, goals.iter().map(|g| format!("{:?} {} {} {}", g.need, g.order, g.location, named(&g.what))).collect::<Vec<_>>().join(", ")));
         history::plan(now.here.as_deref().unwrap_or(""), goals.iter().map(|g| (g.location.clone(), g.planned())));
-        let Some(list) = &list else { continue };
+        if progress::is_complete() {
+            if !ALL_MADE.swap(true, Ordering::Relaxed) {
+                eprintln!("{COMPLETE}");
+            }
+            continue;
+        }
         let (counter, started) = (Counter::default(), Instant::now());
         // Until the plan is another.
         let changed = || *situation() != now;
         let done = goals.iter().all(|goal| {
-            feed(goal, list, settings, &routes, &counter, &changed);
+            feed(goal, settings, &routes, &counter, &mut finished, &changed);
             !changed()
         });
-        // All of the game is made only with the small ones too, and by the list of a run that has ended.
-        let whole = frame_rate().is_some() && run.is_none();
+        // All of the game is made only with the small ones too.
+        let whole = frame_rate().is_some();
         while done && (counter.left() > 0 || whole && small.left() > 0) && !changed() {
             std::thread::sleep(Duration::from_millis(500));
         }
         if done && !changed() {
             super::log(|| format!("all that comes soon is made, after {:.0} s", started.elapsed().as_secs_f64()));
             if whole {
-                eprintln!("gorky17: every asset of the game is upscaled: the frame rate is the game's own again");
+                eprintln!("{COMPLETE}");
                 ALL_MADE.store(true, Ordering::Relaxed);
             }
         }
     }
 }
+
+const COMPLETE: &str = "gorky17: every asset of the game is upscaled: the frame rate is the game's own again";
 
 fn named(what: &What) -> &'static str {
     match what {
@@ -299,8 +292,8 @@ fn named(what: &What) -> &'static str {
     }
 }
 
-/// Queues what is missing of a goal, a few at a time.
-fn feed(goal: &Goal, list: &List, settings: &super::Settings, routes: &Routes, counter: &Counter, changed: &dyn Fn() -> bool) {
+/// Queues what is missing of a goal, a few at a time. `finished`: the locations found with nothing missing.
+fn feed(goal: &Goal, settings: &super::Settings, routes: &Routes, counter: &Counter, finished: &mut HashSet<String>, changed: &dyn Fn() -> bool) {
     let ask = |kind: Kind, name: String, source, set, near| {
         while counter.left() >= QUEUED {
             if changed() {
@@ -317,22 +310,29 @@ fn feed(goal: &Goal, list: &List, settings: &super::Settings, routes: &Routes, c
         return;
     }
     if goal.what == What::AllModels {
-        let missing: HashSet<&str> = list.pictures.iter().filter(|p| p.kind == Kind::Textures && !settings.kept(p.kind, &p.stem).exists()).map(|p| p.stem.as_str()).collect();
-        if !missing.is_empty() {
-            let all = every_picture::textures(every_picture::all_textures());
-            for (_, source) in all.into_iter().filter(|(_, source)| missing.contains(every_picture::stem(every_picture::TEXTURE, source).as_str())) {
+        if super::listed().any(|p| p.kind == Kind::Textures && !settings.kept(p.kind, &p.stem).exists()) {
+            for (_, source) in every_picture::textures(every_picture::all_textures()) {
                 ask(Kind::Textures, every_picture::TEXTURE.into(), source, 0, None);
             }
         }
         return;
     }
-    let pictures = list.pictures.iter().filter(|p| p.location == goal.location && super::on(p.kind));
-    let missing: HashSet<&str> = pictures.filter(|p| !settings.kept(p.kind, &p.stem).exists()).map(|p| p.stem.as_str()).collect();
-    if missing.is_empty() {
+    if finished.contains(&goal.location) || !progress::may_miss(&goal.location) {
         return;
     }
     let near = if let What::Scenery(near) = goal.what { near } else { None };
-    for (kind, name, source, set) in originals::read(&crate::upscaler_cache(), &goal.location).unwrap_or_default() {
+    let started = Instant::now();
+    let pictures = location_files::pictures(&goal.location).unwrap_or_default();
+    super::log(|| format!("{}: {} pictures read from the game's files in {:.0} ms", goal.location, pictures.len(), started.elapsed().as_secs_f64() * 1e3));
+    let mut whole = true;
+    for (kind, name, source, set) in pictures.into_iter().filter(|p| super::on(p.0)) {
+        if changed() {
+            return;
+        }
+        if settings.kept(kind, &every_picture::stem(&name, &source)).exists() {
+            continue;
+        }
+        whole = false;
         let wanted = match (&goal.what, kind) {
             (What::Background, _) => kind == Kind::Backgrounds,
             (What::Animations, _) => kind == Kind::AnimatedScenery,
@@ -340,24 +340,11 @@ fn feed(goal: &Goal, list: &List, settings: &super::Settings, routes: &Routes, c
             (_, Kind::AnimatedScenery) => near.zip(source.part.as_ref()).is_none_or(|(near, (at, size, _))| queue::meet(near, [at[0], at[1], at[0] + size.0 as i32, at[1] + size.1 as i32])),
             _ => true,
         };
-        if changed() {
-            return;
-        }
-        if wanted && missing.contains(every_picture::stem(&name, &source).as_str()) {
+        if wanted {
             ask(kind, name, source, set, near);
         }
     }
-}
-
-/// Starts a run of the game that lists the pictures and keeps their originals.
-fn list_beside() -> Option<Child> {
-    let logs = crate::upscaler_cache().parent()?.join("Logs");
-    let log = std::fs::create_dir_all(&logs).and_then(|_| std::fs::File::create(logs.join("Upscaler.txt")));
-    let mut command = Command::new(std::env::current_exe().ok()?);
-    command.args(crate::upscaler_run("list"));
-    // Its input ends with this program, and it with that.
-    command.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(log.map_or_else(|_| Stdio::null(), Stdio::from));
-    let child = command.spawn().map_err(|e| super::warn(format!("no run to list the pictures: {e}"))).ok();
-    super::log(|| "a run beside the game lists its pictures".into());
-    child
+    if whole {
+        finished.insert(goal.location.clone());
+    }
 }

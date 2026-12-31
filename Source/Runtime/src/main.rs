@@ -80,10 +80,10 @@
 //!   --log-upscaler-cache  writes what the neural upscaler kept, and what was on the screen before it was ready and why, to
 //!                      Logs/UpscalerCache.txt in the saves folder, as the player's own runs from a checkout or worktree do by
 //!                      themselves (render/upscale_model/history.rs)
-//!   --neural-upscaler-cache <list|fill|plan>  a hidden run that goes through every location and ends: lists every picture there is to
-//!                      make for the launcher, or makes them all as the settings say, and keeps them in Saves/Cache
-//!                      (render/upscale_model/every_picture.rs). It writes nothing else into Saves/. plan: loads nothing, and prints
-//!                      what would be made ahead in each location (soon.rs)
+//!   --neural-upscaler-cache <fill|list|plan>  a hidden run that ends without starting the game. fill: makes every picture that is
+//!                      missing, as the settings say, and keeps it in Saves/Cache (the launcher's "Upscale everything now";
+//!                      render/upscale_model/every_picture.rs). list: prints every picture there is, for
+//!                      Tools/Analysis/Scripts/UpscalerAssets.py. plan: prints what would be made ahead in each location (soon.rs)
 //!   --quit-with-input  ends the program when its standard input ends (the launcher's runs: with the launcher)
 //!   --headless         a --background run that leaves the 3D models out of the picture, by far the
 //!                      most of its work (the Software Renderer draws the rest): for what the log
@@ -1102,23 +1102,6 @@ pub fn upscaler_cache() -> std::path::PathBuf {
     STARTUP.get().expect("started in main").upscaler_cache.clone()
 }
 
-/// The options of a run beside this one that does the neural upscaler's `task` (--neural-upscaler-cache) in the same cache, for the same
-/// game and with the settings its pictures depend on.
-pub fn upscaler_run(task: &str) -> Vec<String> {
-    let mut run: Vec<String> = ["--neural-upscaler-cache", task, "--quit-with-input", "--game-folder"].map(String::from).into();
-    run.push(game_files().display().to_string());
-    if let Some(saves) = upscaler_cache().parent() {
-        run.extend(["--saves".into(), saves.display().to_string()]);
-    }
-    run.push(if on("--neural-upscaler") { "--neural-upscaler" } else { "--no-neural-upscaler" }.into());
-    for name in ["neural-upscaler-model", "neural-upscaler-precision"] {
-        run.extend([format!("--{name}"), setting(&format!("--{name}"), |v| Some(v.to_string()))]);
-    }
-    let switches = ::settings::upscaler::COLOURS.into_iter().chain(::settings::upscaler::REMADE);
-    run.extend(switches.map(|name| if on(&format!("--{name}")) { format!("--{name}") } else { format!("--no-{name}") }));
-    run
-}
-
 /// The game folder: read-only.
 pub fn game_files() -> std::path::PathBuf {
     GAME.get().expect("found in main").1.clone()
@@ -1173,7 +1156,7 @@ fn main() {
     let mut saves = saves;
     if let Some(i) = given.iter().position(|a| a == "--neural-upscaler-cache") {
         if !given.get(i + 1).is_some_and(|task| render::upscale_model::every_picture::set_task(task)) {
-            eprintln!("gorky17: fatal: --neural-upscaler-cache list, fill or plan");
+            eprintln!("gorky17: fatal: --neural-upscaler-cache fill, list or plan");
             std::process::exit(1);
         }
         saves = upscaler_cache.join("Run");

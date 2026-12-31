@@ -1,26 +1,26 @@
-//! Every picture of the game the model makes finer: listed (`--neural-upscaler-cache list`) so that the launcher can
-//! tell how many there are, or made and kept (`--neural-upscaler-cache fill`), so that none is left to be made while playing.
+//! The game's pictures the model makes finer, read from its files: the textures, portraits, icons and the interface here, the locations'
+//! in location_files.rs. And the run that makes all that are missing (`--neural-upscaler-cache fill`), which the launcher starts.
 //!
-//! A run of its own, without a window, does this on the main menu's first tick (`run`). The pictures must be the very ones the
-//! game asks for later, to the last bit, or they wouldn't be found:
-//! - **Locations:** each is loaded as the console's `level` does, all in one run, and gives its map and its animated scenery
-//!   where its scripts put it (background_plane.rs, `model_sources`).
+//! That run goes through the shipped list (`settings::upscaler::listed`) from its start to its end, without the game itself: it ends before the
+//! game's code starts. The pictures must be the very ones the game asks for later, to the last bit, or they wouldn't be found:
+//! - **Locations:** location_files.rs.
 //! - **Textures:** the solid ones of the models' files (`gfx_3d\*.msh` name them), and the main menu's logo and letters
 //!   (`menu_lettering`), decoded here from their `.3df`. The other textures are drawn blended and stay as they are.
 //! - **Portraits and icons:** from the sprite sets in `icons\`, through the looks the window draws.
 //!
 //! What the port draws anew is listed with the setting that does so (`Picture::remade`), and not made while that is on.
 //!
-//! It writes only into the cache: its game's saves folder is `Run` in there. It tells how far it is on its output, a line
-//! at a time: `listed N ALL` (locations), at last `done`.
+//! `--neural-upscaler-cache list` prints them all as the game's files give them, for the script that writes the shipped list
+//! (`Tools/Analysis/Scripts/UpscalerAssets.py`).
 
 use super::ahead::Counter;
 use super::tiles::{Source, Tiles};
-use super::{Kind, cache, finer, headroom, originals, settings};
+use super::queue::{Ahead, Need};
+use super::{Kind, cache, finer, headroom, location_files, settings};
 use settings::archive::Archive;
-use settings::upscaler::{List, Picture, TILE, made_from};
+use settings::upscaler::TILE;
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -32,10 +32,12 @@ pub const LARGEST_TEXTURE: usize = 256;
 /// At most this many pictures wait to be made: they lie in memory.
 const WAITING: usize = 300;
 
-/// What a run does.
+/// What such a run does.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Task {
+    /// Prints every picture there is.
     List,
+    /// Makes those of the list that are missing.
     Fill,
     /// Only what would be made soon in each location, for the reader (soon.rs).
     Plan,
@@ -52,11 +54,6 @@ pub fn set_task(task: &str) -> bool {
         _ => return false,
     };
     TASK.set(task).is_ok()
-}
-
-/// Whether this run only tells the plans.
-pub fn tells_plans() -> bool {
-    TASK.get() == Some(&Task::Plan)
 }
 
 /// Whether this is such a run.
@@ -280,117 +277,88 @@ pub fn locations() -> Vec<String> {
     names
 }
 
-/// A run being done.
-struct Run {
-    task: Task,
-    cache: PathBuf,
-    /// The list in the cache, if it is still right.
-    known: Option<List>,
-    pictures: Vec<Picture>,
-    seen: HashSet<(Kind, String)>,
-    /// The keys of the maps' tiles and their scenery's (`Tiles::keys`).
-    tiles: HashSet<u64>,
-    counter: Counter,
+/// A picture of the game: its kind, its file's name, itself, its set and the setting that has it drawn anew.
+type Found = (Kind, String, Source, u32, Option<&'static str>);
+
+/// The pictures no location is needed for.
+fn of_no_location() -> impl Iterator<Item = Found> {
+    let textures = textures(all_textures()).into_iter().map(|(_, source)| (Kind::Textures, TEXTURE.to_string(), source, 0, None));
+    textures.chain(small_pictures(false).into_iter().map(|(kind, source, remade)| (kind, SMALL_PICTURE.to_string(), source, 0, remade)))
 }
 
-impl Run {
-    /// Lists the picture, and has it made.
-    fn add(&mut self, kind: Kind, location: &str, name: String, source: Source, set: u32, remade: Option<&'static str>) {
-        let stem = stem(&name, &source);
-        let tiles = Tiles::new(&source);
-        if tiles.count() == 0 || source.asked().0 * source.asked().1 == 0 || !self.seen.insert((kind, stem.clone())) {
-            return;
-        }
-        let on_a_map = matches!(kind, Kind::Backgrounds | Kind::AnimatedScenery);
-        let keys = if on_a_map { tiles.keys(&source, cache::key(&source.picture)) } else { Vec::new() };
-        let repeated = keys.into_iter().filter(|key| !self.tiles.insert(*key)).count();
-        self.pictures.push(Picture { kind, location: location.into(), stem, tiles: tiles.count(), repeated, side: tiles.side, remade });
-        if self.task == Task::Fill && !super::is_remade(remade) {
-            finer::ask_to_keep(kind, name, source, set, Some(self.counter.one()), None);
-            while self.counter.left() > WAITING {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-        }
-    }
-
-    /// Whether nothing of the location is left to do, by the list.
-    fn is_done(&self, location: &str) -> bool {
-        let Some(known) = &self.known else { return false };
-        let made = |p: &Picture| !super::is_wanted(p) || settings().is_some_and(|s| s.kept(p.kind, &p.stem).exists());
-        // The originals of what isn't made are kept for the game (from_launch.rs).
-        let listed = self.task == Task::List && (location.is_empty() || originals::are_there(&self.cache, location));
-        listed || known.pictures.iter().filter(|p| p.location == location).all(made)
-    }
-
-    fn save(&self, list: &List) {
-        if let Err(e) = list.write(&self.cache) {
-            super::warn(format!("{}: {e}", self.cache.display()));
-        }
-    }
+fn of_location(location: &str) -> impl Iterator<Item = Found> {
+    location_files::pictures(location).unwrap_or_default().into_iter().map(|(kind, name, source, set)| (kind, name, source, set, None))
 }
 
-/// Part of the hook on `main_menu_update`: does the run's task and ends the program. `load` loads a location.
-pub fn run(load: impl Fn(&str)) {
-    let Some(&task) = TASK.get() else { return };
-    let started = Instant::now();
-    let on = |setting: &str| crate::on(&format!("--{setting}"));
-    let (cache, of) = (crate::upscaler_cache(), made_from(&crate::game_files(), on));
-    let known = List::read(&cache).filter(|l| l.of == of);
-    let mut pace = known.as_ref().map_or(0.0, |l| l.pace);
-    headroom::set_free(true);
-    if let Err(e) = measure(&mut pace) {
-        super::warn(format!("the speed can't be measured: {e}"));
+/// Does the run's task and ends the program, if this is such a run: the game doesn't start.
+pub fn run() {
+    match TASK.get() {
+        None => return,
+        Some(Task::Plan) => super::soon::print_plans(),
+        Some(Task::List) => print_all(),
+        Some(Task::Fill) => fill(),
     }
-    let mut run = Run { task, cache, known, pictures: Vec::new(), seen: HashSet::new(), tiles: HashSet::new(), counter: Counter::default() };
-    if run.known.is_none() {
-        // They were made from something else.
-        let _ = std::fs::remove_dir_all(run.cache.join(settings::upscaler::ORIGINALS));
-    }
-    if let Some(known) = &mut run.known {
-        known.pace = pace;
-        run.save(run.known.as_ref().expect("just seen"));
-    }
-    let locations = locations();
-    if !run.is_done("") {
-        for (_, source) in textures(all_textures()) {
-            run.add(Kind::Textures, "", TEXTURE.into(), source, 0, None);
-        }
-        for (kind, source, remade) in small_pictures(false) {
-            run.add(kind, "", SMALL_PICTURE.into(), source, 0, remade);
-        }
-    }
-    for (i, location) in locations.iter().enumerate() {
-        println!("listed {i} {}", locations.len());
-        if !run.is_done(location) {
-            load(location);
-            let pictures = crate::render::background_plane::model_sources();
-            if !originals::are_there(&run.cache, location) {
-                if let Err(e) = originals::write(&run.cache, location, &pictures) {
-                    super::warn(format!("{}: {e}", run.cache.display()));
-                }
-            }
-            for (kind, name, source, set) in pictures {
-                run.add(kind, location, name, source, set, None);
-            }
-        }
-    }
-    println!("listed {} {}", locations.len(), locations.len());
-    if run.known.is_none() {
-        let pictures = std::mem::take(&mut run.pictures);
-        run.save(&List { of, pace, pictures });
-    }
-    eprintln!("gorky17: finer pictures: {} pictures listed in {:.1} s, {} to make", run.seen.len(), started.elapsed().as_secs_f64(), run.counter.left());
-    while run.counter.left() > 0 {
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    eprintln!("gorky17: finer pictures: done in {:.1} s", started.elapsed().as_secs_f64());
-    println!("done");
     std::process::exit(0);
 }
 
-/// How long this computer's GPU takes for a tile against `settings::upscaler::Model::tile`, if it isn't known.
-fn measure(pace: &mut f64) -> Result<(), String> {
-    let Some(settings) = settings().filter(|_| *pace <= 0.0) else { return Ok(()) };
+/// A line for each picture, as in the shipped list but for the last column.
+fn print_all() {
+    let (mut seen, mut tiles_seen) = (HashSet::new(), HashSet::new());
+    let locations = locations();
+    for (kind, name, source, _, remade) in of_no_location().chain(locations.iter().flat_map(|l| of_location(l))) {
+        let (stem, tiles) = (stem(&name, &source), Tiles::new(&source));
+        if tiles.count() == 0 || source.asked().0 * source.asked().1 == 0 || !seen.insert((kind, stem.clone())) {
+            continue;
+        }
+        let on_a_map = matches!(kind, Kind::Backgrounds | Kind::AnimatedScenery);
+        let keys = if on_a_map { tiles.keys(&source, cache::key(&source.picture)) } else { Vec::new() };
+        let repeated = keys.into_iter().filter(|key| !tiles_seen.insert(*key)).count();
+        println!("{}\t{stem}\t{}\t{repeated}\t{}\t{}", kind.folder(), tiles.count(), tiles.side, remade.unwrap_or_default());
+    }
+}
+
+fn fill() {
+    let Some(settings) = settings() else { return super::warn("the neural upscaler is off".into()) };
+    let started = Instant::now();
+    let mut missing: HashSet<(Kind, String)> = super::listed().filter(|p| !settings.kept(p.kind, &p.stem).exists()).map(|p| (p.kind, p.stem.clone())).collect();
+    let all = missing.len();
+    eprintln!("gorky17: finer pictures: {all} to make");
+    headroom::set_free(true);
+    if all > 0 && let Err(e) = measure(settings) {
+        super::warn(format!("the speed can't be measured: {e}"));
+    }
+    let counter = Counter::default();
+    // Each one after the other.
+    let place = || Some(Ahead { need: Need::Rest, order: 0, near: None });
+    let mut make = |found: &mut dyn Iterator<Item = Found>| {
+        for (kind, name, source, set, _) in found {
+            if missing.remove(&(kind, stem(&name, &source))) {
+                finer::ask_to_keep(kind, name, source, set, Some(counter.one()), place());
+            }
+            while counter.left() > WAITING {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        missing.iter().any(|m| matches!(m.0, Kind::Backgrounds | Kind::AnimatedScenery))
+    };
+    let mut on_maps = all > 0 && make(&mut of_no_location());
+    for location in locations() {
+        on_maps = on_maps && make(&mut of_location(&location));
+    }
+    while counter.left() > 0 {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    if !missing.is_empty() {
+        super::warn(format!("{} listed pictures are not in this game", missing.len()));
+    }
+    eprintln!("gorky17: finer pictures: done in {:.1} s", started.elapsed().as_secs_f64());
+}
+
+/// Measures how long this computer's GPU takes for a tile against `settings::upscaler::Model::tile`, once, for the launcher's estimate.
+fn measure(settings: &super::Settings) -> Result<(), String> {
+    if settings::upscaler::speed(&settings.cache).is_some() {
+        return Ok(());
+    }
     let network = super::network(settings).ok_or("no model")?;
     let tile: Vec<u32> = (0..TILE * TILE).map(|i| (i as u32).wrapping_mul(0x9e37_79b9) & 0x3f_3f3f).collect();
     let mut engine = super::gpu::Gpu::new(&crate::platform::mac::display::metal()?.device, &network, settings.full)?;
@@ -404,6 +372,6 @@ fn measure(pace: &mut f64) -> Result<(), String> {
         }
         took = started.elapsed();
     }
-    *pace = took.as_secs_f64() * 1e3 / settings.model.known().tile[settings.full as usize];
-    Ok(())
+    let speed = took.as_secs_f64() * 1e3 / settings.model.known().tile[settings.full as usize];
+    settings::upscaler::write_speed(&settings.cache, speed).map_err(|e| e.to_string())
 }

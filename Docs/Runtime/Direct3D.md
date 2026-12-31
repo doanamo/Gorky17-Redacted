@@ -301,11 +301,11 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     - **With `--neural-upscaler-frame-rate 60` or `30`** everything else follows (`Need::Rest`), and the game keeps to that rate until all of it
       is made (`soon::frame_rate`, used by vsync.rs and clock.rs), then returns to its own once. Capping it only while something soon needed
       is missing would change the rate many times in a playthrough. At 60 the model gets most of each frame. A cache that is complete
-      at the start never caps it.
+      by the list at the start never caps it, and nothing is read ahead then.
     - **What comes soon is read from the game's scripts** (`routes.rs`; `Datamine.md`, "How the game's content is stored"), so the
       nearest door and the nearest battle not fought yet come first. During a battle it is the plan of the location around it. The doors
       from the museum's middle level to the city and to its balcony arrive at different places: the nearer one's is made first.
-    - Check: `--neural-upscaler-cache plan` prints the plan of every location without loading any; `--log-neural-upscaler` has "the plan at",
+    - Check: `--neural-upscaler-cache plan` prints the plan of every location; `--log-neural-upscaler` has "the plan at",
       "begins <kind> <name>, <need>" and "all that comes soon is made".
   - **What is needed now interrupts the rest:** the tile being made is given back within a step of the GPU, as
     a whole one can take seconds while the game is played. A picture's finished tiles are kept and it goes on from there later, with the same result to the bit.
@@ -324,10 +324,15 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     (`gorky.3df`) and the letters are no model's textures: `3d_menu_1` and their glow `3d_menug_1`, each with a second file for the
     language (`_2_pl`, `_7_sp`), which in English only the plain ones have (`3d_menu_1_1`). They are added to what is under them, and
     a model turns black into noise of a few 255ths, which would show as a box: a texture's black stays black where no colour is
-    within 2 texels (`Tiles::keep_black`). A location's pictures
-    can be made before it is loaded only from copies: the game's own JPEG code makes them, and another decoder's would differ in
-    the last bit and so in their key. The listing run below keeps them (`originals.rs`, `Saves/Cache/Originals`); without them the
-    game starts that run beside itself.
+    within 2 texels (`Tiles::keep_black`).
+  - **A location's pictures without loading it** (`location_files.rs`): read from the game's files on a thread of low priority, one location at a time and
+    only while something is missing, so the game never needs a second copy of itself. They must be the game's to the last bit, or their key is
+    another. The map is `background\<name>.jpg` or `.bkg` in the location's `sprite.dat`; `jpeg.rs` decodes as the game's libjpeg 6b does with its defaults
+    (the slow integer DCT, the triangle filter for halved chroma). A piece of animated scenery is a `.ba` or `.aba` in its `other.dat`, which
+    names the sprite set; its place is `pos_x`, `pos_y` in `variables\<its name>.var` of common's `other.dat`. Three are special: the city's
+    `04c_ten_door` is at -44 there and at 0 in the game, the laboratory's `36` is deleted by its `.lev` as it starts, and the lift of
+    `04_city_elevator` is moved by a scriptlet, so its picture is made anew where it stops. All others, of both releases (English and Polish), are the
+    same as from the locations loaded in the game.
   - **Whether the order was right** is told by `Saves/Logs/UpscalerCache.txt` (`history.rs`), which the player's own runs from a
     checkout or worktree write, and any other with `--log-upscaler-cache`. A line with columns parted by tabs for each picture kept (made ahead, or only
     when needed) and for each that was on the screen without its finer one: as what it was planned, how far it had come by then, what it
@@ -337,12 +342,15 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     missing until all of it is there ("an animation, N frames left").
   - **During a video** the GPU is free but for a few pictures a second, so the model takes most of it, in steps of 3 ms at most. Check:
     `--log-video-waits` counts the same pictures and waits as without the model.
-  - **Every picture of the game** (`every_picture.rs`, `--neural-upscaler-cache <list|fill|plan>`): a hidden run loads all locations one after
-    the other, on the deterministic clock, as the original's fades and location videos would otherwise wait in real time, and writes
-    `Saves/Cache/Assets.txt`: each picture's cache name and its tiles, and this computer's pace. `fill` makes them too. A picture's
-    key is of the colours the renderer uses, so the list holds for the settings that change those (`settings::upscaler::made_from`) and the
-    game folder. Check: every file a game with its own `--saves` leaves in the cache is in the list. Not in it: what the game never
-    loads with a location, such as textures of models that only a script brings in and that no `.msh` names.
+  - **The list of all pictures** (`Data/upscaler_assets.txt`, `settings::upscaler::listed`) comes with the port, as the game's files don't change: names with a hash
+    of the colours, sizes and tiles, nothing of the pictures. It tells what there is to make and how much, never when or where: the game goes by
+    where the party is, and "Upscale everything now" in the launcher goes through it from start to end. A picture's key is of the colours the
+    renderer uses, so a line may hold for some values of the settings that change those only (`COLOURS`), or for one release: the menu's letters
+    and one interface picture differ by language. Of the languages other than English and Polish these few aren't counted; they are made once they are drawn. Not in it either: what the
+    game never loads with a location, such as textures of models that only a script brings in and that no `.msh` names.
+    - **Written and checked by** `Tools/Analysis/Scripts/UpscalerAssets.py`, from the built game's `--neural-upscaler-cache list`. Run it when what is upscaled, its
+      colours, the tiles or the names in the cache change: a picture the list has under an old name would count as missing for good.
+    - **`--neural-upscaler-cache fill`** (`every_picture.rs`), the launcher's hidden run, makes what is missing. It ends before the game's code starts.
     - **What the port draws anew isn't made** while the setting for that is on (`settings::upscaler::REMADE`): the heroes' smaller
       portraits and the items' small icons, drawn from the large ones ("The portraits drawn again" and "The items' icons" in `Runtime/Interface.md`), the enemies' 92×85 pictures,
       which only the battle summary shows, the status icons and the dialog for giving a stack. The list has them all, each with its setting,

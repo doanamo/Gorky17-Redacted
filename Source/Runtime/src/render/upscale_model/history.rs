@@ -20,7 +20,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 const COLUMNS: [&str; 21] = [
-    "time", "seconds played", "event", "here", "belongs to", "kind", "asset", "model", "planned as", "reason", "seconds missing", "seconds in the location",
+    "time", "seconds played", "event", "here", "listed", "kind", "asset", "model", "planned as", "reason", "seconds missing", "seconds in the location",
     "seconds since asked for", "seconds since begun", "tiles", "given back", "frames a second", "GPU ms a frame", "end", "notes",
     "held back",
 ];
@@ -35,8 +35,8 @@ static STATE: LazyLock<Mutex<State>> = LazyLock::new(Mutex::default);
 struct State {
     /// How often each was told: read from the file at the first line written.
     told: Option<Told>,
-    /// The location each picture of the list belongs to, by its name. None: no list yet.
-    list: Option<HashMap<String, String>>,
+    /// The names of the pictures in the list of all. None: not told yet.
+    list: Option<HashSet<String>>,
     /// As what the pictures of each location were planned.
     plan: HashMap<String, Vec<Planned>>,
     /// The frames so far, when, and the frames a second between that and the time before.
@@ -132,8 +132,8 @@ pub fn was_damaged(file: &Path) -> bool {
     on() && state().damaged.remove(file)
 }
 
-/// The list of all pictures: each one's name and location.
-pub fn list(pictures: impl Iterator<Item = (String, String)>) {
+/// The names of all pictures in the list.
+pub fn list(pictures: impl Iterator<Item = String>) {
     if on() {
         state().list = Some(pictures.collect());
     }
@@ -190,11 +190,12 @@ fn write_with(mut s: MutexGuard<State>, lines: Vec<Line>) {
     });
     let nothing = text.len();
     for line in lines {
-        let belongs = match &s.list {
+        let listed = match &s.list {
             None => "?",
-            Some(list) => list.get(&line.stem).map_or(UNLISTED, |l| if l.is_empty() { "all" } else { l }),
+            Some(list) if list.contains(&line.stem) => "yes",
+            _ => UNLISTED,
         };
-        if !told.is_new(line.event == Event::Stored, &line.here, belongs, &line.stem, &model) {
+        if !told.is_new(line.event == Event::Stored, &line.here, listed, &line.stem, &model) {
             continue;
         }
         let mut notes = line.notes;
@@ -208,7 +209,7 @@ fn write_with(mut s: MutexGuard<State>, lines: Vec<Line>) {
             seconds(s.started.map(|t| t.elapsed())),
             if line.event == Event::Stored { STORED } else { MISSED }.into(),
             line.here,
-            belongs.into(),
+            listed.into(),
             format!("{:?}", line.kind),
             line.stem,
             model.clone(),
@@ -252,7 +253,7 @@ fn time() -> String {
 
 const STORED: &str = "stored";
 const MISSED: &str = "missed";
-/// `belongs to` of a picture that isn't in the list.
+/// `listed` of a picture that isn't in the list.
 const UNLISTED: &str = "unlisted";
 
 /// How often each picture was missed since it was stored, and each unlisted one stored.
@@ -272,8 +273,8 @@ impl Told {
     }
 
     /// Whether there is something new in telling this, which counts it.
-    fn is_new(&mut self, stored: bool, here: &str, belongs: &str, stem: &str, model: &str) -> bool {
-        let listed = belongs != UNLISTED;
+    fn is_new(&mut self, stored: bool, here: &str, listed: &str, stem: &str, model: &str) -> bool {
+        let listed = listed != UNLISTED;
         // The key of its colours is the last part of a name.
         let id = if listed { format!("{stem} {model}") } else { format!("{} {here} {model}", stem.rsplit_once('-').map_or(stem, |s| s.0)) };
         if stored && listed {
@@ -293,10 +294,10 @@ mod tests {
     #[test]
     fn it_stops_growing() {
         let mut told = Told::default();
-        let mut tell = |stored, belongs: &str, stem: &str| told.is_new(stored, "01_port", belongs, stem, "nomos half");
+        let mut tell = |stored, listed: &str, stem: &str| told.is_new(stored, "01_port", listed, stem, "nomos half");
         // One never kept is told a few times, one kept in between again.
-        assert_eq!([0; 5].map(|_| tell(false, "01_port", "frame-9x9-a")), [true, true, true, false, false]);
-        assert!(tell(true, "01_port", "frame-9x9-a") && tell(false, "01_port", "frame-9x9-a"));
+        assert_eq!([0; 5].map(|_| tell(false, "yes", "frame-9x9-a")), [true, true, true, false, false]);
+        assert!(tell(true, "yes", "frame-9x9-a") && tell(false, "yes", "frame-9x9-a"));
         // Unlisted ones whose colours change each time are one.
         let changing = |i: usize| format!("texture-64x64-{i}");
         assert_eq!([0, 1, 2, 3].map(|i| tell(true, UNLISTED, &changing(i))), [true, true, true, false]);
@@ -316,12 +317,12 @@ mod tests {
     fn what_was_told_is_read_again() {
         let line = |event: &str, stem: &str| {
             let mut c = ["-"; COLUMNS.len()];
-            (c[2], c[3], c[4], c[6], c[7]) = (event, "01_port", "01_port", stem, "span half");
+            (c[2], c[3], c[4], c[6], c[7]) = (event, "01_port", "yes", stem, "span half");
             c.join("\t")
         };
         let mut told = Told::read(&[COLUMNS.join("\t"), line(MISSED, "a-1x1-1"), line(MISSED, "a-1x1-1"), line(MISSED, "a-1x1-1"), line(MISSED, "b-1x1-1")].join("\n"));
-        assert!(!told.is_new(false, "01_port", "01_port", "a-1x1-1", "span half"));
-        assert!(told.is_new(false, "01_port", "01_port", "a-1x1-1", "nomos half"));
-        assert!(told.is_new(false, "01_port", "01_port", "b-1x1-1", "span half"));
+        assert!(!told.is_new(false, "01_port", "yes", "a-1x1-1", "span half"));
+        assert!(told.is_new(false, "01_port", "yes", "a-1x1-1", "nomos half"));
+        assert!(told.is_new(false, "01_port", "yes", "b-1x1-1", "span half"));
     }
 }

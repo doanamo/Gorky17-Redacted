@@ -188,7 +188,7 @@ fn places(file: &str) -> HashMap<String, [i32; 2]> {
 }
 
 /// The names in quotes, in lower case, after each `word` in a script.
-fn named(script: &str, word: &str) -> Vec<String> {
+pub fn named(script: &str, word: &str) -> Vec<String> {
     let tokens = tokens(script);
     let after = |i: usize| tokens[i + 1..].iter().take(2).find_map(|t| if let Token::Text(t) = t { Some(t.to_lowercase()) } else { None });
     (0..tokens.len()).filter(|&i| matches!(&tokens[i], Token::Word(w) if w.eq_ignore_ascii_case(word))).filter_map(after).collect()

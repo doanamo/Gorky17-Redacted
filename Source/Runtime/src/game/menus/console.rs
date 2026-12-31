@@ -95,7 +95,6 @@ static LEVEL_STARTED: AtomicBool = AtomicBool::new(false);
 /// Hook on `main_menu_update` (before the menu's own): with `--level NAME`, the first tick runs
 /// `console_level` with NAME instead of the menu; with `--load NAME`, it loads that save.
 pub fn start_level() -> Flow {
-    crate::render::upscale_model::every_picture::run(|name| with_game_str(name.as_bytes(), console_level));
     let state = crate::state();
     if state.level.is_none() && state.load.is_none() || LEVEL_STARTED.swap(true, Ordering::Relaxed) {
         return Flow::RunOriginal;

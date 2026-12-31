@@ -27,11 +27,12 @@ mod gpu;
 #[allow(unsafe_code)] // Metal's events
 pub mod headroom;
 pub mod history;
+mod jpeg;
 #[cfg(test)]
 #[allow(unsafe_code)] // the processor's vector instructions
 mod lanes;
+mod location_files;
 mod network;
-mod originals;
 #[allow(unsafe_code)] // Metal
 mod partly;
 pub mod progress;
@@ -143,9 +144,11 @@ fn is_remade(remade: Option<&str>) -> bool {
     remade.is_some_and(|setting| crate::on(&format!("--{setting}")))
 }
 
-/// Whether the listed picture is to be made.
-fn is_wanted(picture: &::settings::upscaler::Picture) -> bool {
-    on(picture.kind) && !is_remade(picture.remade)
+/// The pictures of the list that are to be made.
+fn listed() -> impl Iterator<Item = &'static ::settings::upscaler::Picture> {
+    let language = ::settings::release::language(&crate::game_files());
+    let all = ::settings::upscaler::listed(language.as_deref(), |setting| crate::on(&format!("--{setting}")));
+    all.filter(|p| on(p.kind) && !is_remade(p.remade)).collect::<Vec<_>>().into_iter()
 }
 
 fn settings() -> Option<&'static Settings> {

@@ -17,16 +17,14 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 
 /// The game is about to start.
 pub fn start() {
-    if every_picture::tells_plans() {
-        soon::print_plans();
-        std::process::exit(0);
-    }
-    if settings().is_none() || every_picture::runs() || crate::state().clock.is_deterministic() {
+    every_picture::run();
+    if settings().is_none() || crate::state().clock.is_deterministic() {
         return;
     }
     STARTED.store(true, Ordering::Relaxed);
     headroom::set_launching(true);
     super::queue::spawn("finer pictures ahead", || {
+        soon::start();
         let there = super::on(Kind::Textures) && super::model_is_there();
         let textures = if there { every_picture::menu_textures() } else { Vec::new() };
         let ask = |(_, source): (String, super::tiles::Source)| {
@@ -35,7 +33,7 @@ pub fn start() {
         };
         let _ = MENU_TEXTURES.set(textures.into_iter().filter_map(ask).collect());
         if super::model_is_there() {
-            // The run beside the game would measure the GPU's speed while the menu's background is waited for.
+            // The menu's background is waited for: nothing else before it.
             let started = Instant::now();
             while !menu_is_there() && settings().is_some_and(|s| started.elapsed() < s.loading_wait) {
                 std::thread::sleep(std::time::Duration::from_millis(50));

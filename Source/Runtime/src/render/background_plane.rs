@@ -36,6 +36,8 @@ use crate::platform::mac::cursor::Frame as SpriteFrame;
 use bridge::renderer::{Pixels, LOCK_FOR_LOCATION_DEPTHS};
 use bridge::{Flow, GameStr};
 
+use crate::render::deband;
+use crate::render::full_colour::JpegTables;
 use crate::render::renderer::{fill_picture, widen565, Mem, Renderer, PLANE_DEPTH_FILL};
 use crate::render::upscale_model::Kind;
 use crate::render::upscale_model::tiles::Source;
@@ -322,23 +324,7 @@ fn sprite_colours(frame: &SpriteFrame, key: u64, at: [i32; 2]) -> Option<(u64, A
     if all.len() >= MAX_ANIMATIONS {
         all.clear();
     }
-    let (w, h) = (frame.width, frame.height);
-    let mut values = Vec::with_capacity(w * h);
-    let mut rough = Vec::with_capacity(w * h);
-    for (i, p) in frame.pixels.iter().enumerate() {
-        let (mx, my) = (at[0] + (i % w) as i32, at[1] + (i / w) as i32);
-        let (v, r) = match p {
-            Some(p) => match map.at(mx, my, *p) {
-                Some(v) => (v, false),
-                None => (0xfe00_0000 | widen565(*p), true),
-            },
-            None => (map.value(mx, my).unwrap_or(0xff00_0000), false),
-        };
-        values.push(v);
-        rough.push(r);
-    }
-    crate::render::deband::deband(&mut values, &rough, w, h);
-    let wide = Arc::new(values);
+    let wide = Arc::new(map.under(frame, at, deband::THREADS)?);
     all.insert((key, at, map.key), wide.clone());
     Some((combined, wide))
 }
@@ -460,7 +446,7 @@ pub fn map_part(rect: [usize; 4]) -> (Vec<u16>, Vec<u16>) {
 }
 
 /// The map's colours as the port draws them (0xAARRGGBB, opaque) and the 565 picture they stand
-/// for, made once per map (`key`): see `colours`.
+/// for, made once per map (`key`): see `colours`, `finish`.
 pub struct MapColours {
     key: u64,
     width: usize,
@@ -469,6 +455,60 @@ pub struct MapColours {
 }
 
 impl MapColours {
+    /// Those of a map read from its file (upscale_model/location_files.rs), on the calling thread alone: a JPEG's `decoded`
+    /// colours (0xffRRGGBB).
+    pub fn of_jpeg(size: (usize, usize), mut decoded: Vec<u32>, tables: Option<JpegTables>) -> MapColours {
+        let pixels: Vec<u16> = decoded.iter().map(|&v| crate::render::full_colour::narrow(v)).collect();
+        if !crate::state().full_colour {
+            return MapColours::of_565(size, pixels);
+        }
+        let known = decoded.len();
+        finish(&mut decoded, size, known, tables, 1);
+        MapColours { key: 0, width: size.0, pixels, values: Arc::new(decoded) }
+    }
+
+    /// The same of a .bkg's.
+    pub fn of_565(size: (usize, usize), pixels: Vec<u16>) -> MapColours {
+        let full_colour = crate::state().full_colour;
+        let mut values: Vec<u32> = pixels.iter().map(|&p| if full_colour { 0xfe00_0000 } else { 0xff00_0000 } | widen565(p)).collect();
+        if full_colour {
+            finish(&mut values, size, 0, None, 1);
+        }
+        MapColours { key: 0, width: size.0, pixels, values: Arc::new(values) }
+    }
+
+    pub fn size(&self) -> (usize, usize) {
+        (self.width, self.pixels.len() / self.width.max(1))
+    }
+
+    pub fn values(&self) -> &Arc<Vec<u32>> {
+        &self.values
+    }
+
+    /// The colours of a background sprite's `frame` on this map (`sprite_colours`), on `threads` threads. None without `full-colour`.
+    pub fn under(&self, frame: &SpriteFrame, at: [i32; 2], threads: usize) -> Option<Vec<u32>> {
+        if !crate::state().full_colour || frame.width == 0 || frame.height == 0 {
+            return None;
+        }
+        let (w, h) = (frame.width, frame.height);
+        let mut values = Vec::with_capacity(w * h);
+        let mut rough = Vec::with_capacity(w * h);
+        for (i, p) in frame.pixels.iter().enumerate() {
+            let (mx, my) = (at[0] + (i % w) as i32, at[1] + (i / w) as i32);
+            let (v, r) = match p {
+                Some(p) => match self.at(mx, my, *p) {
+                    Some(v) => (v, false),
+                    None => (0xfe00_0000 | widen565(*p), true),
+                },
+                None => (self.value(mx, my).unwrap_or(0xff00_0000), false),
+            };
+            values.push(v);
+            rough.push(r);
+        }
+        deband::deband(&mut values, &rough, w, h, threads);
+        Some(values)
+    }
+
     /// The colour drawn for the map pixel at (`x`, `y`) if it is still `p` (565), else none.
     fn at(&self, x: i32, y: i32, p: u16) -> Option<u32> {
         if x < 0 || y < 0 || x as usize >= self.width {
@@ -513,29 +553,33 @@ fn colours(camera: Camera, w: i32, h: i32, pixels: &[u16]) -> Vec<u32> {
     if !s.full_colour {
         return pixels.iter().map(|&p| 0xff00_0000 | widen565(p)).collect();
     }
-    let (wu, hu) = (w as usize, h as usize);
     let started = std::time::Instant::now();
     // Alpha 0xfe: known only in 565 so far; `refine` makes what it finds opaque.
     let mut out: Vec<u32> = pixels.iter().map(|&p| 0xfe00_0000 | widen565(p)).collect();
-    let mut how = String::new();
+    let (mut full, mut tables) = (0, None);
     if let (WHOLE_BACKGROUND, Some(whole)) = (camera.background_kind().get(), camera.background().get()) {
         // Rows `w` pixels apart, as the JPEG loader wrote them.
-        let full = crate::render::full_colour::refine(whole.address(), pixels, &mut out);
-        how = format!("{full} pixels in the JPEG's 8-bit colours");
-        let tables = crate::render::full_colour::jpeg_tables(whole.address()).map(|(_, t)| t);
-        // A lossless-quality file (every step 1) leaves nothing to fill in.
-        if let Some(t) = tables.filter(|t| s.deblock_scenery && full == out.len() && !t.luma.iter().chain(&t.chroma).all(|&q| q <= 1)) {
-            crate::render::deblock::deblock(&mut out, wu, hu, &t);
-            how += &format!(", deblocked (luma DC step {}, {} chroma)", t.luma[0], if t.half_chroma { "4:2:0" } else { "full" });
-        }
+        full = crate::render::full_colour::refine(whole.address(), pixels, &mut out);
+        tables = crate::render::full_colour::jpeg_tables(whole.address()).map(|(_, t)| t);
     }
-    let rough: Vec<bool> = out.iter().map(|&v| v >> 24 != 0xff).collect();
-    let smoothed = rough.iter().filter(|&&r| r).count();
-    crate::render::deband::deband(&mut out, &rough, wu, hu);
+    let how = finish(&mut out, (w as usize, h as usize), full, tables, deband::THREADS);
     if s.log_bridge {
-        eprintln!("bridge: background map {w}x{h}: {how}{}{smoothed} pixels smoothed, in {:.1?}", if how.is_empty() { "" } else { ", " }, started.elapsed());
+        eprintln!("bridge: background map {w}x{h}: {how}, in {:.1?}", started.elapsed());
     }
     out
+}
+
+/// The map's colours `out` with `full-colour`, `full` of them a JPEG's 8-bit ones (alpha 0xff), made what is drawn, on `threads` threads: what was done.
+fn finish(out: &mut [u32], (w, h): (usize, usize), full: usize, tables: Option<JpegTables>, threads: usize) -> String {
+    let mut how = format!("{full} pixels in the JPEG's 8-bit colours");
+    // A lossless-quality file (every step 1) leaves nothing to fill in.
+    if let Some(t) = tables.filter(|t| crate::state().deblock_scenery && full == out.len() && !t.luma.iter().chain(&t.chroma).all(|&q| q <= 1)) {
+        crate::render::deblock::deblock(out, w, h, &t, threads);
+        how += &format!(", deblocked (luma DC step {}, {} chroma)", t.luma[0], if t.half_chroma { "4:2:0" } else { "full" });
+    }
+    let rough: Vec<bool> = out.iter().map(|&v| v >> 24 != 0xff).collect();
+    deband::deband(out, &rough, w, h, threads);
+    how + &format!(", {} pixels smoothed", rough.iter().filter(|&&r| r).count())
 }
 
 /// For the zoom's stretch (ddraw.rs), where the plane isn't used: what puts the map's colours (`colours`) into the zoom
