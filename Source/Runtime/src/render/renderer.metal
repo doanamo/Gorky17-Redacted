@@ -53,13 +53,16 @@ vertex Out vertex_3d(uint id [[vertex_id]], const device InVertex *vertices [[bu
 // `flame_line`: the burning body's there (`flame_left`). `mist`: x the layer (`Renderer::mist_layer`); on
 // a body drawn after the frame's light and mist (renderer.rs, `Own`) y 1 to put its light on it, z 1
 // its mist, and w 1 where the clouds' rays stand before that; `flame_fades.y` 1 to put the fires on it. `finer.x`: the weight of the model's picture
-// of the texture, fading in (`Renderer::finer_texture`).
+// of the texture, fading in (`Renderer::finer_texture`); `finer.y`: how much depth one of the models' lengths is (0 unknown).
 #define LEG_COLUMNS 3
 #define LEG_ROWS 4
 #define RIM_SHEEN 0.22
 #define RIM_DARKEST 0.42
 #define RIM_ROOT 12.0
 #define RIM_LEGS 0.5
+// How far behind a body its weapon must be before it is no part of its outline: from none to wholly, in the models' lengths (a person is 27).
+#define RIM_BEHIND_FROM 0.5
+#define RIM_BEHIND 1.5
 // The rim light where it goes by the surface (`back_light`): how much of it.
 #define RIM_TURNED 0.7
 // The light at each pixel, the materials and the place's colour (render/model_light.rs, `Look`).
@@ -110,13 +113,15 @@ constant float3 RIM_TAPS[] = {
 // the whole figure, as wide on a thin arm as on a broad back and thinning where the outline turns
 // from the light; an arm before the body, a pocket or a fold has none. Another body in front is no outline.
 // A held weapon (an odd number, its holder's the even one before) belongs to the figure's outline,
-// but has its own too, so a gun held before the body is lit along its length.
+// but has its own too, so a gun held before the body is lit along its length. Where it passes behind the body it is background:
+// as part of the figure it took the light off the body's edge there, and so showed through it as a dark band.
 static float rim_light(constant Shading &s, texture2d<uint> outlines, float3 at, float2 from, float wider, float power) {
     constexpr sampler nearest(coord::normalized, address::clamp_to_edge, filter::nearest);
     float2 size = float2(outlines.get_width(), outlines.get_height());
     float2 here = at.xy * s.scale.xy / float2(GAME_W, 480.0) * size;       // in `outlines`' texels
     uint own = uint(s.scale.z), front = uint(saturate(at.z) * 16777215.0);
     float reach = wider * s.rim_from.z * size.y / 480.0, open = 0.0, all = 0.0;
+    bool body = (own & 1) == 0 && s.finer.y > 0.0;
     for (int i = 0; i < 16; i++) {
         float3 tap = RIM_TAPS[i];
         float2 way = float2(from.x * tap.x - from.y * tap.y, from.y * tap.x + from.x * tap.y);
@@ -129,6 +134,10 @@ static float rim_light(constant Shading &s, texture2d<uint> outlines, float3 at,
         uint4 whose = t >> 24;
         bool4 inside = (own & 1) != 0 ? whose == own : (whose >> 1) == (own >> 1);
         float4 outside = float4(!inside && ((t >> 24) == 0 || (t & 0xffffff) > front));
+        if (body && any(whose == own + 1)) {
+            float4 behind = (float4(t & 0xffffff) - float(front)) / (16777215.0 * s.finer.y);
+            outside = max(outside, float4(whose == own + 1) * smoothstep(RIM_BEHIND_FROM, RIM_BEHIND, behind));
+        }
         float2 row = mix(outside.wx, outside.zy, f.x);
         open += w * mix(row.x, row.y, f.y);
         all += w;

@@ -154,6 +154,13 @@ pub fn heights(feet: [f32; 3], points: &[Vertex]) -> Option<[f32; 2]> {
     Some([sum, points.len() as f32])
 }
 
+/// How much depth one of the models' lengths is, straight away from the viewer, for the part being drawn; 0 where the camera isn't known.
+pub fn length_deep() -> f32 {
+    let Some(view) = View::now() else { return 0.0 };
+    let deep = dot(view.steps[2], view.steps[2]).sqrt();
+    if deep > 1e-9 { reach() / REACH / deep } else { 0.0 }
+}
+
 /// `REACH` in the world's lengths, for the part being drawn.
 fn reach() -> f32 {
     let part = MESH_TRANSFORM.matrix().values();

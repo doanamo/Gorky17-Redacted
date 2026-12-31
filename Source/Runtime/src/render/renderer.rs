@@ -3097,10 +3097,12 @@ impl Renderer {
         let mist_layer = self.mist_layer(blend);
         // The frame's light and mist on a body drawn after them (`Own`).
         let own = self.model_pass == ModelPass::Front;
+        // (Only the rim light asks for it.)
+        let length_deep = if scale[2] > 0.0 { crate::render::model_light::length_deep() } else { 0.0 };
         let (own_light, own_mist) = (self.own.light.clone().filter(|_| own && self.own.lit), self.own.mist.clone().filter(|_| own && self.own.misty));
         let own_fire = self.own.fire.clone().filter(|_| own && self.own.burnt);
         let own = [own_light.is_some() as u32, own_mist.is_some() as u32, self.mist_rays() as u32];
-        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, [r, g, b, crate::state().rim_light_strength], [right, down, rim.width, rim.tall], sides, [fades, own_fire.is_some() as u32, 0, 0], ground, [mist_layer, own[0], own[1], own[2]], [finer.as_ref().map_or(0.0, |f| f.1), 0.0, 0.0, 0.0], look);
+        let shading = Shading(texture.is_some() as u32, state(D3DRENDERSTATE_TEXTUREMAPBLEND, 2), (state(D3DRENDERSTATE_SPECULARENABLE, 0) != 0) as u32, texture_alpha, fill, outline, body, feet, scale, legs, [r, g, b, crate::state().rim_light_strength], [right, down, rim.width, rim.tall], sides, [fades, own_fire.is_some() as u32, 0, 0], ground, [mist_layer, own[0], own[1], own[2]], [finer.as_ref().map_or(0.0, |f| f.1), length_deep, 0.0, 0.0], look);
         let point_size = (self.size.0 as f32 / cols() as f32).max(1.0);
         // Where a smooth model's surface lies, which goes past the game's vertices.
         let bounds = model.map(|m| {

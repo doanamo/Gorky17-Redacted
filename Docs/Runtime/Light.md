@@ -369,7 +369,10 @@ Direct3D (Metal) only, not in F1's original look. Module: `render/scenery_light.
   ends they are drawn once more into a texture of object numbers and depths, submitted before the pass that reads it. So
   it is of the same frame, though the pass's draws came first; taken from the frame before, it would lag behind a walk.
   One pass holds the whole 3D scene (the game rarely reads the picture back in between). Everything an object draws is
-  one shape to the body's rim, the held weapon too, so a gun beside the body cuts no line into it. The weapon's own rim
+  one shape to the body's rim, the held weapon too, so a gun beside the body cuts no line into it. But where the weapon
+  passes behind the body (`RIM_BEHIND`) it is background like anything else: as part of the figure it took the rim off the
+  body's edge there, and its shape seemed to show through as a dark band (a rifle aimed away from the viewer, across the
+  head). The weapon's own rim
   follows the weapon alone: as part of the figure's shape, a gun held before the body had almost no outline. It is half
   as wide as the body's: in full a thin rifle became a white stick, and at three quarters its whole barrel paled. A
   chest has one like a body's, also while it pulses see-through near a hero (blended by the same alpha, so it pulses
