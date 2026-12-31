@@ -595,11 +595,11 @@ expect "content: fighters made by the engine" "$(res engine-fighters)" 3
 expect "content: attack templates"          "$(res attacks)" 53
 expect "content: attacks never given"       "$(res cut-attacks)" 2
 expect "content: dialogues"                 "$(res dialogues)" 85
-expect "content: dialogues never shown"     "$(res unused-dialogues)" 3
-expect "content: dialogues partly shown"    "$(res partly-unused-dialogues)" 1
-expect "content: dialogue pages never shown" "$(res unused-pages)" 21
+expect "content: dialogues never shown"     "$(res unused-dialogues)" 2
+expect "content: dialogues partly shown"    "$(res partly-unused-dialogues)" 3
+expect "content: dialogue pages never shown" "$(res unused-pages)" 14
 expect "content: dialogues named but missing" "$(res missing-dialogues)" 0
-expect "content: scriptlets never started"  "$(res dead-scriptlets)" 9
+expect "content: scriptlets never started"  "$(res dead-scriptlets)" 11
 
 echo "== The healing items and the heroes' ids (HealingItems.py; walk_heal.rs, Runtime/Items.md \"Healing items\")"
 $P/HealingItems.py > "$logs/HealingItems.txt"

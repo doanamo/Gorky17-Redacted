@@ -22,7 +22,7 @@
 //!   stacks `Trantigne`). Nothing is done when ITEM is in a hand or its owner has no such
 //!   stack. For saves with the observatory's second Stun Gun (`RepairSaveStunGun.sh`:
 //!   `replace 03mob_shocker01 78 5`, darts are id 78; stun_guns.rs);
-//! - `scriptlet NAME`: starts the game's scriptlet NAME (e.g. `city-macfadden_death_B`), as the
+//! - `scriptlet NAME`: starts the game's scriptlet NAME (e.g. `city-macfadden_death_B`, `port-out bt`), as the
 //!   script command `StartScriptlet` does (its handler `f_004bf560` calls `start_scriptlet`
 //!   `f_00478e20`): a repro shortcut to a cutscene;
 //! - `delete NAME`: marks the level's object NAME deleted, as the scriptlet command DELETEOBJECT
@@ -114,7 +114,7 @@ pub fn parse(text: &str) -> Option<(When, Vec<Action>)> {
             ["equip", script, owner] => Some(Action::Equip(script.to_string(), owner.to_string())),
             ["ammo", script, owner, count] => Some(Action::Ammo(script.to_string(), owner.to_string(), count.parse().ok()?)),
             ["replace", item, id, count] => Some(Action::Replace(item.to_string(), id.parse().ok()?, count.parse().ok()?)),
-            ["scriptlet", name] => Some(Action::Scriptlet(name.to_string())),
+            ["scriptlet", name @ ..] if !name.is_empty() => Some(Action::Scriptlet(name.join(" "))),
             ["delete", name] => Some(Action::Delete(name.to_string())),
             ["leave", hero] => Some(Action::Leave(hero.to_string())),
             ["join", hero] => Some(Action::Join(hero.to_string())),
@@ -375,6 +375,7 @@ mod tests {
         assert_eq!(parse("600;replace 03mob_shocker01 78 5"), Some((When::Frame(600), vec![Action::Replace("03mob_shocker01".into(), 78, 5)])));
         assert_eq!(parse("600;replace 03mob_shocker01 darts 5"), None);
         assert_eq!(parse("400; scriptlet city-macfadden_death_B"), Some((When::Frame(400), vec![Action::Scriptlet("city-macfadden_death_B".into())])));
+        assert_eq!(parse("400; scriptlet port-out bt"), Some((When::Frame(400), vec![Action::Scriptlet("port-out bt".into())])));
         assert_eq!(
             parse("1000;equip cw_rocket_launcher.s Sullivan;ammo ca_rockets.s Sullivan 5"),
             Some((When::Frame(1000), vec![Action::Equip("cw_rocket_launcher.s".into(), "Sullivan".into()), Action::Ammo("ca_rockets.s".into(), "Sullivan".into(), 5)]))

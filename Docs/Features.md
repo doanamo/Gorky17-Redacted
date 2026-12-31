@@ -174,6 +174,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Timing overlay**: console command `fps` (frames a second, longest frame, CPU and GPU time). `fps_overlay.rs`. On: `--fps` (off by default).
 
 ## Gameplay
+- **Lines left out**: five recorded lines the original leaves out of its cutscenes are heard: Ovitz's two on the plank, Dobrovsky's scream after he runs away, and two of his talk with Sullivan in the laboratory. `restored_lines.rs`. Off: `--no-restored-dialogue-lines`.
 - **Enemies join the fight**: an enemy out of reach closes in, taking the safest of the nearest squares, and queues behind units in its way; one that can attack does, even outnumbered. `enemy_ai.rs`. Off: `--no-aggressive-enemies`.
 - **Soldiers' guns lose range**: the Specnaz and Nato rifles and Kozov's and Lamare's pistols hit as the heroes' guns do, full strength to 3 squares, then 75%, 50% and 25%, so a shot from 6 hurts a quarter as much. `gun_falloff.rs`. Off: `--no-soldier-gun-falloff`.
 - **Soldiers take their best shot**: the Specnaz, Nato, Kozov and Lamare step into the range where their gun hits hardest, shoot, then back off to at most 4 squares, instead of a weak shot from 6 or more. `enemy_ai.rs`. Off: `--no-soldier-best-shots` (`--soldier-max-distance SQUARES`).

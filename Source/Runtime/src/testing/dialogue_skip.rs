@@ -41,6 +41,7 @@ pub fn tick(this: DialogueMode) -> Flow<bool> {
         return Flow::Done(false);
     }
     *shown = None;
-    eprintln!("gorky17: dialogue skipped: line {} of {}, part {}", line + 1, this.line_count().get(), part + 1);
+    let (lines, speech) = (this.line_count().get(), this.speech_seconds().get());
+    eprintln!("gorky17: dialogue skipped: line {} of {lines}, part {}, speech {speech:.1} s", line + 1, part + 1);
     Flow::Done(dialogue_next(this))
 }

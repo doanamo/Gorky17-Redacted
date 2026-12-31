@@ -10,6 +10,9 @@ use crate::heroes::Hero;
 /// share of the line's speech.
 #[game_struct]
 pub struct DialogueMode {
+    /// The length of the line's speech in seconds; 2 for a line without speech.
+    #[at(0x220)]
+    speech_seconds: f64,
     /// The box's x (centred on the 640 screen when the dialogue loads).
     #[at(0x2b0)]
     x: i32,

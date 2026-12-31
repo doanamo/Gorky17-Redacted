@@ -20,6 +20,7 @@
 //! the Polish release is Windows-1250, and its fonts draw those bytes), so a text is turned from
 //! UTF-8 into that code page: Windows-1250 for Polish, 1251 for Russian, 1252 for the others.
 
+use crate::game::restored_lines;
 use bridge::canvas::{GameFile, game_file_read_line, read_line_buffer};
 use bridge::{Flow, GameStr};
 use settings::release;
@@ -159,9 +160,18 @@ impl Texts {
     }
 }
 
-/// Hook on `game_file_read_line`: the line read, with the corrections made in it.
+/// Hook on `game_file_read_line`: the line read, with the corrections made in it; or a command
+/// added to a cutscene in place of the file's next line (restored_lines.rs).
 pub fn read_line(file: GameFile, buffer: Option<GameStr>, size: u32) -> Flow<Option<GameStr>> {
-    if crate::state().texts.corrections.is_empty() {
+    let restoring = restored_lines::playing();
+    if restoring
+        && let Some(line) = buffer
+        && let Some(command) = restored_lines::next_command(file)
+    {
+        read_line_buffer(line, size).set(command.as_bytes());
+        return Flow::Done(Some(line));
+    }
+    if !restoring && crate::state().texts.corrections.is_empty() {
         return Flow::RunOriginal;
     }
     // Nothing that needs dropping lives across the call: a game exception can jump over this
@@ -170,6 +180,9 @@ pub fn read_line(file: GameFile, buffer: Option<GameStr>, size: u32) -> Flow<Opt
         return Flow::Done(None);
     };
     let text = read_line_buffer(line, size);
+    if restoring {
+        restored_lines::line_read(file, &text.to_bytes());
+    }
     if let Some(corrected) = crate::state().texts.correct(&text.to_bytes()) {
         if corrected.len() < size as usize {
             text.set(&corrected);

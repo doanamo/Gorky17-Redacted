@@ -108,11 +108,14 @@ def dialogues(lang, locs, exe, battles):
     is a speaker's block (`Name:` and its lines), split again at each line `-`. Shown:
     - whole: a location script's DialogInit("section", "file.dlg") (then StartDialog); a battle's
       own <battle>.dlg (the exe loads "%s.dlg"); the heroes' idle talk idle_<hero>_01.dlg (the exe's
-      "idle_%s_01");
+      "idle_%s_01"); a .dlg the exe names itself (started within a battle);
     - by page: a scriptlet (common's scriptlets\\*.scr) does DIALOG_INIT("section", "file.dlg") and
       then DIALOG_DISPLAY(page). Only live scriptlets count: one named (StartScriptlet,
       SetAddonScriptlet, ADDONSCRIPTLET, ...) by a location script, a dialogue or a live scriptlet.
+    Commands in `//` comments don't count.
     Returns (rows, missing references, dead scriptlets, counts)."""
+    def code(text):
+        return re.sub(rb"//[^\n]*", b"", text)
     files = {}
     for name, raw in lang.items():
         if not name.lower().endswith(".dlg"):
@@ -146,7 +149,7 @@ def dialogues(lang, locs, exe, battles):
             shown[(file, s)].add(page)
             users[(file, s)].add(who)
 
-    scripts = [(loc, stem(n), t) for loc, fs in locs.items() for n, t in fs.items()
+    scripts = [(loc, stem(n), code(t)) for loc, fs in locs.items() for n, t in fs.items()
                if not n.lower().startswith(("classes\\", "variables\\", "scriptlets\\"))]
     for loc, n, t in scripts:
         for m in re.finditer(rb'DialogInit\s*\(\s*"([^"]*)"\s*,\s*"([^"]*)"', t):
@@ -157,7 +160,7 @@ def dialogues(lang, locs, exe, battles):
     for f in files:
         if re.fullmatch(r"idle_[a-z]+_01\.dlg", f):
             mark(f, None, None, "engine: idle talk")
-    scriptlets = {stem(n).lower(): t for n, t in locs["common"].items()
+    scriptlets = {stem(n).lower(): code(t) for n, t in locs["common"].items()
                   if n.lower().startswith("scriptlets\\") and n.lower().endswith(".scr")}
     # Searched name by name: a stray quote in a script (`"chod",220"`) would shift quote pairs.
     patterns = {s: re.compile(rb'"' + re.escape(s.encode("latin1")) + rb'(?:\.scr|\.pts)?"', re.I) for s in scriptlets}
@@ -177,6 +180,9 @@ def dialogues(lang, locs, exe, battles):
                 current = (m.group(2).decode(), m.group(1).decode())
             elif current:
                 mark(current[0], current[1], int(m.group(3)), f"scriptlet {s}")
+    for f in files:  # port_meet_bt.dlg is named only to be told apart, and shown by its scriptlet
+        if f.encode("latin1") in exe and not any((f, s) in shown for s in files[f]):
+            mark(f, None, None, "engine: by name")
     rows = []
     unused_files = partly = unused_pages = 0
     for f in sorted(files):

@@ -31,7 +31,7 @@ const TABS: &[(&str, &[&str])] = &[
     ("Saves", &[]),
     ("Display", &["Display", "Widescreen", "Picture", "Textures", "Effects", "Models", "Shadows", "Lighting", "Motion"]),
     ("Upscaler", &["Neural upscaler"]),
-    ("Gameplay", &["Tweaks", "AI", "Difficulty", "Battle pace", "Fixes"]),
+    ("Gameplay", &["Content", "AI", "Difficulty", "Battle pace", "Fixes"]),
     ("Interface", &["General", "Battle", "Inventory", "Input", "Developer"]),
     ("Audio", &["Audio", "Soundtrack"]),
     ("Video", &["Video", "Enhanced video"]),

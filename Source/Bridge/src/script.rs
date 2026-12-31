@@ -43,8 +43,8 @@ pub fn script_name_id(name: GameStr) -> u32;
 #[game_function(0x0047_63f0, untyped, guess)]
 pub fn run_scriptlet_command();
 
-/// (name): starts a scriptlet (a cutscene, e.g. city-macfadden_death_B); called by script_start_scriptlet; save_repair.rs calls it for --repair-items "scriptlet NAME".
-#[game_function(0x0047_8e20, cdecl, guess)]
+/// (name): starts a scriptlet (a cutscene, e.g. city-macfadden_death_B); called by script_start_scriptlet; save_repair.rs calls it for --repair-items "scriptlet NAME"; hooked (restored_lines.rs).
+#[game_function(0x0047_8e20, cdecl, guess, hook = replace)]
 pub fn start_scriptlet(name: GameStr);
 
 /// Script command TestActorMapChange(region, grid): every hero standing in the region of that name goes over to that walk grid (`Character::walk_area`); the locations with two levels run it on every update; hooked (party_level.rs).

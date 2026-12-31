@@ -55,18 +55,21 @@ No script creates these 9 weapon templates (`GameContent.py`, "item templates ne
 
 ### Dialogues
 
-Of 85 dialogues, **3 are never shown and 1 is partly shown** (21 pages never shown); every dialogue a script names exists. The lines below are our translations.
+Of 85 dialogues, **2 are never shown and 3 are partly shown** (14 pages never shown); every dialogue a script names exists. A page that is left out has no `DIALOG_DISPLAY` in its scriptlet, or one in a comment. Five of these pages are recorded in the English and the Polish release (`voice.dat`), and the port shows them (`restored_lines.rs`; `Features.md`, "Lines left out"). The English texts are the English release's.
 
-- **`03__museum_child2.dlg`** ("…and after the child mutates…"): MacFadden: "It's only a bad dream." Ovitz: "Oh no, a demon has been born on Earth!" Sullivan: "Fire! Fire!" No battle `03__museum_child2` exists to load it, and no script names it.
-- **`03__museum_chopper2.dlg`** ("after fourth turn!!!"), a radio call during the helicopter battle: Sullivan: "Damn, where is that helicopter? Cover me! Now!" / "This is Sullivan. Where's that helicopter? We'll be dead any minute! Over!" HQ: "The helicopter will be there soon, sir." Sullivan: "Soon we won't be here! Get me the general! Over!" HQ: "Hold your position. The helicopter is on its way." Sullivan: "They'll kill us first! We have to pull out right now, over! Over! Is anybody there?! Hello?! Over! Damn it…" / "This is bad. I've lost contact. Blast a way out for me and let's get out of here!" / "Come on! Move!"
-- **`port-sewers.dlg`** (section `bt_leaving`, 8 pages): an earlier version of BT's farewell before the sewers; the game shows `port-out bt.dlg` (10 pages, the same section name) instead. It begins: BT: "The sewers are close now. You'll find the main valve easily." / "They're probably down there…" / "I couldn't protect the others… I'm sorry, but I have to go now…"
-- **`port_deska.dlg`**, partly: its scriptlet `port-deska` shows pages 0–5; pages 6–7 are never shown: Ovitz: "Well, well… what's this?" / "Ahhh!!! F***!!!"
+- **`port_deska.dlg`** (scriptlet `port-deska` shows pages 0–5), **recorded:** Ovitz: "Well, well...What is this?" (6, noted "Ovitz finds a unknown item") / "WAhh!!! Kurwa!!!" (7, "ovitz falling down" noted after it).
+- **`port-out bt.dlg`** (section `bt_leaving`; page 8 in a comment), **recorded:** BT: "Aaargh!", after he has run off; Ovitz's "Poor bastard. I guess leaving us wasn't such a great idea." (9) answers it, and so does Sullivan in the laboratory: "We heard your screams?"
+- **`lab-bt_again.dlg`** (pages 20 and 21 in comments), **recorded:** BT: "You believe because you see it. You see city. I send letters so that you come. Now you tell the world. You make them see what you see." Sullivan: "Yes. I almost believe you." Ovitz's "Yes. I almost believe you also." (22) follows them.
+- **`port-sewers.dlg`** (section `bt_leaving`, 8 pages), not recorded: an earlier version of BT's farewell before the sewers; the game shows `port-out bt.dlg` (10 pages, the same section name) instead.
+- **`port-tunnel.dlg`**, not recorded: "The distance is to short.", spoken by `Party_member`, before the active hero shoots the oxygen cylinders; the start of its scriptlet `01_port_wybuch` is in comments.
+- **Shown, though no script names them:** the exe starts `03__museum_child2.dlg` itself, soon after the Little Girl has mutated, `03__museum_chopper2.dlg` at the end of the second enemy turn of `03__museum_chopper` (its text says "after fourth turn!!!"), and `04__city_mfd.dlg` after the first enemy turn (that battle's `StartDialog` is in a comment).
 
-### Cutscenes (scriptlets) never started (9)
+### Cutscenes (scriptlets) never started (11)
 
 - **`st_port-one_sphinx`, `st_port-two_sphinx`, `st_port-garcia_castle`:** intros to the port battles `01__port_bulldozer`, `01__port_heavy`, `01__port_castlegate` (the monster walks in, the camera follows, then `LOADLEVEL`); the battles are started straight from `01_port`'s script instead.
 - **`port-meet_bt_g`:** a shorter version of the meeting with BT (it shows fewer of the dialogue's pages than the used `port-meet_bt`).
 - **`museum-roof`, `museum-roofa`:** earlier versions of the museum roof cutscene (`museum-roofB` is used); `museum-roofa` names a section `after_first_battle` that `museum-roof.dlg` does not have.
+- **`gateclose`** (`01_port`) and **`winda_out`** (`04_city`): their `StartScriptlet` is in a comment.
 - **`gateopen1`** (the port gate opening with dialogue; the game starts `gateopen`), **`corpses`** and **`dialog_test`** (both name `port.dlg`, which does not exist): development leftovers.
 
 ### Locations and encounters
@@ -222,19 +225,6 @@ Boss fights (their `.lev` sets `bossmonsterLevel = 1`; the game plays boss music
 
 Min dmg is None (not set) in every used template: an attack's damage is its Max dmg, and its reach, area and state come from its class in the exe (`Runtime/EnemyAI.md`, "Enemy attack damage"). The port changes some of them (`enemy_damage.txt`).
 
-**Reach** (the reach pattern each weapon class's constructor writes, `Item::reach_step`; `Source/Verify/Measure/ListEnemyReach.sh` dumps it in every battle of the table below). Range distance is the larger of the x and y steps; every enemy attack hits at 100% across its whole reach, except where noted:
-
-| Reach | Enemy attacks (boss fights in italics) |
-|---|---|
-| 11 | *Grandma* |
-| 7 | *SmokeRider*, *Cripple* |
-| 6 | Specnaz and Nato rifles, Kozov's and Lamare's pistols, Jet Elmer Long Attack, Garcia Long Attack (only below half health); *Incubus*, *Fatman Long Attack*, *Stinger* (its 5-damage attack), *Puppet* (20% nearer than 6) |
-| 5 | Fang, Lucy Distant Attack (100% to 4, 50% at 5) |
-| 4 | Sister of Mercy, *Guard Attack 3* (from 2), the Mutated Dobrovsky of the last battle (three attacks) |
-| 1–3 | the rest: most monsters 2, Hound, Lilith, Pain God, Invisible, Medusa, Lucy Short Attack, Nato captain's Energy Thrower and the Judge's and Grandma's children 1, *Stinger*'s other attack 3 |
-
-The heroes' guns are the other way round: the starting rifles and pistols reach 6 but hit at 100% only to 3, then 75%, 50% and 25%; bayonets, matches and Medusa's two attacks reach 1. The port gives the soldiers' guns the heroes' drop (`Runtime/Attacks.md`, "Port, the soldiers' guns").
-
 | Template | Name | Min dmg | Max dmg | Range | Max range | Given | Status |
 |---|---|---|---|---|---|---|---|
 | `wp_barrel_explode.ss` | Barrel Explosion | None | 40 | None | None | 22 | used |
@@ -349,9 +339,9 @@ The heroes' guns are the other way round: the starting rifles and pistols reach 
 | `01__port_truck.dlg` | 01__port_truck | 5 | used | - | engine: battle |
 | `02__sewers_shogoth.dlg` | 02__sewers_shogoth | 5 | used | - | engine: battle |
 | `03__museum_child.dlg` | 03__museum_child | 2 | used | - | engine: battle |
-| `03__museum_child2.dlg` | 03__museum_child_2 | 3 | **unused** | 0, 1, 2 | - |
+| `03__museum_child2.dlg` | 03__museum_child_2 | 3 | used | - | engine: by name |
 | `03__museum_chopper.dlg` | 03__museum_chopper | 1 | used | - | engine: battle |
-| `03__museum_chopper2.dlg` | 03__museum_chopper_2 | 8 | **unused** | 0, 1, 2, 3, 4, 5, 6, 7 | - |
+| `03__museum_chopper2.dlg` | 03__museum_chopper_2 | 8 | used | - | engine: by name |
 | `03__museum_corner.dlg` | 03__museum_corner | 6 | used | - | engine: battle |
 | `03__museum_fatman.dlg` | 03__museum_fatman | 3 | used | - | engine: battle |
 | `03__museum_guard.dlg` | 03__museum_guard | 2 | used | - | engine: battle |
@@ -393,7 +383,7 @@ The heroes' guns are the other way round: the starting rifles and pistols reach 
 | `idle_su_01.dlg` | idle_su_01 | 1 | used | - | engine: idle talk |
 | `idle_tr_01.dlg` | idle_tr_01 | 1 | used | - | engine: idle talk |
 | `lab-after_teleport.dlg` | lab-after_teleport | 2 | used | - | 05_laboratory/05_laboratory |
-| `lab-bt_again.dlg` | lab_bt_again | 30 | used | - | scriptlet lab-bt_again |
+| `lab-bt_again.dlg` | lab_bt_again | 30 | **partly unused** | 20, 21 | scriptlet lab-bt_again |
 | `lab-enter.dlg` | lab_enter | 10 | used | - | scriptlet lab-enter |
 | `lab-lamare_dying.dlg` | lab-lamare_dying | 12 | used | - | scriptlet lab-lamare_dying |
 | `lab-meet_lamare.dlg` | lab-meet_lamare | 11 | used | - | scriptlet lab-meet_lamare |
@@ -409,11 +399,11 @@ The heroes' guns are the other way round: the starting rifles and pistols reach 
 | `museum-slavsky_out.dlg` | slavsky_out | 5 | used | - | scriptlet museum-slavsky_out |
 | `museum-slavsky_saved.dlg` | slavsky_saved | 13 | used | - | scriptlet museum-slavsky |
 | `port-arriving.dlg` | arriving_at_the_port | 15 | used | - | scriptlet ponton_out, scriptlet port-arriv_at_port |
-| `port-out bt.dlg` | bt_leaving | 10 | used | - | scriptlet port-out bt |
+| `port-out bt.dlg` | bt_leaving | 10 | **partly unused** | 8 | scriptlet port-out bt |
 | `port-sewers.dlg` | bt_leaving | 8 | **unused** | 0, 1, 2, 3, 4, 5, 6, 7 | - |
 | `port-silos_exit.dlg` | exit_without_matrix | 1 | used | - | 01_port/silos_enter_are, 03_museum/03m_exit2city, 04_city/04c_exit2entrance |
 | `port-thieves.dlg` | meeting_the_looters | 17 | used | - | scriptlet port-thievesa |
-| `port-tunnel.dlg` | tunnel | 1 | used | - | scriptlet 01_port_wybuch |
+| `port-tunnel.dlg` | tunnel | 1 | **unused** | 0 | - |
 | `port_bodyfound.dlg` | first_sighting_of_group_one | 15 | used | - | scriptlet port-bodyfound |
 | `port_deska.dlg` | deska | 8 | **partly unused** | 6, 7 | scriptlet port-deska |
 | `port_meet_bt.dlg` | first_meeting_with_old_man | 30 | used | - | scriptlet port-meet_bt |
@@ -423,20 +413,12 @@ The heroes' guns are the other way round: the starting rifles and pistols reach 
 
 ### Dialogue pages never shown
 
-`03__museum_child2.dlg` (03__museum_child_2):
-- 0 MacFadden: To tylko zły sen.
-- 1 Ovitz: O nie, demon narodził się na Ziemi!
-- 2 Sullivan: Ognia! Ognia!
+`lab-bt_again.dlg` (lab_bt_again):
+- 20 BT: Wierzycie, bo widzicie. Widzicie to miasto. Wysłałem listy żebyście przyjechali. Z waszą pomocą cały świat pozna prawdę.
+- 21 Sullivan: Tak, prawie ci uwierzyłem.
 
-`03__museum_chopper2.dlg` (03__museum_chopper_2):
-- 0 Sullivan: Cholera, gdzie jest ten helikopter. Osłaniajcie mnie! Teraz!
-- 1 Sullivan: Tu Sullivan. Gdzie jest ten helikopter? Za chwilę będzie po nas! Odbiór!
-- 2 HQ: Helikopter wkrótce tam będzie, sir.
-- 3 Sullivan: Wkrótce nas nie będzie! Dajcie mi generała! Odbiór!
-- 4 HQ: Pozostańcie na swojej pozycji. Helikopter jest już w drodze.
-- 5 Sullivan: Prędzej nas pozabijają! Musimy się natychmiast wycofać, odbiór! Odbiór! Jest tak ktoś?! Halo?! Odbiór! Niech to szlag...
-- 6 Sullivan: Nie jest dobrze. Straciłem łączność. Wywalcie dla mnie przejście i spadamy stad!
-- 7 Sullivan: No już! Ruszcie się!
+`port-out bt.dlg` (bt_leaving):
+- 8 BT: Ahhh!
 
 `port-sewers.dlg` (bt_leaving):
 - 0 BT: Kanały są już blisko. Z łatwością znajdziecie główny zawór.
@@ -447,6 +429,9 @@ The heroes' guns are the other way round: the starting rifles and pistols reach 
 - 5 Sullivan: Stój!
 - 6 Ovitz: Zostaw go, szefie. Niech idzie. Stuknięty drań.
 - 7 Trantigne: Dziwny człowiek.
+
+`port-tunnel.dlg` (tunnel):
+- 0 Party_member: Odległość jest zbyt mała.
 
 `port_deska.dlg` (deska):
 - 6 Ovitz: Proszę, proszę... Co to jest?
@@ -635,4 +620,3 @@ The heroes' guns are the other way round: the starting rifles and pistols reach 
 | 1067 | Puppet Short Attack |
 | 1069 | Incubus Short Attack |
 | 1080 | BT Gas |
-

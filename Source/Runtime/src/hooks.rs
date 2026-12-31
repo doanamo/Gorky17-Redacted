@@ -14,7 +14,7 @@ use crate::game::battle::{aim, aim_ahead, attack_camera, attack_cards, attack_pr
 use crate::game::items::{bag_rows, bomb_damage, chest_take, count_dialog, dynamic_loot, empty_chests, gas_antidote, give_counts, inventory_close, item_badges, item_list, item_order, item_reuse, item_tooltip, party, spare_ammo, stun_guns, walk_heal};
 use crate::game::menus::{battle_return, console, continue_game, loading, loading_fade, quick_save, resume_music, save_info, scroll_pan, soundtrack, version_label, video_skip};
 use crate::game::motion::{area_markers, blood, camera, camera_return, claw_lift, effects, facing_arrows, popup_slide, screen_rects, shock_fade, square_marks, ui_mouse};
-use crate::game::{idle_lines, party_level, span_patch, texts, walk_corners};
+use crate::game::{idle_lines, party_level, restored_lines, span_patch, texts, walk_corners};
 use crate::game::widescreen::{self, CopyUse, wide_menu};
 use crate::platform::mac::cursor;
 use crate::state;
@@ -319,6 +319,7 @@ pub fn install() {
             done => done,
         }),
         canvas::game_file_read_line::replace(texts::read_line),
+        script::start_scriptlet::replace(restored_lines::scene_started),
         heroes::hero_apply_healing_item::replace(gas_antidote::apply),
         menu::load_game::replace(|path| {
             resume_music::game_started();

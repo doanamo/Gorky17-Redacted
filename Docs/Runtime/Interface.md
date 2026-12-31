@@ -275,6 +275,10 @@
   else (`Tools/Analysis/Scripts/CheckCorrections.py` lists where each is found in lang.dat and every other.dat).
   Checked: the inventory's "+" tab tooltip (string.tab 554) draws "Środki" with its accent and the `04__city_mfd`
   battle's dialogue says "Joseph" ("Srodki", "Jospeh" with `--no-fixed-texts`).
+- **Commands added to a cutscene** (`restored_lines.rs`): a scriptlet's runner keeps its file open and reads the next line
+  when the last command is done, so the same hook can give it a command as if it were the file's next line. The scene
+  is known by the name `start_scriptlet` (`f_00478e20`) gets, and each command follows a line found once in the scene.
+  `DIALOG_DISPLAY` waits until its page is over. `ReproRestoredLines.sh` plays the three scenes.
 - **Code pages:** the game draws its texts' bytes as they are: Polish string.tab is Windows-1250 and its fonts draw it,
   so a text is encoded to Windows-1250 (Polish), 1251 (Russian) or 1252 (the others). Texts drawn with the main menu's
   font (status label, quick save) are lower case: that font has no capital letters (a test checks it). Only the English
