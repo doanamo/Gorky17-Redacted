@@ -64,8 +64,11 @@ pub struct Look {
     pub fade: bool,
     /// A soft shadow's alpha per pixel (its pixels black); None: opaque where it has a pixel.
     pub alpha: Option<Vec<u8>>,
-    /// A finer picture of the whole frame, drawn instead where the window has the pixels.
+    /// A finer picture of the whole frame, drawn instead wherever the look is enlarged, its pixels averaged where the window gives
+    /// the frame fewer than it has.
     pub detail: Option<Detail>,
+    /// A part of another picture drawn instead where the window has the pixels.
+    pub cut: Option<Cut>,
     /// A portrait, an item's icon or a sprite of the interface: the model makes it finer still (upscale_model/finer.rs).
     pub by_model: Option<Kind>,
     /// Its first pass is off: enlarged as the game's pixels, crisp blocks. Where the model makes it finer only its colours are,
@@ -73,19 +76,40 @@ pub struct Look {
     pub sharp: bool,
 }
 
+/// The part of a picture that a look is drawn from: a hero's smaller portraits from the large one (portraits.rs). The picture is
+/// upscaled once, whole, for all of them, and the shader does the rest.
+pub struct Cut {
+    pub whole: Arc<Look>,
+    /// The part, in the whole's pixels: x, y, width, height.
+    pub part: [f32; 4],
+    /// The part's own sides fade out, as `Look::fade`.
+    pub fade: bool,
+    /// Drawn grey: its luminance times the first plus the second (0-1).
+    pub grey: Option<[f32; 2]>,
+}
+
+impl Cut {
+    /// The size the whole is upscaled to where the part covers `out` pixels, and the part's corner in it, on whole pixels.
+    pub fn placed(&self, out: (usize, usize)) -> ((usize, usize), (usize, usize)) {
+        let [x, y, w, h] = self.part;
+        let (sx, sy) = (out.0 as f32 / w, out.1 as f32 / h);
+        let of = |n: usize, s: f32, at: usize| ((n as f32 * s).round() as usize).max(at);
+        let size = (of(self.whole.frame.width, sx, out.0), of(self.whole.frame.height, sy, out.1));
+        let corner = |at: f32, s: f32, all: usize, out: usize| ((at * s).round().max(0.0) as usize).min(all - out);
+        (size, (corner(x, sx, size.0, out.0), corner(y, sy, size.1, out.1)))
+    }
+}
+
 /// Colours and shape as `upscaler_input` makes them: BGRA 8 each.
 pub type Ready = (Vec<u8>, Vec<u8>);
 
-/// A look's finer picture: a hero's small frame cut from the dialogue frame (portraits.rs), an
+/// A look's finer picture: an
 /// item's icon and its shadow from the item's large picture (item_icons.rs), a status icon's and a
 /// cursor's new drawing (status_icons.rs, cursors.rs).
 pub struct Detail {
     pub frame: Arc<Frame>,
     /// A soft shadow's alpha per pixel, as `Look::alpha`.
     pub alpha: Option<Vec<u8>>,
-    /// Drawn wherever the look is enlarged, its pixels averaged where the window gives the frame
-    /// fewer than it has; else only where it gives at least those.
-    pub reduces: bool,
     /// Its colours and shape as `upscaler_input` makes them, when it has finer ones than `frame`
     /// and `alpha` (enemy_pictures.rs, paint.rs).
     pub ready: Option<Ready>,
@@ -97,7 +121,7 @@ impl Detail {
         // For the look's key; the window draws `ready`.
         let pixel = |(c, s): (&[u8; 4], &[u8; 4])| (s[0] > 0).then_some((c[2] as u16 >> 3) << 11 | (c[1] as u16 >> 2) << 5 | c[0] as u16 >> 3);
         let pixels = ready.0.as_chunks::<4>().0.iter().zip(ready.1.as_chunks::<4>().0).map(pixel).collect();
-        Detail { frame: Arc::new(Frame { width, height, pixels }), alpha: None, reduces: true, ready: Some(ready) }
+        Detail { frame: Arc::new(Frame { width, height, pixels }), alpha: None, ready: Some(ready) }
     }
 }
 
@@ -106,7 +130,7 @@ impl Look {
         let alpha_key = |alpha: &Option<Vec<u8>>| alpha.as_ref().map_or(0, |a| a.iter().fold(0u64, |h, &v| (h ^ v as u64).wrapping_mul(0x100_0000_01b3)));
         let detail_key = detail.as_ref().map_or(0, |d| (frame_key(&d.frame, false) ^ alpha_key(&d.alpha)).rotate_left(1));
         let key = frame_key(&frame, fade) ^ alpha_key(&alpha) ^ detail_key;
-        Look { frame, key, fade, alpha, detail, by_model: None, sharp: false }
+        Look { frame, key, fade, alpha, detail, cut: None, by_model: None, sharp: false }
     }
 
     /// The same look, made finer by the model as one of `kind`.
@@ -119,16 +143,21 @@ impl Look {
         Look { sharp: !on, ..self }
     }
 
+    /// The part of another picture drawn instead at `out` pixels: where they are at least the part's.
+    pub fn cut_at(&self, out: (usize, usize)) -> Option<&Cut> {
+        self.cut.as_ref().filter(|c| out.0 as f32 >= c.part[2] && out.1 as f32 >= c.part[3])
+    }
+
     /// What the model is given of a look drawn at `out` pixels: its size and its colours.
     pub fn model_source(&self, out: (usize, usize)) -> ((usize, usize), Vec<u32>) {
         let (size, (colour, _)) = self.source(out);
         (size, colour.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect())
     }
 
-    /// `model_source` of the finest picture the look is drawn from, to be made ahead. A hero's small frame itself, which only a
+    /// `model_source` of the finest picture the look is drawn from, to be made ahead. A hero's smaller frame itself, which only a
     /// small window draws (portraits.rs), is made once it is drawn.
     pub fn finest_source(&self) -> ((usize, usize), Vec<u32>) {
-        self.model_source((usize::MAX, usize::MAX))
+        self.cut.as_ref().map_or(self, |c| &c.whole).model_source((usize::MAX, usize::MAX))
     }
 
     /// What the window makes the look's textures of at `out` pixels, its finer picture or its
@@ -149,7 +178,7 @@ impl Look {
     fn chosen(&self, out: (usize, usize)) -> (&Arc<Frame>, &Option<Vec<u8>>, Option<&(Vec<u8>, Vec<u8>)>) {
         let enlarged = out.0 > self.frame.width && out.1 > self.frame.height;
         match &self.detail {
-            Some(d) if (d.reduces && enlarged) || (out.0 >= d.frame.width && out.1 >= d.frame.height) => (&d.frame, &d.alpha, d.ready.as_ref()),
+            Some(d) if enlarged => (&d.frame, &d.alpha, d.ready.as_ref()),
             _ => (&self.frame, &self.alpha, None),
         }
     }
@@ -491,7 +520,7 @@ pub fn frame_key(frame: &Frame, fade: bool) -> u64 {
 }
 
 /// The share of a frame's width over which a fading look's shape fades out to each side.
-const FADE: f32 = 0.09;
+pub const FADE: f32 = 0.09;
 
 /// A 565 colour's red, green and blue on 0-255.
 pub fn rgb(c: u16) -> [f32; 3] {

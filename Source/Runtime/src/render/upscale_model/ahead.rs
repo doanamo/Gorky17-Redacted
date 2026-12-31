@@ -83,12 +83,16 @@ fn portraits() -> (Vec<(Kind, Source)>, Vec<(Kind, Source)>) {
     }
     let party = crate::game::items::party::heroes().into_iter().filter(|h| crate::game::items::party::flag(*h) == 0);
     let sets: HashSet<_> = party.filter_map(|h| h.portrait().get()).collect();
-    let of = |frame: u32| {
-        let looks = sets.iter().filter_map(move |set| look(*set, frame, &guest_frame(*set, frame)?));
-        looks.map(|l| l.finest_source()).map(|(size, colours)| (Kind::Portraits, Source { picture: Arc::new(colours), size, part: None }))
+    let source = |look: &crate::render::pictures::Look| {
+        let (size, colours) = look.finest_source();
+        (Kind::Portraits, Source { picture: Arc::new(colours), size, part: None })
     };
-    let others = (0..HERO_FRAMES.len() as u32).filter(|f| *f != SMALL_FRAME);
-    (of(SMALL_FRAME).collect(), others.flat_map(of).collect())
+    let of = |frame: u32| sets.iter().filter_map(move |set| look(*set, frame, &guest_frame(*set, frame)?));
+    // Those that are a part of another picture are made with it: the panel's with the large one, or the large one by itself.
+    let panel: Vec<_> = of(SMALL_FRAME).collect();
+    let has_large = panel.iter().any(|l| l.cut.is_some());
+    let others = (0..HERO_FRAMES.len() as u32).filter(|f| *f != SMALL_FRAME && !(has_large && *f == 0)).flat_map(of).filter(|l| l.cut.is_none());
+    (panel.iter().map(|l| source(l)).collect(), others.map(|l| source(&l)).collect())
 }
 
 /// The icons of what the party has.

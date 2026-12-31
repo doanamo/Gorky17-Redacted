@@ -219,12 +219,23 @@ fragment float4 fragment_text(TextCorner c [[stage_in]], texture2d<float> atlas 
 // the share of the picture's textures, its colours and its shape (into alpha) upscaled to the
 // pixels drawn (bilinear only where MetalFX made none: at pixel centres it reads texels as they are),
 // times the picture's tint (the vertices' colour). The model's colours are mixed in by their weight.
+// p.cut: the part of the textures the picture is (corner, size; pictures.rs, `Cut`). p.fade: over which share of its width and of its
+// height it fades out to its sides (0: not). p.grey: drawn as its luminance times the first plus the second (0, 0: in its colours).
+struct PictureParams { float4 cut; float2 fade; float2 grey; float finer_weight; float pad; };
 fragment float4 fragment_picture(TextCorner c [[stage_in]], texture2d<float> colour [[texture(0)]],
                                  texture2d<float> shape [[texture(1)]], texture2d<float> finer [[texture(2)]],
-                                 constant float &finer_weight [[buffer(0)]]) {
+                                 constant PictureParams &p [[buffer(0)]]) {
     constexpr sampler s(filter::linear, address::clamp_to_edge);
     // Larger than drawn: from its smaller levels.
     constexpr sampler levels(filter::linear, mip_filter::linear, address::clamp_to_edge);
     float3 rgb = colour.sample(s, c.texel).rgb, fine = finer.sample(levels, c.texel).rgb;
-    return float4(mix(rgb, fine, finer_weight) * c.colour.rgb, saturate(shape.sample(s, c.texel).r) * c.colour.a);
+    rgb = mix(rgb, fine, p.finer_weight);
+    if (any(p.grey != 0.0)) rgb = saturate(dot(rgb, float3(0.299, 0.587, 0.114)) * p.grey.x + p.grey.y);
+    float alpha = saturate(shape.sample(s, c.texel).r);
+    if (p.fade.x > 0.0) {
+        float2 at = (c.texel - p.cut.xy) / p.cut.zw;
+        float2 sides = min(at, 1.0 - at) / p.fade;
+        alpha *= smoothstep(0.0, 1.0, min(sides.x, sides.y));
+    }
+    return float4(rgb * c.colour.rgb, alpha * c.colour.a);
 }

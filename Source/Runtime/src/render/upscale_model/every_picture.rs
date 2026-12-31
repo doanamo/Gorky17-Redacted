@@ -258,12 +258,15 @@ pub fn small_pictures(panel: bool) -> Vec<(Kind, Source, Option<&'static str>)> 
             }
             continue;
         }
-        let remade = crate::render::enemy_pictures::is_games(&frames).then_some("detailed-enemy-pictures");
-        let looks = crate::render::portraits::looks_of(&frames).or_else(|| crate::render::item_icons::looks_of(&frames));
-        for look in looks.into_iter().flatten() {
+        let enemys = crate::render::enemy_pictures::is_games(&frames).then_some("detailed-enemy-pictures");
+        for (frame, remade) in crate::render::portraits::sources_of(&frames).into_iter().flatten() {
+            let (size, colours) = crate::render::pictures::whole_look(frame, Kind::Portraits).finest_source();
+            all.push((Kind::Portraits, Source { picture: Arc::new(colours), size, part: None }, enemys.or(remade)));
+        }
+        for look in crate::render::item_icons::looks_of(&frames).into_iter().flatten() {
             let Some(kind) = look.by_model else { continue };
             let (size, colours) = look.finest_source();
-            all.push((kind, Source { picture: Arc::new(colours), size, part: None }, remade));
+            all.push((kind, Source { picture: Arc::new(colours), size, part: None }, None));
         }
     }
     all

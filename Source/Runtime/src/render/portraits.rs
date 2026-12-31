@@ -13,12 +13,11 @@
 //! **Items' icons** (item_icons.rs) and their shadows (`draw_shadow`) take the same way, and the
 //! interface's other whole sprites where the neural upscaler makes them finer (`draw_interface`).
 //!
-//! **Finer small frames:** a hero's 39×47 frames (the battle panel, normal and greyed) are a
-//! coarser, separately coloured drawing of the dialogue frame's head. The window draws, in their
-//! place, the dialogue frame's part that frames the head as they do (`DETAIL_CROP`, the same
-//! for every hero), greyed for the greyed frame as the game greys it (`greyed`), where the
-//! window gives the cell at least that part's pixels; below that, the frame itself. The 51×70
-//! frame is the dialogue frame cut at its own scale, so it has nothing finer.
+//! **One picture for all of a hero's frames** (`upscale-portraits`): the smaller ones are drawings of the large one's head: the 51×70
+//! frame (the popups) at its scale or a little smaller, the 39×47 ones (the battle panel, normal and greyed) coarser, with
+//! colours of their own. The window draws, in their place, the large frame's part that frames the head as they do (`Cut`;
+//! `DETAIL_CROP`, the same for every hero, and `fit`), where it gives the cell at least that part's pixels; below that, the frame itself. The
+//! greyed frame is always the normal one's picture, greyed by the shader as the game greys it (`grey_line`).
 //!
 //! **Recording:** the hook draws the frame and notes it (`Drawn`): where it went, the frame
 //! decoded, and each pixel of its cell within the clip as it was before and after.
@@ -53,16 +52,18 @@ use bridge::sprites::{Rect, SPRITE_CLIP, SPRITE_TARGET, SpriteSet, draw_sprite_f
 use std::sync::{Arc, Mutex};
 
 use crate::platform::mac::cursor::{Frame, guest_frame};
-use crate::render::pictures::{Detail, Look, Picture, rgb};
+use crate::render::pictures::{Cut, Look, Picture, rgb};
 use crate::render::upscale_model::Kind;
 
 /// The frames of a portrait set, as (width, height): a hero's, then a speaker's or monster's.
 pub const HERO_FRAMES: [(usize, usize); 4] = [(86, 90), (51, 70), (39, 47), (39, 47)];
 const ONE_FRAME: [(usize, usize); 2] = [(86, 90), (92, 85)];
 
-/// The part of a hero's dialogue frame (x, y, width, height) the window draws for the 39×47
+/// The part of a hero's large frame (x, y, width, height) the window draws for the 39×47
 /// frames: their framing of the head, at 39×47's proportions (fitted to every hero's frames).
-const DETAIL_CROP: (usize, usize, usize, usize) = (8, 4, 63, 76);
+const DETAIL_CROP: [f32; 4] = [8.0, 4.0, 63.0, 76.0];
+/// The scales `fit` tries, from the frame's own size: how many of them, and how far apart.
+const FIT_SCALES: (usize, f32) = (10, 0.05);
 /// A hero's 39×47 frames: normal and greyed.
 pub const SMALL_FRAME: u32 = 2;
 const GREYED_FRAME: u32 = 3;
@@ -93,24 +94,26 @@ fn has_portrait_sizes(count: u32, size: impl Fn(u32) -> Option<(usize, usize)>) 
 }
 
 /// `set`'s `frame` (decoded `f`) as a portrait's look, made once: its shape fading at its sides
-/// (`fades`), with its finer picture (`detail`). None for a sprite that isn't a portrait.
+/// (`fades`), with the picture it is a part of (`cut`). None for a sprite that isn't a portrait.
 pub fn look(set: SpriteSet, frame: u32, f: &Arc<Frame>) -> Option<Arc<Look>> {
     if !enabled() || !is_portrait(set) {
         return None;
     }
-    Some(crate::render::pictures::look(f, || portrait_look(f, detail(set.frame_count().get(), frame, |i| guest_frame(set, i)))))
+    Some(crate::render::pictures::look(f, || {
+        let cut = if set.frame_count().get() == 4 { cut(frame, crate::state().upscale_portraits, |i| guest_frame(set, i)) } else { None };
+        Look { cut, ..portrait_look(f, fades(f.width, f.height)) }
+    }))
 }
 
-fn portrait_look(f: &Arc<Frame>, detail: Option<Arc<Frame>>) -> Look {
-    let detail = detail.map(|frame| Detail { frame, alpha: None, reduces: false, ready: None });
-    Look::new(f.clone(), fades(f.width, f.height), None, detail).by_model(Kind::Portraits).first_pass(crate::state().upscale_portraits)
+fn portrait_look(f: &Arc<Frame>, fade: bool) -> Look {
+    Look::new(f.clone(), fade, None, None).by_model(Kind::Portraits).first_pass(crate::state().upscale_portraits)
 }
 
-/// The looks of a portrait set's `frames`, all of them. None for any other set's.
-pub fn looks_of(frames: &[Arc<Frame>]) -> Option<Vec<Look>> {
-    let count = frames.len() as u32;
-    let is_portrait = has_portrait_sizes(count, |i| frames.get(i as usize).map(|f| (f.width, f.height)));
-    is_portrait.then(|| frames.iter().zip(0..).map(|(f, i)| portrait_look(f, detail(count, i, |i| frames.get(i as usize).cloned()))).collect())
+/// What the model may be given of a portrait set's `frames`, each with the setting that has another drawn in its place
+/// (`settings::upscaler::Picture::remade`): never the greyed frame. None for any other set's.
+pub fn sources_of(frames: &[Arc<Frame>]) -> Option<Vec<(&Arc<Frame>, Option<&'static str>)>> {
+    let is_portrait = has_portrait_sizes(frames.len() as u32, |i| frames.get(i as usize).map(|f| (f.width, f.height)));
+    is_portrait.then(|| frames.iter().take(GREYED_FRAME as usize).enumerate().map(|(i, f)| (f, (i > 0).then_some("upscale-portraits"))).collect())
 }
 
 /// A portrait where the game drew it, its cell's corner in the pixels of the picture it went
@@ -280,22 +283,80 @@ fn note(look: Arc<Look>, x: i32, y: i32, draw: impl FnOnce()) -> Flow {
     Flow::Done(())
 }
 
-/// The finer picture of `set`'s `frame`, if it is a hero's small one.
-fn detail(count: u32, frame: u32, get: impl Fn(u32) -> Option<Arc<Frame>>) -> Option<Arc<Frame>> {
-    if count != 4 || !matches!(frame, SMALL_FRAME | GREYED_FRAME) {
-        return None;
-    }
-    let cut = crop(&*get(0)?, DETAIL_CROP);
-    if frame == SMALL_FRAME {
-        return Some(Arc::new(cut));
-    }
-    Some(Arc::new(greyed(&cut, &*get(SMALL_FRAME)?, &*get(GREYED_FRAME)?)))
+/// The picture a hero's `frame` is drawn from as a part: the large one if they all are (`from_large`), else only the greyed frame's, the
+/// normal one.
+fn cut(frame: u32, from_large: bool, get: impl Fn(u32) -> Option<Arc<Frame>>) -> Option<Cut> {
+    let grey = if frame == GREYED_FRAME { Some(grey_line(&*get(SMALL_FRAME)?, &*get(GREYED_FRAME)?)) } else { None };
+    let (whole, part) = match frame {
+        1 if from_large => (get(0)?, fit(&*get(1)?, &*get(0)?)),
+        SMALL_FRAME | GREYED_FRAME if from_large => (get(0)?, DETAIL_CROP),
+        GREYED_FRAME => {
+            let normal = get(SMALL_FRAME)?;
+            let part = [0.0, 0.0, normal.width as f32, normal.height as f32];
+            (normal, part)
+        }
+        _ => return None,
+    };
+    let fade = fades(get(frame)?.width, get(frame)?.height);
+    Some(Cut { whole: Arc::new(portrait_look(&whole, false)), part, fade, grey })
 }
 
-/// The part of `frame` at `x`, `y`, `width` × `height` (transparent beyond the frame).
-fn crop(frame: &Frame, (x, y, width, height): (usize, usize, usize, usize)) -> Frame {
-    let at = |cx: usize, cy: usize| if cx < frame.width && cy < frame.height { frame.pixels[cy * frame.width + cx] } else { None };
-    Frame { width, height, pixels: (0..width * height).map(|i| at(x + i % width, y + i / width)).collect() }
+/// Where `small` lies in `large`, a drawing of the same at its size or up to half as large again (x, y, width, height): the place and
+/// scale, the same both ways, at which their brightness differs least; first in steps over all of it, then closer and closer.
+fn fit(small: &Frame, large: &Frame) -> [f32; 4] {
+    let bright = |f: &Frame| f.pixels.iter().map(|p| p.map_or(0.0, luminance)).collect::<Vec<_>>();
+    let (from, to) = (bright(small), bright(large));
+    let (w, h) = (small.width as f32, small.height as f32);
+    let (all_w, all_h) = (large.width as f32, large.height as f32);
+    let at = |x: f32, y: f32| {
+        let (x, y) = ((x - 0.5).clamp(0.0, all_w - 1.0), (y - 0.5).clamp(0.0, all_h - 1.0));
+        let (x0, y0, fx, fy) = (x as usize, y as usize, x.fract(), y.fract());
+        let (x1, y1) = ((x0 + 1).min(large.width - 1), (y0 + 1).min(large.height - 1));
+        let row = |y: usize| to[y * large.width + x0] * (1.0 - fx) + to[y * large.width + x1] * fx;
+        row(y0) * (1.0 - fy) + row(y1) * fy
+    };
+    // Of every `step`-th pixel each way.
+    let differs = |[x, y, scale]: [f32; 3], step: usize| {
+        let (mut sum, mut n) = (0.0, 0.0f32);
+        for j in (step / 2..small.height).step_by(step) {
+            for i in (step / 2..small.width).step_by(step) {
+                sum += (at(x + (i as f32 + 0.5) * scale, y + (j as f32 + 0.5) * scale) - from[j * small.width + i]).abs();
+                n += 1.0;
+            }
+        }
+        sum / n.max(1.0)
+    };
+    let inside = |[x, y, scale]: [f32; 3]| scale >= 1.0 && x >= 0.0 && y >= 0.0 && x + w * scale <= all_w && y + h * scale <= all_h;
+    let mut best = ([0.0, 0.0, 1.0], f32::INFINITY);
+    for scale in (0..FIT_SCALES.0).map(|k| 1.0 + k as f32 * FIT_SCALES.1) {
+        let places = |room: f32| (0..=(room / 2.0).max(0.0) as usize).map(|n| n as f32 * 2.0);
+        for (x, y) in places(all_h - h * scale).flat_map(|y| places(all_w - w * scale).map(move |x| (x, y))) {
+            let place = [x, y, scale];
+            let d = if inside(place) { differs(place, 7) } else { f32::INFINITY };
+            if d < best.1 {
+                best = (place, d);
+            }
+        }
+    }
+    let mut best = (best.0, differs(best.0, 3));
+    let mut step = 1.0;
+    while step > 0.1 {
+        let [x, y, scale] = best.0;
+        let ds = step * FIT_SCALES.1;
+        // The scale about the middle.
+        let scaled = |ds: f32| [x - ds * w / 2.0, y - ds * h / 2.0, scale + ds];
+        let near = [[x + step, y, scale], [x - step, y, scale], [x, y + step, scale], [x, y - step, scale], scaled(ds), scaled(-ds)];
+        let nearest = near.into_iter().filter(|p| inside(*p)).map(|p| (p, differs(p, 3))).min_by(|a, b| a.1.total_cmp(&b.1));
+        match nearest.filter(|n| n.1 < best.1) {
+            Some(nearer) => best = nearer,
+            None => step /= 2.0,
+        }
+    }
+    let [x, y, scale] = best.0;
+    if crate::state().log_bridge {
+        eprintln!("gorky17: a portrait's part of the large one: {:.1}, {:.1}, {:.1} x {:.1}, differs by {:.1} of 255", x, y, w * scale, h * scale, best.1);
+    }
+    [x, y, w * scale, h * scale]
 }
 
 fn luminance(c: u16) -> f32 {
@@ -303,22 +364,16 @@ fn luminance(c: u16) -> f32 {
     0.299 * r + 0.587 * g + 0.114 * b
 }
 
-/// `picture` greyed as the game greyed `normal` into `grey`: each hero's greyed frame is its
-/// normal one's luminance, brightened and its contrast changed by the hero's own amounts, which
+/// How the game greyed `normal` into `grey` (`Cut::grey`): each hero's greyed frame is its normal one's
+/// luminance, brightened and its contrast changed by the hero's own amounts, which
 /// a line fitted through their pixels gives back (within a few of 255).
-fn greyed(picture: &Frame, normal: &Frame, grey: &Frame) -> Frame {
+fn grey_line(normal: &Frame, grey: &Frame) -> [f32; 2] {
     let pairs: Vec<(f32, f32)> = normal.pixels.iter().zip(&grey.pixels).filter_map(|(n, g)| Some((luminance((*n)?), rgb((*g)?)[1]))).collect();
     let count = pairs.len().max(1) as f32;
     let (mean_x, mean_y) = pairs.iter().fold((0.0, 0.0), |(x, y), (a, b)| (x + a / count, y + b / count));
     let (sxx, sxy) = pairs.iter().fold((0.0, 0.0), |(xx, xy), (a, b)| (xx + (a - mean_x) * (a - mean_x), xy + (a - mean_x) * (b - mean_y)));
     let slope = if sxx > 0.0 { sxy / sxx } else { 1.0 };
-    let offset = mean_y - slope * mean_x;
-    let shade = |c: u16| {
-        let v = (slope * luminance(c) + offset).clamp(0.0, 255.0);
-        let (five, six) = ((v * 31.0 / 255.0).round() as u16, (v * 63.0 / 255.0).round() as u16);
-        five << 11 | six << 5 | five
-    };
-    Frame { width: picture.width, height: picture.height, pixels: picture.pixels.iter().map(|p| p.map(shade)).collect() }
+    [slope, (mean_y - slope * mean_x) / 255.0]
 }
 
 /// Takes the portraits drawn into the locked picture, `pitch`-byte rows of `columns` × `rows`
@@ -513,10 +568,17 @@ mod tests {
     }
 
     #[test]
-    fn a_crop_is_transparent_beyond_the_frame() {
-        let frame = Frame { width: 2, height: 2, pixels: vec![Some(1), Some(2), Some(3), None] };
-        let cut = crop(&frame, (1, 0, 2, 2));
-        assert_eq!(cut.pixels, vec![Some(2), None, None, None]);
+    fn a_smaller_drawing_is_found_in_the_large_one() {
+        let (w, h) = (86, 90);
+        let bright = |x: f32, y: f32| ((x * 0.21).sin() * (y * 0.17).cos() * 100.0 + 128.0) as u16 >> 3;
+        let grey = |v: u16| Some(v << 11 | v << 6 | v);
+        let large = Frame { width: w, height: h, pixels: (0..w * h).map(|i| grey(bright((i % w) as f32 + 0.5, (i / w) as f32 + 0.5))).collect() };
+        for (x, y, scale) in [(14.0, 5.0, 1.0), (6.0, 3.0, 1.15)] {
+            let pixel = |i: usize| grey(bright(x + ((i % 51) as f32 + 0.5) * scale, y + ((i / 51) as f32 + 0.5) * scale));
+            let found = fit(&Frame { width: 51, height: 70, pixels: (0..51 * 70).map(pixel).collect() }, &large);
+            let near = [x, y, 51.0 * scale, 70.0 * scale].iter().zip(found).all(|(a, b)| (a - b).abs() < 1.0);
+            assert!(near, "{found:?} for {x}, {y}, times {scale}");
+        }
     }
 
     #[test]
@@ -528,8 +590,7 @@ mod tests {
         };
         let normal = Frame { width: 3, height: 1, pixels: vec![Some(0), Some(0xffff), None] };
         let greyed_by_game = Frame { width: 3, height: 1, pixels: vec![Some(grey(64.0)), Some(grey(191.5)), None] };
-        let picture = Frame { width: 2, height: 1, pixels: vec![Some(0xffff), None] };
-        let out = greyed(&picture, &normal, &greyed_by_game);
-        assert_eq!(out.pixels, vec![Some(grey(191.5)), None]);
+        let [slope, offset] = grey_line(&normal, &greyed_by_game);
+        assert!((slope - 0.5).abs() < 0.01 && (offset * 255.0 - 64.0).abs() < 2.0, "{slope} {offset}");
     }
 }

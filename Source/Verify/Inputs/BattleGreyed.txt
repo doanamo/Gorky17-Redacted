@@ -1,0 +1,25 @@
+# A hero out of moves, whose portrait on the battle panel is greyed (render/portraits.rs): Cole Sullivan walks back and forth
+# until he has no step left. Greyed at frame 1100.
+# Usage: INPUT=Source/Verify/Inputs/BattleGreyed.txt Source/Verify/Repro/ReproBattle.sh --background --deterministic
+#   --skip-dialogues --metal-scale 3 --quit-after-frames 1100 --save-screens DIR --screens-from 1100 --screens-every 1
+# Format: input.rs, parse_script. Frames are deterministic-run frames, after a "wait" counted from its end.
+50 move 320 287
+60 click left
+100 move 320 267
+110 click left
+200 move 120 340
+210 click left
+270 click left
+wait turn
+10 move 300 330
+20 click left
+wait ready
+60 move 275 320
+70 click left
+75 move 400 60
+170 move 400 61
+wait ready
+60 move 317 350
+70 click left
+75 move 400 60
+170 move 400 61

@@ -356,7 +356,7 @@ fn detail(pixels: &[[u8; 4]], (width, height): (usize, usize)) -> Detail {
         shape.extend_from_slice(&[a, a, a, 255]);
         narrow.push((a > 0).then_some((r as u16 >> 3) << 11 | (g as u16 >> 2) << 5 | b as u16 >> 3));
     }
-    Detail { frame: Arc::new(Frame { width, height, pixels: narrow }), alpha: None, reduces: true, ready: Some((colour, shape)) }
+    Detail { frame: Arc::new(Frame { width, height, pixels: narrow }), alpha: None, ready: Some((colour, shape)) }
 }
 
 /// `--dump-enemy-pictures FOLDER`: a kind's picture as `<kind>.bmp`, on the summary's dark grey.

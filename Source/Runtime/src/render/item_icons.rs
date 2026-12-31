@@ -69,7 +69,7 @@ pub fn look(set: SpriteSet, frame: u32, f: &Arc<Frame>) -> Option<Arc<Look>> {
 }
 
 fn icon_look(f: &Arc<Frame>, large: Option<Frame>) -> Look {
-    let detail = large.map(|frame| Detail { frame: Arc::new(frame), alpha: None, reduces: true, ready: None });
+    let detail = large.map(|frame| Detail { frame: Arc::new(frame), alpha: None, ready: None });
     let first_pass = detail.is_some() || crate::state().upscale_interface;
     Look::new(f.clone(), false, None, detail).by_model(Kind::ItemIcons).first_pass(first_pass)
 }
@@ -88,7 +88,7 @@ pub fn shadow_detail(set: SpriteSet, frame: u32, f: &Frame) -> Option<Detail> {
         return None;
     }
     let (frame, alpha) = shadow(&large(set, f)?, f.height);
-    Some(Detail { frame: Arc::new(frame), alpha: Some(alpha), reduces: true, ready: None })
+    Some(Detail { frame: Arc::new(frame), alpha: Some(alpha), ready: None })
 }
 
 /// `set`'s large picture fitted into its icon's frame `icon`. None with `--no-detailed-item-icons`.

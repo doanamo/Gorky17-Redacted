@@ -1462,13 +1462,30 @@ struct Portraits {
 /// window's and those of the pictures saved (`save_picture_window`).
 static FINER: Mutex<std::collections::BTreeMap<(u64, (usize, usize)), Option<Finer>>> = Mutex::new(std::collections::BTreeMap::new());
 
+/// The picture shader's `PictureParams`.
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq)]
+struct PictureParams {
+    cut: [f32; 4],
+    fade: [f32; 2],
+    grey: [f32; 2],
+    finer_weight: f32,
+    pad: f32,
+}
+
+impl PictureParams {
+    /// A picture's whole textures, as they are.
+    const PLAIN: PictureParams = PictureParams { cut: [0.0, 0.0, 1.0, 1.0], fade: [0.0; 2], grey: [0.0; 2], finer_weight: 0.0, pad: 0.0 };
+}
+
 /// Pictures drawn in one draw (`picture_quads`): the first one's place in the drawing order,
 /// their textures (colours and shape) and their vertices.
 struct PictureRun {
     order: u64,
     textures: (Retained<ProtocolObject<dyn MTLTexture>>, Retained<ProtocolObject<dyn MTLTexture>>),
-    /// The model's colours, and their weight.
-    finer: Option<(Retained<ProtocolObject<dyn MTLTexture>>, f32)>,
+    /// The model's colours; their weight is in `params`.
+    finer: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
+    params: PictureParams,
     vertices: std::ops::Range<usize>,
 }
 
@@ -1911,16 +1928,15 @@ impl Gpu {
                 encoder.setViewport(MTLViewport { originX: 0.0, originY: 0.0, width: size[0] as f64, height: size[1] as f64, znear: 0.0, zfar: 1.0 });
                 // SAFETY: buffer 0 is the shader's `TextVertex` array (8 floats each), buffer 1
                 // its `size` (8 bytes), textures 0 to 2 the colours, the shape and the model's
-                // colours, the fragments' buffer 0 their weight; 6 vertices a
+                // colours, the fragments' buffer 0 the shader's `PictureParams`; 6 vertices a
                 // rectangle.
                 unsafe {
                     encoder.setVertexBuffer_offset_atIndex(Some(buffer), 0, 0);
                     encoder.setVertexBytes_length_atIndex(std::ptr::NonNull::from(&size).cast(), 8, 1);
                     encoder.setFragmentTexture_atIndex(Some(&run.textures.0), 0);
                     encoder.setFragmentTexture_atIndex(Some(&run.textures.1), 1);
-                    let weight = run.finer.as_ref().map_or(0.0, |f| f.1);
-                    encoder.setFragmentTexture_atIndex(Some(run.finer.as_ref().map_or(&run.textures.0, |f| &f.0)), 2);
-                    encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&weight).cast(), 4, 0);
+                    encoder.setFragmentTexture_atIndex(Some(run.finer.as_ref().unwrap_or(&run.textures.0)), 2);
+                    encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&run.params).cast(), std::mem::size_of::<PictureParams>(), 0);
                     encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, run.vertices.start, run.vertices.len());
                 }
             }
@@ -1940,7 +1956,7 @@ impl Gpu {
         for p in pictures {
             let Some(r) = p.rect() else { continue };
             let t = p.tint;
-            let mut finer = None;
+            let (mut finer, mut params) = (None, PictureParams::PLAIN);
             let (textures, quad) = match &p.look {
                 None => {
                     let at = |gx: i32, gy: i32| ((x + gx as f32 * scale).round(), (y + gy as f32 * scale).round());
@@ -1950,15 +1966,31 @@ impl Gpu {
                 Some(look) => {
                     let (w, h) = (look.frame.width, look.frame.height);
                     let out = (((w as f32 * scale).round() as usize).max(1), ((h as f32 * scale).round() as usize).max(1));
-                    let Some(textures) = self.textures(look, out) else { continue };
-                    finer = Self::finer(look, out);
+                    // Its textures are the whole picture's it is a part of, upscaled so that the part covers `out`.
+                    let cut = look.cut_at(out);
+                    let (drawn, size, from) = cut.map_or((look, out, (0, 0)), |c| {
+                        let (size, from) = c.placed(out);
+                        (&c.whole, size, from)
+                    });
+                    let Some(textures) = self.textures(drawn, size) else { continue };
+                    let share = |px: f32, py: f32| [(from.0 as f32 + px) / size.0 as f32, (from.1 as f32 + py) / size.1 as f32];
+                    if let Some(c) = cut {
+                        let ([u, v], fade) = (share(0.0, 0.0), if c.fade { crate::render::pictures::FADE } else { 0.0 });
+                        params.cut = [u, v, out.0 as f32 / size.0 as f32, out.1 as f32 / size.1 as f32];
+                        params.fade = [fade, fade * w as f32 / h as f32];
+                        params.grey = c.grey.unwrap_or_default();
+                    }
+                    if let Some((texture, weight)) = Self::finer(drawn, size) {
+                        (finer, params.finer_weight) = (Some(texture), weight);
+                    }
                     // The frame's corner on whole pixels, a frame column or row's edge there.
                     let (fx, fy) = (p.x - p.part[0], p.y - p.part[1]);
                     let (left, top) = ((x + fx as f32 * scale).round(), (y + fy as f32 * scale).round());
                     let edge = |c: i32, n: usize, of: usize| ((c.clamp(0, n as i32) as usize * of + n / 2) / n) as f32;
                     let corner = |gx: i32, gy: i32| {
                         let (px, py) = (edge(gx - fx, w, out.0), edge(gy - fy, h, out.1));
-                        [left + px, top + py, px / out.0 as f32, py / out.1 as f32]
+                        let [u, v] = share(px, py);
+                        [left + px, top + py, u, v]
                     };
                     (textures, [corner(r[0], r[1]), corner(r[2], r[1]), corner(r[0], r[3]), corner(r[2], r[3])])
                 }
@@ -1968,8 +2000,8 @@ impl Gpu {
             vertices.extend_from_slice(&[a, b, c, b, d, c]);
             let letters = letters_before(p.order);
             match runs.last_mut() {
-                Some((run, l)) if *l == letters && Retained::as_ptr(&run.textures.0) == Retained::as_ptr(&textures.0) && Retained::as_ptr(&run.textures.1) == Retained::as_ptr(&textures.1) && run.finer.is_some() == finer.is_some() => run.vertices.end = vertices.len(),
-                _ => runs.push((PictureRun { order: p.order, textures, finer, vertices: start..vertices.len() }, letters)),
+                Some((run, l)) if *l == letters && Retained::as_ptr(&run.textures.0) == Retained::as_ptr(&textures.0) && Retained::as_ptr(&run.textures.1) == Retained::as_ptr(&textures.1) && run.finer.is_some() == finer.is_some() && run.params == params => run.vertices.end = vertices.len(),
+                _ => runs.push((PictureRun { order: p.order, textures, finer, params, vertices: start..vertices.len() }, letters)),
             }
         }
         if vertices.is_empty() {

@@ -111,7 +111,7 @@ pub struct Picture {
 }
 
 /// The settings that have pictures of the game drawn anew.
-pub const REMADE: [&str; 3] = ["detailed-enemy-pictures", "detailed-status-icons", "new-item-transfer"];
+pub const REMADE: [&str; 4] = ["upscale-portraits", "detailed-enemy-pictures", "detailed-status-icons", "new-item-transfer"];
 
 /// Every picture there is to make.
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -130,7 +130,7 @@ pub const COLOURS: [&str; 4] = ["full-colour", "deblock-scenery", "smooth-mcfadd
 pub fn made_from(game: &Path, on: impl Fn(&str) -> bool) -> String {
     let game = std::fs::canonicalize(game).unwrap_or_else(|_| game.to_path_buf());
     let colours = COLOURS.map(|s| on(s).to_string()).join(" ");
-    format!("7 {colours} {}", game.display())
+    format!("8 {colours} {}", game.display())
 }
 
 impl List {

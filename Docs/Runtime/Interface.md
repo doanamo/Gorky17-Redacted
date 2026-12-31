@@ -425,15 +425,20 @@
 - **When a hero is greyed** (`portrait.rs`): in a battle, when its action points less those spent are below 1, a step's
   cost. The original's inventory asks also that the hero has acted, a flag that attacking, defending, pushing and
   healing set but walking doesn't; its battle panel greys only a hero who can't act for the whole turn.
-- **The heroes' small frames:** the 39×47 frames (the normal and the greyed one; `draw_portrait` draws the frame its
-  state names) are a separate, coarser drawing of the dialogue frame's
-  head, colours crushed, some heads turned (Bt, Ovitz); the 51×70 one is the dialogue frame cut at its own scale. For a
-  39×47 frame the window upscales instead the dialogue frame's 63×76 pixels at 8, 4: a fit per hero (scale and place
-  against the small frame's luminance) lands within a few pixels of it, and one cut needs no table a release could
-  break. The greyed frame is the normal one's luminance with each hero's own brightness and contrast: a line fitted
-  through the two frames' pixels gives it back within a few of 255 and greys the cut. Below about 1.6× the cell has
-  fewer pixels than the cut and the frame itself is drawn (MetalFX only enlarges). Checking: `BattleAttackCards.txt` at
-  frame 1200 against the main checkout's build.
+- **One picture for all of a hero's frames** (`pictures.rs`, `Cut`): the smaller frames are the large one's head drawn again. The 39×47 ones
+  (normal and greyed; `draw_portrait` draws the frame its state names) are coarser, their colours crushed, some heads turned (Bt, Ovitz);
+  the 51×70 one is cut at the large one's scale for five heroes, a little smaller for Ovitz, clearly smaller for Hutchens and
+  Medusa. The window upscales the large frame alone, whole, to the size at which the head fills the cell, and draws that part of it:
+  for 39×47 the 63×76 pixels at 8, 4 (a fit per hero lands within a few pixels of it), for 51×70 the
+  place and scale where the two differ least in brightness (`fit`, one scale both ways, so no face is stretched; a table of places could
+  break with another release). The neural upscaler's picture of the large frame serves them all the same way.
+  Where the cell has fewer pixels than the part (39×47 below about 1.6×), the frame itself is drawn (MetalFX only enlarges). With
+  `--no-upscale-portraits` and the neural upscaler each frame is its own picture, but for the greyed one.
+- **Greyed by the shader** (`fragment_picture`): the greyed frame is the normal one's luminance with each hero's own brightness and contrast.
+  A line fitted through the two frames' pixels gives it back within a few of 255 (`grey_line`), so it needs no picture of its own.
+  The 51×70 frame's sides fade in the shader too, as they are no longer the picture's.
+- **Checking** these: `BattleGreyed.txt` at frame 1100 for the greyed one; the inventory for the 51×70 one, a click on each hero (`--repair-items "200;join Bt"` adds
+  one the save's location has); `--log-bridge` tells the parts and how well they fit, and each upscale made: one a hero and size.
 - **Limits:** a GPU drawing over the interface (the game's fade, the quick-save toast) goes under a portrait, as under
   the letters. Not seen in a run: the unit cards' monster portraits. Checking:
   `INPUT=Source/Verify/Inputs/WideDialogueResize.txt Source/Verify/Repro/ReproBattle.sh --background --deterministic --quit-after-frames 770 --metal-scale 3 --save-screens DIR --screens-from 770 --screens-every 1`
