@@ -335,6 +335,13 @@ struct Target {
     /// background the game wrote, unmarked, so the next background Lock counts every pixel as
     /// written (`all_written`).
     unread: bool,
+    /// All black (`blacken`), and nothing drawn into it since.
+    black: bool,
+    /// This frame's interface over it is noted for the window: light drawn from now on goes over
+    /// that (`light_pass`).
+    noted: bool,
+    /// Nothing was noted since the last of its layers of light (`Shown::lights`).
+    light_open: bool,
     /// Per game pixel: the colour last painted into the twin there (`paint_pixels`), and
     /// whether the GPU drew over it since (a draw, clear or stretch whose screen rectangle
     /// covers it: `drawn_over`). A pixel the game writes with the colour already painted and not
@@ -451,8 +458,12 @@ struct Arena {
     pool: Reuse<Buffer>,
 }
 
+/// `Pass::surface` of a pass into a layer of light (`Renderer::light_pass`): no surface's address.
+const LIGHT_LAYER: u32 = 1;
+
 /// An open render pass into one target (and the depth twin).
 struct Pass {
+    /// The render target whose twin it draws into, or `LIGHT_LAYER`.
     surface: u32,
     commands: CommandBuffer,
     encoder: Encoder,
@@ -942,6 +953,12 @@ pub struct Renderer {
     saved_letters: Option<std::sync::Arc<crate::render::fonts::Shown>>,
     /// The next colour Lock is the location's interface pass (empty_locks.rs).
     interface_next: bool,
+    /// The next `lock` is for a screen that is all interface (`next_lock_is_screen`).
+    screen_next: bool,
+    /// The next `lock` draws over the frame's interface (`next_lock_is_over`).
+    over_next: bool,
+    /// The layers of light made so far (`light_pass`), each with the last frame that showed it.
+    light_layers: Vec<(Texture, u64)>,
     /// The rectangles sprite_shadow_draw darkened in the interface Lock being painted
     /// (`SHADOWS`, taken at its Unlock).
     shadows: Vec<[usize; 4]>,
@@ -1479,6 +1496,9 @@ impl Renderer {
             saved_interface: None,
             saved_letters: None,
             interface_next: false,
+            screen_next: false,
+            over_next: false,
+            light_layers: Vec::new(),
             shadows: Vec::new(),
             background_next: false,
             fade_next: false,
@@ -1569,6 +1589,81 @@ impl Renderer {
         self.open_pass(target, depth, Covers::default())
     }
 
+    /// Whether a draw blended as `blend` into `target` goes over an interface the window draws: what
+    /// only lights up what is under it (the menu's flare over a slot's picture, a message over the
+    /// inventory) is drawn into a layer of its own (`light_pass`) that the window lays over the
+    /// interface; anything else goes under it. The target's index, and whether it blends as a
+    /// screen (one, one minus its colour) or adds (one, one).
+    fn light_over(&self, target: Mem, blend: BlendKey) -> Option<(usize, bool)> {
+        let screen = match (blend.source, blend.destination) {
+            (2, 2) => false,
+            (2, 4) => true,
+            _ => return None,
+        };
+        let index = self.target_index(target.surface)?;
+        (blend.enabled && blend.colour && self.targets[index].noted).then_some((index, screen))
+    }
+
+    /// The pass that draws into the layer of light over target `index`'s interface: black where
+    /// there is none, so adding (or, with `screen`, blending as a screen) in the layer and then the layer
+    /// over the picture is the same as each draw over the picture. A new layer after more interface
+    /// and after a draw that blends the other way.
+    fn light_pass(&mut self, index: usize, screen: bool) -> Encoder {
+        let t = &self.targets[index];
+        let open = t.letters.lights.last().filter(|l| t.light_open && l.screen == screen).map(|l| l.texture.0.clone());
+        if let (Some(_), Some(p)) = (&open, &self.pass) {
+            if p.surface == LIGHT_LAYER {
+                return p.encoder.clone();
+            }
+        }
+        self.end_pass();
+        let new = open.is_none();
+        let layer = open.unwrap_or_else(|| {
+            let layer = self.spare_light_layer();
+            let light = crate::render::fonts::Light { texture: crate::platform::mac::display::SharedTexture(layer.clone()), screen, order: crate::render::pictures::next_order() };
+            let t = &mut self.targets[index];
+            t.letters.lights.push(light);
+            t.light_open = true;
+            layer
+        });
+        let pass = MTLRenderPassDescriptor::renderPassDescriptor();
+        // SAFETY: attachment 0 exists; the textures are live, of one size.
+        unsafe {
+            let c = pass.colorAttachments().objectAtIndexedSubscript(0);
+            c.setTexture(Some(&layer));
+            c.setLoadAction(if new { MTLLoadAction::Clear } else { MTLLoadAction::Load });
+            c.setClearColor(MTLClearColor { red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0 });
+            c.setStoreAction(MTLStoreAction::Store);
+            let d = pass.depthAttachment();
+            d.setTexture(Some(&self.depth));
+            d.setLoadAction(if self.depth_ready { MTLLoadAction::Load } else { MTLLoadAction::Clear });
+            d.setClearDepth(1.0);
+            d.setStoreAction(MTLStoreAction::Unknown);
+        }
+        let commands = command_buffer(&self.queue).expect("Direct3D on Metal: no command buffer");
+        let encoder = commands.renderCommandEncoderWithDescriptor(&pass).expect("Direct3D on Metal: no render pass");
+        encoder.setViewport(MTLViewport { originX: 0.0, originY: 0.0, width: self.size.0 as f64, height: self.size.1 as f64, znear: 0.0, zfar: 1.0 });
+        encoder.setDepthClipMode(MTLDepthClipMode::Clamp);
+        self.pass = Some(Pass { surface: LIGHT_LAYER, commands, encoder: encoder.clone(), depths: false, many: false, undrawn: false });
+        encoder
+    }
+
+    /// A layer of light no twin has and the window no longer reads, or a new one.
+    fn spare_light_layer(&mut self) -> Texture {
+        let size = (self.size.0 as usize, self.size.1 as usize);
+        self.light_layers.retain(|(t, _)| (t.width(), t.height()) == size);
+        // SAFETY: reading a shared event's value.
+        let done = crate::platform::mac::display::metal().map_or(0, |m| unsafe { m.done.signaledValue() });
+        let held = |t: &Texture| self.targets.iter().flat_map(|x| &x.letters.lights).any(|l| l.texture.0 == *t);
+        if let Some((t, _)) = self.light_layers.iter().find(|(t, frame)| *frame <= done && !held(t)) {
+            return t.clone();
+        }
+        let usage = MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead;
+        let made = texture(&self.device, MTLPixelFormat::BGRA8Unorm, size.0, size.1, usage, MTLStorageMode::Private).expect("Direct3D on Metal: no texture for a layer of light");
+        self.light_layers.push((made.clone(), 0));
+        made
+    }
+
     /// `encoder` for a draw that covers the whole twin as `covers` says: a pass opened for it does
     /// not load what the draw replaces. The colours may be drawn later in the pass, by a draw that
     /// says the same (`plane_depths`, then `plane_colours`, which clears `Pass::undrawn`).
@@ -1588,9 +1683,10 @@ impl Renderer {
         if new {
             let (w, h) = (self.size.0 as usize, self.size.1 as usize);
             let color = twin_texture(&self.device, w, h).expect("Direct3D on Metal: no texture for a render target");
-            self.targets.push(Target { surface: target.surface, color, covered: false, crisp: None, newer: false, lagging: false, marked: vec![false; cols() * H], unread: false, painted: vec![0; cols() * H], drawn: vec![true; cols() * H], pending: Vec::new(), interface: false, painted_shift: [0.0; 2], letters: Default::default(), noted_on: CURRENT_SCREEN.get() });
+            self.targets.push(Target { surface: target.surface, color, covered: false, crisp: None, newer: false, lagging: false, marked: vec![false; cols() * H], unread: false, black: false, noted: false, light_open: false, painted: vec![0; cols() * H], drawn: vec![true; cols() * H], pending: Vec::new(), interface: false, painted_shift: [0.0; 2], letters: Default::default(), noted_on: CURRENT_SCREEN.get() });
         }
         let index = self.target_index(target.surface).expect("target");
+        self.targets[index].black = false;
         // What comes from guest memory, and what waits to be laid over the scene, needs one sample.
         let fill = new || !self.depth_ready && !covers.depths;
         let waiting = [self.pending_light, self.mist.pending, self.motion_blur.pending.map(|p| p.0)].into_iter().flatten().any(|m| m.surface == target.surface);
@@ -2301,12 +2397,12 @@ impl Renderer {
 
     /// The filter a paint into target `index` uses. `--filter` (MetalFX by default) for the
     /// location's background (screen 1, battles too, before the 3D picture is shrunk for the
-    /// interface over it) and the main menu (screen 3, which is also the in-game menu). Every
-    /// other screen (inventory, map, dialogues, load and save) is interface: MetalFX with
+    /// interface over it) and the main menu (screen 3, which is also the in-game menu). Any
+    /// other screen's picture (the inventory, the credits) is interface: MetalFX with
     /// `upscale-interface`, else the sharp filter, which shows pixel art as crisp blocks (or
     /// `--filter smooth`'s). The interface over the 3D scene is the sharp filter's: MetalFX of the
-    /// whole picture would upscale the 3D picture a second time (with `gpu-interface` the window
-    /// draws that interface upscaled, render/pictures.rs, and the pass paints nothing).
+    /// whole picture would upscale the 3D picture a second time. With `gpu-interface` the window
+    /// draws all of the interface upscaled (render/pictures.rs) and its Locks paint nothing.
     fn paint_filter(&self, index: usize) -> Filter {
         let interface = if self.filter == Filter::MetalFx { Filter::Sharp } else { self.filter };
         match CURRENT_SCREEN.get() {
@@ -3047,10 +3143,14 @@ impl Renderer {
             }
         }
         let sampler = self.sampler(state(D3DRENDERSTATE_TEXTUREMAG, 2), state(D3DRENDERSTATE_TEXTUREMIN, 2), state(D3DRENDERSTATE_TEXTUREADDRESSU, 1), state(D3DRENDERSTATE_TEXTUREADDRESSV, 1));
-        if blend.colour {
+        let light_over = self.light_over(target, blend);
+        if blend.colour && light_over.is_none() {
             self.before_3d(target, depth);
         }
-        let encoder = self.encoder(target, depth);
+        let encoder = match light_over {
+            Some((index, screen)) => self.light_pass(index, screen),
+            None => self.encoder(target, depth),
+        };
         if let (Some(surface), Some(pass)) = (texture_surface, &self.pass) {
             if let Some(t) = self.textures.get_mut(&surface) {
                 t.copies[t.current].used = Some(pass.commands.clone());
@@ -3197,6 +3297,9 @@ impl Renderer {
                     None => Drawn::Vertices { primitive, vertices: (vertex_buffer, vertex_offset), indices: index_slice, count: indices.as_ref().map_or(vertices.len(), |i| i.len()) },
                 },
             });
+        }
+        if light_over.is_some() {
+            return; // The twin is as it was.
         }
         self.mark_newer(target.surface);
         // Where it drew: each triangle's (line's, point's) rectangle, not the whole draw's (the
@@ -3665,6 +3768,24 @@ impl Renderer {
     /// The next `lock` is the location's interface pass after the 3D (empty_locks.rs).
     pub fn next_lock_is_interface(&mut self) {
         self.interface_next = true;
+    }
+
+    /// The next `lock` is for a screen that is all interface, drawn whole (empty_locks.rs).
+    pub fn next_lock_is_screen(&mut self) {
+        self.screen_next = true;
+    }
+
+    /// The menu draws no interface this frame: what the last one's window drew over it goes.
+    pub fn menu_without_interface(&mut self) {
+        for t in self.targets.iter_mut().filter(|t| t.unread && t.noted_on == MENU_SCREEN) {
+            t.letters.clear();
+            (t.unread, t.noted) = (false, false);
+        }
+    }
+
+    /// The next `lock` draws over the frame's interface (empty_locks.rs).
+    pub fn next_lock_is_over(&mut self) {
+        self.over_next = true;
     }
 
     /// The next `lock` is the location's background pass before the 3D: it writes the whole
@@ -4199,6 +4320,8 @@ impl Renderer {
     /// guest memory gets the shrunk picture first; then its memory is kept, for `unlock`.
     pub fn lock(&mut self, surface: Mem, depth: Option<Mem>) {
         let interface = std::mem::take(&mut self.interface_next);
+        let screen = std::mem::take(&mut self.screen_next);
+        let over = std::mem::take(&mut self.over_next);
         let background = std::mem::take(&mut self.background_next);
         let fade = std::mem::take(&mut self.fade_next);
         let copy = std::mem::take(&mut self.copy_next);
@@ -4211,7 +4334,25 @@ impl Renderer {
         if is_depth {
             self.depth_cache_current = None;
         }
+        // A screen that is all interface (the inventory, the credits) is noted as the interface pass
+        // is, over a black twin.
+        let screen = screen && !is_depth && !crate::state().original_interface_lock && crate::state().study_lock_fill.is_none() && crate::render::pictures::interface_enabled();
+        if screen && self.target_index(surface.surface).is_none() {
+            let _ = self.encoder(surface, depth);
+        }
         let index = self.target_index(surface.surface);
+        if over && index.is_some_and(|i| self.targets[i].unread) && !self.locked.contains_key(&surface.surface) && crate::render::pictures::interface_enabled() {
+            // More of an interface left unread: noted after what is, and nothing else changes.
+            self.overlay_locked.insert(surface.surface, true);
+            let picture = if crate::state().check_interface_lock { self.read_pooled(surface) } else { Vec::new() };
+            self.locked.insert(surface.surface, picture);
+            return;
+        }
+        // Over a picture without a noted interface, it is the interface.
+        let interface = interface || over && !is_depth && crate::render::pictures::interface_enabled();
+        if let Some(i) = index.filter(|_| !is_depth) {
+            self.targets[i].noted = false;
+        }
         if let (Some(i), true) = (index, cut_short) {
             // A Lock inside an interface pass left unread (the game copies the screen for a
             // fade while it still holds the pass's Lock): this Lock's Unlock ends the pass as a
@@ -4256,10 +4397,13 @@ impl Renderer {
         // letters (render/pictures.rs, fonts.rs): its picture is not read (`interface_blind`), but
         // for --check-interface-lock, which compares it at the Unlock. Memory is left as it is:
         // the next background Lock of this twin counts every pixel as written (`all_written`).
-        let blind = overlay && crate::render::pictures::interface_enabled();
+        let blind = screen || overlay && crate::render::pictures::interface_enabled();
         self.all_written = background && lagging && index.is_some_and(|i| self.targets[i].unread);
-        if overlay {
+        if overlay || screen {
             let i = index.expect("colour Lock");
+            if screen {
+                self.blacken(i);
+            }
             SHADOWS.lock().unwrap().clear();
             if !blind {
                 xor_picture(surface.pixels, surface.pitch, MARK);
@@ -4419,7 +4563,7 @@ impl Renderer {
         }
     }
 
-    /// Whether the location's interface pass has a twin locked and is drawn without its picture
+    /// Whether an interface pass has a twin locked and is drawn without its picture
     /// being read (`lock`): the game's own drawing into memory can be left out.
     pub fn interface_blind(&self) -> bool {
         self.overlay_locked.values().any(|&blind| blind)
@@ -4458,7 +4602,9 @@ impl Renderer {
             if let Some(i) = self.target_index(surface.surface) {
                 let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);
                 self.targets[i].letters.take_all(drawn, crate::render::pictures::take(false, cols(), H));
-                self.targets[i].noted_on = CURRENT_SCREEN.get();
+                let t = &mut self.targets[i];
+                t.noted_on = CURRENT_SCREEN.get();
+                (t.noted, t.light_open) = (!t.letters.is_empty(), false);
             }
             // --check-interface-lock: nothing noted was written, so any pixel written is a
             // drawing the window doesn't have.
@@ -4746,6 +4892,7 @@ impl Renderer {
         // The back twin starts a new frame: the location's background comes first again.
         if let Some(b) = self.target_index(back.surface) {
             self.targets[b].interface = false;
+            self.targets[b].noted = false;
         }
         // The front twin (made from memory if the GPU never drew into it: the game's own picture).
         if self.target_index(front.surface).is_none() {
@@ -4762,6 +4909,11 @@ impl Renderer {
         self.saved_interface = interface.as_ref().filter(|_| crate::game::menus::comparison_shots::keep_shown_layers()).cloned();
         // The letters the twin shows drawn again (fonts.rs); those drawn into no twin are dropped.
         let mut letters = self.targets[i].letters.clone();
+        for (texture, last) in &mut self.light_layers {
+            if letters.lights.iter().any(|l| l.texture.0 == *texture) {
+                *last = frame;
+            }
+        }
         // The location behind the inventory, and the border between them.
         let behind = self.behind.frame.take();
         if behind.is_some() {
@@ -4902,6 +5054,24 @@ impl Renderer {
         }
         let (commands, encoder) = self.colour_pass(self.targets[index].crisp.as_ref().expect("made above"), new);
         (commands, encoder, [w as f32, h as f32])
+    }
+
+    /// Target `index`'s picture all black, under a screen the window draws.
+    fn blacken(&mut self, index: usize) {
+        if self.targets[index].black {
+            return;
+        }
+        self.end_pass();
+        for picture in [Some(self.targets[index].color.clone()), self.targets[index].crisp.clone()].into_iter().flatten() {
+            let (commands, encoder) = self.colour_pass(&picture, true);
+            encoder.endEncoding();
+            commands.commit();
+            self.committed("black", &commands);
+        }
+        let t = &mut self.targets[index];
+        t.black = true;
+        t.drawn.fill(true);
+        t.pending.clear();
     }
 
     /// A pass that draws over `picture`, black first if it is `new`.

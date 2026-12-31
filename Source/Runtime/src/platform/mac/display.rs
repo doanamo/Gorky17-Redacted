@@ -178,6 +178,7 @@ pub struct Columns {
 #[derive(Clone)]
 pub struct SharedTexture(pub Retained<ProtocolObject<dyn MTLTexture>>);
 unsafe impl Send for SharedTexture {}
+unsafe impl Sync for SharedTexture {}
 
 /// An earlier, wider frame of the Direct3D path the window draws behind a narrower one, where
 /// black bars would be: the location's behind the inventory
@@ -1433,6 +1434,9 @@ pub struct Gpu {
     pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     /// For the Direct3D path's finished textures (`fragment_smooth`).
     smooth: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    /// For a layer of light over the frame (render/fonts.rs, `Light`), added and blended as a
+    /// screen: each as `smooth` and as `upscale_filter` draw the frame.
+    light: [[Retained<ProtocolObject<dyn MTLRenderPipelineState>>; 2]; 2],
     /// The same, upscaled by a bicubic filter (`fragment_upscale`), when the texture is smaller
     /// than the picture's rectangle (render/scale.rs).
     upscale_filter: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
@@ -1656,6 +1660,25 @@ impl Gpu {
         let upscale_filter = device
             .newRenderPipelineStateWithDescriptor_error(&descriptor)
             .map_err(|e| format!("no render pipeline: {e}"))?;
+        // The same two for a layer of light, added or blended as a screen.
+        let light = |factor: MTLBlendFactor, name: &str| {
+            let descriptor = MTLRenderPipelineDescriptor::new();
+            descriptor.setVertexFunction(Some(&vertex));
+            descriptor.setFragmentFunction(Some(&*library.newFunctionWithName(&NSString::from_str(name)).ok_or(format!("no {name}"))?));
+            // SAFETY: index 0 always exists; plain blend setters.
+            unsafe {
+                let a = descriptor.colorAttachments().objectAtIndexedSubscript(0);
+                a.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+                a.setBlendingEnabled(true);
+                a.setSourceRGBBlendFactor(MTLBlendFactor::One);
+                a.setDestinationRGBBlendFactor(factor);
+                a.setSourceAlphaBlendFactor(MTLBlendFactor::Zero);
+                a.setDestinationAlphaBlendFactor(MTLBlendFactor::One);
+            }
+            device.newRenderPipelineStateWithDescriptor_error(&descriptor).map_err(|e| format!("no render pipeline: {e}"))
+        };
+        let both = |factor| Ok::<_, String>([light(factor, "fragment_smooth")?, light(factor, "fragment_upscale")?]);
+        let light = [both(MTLBlendFactor::One)?, both(MTLBlendFactor::OneMinusSourceColor)?];
         let fragment = library.newFunctionWithName(&NSString::from_str("fragment_layer")).ok_or("no fragment_layer")?;
         descriptor.setFragmentFunction(Some(&fragment));
         let layer = device
@@ -1711,7 +1734,7 @@ impl Gpu {
         let texture = Self::texture(&device, MTLPixelFormat::B5G6R5Unorm, MTLTextureUsage::ShaderRead)?;
         let layer_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
         let interface_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
-        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, texture, layer, layer_textures, interface_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default(), fade, fade_texture, dark, text, atlas: Default::default(), layer_letters: Default::default(), behind: Default::default(), layer_empty: Default::default(), picture, portraits: Default::default() })
+        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, light, texture, layer, layer_textures, interface_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default(), fade, fade_texture, dark, text, atlas: Default::default(), layer_letters: Default::default(), behind: Default::default(), layer_empty: Default::default(), picture, portraits: Default::default() })
     }
 
     /// A WIDEST × 480 texture in memory the CPU can also read and write (Apple GPUs share it).
@@ -1868,8 +1891,28 @@ impl Gpu {
         // The frame's letters and pictures, the panel layer at its place among them.
         let frame_place = (x as f32, y as f32, h as f32 / HEIGHT as f32);
         let panel_order = layer.and_then(|_| self.layer_letters.borrow().as_ref().map(|(_, order)| *order)).unwrap_or(u64::MAX);
+        // The light drawn over them (`Light`) at its place too, scaled as the frame is.
+        let share = columns.width as f32 / columns.of as f32;
+        let draw_letters = |letters: &Shown, orders: std::ops::Range<u64>| {
+            let mut from = orders.start;
+            for light in letters.lights.iter().filter(|l| orders.contains(&l.order)) {
+                self.draw_shown(&encoder, target, letters, frame_place, from..light.order);
+                from = light.order;
+                let params = if upscaled { [share, crate::render::scale::filter_c()] } else { [prescale, share] };
+                encoder.setViewport(MTLViewport { originX: x as f64, originY: y as f64, width: w as f64, height: h as f64, znear: 0.0, zfar: 1.0 });
+                encoder.setRenderPipelineState(&self.light[light.screen as usize][upscaled as usize]);
+                // SAFETY: as the frame's own picture.
+                unsafe {
+                    encoder.setFragmentTexture_atIndex(Some(&*light.texture.0), 0);
+                    encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), 8, 0);
+                    encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
+                }
+            }
+            self.draw_shown(&encoder, target, letters, frame_place, from..orders.end);
+            encoder.setViewport(MTLViewport { originX: x as f64, originY: y as f64, width: w as f64, height: h as f64, znear: 0.0, zfar: 1.0 });
+        };
         if let Some(letters) = letters.filter(|l| !l.is_empty()) {
-            self.draw_shown(&encoder, target, letters, frame_place, 0..panel_order);
+            draw_letters(letters, 0..panel_order);
         }
         if let Some(width) = layer.filter(|_| !self.layer_empty.get()) {
             // The panel's pixels on the screen: w / width each way, sharp bilinear from the
@@ -1892,7 +1935,7 @@ impl Gpu {
                 self.draw_shown(&encoder, target, panel, (x as f32, (y + h) as f32 - HEIGHT as f32 * scale, scale), 0..u64::MAX);
             }
             if let Some(letters) = letters.filter(|l| !l.is_empty()) {
-                self.draw_shown(&encoder, target, letters, frame_place, panel_order..u64::MAX);
+                draw_letters(letters, panel_order..u64::MAX);
             }
         }
         if let Some((alpha, texture)) = fade {

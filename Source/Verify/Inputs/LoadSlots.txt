@@ -1,0 +1,8 @@
+# The load menu: its slot picture, the flare over it, the console over both, and back to the main menu.
+50 move 320 287     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 267    # slot 1
+140 move 480 90     # the flare over the slot's picture
+200 key f11         # the console
+260 key f11
+300 key escape      # the main menu again

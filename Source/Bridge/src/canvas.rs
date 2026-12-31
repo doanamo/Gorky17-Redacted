@@ -8,6 +8,13 @@ use crate::{GameStr, TextBuffer};
 #[game_struct]
 pub struct Surface {}
 
+impl Surface {
+    /// It as the canvas it is: the game draws on both alike.
+    pub fn canvas(self) -> TextCanvas {
+        TextCanvas(self.0)
+    }
+}
+
 /// A 3D font (menu_font_new makes one; 0x1418 bytes).
 #[game_struct]
 pub struct MenuFont {
@@ -109,6 +116,11 @@ pub fn text_canvas();
 /// The text canvas the 2D texts and pictures are drawn on.
 #[game_struct]
 pub struct TextCanvas {
+    /// Its size in pixels.
+    #[at(0x0)]
+    width: u32,
+    #[at(0x4)]
+    height: u32,
     /// Bytes from one row to the next.
     #[at(0x8)]
     pitch: u32,

@@ -118,9 +118,13 @@ pub fn slot_picture_x(x: i32) -> i32 {
     if INSIDE.load(Ordering::Relaxed) && SLOT_PICTURE_CALLS.contains(&caller()) { x + part(extra()) as i32 } else { x }
 }
 
-/// Hook on `blit_surface_rect`: the slot picture moved right.
+/// Hook on `blit_surface_rect`: the slot picture moved right, and drawn by the window where it
+/// draws the interface (render/pictures.rs, `copy`).
 pub fn slot_picture(this: Surface, x: i32, y: i32, surface: Option<Surface>, source_x: i32, source_y: i32, width: i32, height: i32) -> Flow {
     let moved = slot_picture_x(x);
+    if surface.is_some_and(|s| crate::render::pictures::copy(this.canvas(), (moved, y), s.canvas(), [source_x, source_y, width, height])) {
+        return Flow::Done(());
+    }
     if moved == x {
         return Flow::RunOriginal;
     }

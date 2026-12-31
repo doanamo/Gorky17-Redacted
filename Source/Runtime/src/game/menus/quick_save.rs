@@ -19,11 +19,11 @@
 //! (`draw_menu_text`, `f_0047b160`, on a font object: the menu's exists only while the menu is up,
 //! so we make our own the same way; x, y with the text centred on x, text, scale, colour
 //! 0x00GGGGGG, a flag). The menu blends its text additively, so the fade is the grey going down to
-//! black. Drawn from `tooltip_draw` (`f_0045bef0`, every frame of the game screen), before the
-//! tooltip. Some screens (the inventory) call it with the render target locked: there a
-//! Direct3D toast waits for the unlock, as the renderer's unlock paints every pixel the game
-//! wrote since the lock over the picture (render/renderer.rs), the toast's place among them
-//! (the lock reads the picture back with the toast, then the game draws the screen over it).
+//! black, and the text can lie over an interface the window draws (render/renderer.rs,
+//! `light_pass`). Drawn from `tooltip_draw` (`f_0045bef0`, every frame of the game screen), before
+//! the tooltip. Some screens (the inventory) call it with the render target locked: there a
+//! Direct3D toast waits for the unlock, which hands the renderer all that the game drew since the
+//! lock, for the toast to go over.
 //!
 //! The keys come from `window.rs` (real keys) and `user32.rs` (scripted keys) through `key`, which
 //! swallows them; the request is carried out in the game thread at the start of the next frame's

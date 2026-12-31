@@ -12,7 +12,7 @@
 //!   each visible item's software drawing method (`f_00413160`): only the load and save slots
 //!   draw there (their picture and text); the other items' method only returns. When every
 //!   visible item's does, the lock is skipped (as if it failed: the game then skips the pass).
-//!   The load and save menus keep it.
+//!   The load and save menus keep it, as an interface pass over the 3D.
 //! - `draw_main_menu` then locks to draw the picture's 1-pixel black border (four
 //!   `canvas_draw_line`, `f_00435200`, colour 0, at the frame's edges). With Metal that lock is
 //!   skipped, so the border is not drawn: the GPU's frame is drawn whole each time. With
@@ -31,7 +31,7 @@
 use bridge::console::CONSOLE;
 use bridge::menu::CURRENT_MENU;
 use bridge::renderer::{
-    LOCK_FOR_CONSOLE, LOCK_FOR_LOCATION_BACKGROUND, LOCK_FOR_LOCATION_INTERFACE, LOCK_FOR_MENU_BORDER, LOCK_FOR_MENU_SOFTWARE,
+    LOCK_FOR_CONSOLE, LOCK_FOR_CREDITS, LOCK_FOR_INVENTORY, LOCK_FOR_LOCATION_BACKGROUND, LOCK_FOR_LOCATION_INTERFACE, LOCK_FOR_MENU_BORDER, LOCK_FOR_MENU_SOFTWARE,
     PROJECTION_HEIGHT, PROJECTION_WIDTH,
 };
 use bridge::{Flow, caller};
@@ -44,9 +44,10 @@ pub static ORIGINAL_LOCKS: AtomicBool = AtomicBool::new(false);
 pub static ORIGINAL_BORDER: AtomicBool = AtomicBool::new(false);
 
 /// Hook on `lock_render_target`: the lock skipped (false, as if it failed) at the calls above
-/// when they would write nothing but the border. The location's two locks are told to
-/// render/renderer.rs: the interface pass after the 3D is written over the picture without a
-/// read-back, the background before it is the whole picture.
+/// when they would write nothing but the border. The others are told to render/renderer.rs: the
+/// location's interface pass after the 3D and the menu's slots are drawn over the picture without a
+/// read-back, the location's background before it is the whole picture, the inventory and the
+/// credits are all interface, and the console goes over the interface of its screen.
 pub fn lock(_pointer: u32, _pitch: u32, _first_flag: u32, _second_flag: u32) -> Flow<bool> {
     let from = caller();
     // The original hardware look (original_look.rs) keeps every lock too.
@@ -57,12 +58,35 @@ pub fn lock(_pointer: u32, _pitch: u32, _first_flag: u32, _second_flag: u32) -> 
         return Flow::RunOriginal;
     } else {
         match from {
-            LOCK_FOR_MENU_SOFTWARE => menu_items_draw_nothing(),
+            LOCK_FOR_MENU_SOFTWARE => {
+                let nothing = menu_items_draw_nothing();
+                if let Some(r) = crate::state().ddraw.metal.as_mut() {
+                    match nothing {
+                        true => r.menu_without_interface(),
+                        // Read as before where the window doesn't draw the interface.
+                        false if crate::render::pictures::interface_enabled() => r.next_lock_is_interface(),
+                        false => {}
+                    }
+                }
+                nothing
+            }
             LOCK_FOR_MENU_BORDER => border_on_gpu(),
-            LOCK_FOR_CONSOLE => CONSOLE.get().is_none_or(|console| console.showing().get() == 0),
+            LOCK_FOR_CONSOLE => {
+                let hidden = CONSOLE.get().is_none_or(|console| console.showing().get() == 0);
+                if let (false, Some(r)) = (hidden, crate::state().ddraw.metal.as_mut()) {
+                    r.next_lock_is_over();
+                }
+                hidden
+            }
             LOCK_FOR_LOCATION_INTERFACE => {
                 if let Some(r) = crate::state().ddraw.metal.as_mut() {
                     r.next_lock_is_interface();
+                }
+                false
+            }
+            LOCK_FOR_INVENTORY | LOCK_FOR_CREDITS => {
+                if let Some(r) = crate::state().ddraw.metal.as_mut() {
+                    r.next_lock_is_screen();
                 }
                 false
             }

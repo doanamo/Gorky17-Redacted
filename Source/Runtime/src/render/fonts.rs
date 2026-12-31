@@ -656,6 +656,17 @@ pub fn drop_drawn() {
 /// moved (`Shown::unlock`).
 const MOVED: i32 = 4;
 
+/// A layer of light over what was noted before it (renderer.rs, `light_pass`): a twin's size,
+/// black where it has none.
+#[derive(Clone)]
+pub struct Light {
+    pub texture: crate::platform::mac::display::SharedTexture,
+    /// Blended as a screen (one, one minus its colour), not added.
+    pub screen: bool,
+    /// Its place in the drawing order (`pictures::next_order`).
+    pub order: u64,
+}
+
 /// The letters, portraits (render/portraits.rs) and pictures (render/pictures.rs) a twin shows
 /// drawn again.
 #[derive(Clone, Default)]
@@ -665,6 +676,8 @@ pub struct Shown {
     pub portraits: Vec<crate::render::portraits::Portrait>,
     /// All a picture left unread was drawn with.
     pub pictures: Vec<crate::render::pictures::Picture>,
+    /// The light Direct3D drew over the pictures and letters before it, in the drawing order.
+    pub lights: Vec<Light>,
     /// Each letter's place in the drawing order and its pixels (from its cell's corner), for
     /// `unlock`.
     ink: Vec<(u64, Vec<(i16, i16)>)>,
@@ -681,6 +694,7 @@ impl Shown {
     /// Only the first `width` columns are the frame's: what a wider frame before it left past them
     /// goes too (the stats popup at a wide location's right edge stayed beside the inventory).
     pub fn unlock(&mut self, drawn: Vec<Drawn>, portraits: Vec<crate::render::portraits::Drawn>, before: &[u16], after: &mut [u16], columns: usize, width: usize) {
+        self.lights.clear();
         crate::render::portraits::written(&mut self.portraits, before, after, columns, width);
         self.pictures.retain(|p| !p.rect().is_some_and(|r| rect_written_over(r, before, after, columns, width)));
         let index = |l: &Letter, dx: i16, dy: i16| (l.y + dy as i32) as usize * columns + (l.x + dx as i32) as usize;
@@ -781,6 +795,7 @@ impl Shown {
         self.letters.clear();
         self.portraits.clear();
         self.pictures.clear();
+        self.lights.clear();
         self.ink.clear();
     }
 }

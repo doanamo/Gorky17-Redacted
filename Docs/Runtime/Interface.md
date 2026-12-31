@@ -382,18 +382,14 @@
   `InventoryCount.txt` at 340 for the count dialog.
 
 ## The interface upscaled
-- **Screens that are all interface** (inventory, map, dialogues, load and save: every screen but the location and the
-  main menu) go through MetalFX whole, as the background does (`paint_filter`).
-- **Over the 3D scene** a whole-picture MetalFX would upscale the shrunk 3D picture a second time (softer, and a second
-  upscale a frame), so the window draws the interface pass and the wide frame's scaled panel itself, from pictures
-  upscaled once ("The interface drawn on the GPU"). Where the pass is painted instead (`--no-gpu-interface`,
+- **The window draws it**, on every screen, from pictures upscaled once ("The interface drawn on the GPU"): a
+  whole-picture MetalFX over the 3D scene would upscale the shrunk 3D picture a second time (softer, and a second
+  upscale a frame). A picture painted whole that is no interface (a loading picture) goes through MetalFX as the
+  background does (`paint_filter`). Where the pass is painted instead (`--no-gpu-interface`,
   `--no-upscale-interface` without the neural upscaler's interface, the original look) it is sharp, and at a render scale its pixels also go to the window as a
   layer at the window's resolution (`interface_layer`).
 - **The neural upscaler** (`neural-upscaled-interface`) makes every sprite of common's sprite.dat finer but the letters, the
-  captions, and the cursors and status icons, which are drawn anew ("The cursor", "The status icons"). Over the 3D scene its picture takes MetalFX's place in the sprite's look. On the other
-  screens each whole sprite, the 640×480 background too, is noted and drawn again as a portrait is
-  (`portraits::draw_interface`; "The portraits drawn again"); one drawn in part (a bar) stays in the picture MetalFX
-  upscales whole. With `--no-upscale-interface` the window draws the interface all the same, as crisp blocks but for what the model has made. The menu's own background is left out, as the menu's 3D lies over it. Made apart, the panel's pieces still join without a seam.
+  captions, and the cursors and status icons, which are drawn anew ("The cursor", "The status icons"): its picture takes MetalFX's place in the sprite's look. With `--no-upscale-interface` the window draws the interface all the same, as crisp blocks but for what the model has made. The menu's own background is left out, as the menu's 3D lies over it. Made apart, the panel's pieces still join without a seam.
 - **MetalFX unavailable:** sharp, as the other filters.
 
 ## The portraits drawn again
@@ -473,9 +469,10 @@
   pixels beside the shape, 3 rows of the frame down to 3 below it: to 1/2 where the shape moved 1 right and down covers
   them, 5/8 for 2, 3/4 for 3. The window draws it from the large picture's shape, or it would show the icon's outline
   beside another one; in a picture that is read it is noted and taken out as the icon is.
-- **An icon moved in the inventory** (dragged) left specks behind: the pixels of its old place that happen to equal the
-  new picture's count as not written over. The inventory draws its opaque 640×480 background first each time it draws,
-  so that drops every portrait and icon kept or noted before it (`portraits::covered`).
+- **An icon moved in the inventory** (dragged) leaves specks behind where its picture is read: the pixels of its old
+  place that happen to equal the new picture's count as not written over. The inventory draws its opaque 640×480
+  background first each time it draws, so that drops every portrait and icon kept or noted before it
+  (`portraits::covered`).
 - **Checking:** `InventoryBadges.txt` (frames 240 and 300, the item list at 1200), `InventoryDrag.txt` (340) and, at 854
   with `--no-wide-menu`, `WideInventoryBadges.txt`, with ReproBattle.sh, `--metal-scale 4 --save-screens`, against
   `--no-detailed-item-icons`; `--repair-items "180;weapon cw_axe.s Sullivan"` adds an item to look at.
@@ -521,10 +518,13 @@
 
 ## The interface drawn on the GPU
 - **What** (`render/pictures.rs`, with `upscale-interface`; `--no-gpu-interface` paints the interface pass sharp): the
-  location's interface pass (the overlay over the 3D picture, renderer.rs `interface_blind`) and a wide frame's scaled
-  panel are left unread (but for the game over screen's still, `Widescreen.md`). All the game draws into them is noted
+  interface's Locks and a wide frame's scaled panel are left unread (renderer.rs, `interface_blind`; but for the game
+  over screen's still, `Widescreen.md`). Told apart by where they are taken (`empty_locks.rs`): the location's interface
+  pass (dialogues, popups and the battle's panel are drawn in it) and the load and save menus' slot lie over a 3D
+  picture; the inventory and the credits are all interface, over a black twin; the console goes over whatever its
+  screen has noted. All the game draws into them is noted
   instead of written: each sprite (`draw_interface`; a portrait with its look), a sprite's soft shadow, a fill
-  (`canvas_fill_rect`: the cutscene letterbox), the port's own pictures (`draw_own` and `fill`: the unit cards' bars,
+  (`canvas_fill_rect`: the cutscene letterbox), a copied picture (`blit_surface_rect`: the slot's), the port's own pictures (`draw_own` and `fill`: the unit cards' bars,
   damage pulse and trail, the item list's stretched background, the heal button's face, the location caption's strip,
   the game's cursor where it draws it), the pixel fonts' letters (fonts.rs; a font without a replacement, such as the
   panel's small digits, as white pictures in its colour) and the sprite fonts' (the panel's HP: the letter's sprites
@@ -556,6 +556,13 @@
   darkening depends on the frame's shape alone (an item's icon: "The items' icons") and is worked out once per frame
   (`shadow_look`: the game's shadow drawn into a white scratch picture in guest memory, the drawing target and clip
   moved there for the call).
+- **Direct3D's drawing over it** (the menu's flare and lenses over the slot's picture, the messages, F1's and quick
+  save's, over any interface) would lie under what the window draws. All of it only lights up what is under it: it adds
+  its colours or blends as a screen (one, one minus its colour). So it goes into a black layer of the twin's size
+  instead (`light_pass`), blended the same way there, and the window blends the layer over the notes before it
+  (`Shown::lights`): the same picture as drawing over them, as both ways of blending can be done in any grouping. A
+  change between the two, or more interface, starts another layer. Any other blending goes into the twin, under the
+  notes; the game has none there.
 - **Memory is left as it is** at the interface Lock (nothing flipped with `MARK`): the twin is left lagging and marked
   unread (`Target::unread`), and the next background Lock of it, where the game blits its own background
   (`--no-upscale-whole-map`, `--filter sharp`), counts and paints every pixel (`all_written`), as the Z-buffer's skipped
@@ -592,12 +599,14 @@
   whole picture from such a copy, so its Lock drops the twin's letters and pictures: nothing in memory tells that they
   were drawn over, and the two flipped twins keep different ones. Any other read Unlock drops each letter and picture of
   the pass most of whose rectangle the game wrote (fonts.rs, `Shown::unlock`; they have no pixels of their own to
-  compare), and all of them on another screen than the pass's: the inventory, drawn with ordinary Locks over the
-  location's last frame, otherwise showed that frame's panel, HP and the hero's brackets over it.
+  compare), and all of them on another screen than the pass's. The menu takes no Lock once no slot is shown, so there
+  the skipped one drops them (`menu_without_interface`).
 - **Checking:** `--check-interface-lock` reads both pictures all the same (the panel's filled first) and reports any
   pixel written into them: a drawing not noted, which the window would leave out. `CompareGpuInterface.sh` runs battle
   and wide cases with it and compares their `_shown` pictures with reference pictures its `--save` kept from a build
   known to be right (the runs are deterministic: an unchanged picture matches); keep a set from before a change to the
   interface's drawing.
-- **Limits:** a GPU drawing over the interface (the game's fade, the quick-save toast) goes under the pictures and
-  letters.
+- **Inputs:** `LoadSlots.txt` (frames 125, the flare over the slot's picture at 175, the console at 225),
+  `Credits.txt` (400, the console at 600), `InventoryDrag.txt`, `InventoryCount.txt`.
+- **Screen 5** (three pictures, `demo1.jpg` to `demo3.jpg`) takes the credits' place in the options menu when a flag is
+  on that the full game leaves off (the demo's); its Lock is read.

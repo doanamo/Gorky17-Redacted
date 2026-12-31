@@ -1,0 +1,7 @@
+# The credits, from the options menu, then the console over them.
+50 move 320 335     # main menu (with a save): onto "options"
+60 click left
+110 move 320 332
+150 move 322 336    # onto "credits"
+180 click left
+500 key f11         # the console

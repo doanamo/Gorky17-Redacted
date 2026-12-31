@@ -325,10 +325,13 @@
   `--no-working-gas-antidote` he stays poisoned. Both use the antidote up.
 
 ## Inventory screen redraws
-- **The inventory repaints only changed pixels**, at 30 fps while flipping at 60; filtered output must repaint
-  neighbours as far as the filter reads, or tooltip and drag fringes stay behind (`render/renderer.rs`).
-- **Check:** `Tools/Analysis/Scripts/CheckTwin.py` compares a saved twin (`frame_N_full.png`) with its game picture
-  scaled by the sharp filter; a drag of `InventoryDrag.txt` leaves no stale pixel, in widescreen and in real time too.
-- **With the neural upscaler** (`--neural-upscaler --metal-scale 2 --save-screens`), `InventoryFastDrag.txt` at frames 326
-  to 332: `_shown` has no scraps of letters at the tooltip's upper edge, and `_full` has the inventory's background and
-  nothing of the location. The model's own pictures are drawn only without `--deterministic`.
+- **The game draws the whole screen each time**, its opaque background first, at 30 fps while flipping at 60. The
+  window draws it from the game's sprites and texts ("The interface drawn on the GPU" in `Interface.md`), so nothing of
+  the frame before can stay.
+- **Check:** `InventoryFastDrag.txt` with `--check-interface-lock --metal-scale 2 --save-screens` reports nothing, and at
+  frames 326 to 332 `_shown` has no scraps at the tooltip's edges, with the neural upscaler too. The model's own
+  pictures are drawn only without `--deterministic`.
+- **Where the picture is read** (`--no-gpu-interface`) only changed pixels are repainted: filtered output must repaint
+  neighbours as far as the filter reads, or tooltip and drag fringes stay (`render/renderer.rs`).
+  `Tools/Analysis/Scripts/CheckTwin.py` compares a saved twin (`frame_N_full.png`) with its game picture scaled by the
+  sharp filter.

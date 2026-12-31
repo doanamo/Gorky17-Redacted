@@ -126,6 +126,9 @@ pub const HARDWARE_ZOOM: Var<u32> = Var::at(0x0054_b1e8);
 /// Calls of lock_render_target, by their return addresses: draw_main_menu's for menu_draw_software and for the picture's black border.
 pub const LOCK_FOR_MENU_SOFTWARE: Caller = Caller(0x0041_6712);
 pub const LOCK_FOR_MENU_BORDER: Caller = Caller(0x0041_6949);
+/// draw_screen's for the inventory and for the credits, each around all that the screen draws.
+pub const LOCK_FOR_INVENTORY: Caller = Caller(0x0040_5e68);
+pub const LOCK_FOR_CREDITS: Caller = Caller(0x0040_5eb4);
 /// draw_screen's for console_lines_draw (on every screen).
 pub const LOCK_FOR_CONSOLE: Caller = Caller(0x0040_5f0a);
 /// location_frame's for the background before the 3D (the game writes the whole picture) and for the interface after it.

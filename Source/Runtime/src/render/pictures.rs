@@ -1,7 +1,7 @@
 //! The interface drawn again on the GPU (Direct3D on Metal, `upscale-interface`;
 //! `--no-gpu-interface` for the interface painted and upscaled whole): what the game draws into
-//! the location's interface pass (the overlay over the 3D picture, renderer.rs `interface_blind`)
-//! or into a wide frame's scaled panel (fonts.rs `panel_unread`) is noted, not written, and
+//! the interface's Locks (renderer.rs `interface_blind`: the location's pass over the 3D picture, the
+//! inventory, the credits, the load and save menus' slot, the console) or into a wide frame's scaled panel (fonts.rs `panel_unread`) is noted, not written, and
 //! neither picture is read. The window draws the notes over the frame in the game's order, each
 //! frame upscaled by MetalFX once for each size drawn, where the game could only magnify its
 //! pixels every frame again.
@@ -13,6 +13,7 @@
 //!   bar partly filled) as that part, its corner where the game puts the frame's;
 //! - a sprite's soft shadow (`shadow`): black, with the darkening as alpha;
 //! - a fill (`fill_rect`, `fill`): a rectangle of one colour, no frame;
+//! - a copied picture (`copy`): the load and save menus' picture of the game;
 //! - the port's own pictures (`draw_own`: the unit cards' bars, the item list's background, the
 //!   heal button's face) and the letters of a font without a replacement (fonts.rs);
 //! - the letters of fonts with one (fonts.rs), in the same order.
@@ -37,8 +38,8 @@ pub(crate) fn interface_enabled() -> bool {
     (s.upscale_interface || crate::render::upscale_model::draws(Kind::Interface)) && s.gpu_interface && s.direct3d && !crate::render::original_look::live() && !crate::game::widescreen::game_over_still()
 }
 
-/// Whether the picture drawn into now, the scaled panel's own (`panel`) or the location's
-/// interface pass, is left unread: what is drawn into it is only noted.
+/// Whether the picture drawn into now, the scaled panel's own (`panel`) or an interface Lock's,
+/// is left unread: what is drawn into it is only noted.
 pub fn unread(panel: bool) -> bool {
     if panel { crate::render::fonts::panel_unread() } else { crate::state().ddraw.metal.as_ref().is_some_and(|r| r.interface_blind()) }
 }
@@ -428,6 +429,31 @@ pub fn fill_rect(canvas: bridge::canvas::TextCanvas, x: i32, y: i32, width: i32,
     let clip = [canvas.left().get(), canvas.top().get(), canvas.right().get(), canvas.bottom().get()];
     let at = (x + canvas.origin_x().get(), y + canvas.origin_y().get());
     if note_in(pixels, canvas.pitch().get(), clip, None, [0, 0, width.max(0), height.max(0)], at, tint_of(colour as u16)) { bridge::Flow::Done(()) } else { bridge::Flow::RunOriginal }
+}
+
+/// The pictures `copy` noted last, by where their pixels lie.
+static COPIED: LazyLock<Mutex<HashMap<u32, Arc<Frame>>>> = LazyLock::new(Default::default);
+
+/// Hook on `blit_surface_rect` (f_00434f70; wide_menu.rs): a rectangle of a picture (the load and
+/// save menus' picture of the game) copied into an unread one is a picture the window draws, opaque.
+/// Whether it was noted.
+pub fn copy(canvas: bridge::canvas::TextCanvas, (x, y): (i32, i32), from: bridge::canvas::TextCanvas, part: [i32; 4]) -> bool {
+    let two_bytes = |c: bridge::canvas::TextCanvas| c.pixels().get().filter(|_| c.pixel_bytes().get() == 2);
+    let (Some(to), Some(pixels)) = (two_bytes(canvas), two_bytes(from)) else { return false };
+    if !interface_enabled() || noted_at(to, canvas.pitch().get()).is_none() {
+        return false;
+    }
+    let (width, height, pitch) = (from.width().get() as usize, from.height().get() as usize, from.pitch().get());
+    let mut now = Vec::new();
+    crate::platform::mac::display::read_picture_rows_into(pixels.address(), pitch, width, height, &mut now);
+    let mut copied = COPIED.lock().unwrap();
+    let kept = copied.get(&pixels.address()).filter(|f| (f.width, f.height) == (width, height) && f.pixels.iter().zip(&now).all(|(a, b)| *a == Some(*b)));
+    let frame = kept.cloned().unwrap_or_else(|| Arc::new(Frame { width, height, pixels: now.into_iter().map(Some).collect() }));
+    copied.insert(pixels.address(), frame.clone());
+    let clip = [canvas.left().get(), canvas.top().get(), canvas.right().get(), canvas.bottom().get()];
+    let [px, py, w, h] = part;
+    let part = [px, py, w.min(width as i32 - px), h.min(height as i32 - py)];
+    note_in(to, canvas.pitch().get(), clip, Some(plain(&frame)), part, (x + canvas.origin_x().get(), y + canvas.origin_y().get()), [1.0; 4])
 }
 
 /// Part of the hook on `sprite_shadow_draw` (f_0041bdb0): a sprite's soft shadow drawn into an
