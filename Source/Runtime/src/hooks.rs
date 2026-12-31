@@ -394,6 +394,9 @@ pub fn install() {
                 give_counts::panel(place);
             }
             crate::render::portraits::covered(set, moved, y, frame, part);
+            if let done @ Flow::Done(()) = crate::render::portraits::draw_larger(set, moved, y, frame, part) {
+                return done;
+            }
             if let done @ Flow::Done(()) = crate::render::portraits::draw(set, moved, y, frame, part) {
                 return done;
             }

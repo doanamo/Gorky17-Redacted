@@ -319,6 +319,11 @@ fn note(look: Option<Arc<Look>>, part: [i32; 4], at: (i32, i32), tint: [f32; 4])
     note_in(start, SPRITE_TARGET.pitch().get(), clip, look, part, at, tint)
 }
 
+/// `look`'s whole frame at `x`, `y` of the sprites' target is noted, if that picture is left unread. Whether it was.
+pub fn note_whole(look: &Arc<Look>, x: i32, y: i32) -> bool {
+    note(Some(look.clone()), [0, 0, look.frame.width as i32, look.frame.height as i32], (x, y), [1.0; 4])
+}
+
 /// The sprites drawn while `capture` runs, handed back instead of noted: each frame and its part.
 static CAPTURED: Mutex<Option<Vec<(Arc<Frame>, [i32; 4])>>> = Mutex::new(None);
 

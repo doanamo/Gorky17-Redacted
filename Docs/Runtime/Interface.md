@@ -397,10 +397,12 @@
 
 ## The portraits drawn again
 - **The portraits:** `icons\` in common's sprite.dat holds a set per character: a hero's four frames (86×90 for
-  dialogues and the inventory's large one, 51×70, 39×47 normal and 39×47 greyed), a speaker's or monster's one (86×90
+  dialogues and the victory summary, 51×70 for the popups, 39×47 normal and 39×47 greyed), a speaker's or monster's one (86×90
   people, 92×85 monsters). The items' pictures there have two frames ("The items' icons"), so the frame sizes tell them
   apart. The heads are cut out: a third to two thirds of a frame is transparent. Drawn as sprite frames
-  (`draw_sprite_frame`) by the dialogue, `draw_portrait` (`f_0047d6e0`: the battle panel, the inventory) and the popups;
+  (`draw_sprite_frame`) by the dialogue, `draw_portrait` (`f_0047d6e0`: the small ones of the battle panel and the inventory) and
+  the popups' draws: `weapon_skills_draw` (`f_004af450`) and `stats_popup_draw` (`f_004afe00`), which is the level-up screen and
+  the inventory's hero panel as well;
   the bars over a hero who has acted are another sprite (inventory.spr frame 3) drawn over the portrait in the same
   Lock.
 - **Method** (`render/portraits.rs`): as the letters (previous section): the hook notes each portrait with its cell's
@@ -416,8 +418,7 @@
   visibly softer, most at 2×, where the mipmaps blend; MetalFX takes 8× as well); the transparent pixels take their
   neighbours' colours first (without, MetalFX pulls the black of the transparent pixels into a dark rim), and the shape
   (opaque white, transparent black) is upscaled the same way into the alpha, so the outline is smooth rather than a
-  blurred or stepped one. The large and 51×70 frames (dialogues, the inventory, the stats and level-up popup, the weapon
-  skills popup) are cut off by their sides and bottom at the shoulders: their shape fades out over the last 9 % of the
+  blurred or stepped one. The large and 51×70 frames (dialogues, the victory summary, the popups) are cut off by their sides and bottom at the shoulders: their shape fades out over the last 9 % of the
   frame's width to each side (a smoothstep), so the body melts into what is behind; the 39×47 heads fill the battle
   panel's slots and keep their edges. Without MetalFX, and at 1×, the frame is drawn bilinear. MetalFX's spatial scaler
   has no quality or sharpness setting (only sizes, formats and the colour mode); the portraits are 39×47 to 92×85,
@@ -426,19 +427,22 @@
   cost. The original's inventory asks also that the hero has acted, a flag that attacking, defending, pushing and
   healing set but walking doesn't; its battle panel greys only a hero who can't act for the whole turn.
 - **One picture for all of a hero's frames** (`pictures.rs`, `Cut`): the smaller frames are the large one's head drawn again. The 39×47 ones
-  (normal and greyed; `draw_portrait` draws the frame its state names) are coarser, their colours crushed, some heads turned (Bt, Ovitz);
-  the 51×70 one is cut at the large one's scale for five heroes, a little smaller for Ovitz, clearly smaller for Hutchens and
-  Medusa. The window upscales the large frame alone, whole, to the size at which the head fills the cell, and draws that part of it:
-  for 39×47 the 63×76 pixels at 8, 4 (a fit per hero lands within a few pixels of it), for 51×70 the
-  place and scale where the two differ least in brightness (`fit`, one scale both ways, so no face is stretched; a table of places could
-  break with another release). The neural upscaler's picture of the large frame serves them all the same way.
+  (normal and greyed; `draw_portrait` draws the frame its state names) are coarser, their colours crushed, some heads turned (Bt, Ovitz).
+  The window upscales the large frame alone, whole, to the size at which the head fills the cell, and draws that part of it:
+  the 63×76 pixels at 8, 4 (a fit per hero lands within a few pixels of it). The neural upscaler's picture of the large frame serves them all the same way.
   Where the cell has fewer pixels than the part (39×47 below about 1.6×), the frame itself is drawn (MetalFX only enlarges). With
   `--no-upscale-portraits` and the neural upscaler each frame is its own picture, but for the greyed one.
+- **Larger in the popups** (`draw_larger`, with `upscale-portraits`): in place of the 51×70 frame the window draws 77 columns of the large
+  one at its own scale, with the shoulders. The 51×70 frame has the head at that scale for five heroes, a little smaller for Ovitz, clearly
+  smaller for Hutchens and Medusa. The name plates have no room for all 90 rows: 72 fit in the stats popup, 75 in the weapon skills
+  popup, so the part ends 70 rows below the top of the head, wherever that is in the frame. The columns are chosen for the longest name
+  (BT's, Wasilij Dobrovsky), which in the stats popup starts right of the head and ends 4 pixels from it; the level's text starts right of
+  the shoulders. The weapon skills popup writes the name along the plate's lower edge, over the shoulders, as the original does over its frame.
 - **Greyed by the shader** (`fragment_picture`): the greyed frame is the normal one's luminance with each hero's own brightness and contrast.
   A line fitted through the two frames' pixels gives it back within a few of 255 (`grey_line`), so it needs no picture of its own.
-  The 51×70 frame's sides fade in the shader too, as they are no longer the picture's.
-- **Checking** these: `BattleGreyed.txt` at frame 1100 for the greyed one; the inventory for the 51×70 one, a click on each hero (`--repair-items "200;join Bt"` adds
-  one the save's location has); `--log-bridge` tells the parts and how well they fit, and each upscale made: one a hero and size.
+  The popups' portrait fades at its sides in the shader too, as they are not the large picture's.
+- **Checking** these: `BattleGreyed.txt` at frame 1100 for the greyed one; the inventory for the popups' one, a click on each hero (`--repair-items "200;join Bt"` adds
+  one the save's location has); `--log-bridge` tells each upscale made: one a hero and size.
 - **Limits:** a GPU drawing over the interface (the game's fade, the quick-save toast) goes under a portrait, as under
   the letters. Not seen in a run: the unit cards' monster portraits. Checking:
   `INPUT=Source/Verify/Inputs/WideDialogueResize.txt Source/Verify/Repro/ReproBattle.sh --background --deterministic --quit-after-frames 770 --metal-scale 3 --save-screens DIR --screens-from 770 --screens-every 1`
