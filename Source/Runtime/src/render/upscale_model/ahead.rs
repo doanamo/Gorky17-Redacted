@@ -51,7 +51,7 @@ pub fn wait(turn: impl Fn()) {
     let small = |(kind, source)| (kind, every_picture::SMALL_PICTURE.to_string(), source, 0);
     let models = every_picture::textures(every_picture::loaded_textures()).into_iter().map(|(_, s)| (Kind::Textures, every_picture::TEXTURE.to_string(), s, 0));
     let (shown, opened) = portraits();
-    let soon = every_picture::small_pictures(true).into_iter().chain(shown).map(small);
+    let soon = every_picture::small_pictures(true).into_iter().map(|(kind, source, _)| (kind, source)).chain(shown).map(small);
     for (kind, name, source, set) in crate::render::background_plane::model_sources().into_iter().chain(models).chain(soon) {
         finer::ask_to_keep(kind, name, source, set, None, None);
     }

@@ -1113,7 +1113,7 @@ pub fn upscaler_run(task: &str) -> Vec<String> {
     for name in ["neural-upscaler-model", "neural-upscaler-precision"] {
         run.extend([format!("--{name}"), setting(&format!("--{name}"), |v| Some(v.to_string()))]);
     }
-    let switches = ::settings::upscaler::COLOURS;
+    let switches = ::settings::upscaler::COLOURS.into_iter().chain(::settings::upscaler::REMADE);
     run.extend(switches.map(|name| if on(&format!("--{name}")) { format!("--{name}") } else { format!("--no-{name}") }));
     run
 }

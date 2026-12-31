@@ -26,7 +26,7 @@ pub fn count(list: &List) {
     // Held all the while: one kept meanwhile is either seen here or taken off after.
     let mut progress = progress();
     let mut now = Progress { missing: HashMap::new(), made: 0, all: 0 };
-    for p in list.pictures.iter().filter(|p| super::on(p.kind)) {
+    for p in list.pictures.iter().filter(|p| super::is_wanted(p)) {
         now.all += 1;
         if settings.kept(p.kind, &p.stem).exists() {
             now.made += 1;

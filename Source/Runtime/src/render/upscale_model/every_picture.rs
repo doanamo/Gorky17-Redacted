@@ -9,6 +9,8 @@
 //!   (`menu_lettering`), decoded here from their `.3df`. The other textures are drawn blended and stay as they are.
 //! - **Portraits and icons:** from the sprite sets in `icons\`, through the looks the window draws.
 //!
+//! What the port draws anew is listed with the setting that does so (`Picture::remade`), and not made while that is on.
+//!
 //! It writes only into the cache: its game's saves folder is `Run` in there. It tells how far it is on its output, a line
 //! at a time: `listed N ALL` (locations), at last `done`.
 
@@ -228,8 +230,14 @@ const NOT_INTERFACE: [&str; 3] = ["mouse.spr", "fonts.spr", "intro.spr"];
 /// The set of the panel over a location.
 const PANEL: &str = "game_box.spr";
 
-/// The portraits, the items' icons and the interface's sprites; `panel`: only the panel's.
-pub fn small_pictures(panel: bool) -> Vec<(Kind, Source)> {
+/// The dialog that asks how many of a stack to give: drawn anew whole (count_dialog.rs).
+const COUNT_DIALOG: &str = "giveman.spr";
+/// The item list, and its panel among its frames: the window draws one made from it (item_list.rs), never the game's.
+const ITEM_LIST: (&str, usize) = ("item_list.spr", 0);
+
+/// The portraits, the items' icons and the interface's sprites, each with the setting that has it drawn anew (`Picture::remade`);
+/// `panel`: only the panel's.
+pub fn small_pictures(panel: bool) -> Vec<(Kind, Source, Option<&'static str>)> {
     if !runs() && ![Kind::Portraits, Kind::ItemIcons, Kind::Interface].into_iter().any(super::on) {
         return Vec::new();
     }
@@ -242,16 +250,19 @@ pub fn small_pictures(panel: bool) -> Vec<(Kind, Source)> {
             continue;
         }
         if !is_icon {
-            // The status icons are drawn anew (status_icons.rs); without that they are asked for as they are drawn.
-            let ours = crate::render::status_icons::frames_of(&frames);
-            let sources = frames.iter().enumerate().filter(|(i, _)| !ours.contains(i)).flat_map(|(_, f)| crate::render::pictures::whole_look(f, Kind::Interface).model_sources());
-            all.extend(sources.map(|(size, colours)| (Kind::Interface, Source { picture: Arc::new(colours), size, part: None })));
+            let status_icons = crate::render::status_icons::frames_of(&frames);
+            for (i, frame) in frames.iter().enumerate().filter(|(i, _)| (file.as_str(), *i) != ITEM_LIST) {
+                let remade = if status_icons.contains(&i) { Some("detailed-status-icons") } else { (file == COUNT_DIALOG).then_some("new-item-transfer") };
+                let sources = crate::render::pictures::whole_look(frame, Kind::Interface).model_sources();
+                all.extend(sources.into_iter().map(|(size, colours)| (Kind::Interface, Source { picture: Arc::new(colours), size, part: None }, remade)));
+            }
             continue;
         }
+        let remade = crate::render::enemy_pictures::is_games(&frames).then_some("detailed-enemy-pictures");
         let looks = crate::render::portraits::looks_of(&frames).or_else(|| crate::render::item_icons::looks_of(&frames));
         for look in looks.into_iter().flatten() {
             let Some(kind) = look.by_model else { continue };
-            all.extend(look.model_sources().into_iter().map(|(size, colours)| (kind, Source { picture: Arc::new(colours), size, part: None })));
+            all.extend(look.model_sources().into_iter().map(|(size, colours)| (kind, Source { picture: Arc::new(colours), size, part: None }, remade)));
         }
     }
     all
@@ -279,14 +290,14 @@ struct Run {
 
 impl Run {
     /// Lists the picture, and has it made.
-    fn add(&mut self, kind: Kind, location: &str, name: String, source: Source, set: u32) {
+    fn add(&mut self, kind: Kind, location: &str, name: String, source: Source, set: u32, remade: Option<&'static str>) {
         let stem = stem(&name, &source);
         let tiles = Tiles::new(&source);
         if tiles.count() == 0 || source.asked().0 * source.asked().1 == 0 || !self.seen.insert((kind, stem.clone())) {
             return;
         }
-        self.pictures.push(Picture { kind, location: location.into(), stem, tiles: tiles.count(), side: tiles.side });
-        if self.task == Task::Fill {
+        self.pictures.push(Picture { kind, location: location.into(), stem, tiles: tiles.count(), side: tiles.side, remade });
+        if self.task == Task::Fill && !super::is_remade(remade) {
             finer::ask_to_keep(kind, name, source, set, Some(self.counter.one()), None);
             while self.counter.left() > WAITING {
                 std::thread::sleep(Duration::from_millis(50));
@@ -297,7 +308,7 @@ impl Run {
     /// Whether nothing of the location is left to do, by the list.
     fn is_done(&self, location: &str) -> bool {
         let Some(known) = &self.known else { return false };
-        let made = |p: &Picture| !super::on(p.kind) || settings().is_some_and(|s| s.kept(p.kind, &p.stem).exists());
+        let made = |p: &Picture| !super::is_wanted(p) || settings().is_some_and(|s| s.kept(p.kind, &p.stem).exists());
         // The originals of what isn't made are kept for the game (from_launch.rs).
         let listed = self.task == Task::List && (location.is_empty() || originals::are_there(&self.cache, location));
         listed || known.pictures.iter().filter(|p| p.location == location).all(made)
@@ -334,10 +345,10 @@ pub fn run(load: impl Fn(&str)) {
     let locations = locations();
     if !run.is_done("") {
         for (_, source) in textures(all_textures()) {
-            run.add(Kind::Textures, "", TEXTURE.into(), source, 0);
+            run.add(Kind::Textures, "", TEXTURE.into(), source, 0, None);
         }
-        for (kind, source) in small_pictures(false) {
-            run.add(kind, "", SMALL_PICTURE.into(), source, 0);
+        for (kind, source, remade) in small_pictures(false) {
+            run.add(kind, "", SMALL_PICTURE.into(), source, 0, remade);
         }
     }
     for (i, location) in locations.iter().enumerate() {
@@ -351,7 +362,7 @@ pub fn run(load: impl Fn(&str)) {
                 }
             }
             for (kind, name, source, set) in pictures {
-                run.add(kind, location, name, source, set);
+                run.add(kind, location, name, source, set, None);
             }
         }
     }

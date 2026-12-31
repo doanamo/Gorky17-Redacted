@@ -202,7 +202,7 @@ pub fn print_plans() {
 pub fn work() {
     let Some(settings) = settings() else { return };
     let small = Counter::default();
-    for (kind, source) in every_picture::small_pictures(false) {
+    for (kind, source, _) in every_picture::small_pictures(false).into_iter().filter(|p| !super::is_remade(p.2)) {
         finer::ask_to_keep(kind, every_picture::SMALL_PICTURE.into(), source, 0, Some(small.one()), Some(Ahead { need: Need::Left, order: 0, near: None }));
     }
     let started = Instant::now();
@@ -219,7 +219,7 @@ pub fn work() {
     tell(&list);
     let has_all = |list: &List| list.pictures.iter().map(|p| &p.location).filter(|l| !l.is_empty()).collect::<HashSet<_>>().into_iter().all(|l| originals::are_there(&cache, l));
     let mut run = if list.as_ref().is_some_and(has_all) { None } else { list_beside() };
-    let nothing_missing = |list: &List| list.pictures.iter().all(|p| !super::on(p.kind) || settings.kept(p.kind, &p.stem).exists());
+    let nothing_missing = |list: &List| list.pictures.iter().all(|p| !super::is_wanted(p) || settings.kept(p.kind, &p.stem).exists());
     if run.is_none() && list.as_ref().is_some_and(nothing_missing) {
         ALL_MADE.store(true, Ordering::Relaxed);
     }

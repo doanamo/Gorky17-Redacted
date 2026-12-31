@@ -50,6 +50,11 @@ const ABOVE_IT: f32 = 5.0;
 const FILLS: f32 = 1000.0;
 const SMALLER: f32 = 0.5;
 
+/// Whether a sprite set's `frames` are one of the game's own pictures, which only the summary shows.
+pub fn is_games(frames: &[Arc<Frame>]) -> bool {
+    matches!(frames, [f] if (f.width, f.height) == PICTURE)
+}
+
 /// Where the camera stands for a picture, in the view's units.
 #[derive(Clone, Copy)]
 struct Shot {

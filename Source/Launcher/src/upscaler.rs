@@ -69,12 +69,13 @@ impl Upscaler {
         let on = |setting: &str| document.get(setting) == "true";
         let [model, precision] = ["neural-upscaler-model", "neural-upscaler-precision"].map(|s| document.get(s));
         let made_from = upscaler::made_from(game, on);
-        let of = format!("{model} {precision} {made_from}");
+        let remade = upscaler::REMADE.map(on);
+        let of = format!("{model} {precision} {remade:?} {made_from}");
         let stale = self.counted.as_ref().is_none_or(|c| c.of != of || self.run.is_some() && c.at.elapsed() > COUNTED);
         if stale {
             let list = List::read(&self.cache).filter(|l| l.of == made_from);
             let way = Way { model: &model, precision: &precision };
-            let counts = list.map(|list| upscaler::count(&self.cache, &list, way));
+            let counts = list.map(|list| upscaler::count(&self.cache, &list, way, on));
             self.counted = Some(Counted { of, at: Instant::now(), counts, size: upscaler::size(&self.cache, way) });
         }
         self.counted.as_ref().map_or((None, (0, 0)), |c| (c.counts, c.size))

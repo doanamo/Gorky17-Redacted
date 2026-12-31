@@ -116,6 +116,17 @@ pub fn on(kind: Kind) -> bool {
     settings().is_some_and(|s| s.kinds.contains(&kind))
 }
 
+/// Whether something drawn anew shows in place of a picture that the setting `remade` (`Picture::remade`) does this for: it isn't
+/// made ahead then. Where the game's own shows after all, it is asked for as it is drawn.
+fn is_remade(remade: Option<&str>) -> bool {
+    remade.is_some_and(|setting| crate::on(&format!("--{setting}")))
+}
+
+/// Whether the listed picture is to be made.
+fn is_wanted(picture: &::settings::upscaler::Picture) -> bool {
+    on(picture.kind) && !is_remade(picture.remade)
+}
+
 fn settings() -> Option<&'static Settings> {
     SETTINGS.get()
 }
