@@ -470,9 +470,9 @@ impl Launcher {
                 Kind::Choice(choices) => {
                     ui.label(label);
                     skin.framed(ui, Look::Field, skin::FIELD, |ui| {
-                        let picker = egui::ComboBox::from_id_salt(entry.name).selected_text(&value).show_ui(ui, |ui| {
+                        let picker = egui::ComboBox::from_id_salt(entry.name).selected_text(choices.iter().find(|c| **c == value).map_or(value.as_str(), |c| entry.value_label(c))).show_ui(ui, |ui| {
                             for &choice in choices {
-                                if ui.selectable_label(value == choice, choice).clicked() && value != choice {
+                                if ui.selectable_label(value == choice, entry.value_label(choice)).clicked() && value != choice {
                                     new_value = Some(choice.into());
                                 }
                             }
@@ -517,8 +517,8 @@ impl Launcher {
             }
             if modified {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    revert = skin.button(ui, "Revert").on_hover_text(format!("Back to the default: {}", entry.default)).clicked();
-                    ui.label(egui::RichText::new(format!("default: {}", entry.default)).weak());
+                    revert = skin.button(ui, "Revert").on_hover_text(format!("Back to the default: {}", entry.value_label(entry.default))).clicked();
+                    ui.label(egui::RichText::new(format!("default: {}", entry.value_label(entry.default))).weak());
                 });
             }
         });
@@ -691,7 +691,7 @@ impl Launcher {
         }
     }
 
-    /// The Upscaler tab: how it works, the two passes, what the second one makes larger, and how much of it is made.
+    /// The Upscaler tab: how it works, the neural upscaler, what it makes larger, and how much of it is made.
     fn upscaler_ui(&mut self, ui: &mut egui::Ui, skin: &Skin) {
         let heading = |ui: &mut egui::Ui, text: &str| {
             ui.add_space(8.0);
@@ -699,15 +699,12 @@ impl Launcher {
             skin.separator(ui);
         };
         ui.label(UPSCALER.trim());
-        heading(ui, "First pass");
-        self.named_ui(ui, skin, &["filter"]);
-        ui.label(egui::RichText::new("The Display tab has this setting too, and those for the interface, the portraits and the textures.").weak());
-        heading(ui, "Second pass");
-        self.named_ui(ui, skin, &["ai-upscaler", "ai-upscaler-precision"]);
-        let is_on = self.document.get("ai-upscaler") != "off";
+        heading(ui, "Neural upscaler");
+        self.named_ui(ui, skin, &["ai-upscaler", "ai-upscaler-model", "ai-upscaler-precision"]);
+        let is_on = self.document.get("ai-upscaler") == "true";
         let (counts, (size, unused)) = self.upscaler.counts(&self.document, &self.game_folder());
         if is_on && unused > 0 {
-            let text = format!("The cache holds {} of assets made with another upscaler or precision. They are not used now: delete the cache to free the space, or keep them if you may go back.", upscaler::bytes(unused));
+            let text = format!("The cache holds {} of assets made with another model or precision. They are not used now: delete the cache to free the space, or keep them if you may go back.", upscaler::bytes(unused));
             ui.colored_label(ui.visuals().warn_fg_color, text);
         }
 
@@ -728,7 +725,7 @@ impl Launcher {
         self.named_ui(ui, skin, &["ai-upscaler-while-playing", "ai-upscaler-frame-rate", "ai-upscaler-loading-wait"]);
     }
 
-    /// How much of the second pass is made, where it is kept, and the buttons that make the rest or delete it.
+    /// How much of it is made, where it is kept, and the buttons that make the rest or delete it.
     fn cache_ui(&mut self, ui: &mut egui::Ui, skin: &Skin, is_on: bool, counts: Option<[settings::upscaler::Count; settings::upscaler::Kind::ALL.len()]>, size: u64) {
         let task = self.upscaler.task();
         let wanted = settings::upscaler::Kind::ALL.into_iter().filter(|k| k.wanted(|s| self.document.get(s) == "true"));
@@ -762,7 +759,7 @@ impl Launcher {
                 });
             }
             Some(total) => {
-                ui.label(format!("The AI upscaler is off. It would upscale {} assets of the kinds chosen below.", total.all));
+                ui.label(format!("The neural upscaler is off. It would upscale {} assets of the kinds chosen below.", total.all));
             }
         }
         ui.add_space(8.0);
@@ -791,7 +788,7 @@ impl Launcher {
                 if skin.button(ui, "Cancel").clicked() {
                     self.deleting_cache = false;
                 }
-            } else if skin.enabled_button(ui, size > 0 && task.is_none(), "Delete cache").on_hover_text("Deletes the assets of every upscaler (asks first). They can be made again.").clicked() {
+            } else if skin.enabled_button(ui, size > 0 && task.is_none(), "Delete cache").on_hover_text("Deletes the assets of every model (asks first). They can be made again.").clicked() {
                 self.deleting_cache = true;
             }
             if skin.button(ui, "Open folder").on_hover_text("Shows the cache in the system's file manager").clicked()

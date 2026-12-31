@@ -64,8 +64,6 @@ pub const ORIGINAL_VALUES: &[(&str, &str)] = &[
     ("medusa-stun-recharge", "4"),
     // The original offers no other screen size.
     ("hardware-look-resolution", "640x480"),
-    // The original draws its pictures as they are.
-    ("ai-upscaler", "off"),
 ];
 
 /// Settings that were renamed: (old name, new name). A file that gives an old name (an older
@@ -95,6 +93,11 @@ const RENAMED_VALUES: &[(&str, &str, &str)] = &[
 const SPLIT_VALUES: &[(&str, &str, &str, &str, &str)] = &[
     ("start-look", "software", "original", "original-look", "software"),
     ("start-look", "hardware", "original", "original-look", "hardware"),
+    // The model was the upscaler's own value; off chose none (empty: the default).
+    ("ai-upscaler", "off", "false", "ai-upscaler-model", ""),
+    ("ai-upscaler", "nomos", "true", "ai-upscaler-model", "nomos"),
+    ("ai-upscaler", "nerve", "true", "ai-upscaler-model", "nerve"),
+    ("ai-upscaler", "span", "true", "ai-upscaler-model", "span"),
 ];
 
 /// The player's file's opening comment.
@@ -113,13 +116,15 @@ const HEADER: &str = "\
 ";
 
 impl Setting {
-    /// Its name for people: `smooth-camera` becomes "Smooth camera".
+    /// Its name for people: `smooth-camera` becomes "Smooth camera". The AI upscaler is the "Neural
+    /// upscaler" to them.
     pub fn label(&self) -> String {
         let words: Vec<String> = self
             .name
             .split('-')
             .map(|w| match w {
-                "msaa" | "smaa" | "fps" | "ai" => w.to_ascii_uppercase(),
+                "msaa" | "smaa" | "fps" => w.to_ascii_uppercase(),
+                "ai" => "neural".into(),
                 "vsync" => "VSync".into(),
                 _ => w.into(),
             })
@@ -127,6 +132,11 @@ impl Setting {
         let text = words.join(" ");
         let mut chars = text.chars();
         chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+    }
+
+    /// Its `value` for people: an upscaler's model with how good and how fast it is.
+    pub fn value_label(&self, value: &'static str) -> &'static str {
+        upscaler::model(value).filter(|_| self.name == "ai-upscaler-model").map_or(value, |m| m.label)
     }
 }
 
@@ -418,6 +428,8 @@ mod tests {
         assert_eq!(parse("start-in-original-look = true\n").0, [("start-look", "original"), ("original-look", "software")], "the old name's value as the new one says it");
         assert_eq!(parse("start-look = hardware\n").0, [("start-look", "original"), ("original-look", "hardware")], "an old value as the two settings say it");
         assert_eq!(parse("start-look = hardware\noriginal-look = software\n").0, [("start-look", "original"), ("original-look", "software")], "the second setting's own value wins");
+        assert_eq!(parse("ai-upscaler = span\n").0, [("ai-upscaler", "true"), ("ai-upscaler-model", "span")], "the model was the switch's value");
+        assert_eq!(parse("ai-upscaler = off\n").0, [("ai-upscaler", "false"), ("ai-upscaler-model", "")], "off chose no model");
     }
 
     #[test]

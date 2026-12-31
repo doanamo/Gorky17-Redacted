@@ -10,7 +10,7 @@
 
 use super::weights::{Conv, FEATURES, File, LARGE, LARGE_SIDE, OUTPUTS};
 
-/// A model to choose with the setting `ai-upscaler`.
+/// A model to choose with the setting `ai-upscaler-model`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Model {
     Nomos,

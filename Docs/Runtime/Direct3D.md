@@ -231,10 +231,10 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     picture where it changes nothing; how far it differs is its shape. That way unchanged parts neither show a seam nor
     flicker. In the original's art `01_port`'s fire at 1504, 606 lies about 3 pixels beside the map: sharper pictures
     show the edges of its rectangle more.
-  - **In the game itself** (the settings under "AI upscaler", `render/upscale_model/`; the launcher calls it the second pass): the network without a library, on the
+  - **In the game itself** (the settings under "AI upscaler", `render/upscale_model/`; the launcher calls it the neural upscaler, or the second pass): the network without a library, on the
     GPU, from the author's safetensors file in `Data/Upscalers/`, which `Source/Build.sh`
     downloads. `network.rs` writes each network down as a list of layers. A second engine runs it on the CPU (`cpu.rs`): the
-    reference for the GPU's, only in the tests. The three, all Philip Hofmann's:
+    reference for the GPU's, only in the tests. The three (`ai-upscaler-model`), all Philip Hofmann's:
     - **`nomos`** (4xNomosWebPhoto_RealPLKSR, CC-BY-4.0): the most detail, and the most invented.
     - **`nerve`** (4x_NERVE_OTF_gan, Apache-2.0): about a quarter of the work, as clean along edges, with fewer cracks on cobbles;
       grilles and gratings come out as slanted scratches.

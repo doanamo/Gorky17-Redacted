@@ -12,10 +12,12 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-/// A model to choose with `ai-upscaler`.
+/// A model to choose with `ai-upscaler-model`.
 pub struct Model {
     /// The setting's value.
     pub name: &'static str,
+    /// Its name in the launcher: how good and how fast it is.
+    pub label: &'static str,
     /// Its file in `Data/Upscalers/` (Source/Build.sh, `UPSCALE_MODELS`).
     pub file: &'static str,
     /// Milliseconds for a tile of `TILE`² pixels on an M6: the GPU in half and in full precision.
@@ -23,9 +25,9 @@ pub struct Model {
 }
 
 pub const MODELS: [Model; 3] = [
-    Model { name: "nomos", file: "4xNomosWebPhoto_RealPLKSR.safetensors", tile: [302.0, 822.0] },
-    Model { name: "nerve", file: "4x_NERVE_OTF_gan.safetensors", tile: [85.0, 283.0] },
-    Model { name: "span", file: "4xNomosUni_span_multijpg.safetensors", tile: [28.0, 78.0] },
+    Model { name: "nomos", label: "Nomos (High Quality, Slow)", file: "4xNomosWebPhoto_RealPLKSR.safetensors", tile: [302.0, 822.0] },
+    Model { name: "nerve", label: "Nerve (Medium, Moderate)", file: "4x_NERVE_OTF_gan.safetensors", tile: [85.0, 283.0] },
+    Model { name: "span", label: "Span (Low, Fast)", file: "4xNomosUni_span_multijpg.safetensors", tile: [28.0, 78.0] },
 ];
 
 /// The side of the tiles `Model::tile` is for.
@@ -228,8 +230,8 @@ mod tests {
 
     #[test]
     fn the_settings_name_the_models_and_kinds() {
-        let crate::Kind::Choice(choices) = crate::kind("ai-upscaler") else { panic!("ai-upscaler is a choice") };
-        assert_eq!(choices.iter().filter(|c| **c != "off").copied().collect::<Vec<_>>(), MODELS.map(|m| m.name));
+        let crate::Kind::Choice(choices) = crate::kind("ai-upscaler-model") else { panic!("ai-upscaler-model is a choice") };
+        assert_eq!(choices, MODELS.map(|m| m.name));
         assert!(Kind::ALL.iter().all(|k| crate::setting(k.setting()).is_some()));
         assert!(!Kind::AnimatedScenery.wanted(|s| s != "ai-upscaled-backgrounds"), "no moving parts on a background that isn't upscaled");
     }

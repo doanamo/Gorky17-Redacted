@@ -22,7 +22,7 @@ Every folder and script. `Project.md` has the short map and the everyday command
 | `Data/text_localization.txt` | The port's own texts in the six GOG languages and its corrections of the game's texts, built into the program (`Runtime/Interface.md`, "The port's own texts") | Yes |
 | `Data/enemy_damage.txt` | The enemy attack damage table, built into the program (`enemy_damage.rs`) | Yes |
 | `Data/Fonts/` | The fonts the port draws with, built into the program: the replacements for the game's pixel fonts, its caption pictures and its 3D battle font, each in its own folder with its licence (Jura, Josefin Sans, TT2020, Oswald) | Yes |
-| `Data/Upscalers/` | The upscaling models' files (`--ai-upscaler`), which `Source/Build.sh` downloads and checks | Never |
+| `Data/Upscalers/` | The upscaling models' files (`--ai-upscaler-model`), which `Source/Build.sh` downloads and checks | Never |
 | `Source/SaveFile/` | The saves' archives (`3 - Lab.sav`: the game's files of a save in one zip), their names, the packing of the original's loose saves; shared by the runtime and the launcher | Yes |
 | `Source/Settings/` | Every setting defined in code (`table.rs`: section, default, kind, description), shared by the runtime and the launcher; reads and writes the player's `Saves/Settings.ini`; also tells the game's language (`release.rs`), reads the game's archives (`archive.rs`) and counts and names the AI upscaler's cache (`upscaler.rs`) | Yes |
 | `Source/Launcher/` | The launcher (Rust, egui): the settings in tabs and sections that open, with a revert per setting and section, the game and soundtrack folders checked, Play, Continue, the battle replays (`Runtime/Settings.md`, "The launcher") | Yes |

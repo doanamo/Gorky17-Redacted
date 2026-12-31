@@ -52,7 +52,7 @@
 # The libraries' install name is @rpath/<name>, so the program finds them wherever it ships them
 # (they stay separate files the user can replace with their own FFmpeg build, as the LGPL asks).
 #
-# The upscaling models (`--ai-upscaler`; Source/Runtime/src/render/upscale_model/network.rs) are files of weights
+# The upscaling models (`--ai-upscaler-model`; Source/Runtime/src/render/upscale_model/network.rs) are files of weights
 # by Philip Hofmann, from his pages on huggingface.co, each from one revision and checked against the SHA-256 recorded
 # below. They are safetensors files, which hold only names and numbers and no code; his .pth files can run code when
 # loaded and are never used. The game runs without them, so a failed download only leaves the model out.

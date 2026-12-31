@@ -67,7 +67,7 @@ impl Upscaler {
     /// in bytes: all of it, and what was made with another model or precision.
     pub fn counts(&mut self, document: &Document, game: &Path) -> (Option<[Count; settings::upscaler::Kind::ALL.len()]>, (u64, u64)) {
         let on = |setting: &str| document.get(setting) == "true";
-        let [model, precision] = ["ai-upscaler", "ai-upscaler-precision"].map(|s| document.get(s));
+        let [model, precision] = ["ai-upscaler-model", "ai-upscaler-precision"].map(|s| document.get(s));
         let made_from = upscaler::made_from(game, on);
         let of = format!("{model} {precision} {made_from}");
         let stale = self.counted.as_ref().is_none_or(|c| c.of != of || self.run.is_some() && c.at.elapsed() > COUNTED);

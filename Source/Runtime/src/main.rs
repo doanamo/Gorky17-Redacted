@@ -73,7 +73,7 @@
 //!   --scenery-pictures <folder>  Metal (a study): the locations' scenery, animated too, from
 //!                      pictures upscaled outside the game, where the folder has one; where not, the scenery's own
 //!                      colours are written there to make it from (render/scenery_pictures.rs)
-//!   --log-ai-upscaler  (with the setting ai-upscaler: render/upscale_model/) a line for each picture made, each loading
+//!   --log-ai-upscaler  (with the setting ai-upscaler on: render/upscale_model/) a line for each picture made, each loading
 //!                      screen's wait, where the pictures are kept, and one a second: the game's frames, what they leave free and what was made of it
 //!   --own-upscaler-cache  a run in the window with --saves keeps its upscaled pictures there, starting from none, instead of
 //!                      using the player's (`upscaler_cache_folder`)
@@ -958,7 +958,9 @@ fn health_scale(v: &str) -> Option<f32> {
 fn set_up_upscaler() {
     use render::upscale_model::{Kind, Model, Settings, set_up};
     // The original look and the Software Renderer draw the game's pictures as they are.
-    let Some(model) = setting("--ai-upscaler", |v| Some(Model::by_name(v))) else { return };
+    if !on("--ai-upscaler") {
+        return;
+    }
     let kinds = [
         (Kind::Backgrounds, on("--ai-upscaled-backgrounds")),
         (Kind::AnimatedScenery, on("--ai-upscaled-animated-scenery")),
@@ -968,7 +970,7 @@ fn set_up_upscaler() {
         (Kind::Interface, on("--ai-upscaled-interface")),
     ];
     set_up(Settings {
-        model,
+        model: setting("--ai-upscaler-model", Model::by_name),
         models: port_folder().join("Data/Upscalers"),
         full: setting("--ai-upscaler-precision", |v| Some(v == "full")),
         kinds: Kind::ALL.into_iter().filter(|k| k.wanted(|s| kinds.iter().any(|(k, on)| k.setting() == s && *on))).collect(),
@@ -1005,7 +1007,7 @@ fn paths(args: &[String]) -> (Option<String>, std::path::PathBuf, std::path::Pat
     let value = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     // The exe is the first argument that is neither an option nor an option's value.
     let option_values: Vec<usize> =
-        ["--saves", "--vignette-strength", "--film-grain-strength", "--effect-light-strength", "--bloom-strength", "--colour-grade-strength", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--walk-speed", "--stun-gun-recharge", "--medusa-stun-recharge", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--refresh-rate", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--model-light-strength", "--model-light-debug", "--model-materials-strength", "--place-colour-strength", "--dump-textures", "--scenery-pictures", "--ai-upscaler", "--ai-upscaler-precision", "--ai-upscaler-frame-rate", "--ai-upscaler-loading-wait", "--ai-upscaler-cache", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--quit-after-script", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-detail-strength", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--cloud-shadow-debug", "--ground-mist-debug", "--rim-light-strength", "--cloud-shadow-strength", "--god-ray-strength", "--ground-mist-strength", "--fire-quality", "--floating-dust-strength", "--object-motion-blur-strength", "--object-motion-blur-debug", "--depth-of-field-strength", "--depth-of-field-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--original-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
+        ["--saves", "--vignette-strength", "--film-grain-strength", "--effect-light-strength", "--bloom-strength", "--colour-grade-strength", "--settings", "--game-folder", "--level", "--load", "--replays", "--keep-replays", "--replay", "--replay-from", "--replay-to", "--replay-then", "--soundtrack-folder", "--enemy-pauses", "--enemy-gap", "--turn-speed", "--walk-speed", "--stun-gun-recharge", "--medusa-stun-recharge", "--soldier-max-distance", "--enemy-damage", "--enemy-health", "--boss-health", "--loot-difficulty", "--video-filter", "--video-deblock", "--video-grain", "--video-lookahead", "--video-nlmeans", "--video-detail", "--video-prescale", "--widescreen-width", "--widescreen-surfaces", "--metal-scale", "--refresh-rate", "--msaa", "--battery-msaa", "--filter", "--render-scale", "--upscale-filter", "--upscale-sharpness", "--find-pixels", "--model-light-strength", "--model-light-debug", "--model-materials-strength", "--place-colour-strength", "--dump-textures", "--scenery-pictures", "--ai-upscaler-model", "--ai-upscaler-precision", "--ai-upscaler-frame-rate", "--ai-upscaler-loading-wait", "--ai-upscaler-cache", "--save-globals", "--log-objects", "--dump-items", "--dump-reach", "--dump-enemy-pictures", "--level-up", "--panorama", "--game-over", "--victory", "--repair-items", "--save-screens", "--screens-every", "--screens-from", "--save-sound", "--crash-test", "--quit-after", "--quit-after-frames", "--quit-after-script", "--input", "--skip-videos-after", "--shadow-texture", "--shadow-penumbra", "--dump-shadow-map", "--shadow-debug", "--shadow-light-scale", "--scenery-detail-strength", "--scenery-light-strength", "--scenery-light-depth", "--scenery-light-debug", "--cloud-shadow-debug", "--ground-mist-debug", "--rim-light-strength", "--cloud-shadow-strength", "--god-ray-strength", "--ground-mist-strength", "--fire-quality", "--floating-dust-strength", "--object-motion-blur-strength", "--object-motion-blur-debug", "--depth-of-field-strength", "--depth-of-field-debug", "--shadow-strength", "--shadow-body", "--smooth-level", "--smooth-band-step", "--smooth-detail", "--smooth-fill", "--smooth-crease", "--smooth-method", "--smooth-steps", "--smooth-keep", "--smooth-round", "--smooth-corner", "--texture-scale", "--start-look", "--original-look", "--hardware-look-resolution", "--study-lock-fill", "--study-lock-dump", "--study-depth-fill"].iter().filter_map(|f| args.iter().position(|a| a == f).map(|i| i + 1)).collect();
     let exe = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && !option_values.contains(i)).map(|(_, a)| a.clone());
     let root = match &exe {
         Some(exe) => {
@@ -1107,7 +1109,8 @@ pub fn upscaler_run(task: &str) -> Vec<String> {
     if let Some(saves) = upscaler_cache().parent() {
         run.extend(["--saves".into(), saves.display().to_string()]);
     }
-    for name in ["ai-upscaler", "ai-upscaler-precision"] {
+    run.push(if on("--ai-upscaler") { "--ai-upscaler" } else { "--no-ai-upscaler" }.into());
+    for name in ["ai-upscaler-model", "ai-upscaler-precision"] {
         run.extend([format!("--{name}"), setting(&format!("--{name}"), |v| Some(v.to_string()))]);
     }
     let switches = ::settings::upscaler::COLOURS;
