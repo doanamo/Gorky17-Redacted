@@ -1389,6 +1389,13 @@ pub const SETTINGS: &[Setting] = &[
     },
     Setting {
         section: "General",
+        name: "speaker-name-beside-portrait",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Moves the speaker's name in a dialogue to the right, clear of the portrait. Off: as the original, it starts over the portrait.",
+    },
+    Setting {
+        section: "General",
         name: "auto-heal-button",
         default: "true",
         kind: Kind::Switch,

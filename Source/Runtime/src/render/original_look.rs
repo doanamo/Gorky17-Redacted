@@ -273,6 +273,7 @@ fn with_original_state(draw: impl FnOnce()) {
         upscale_portraits = false,
         original_status_label = true,
         speaker_ring = true,
+        original_speaker_name = true,
         original_unit_info = true,
         original_blood = true,
         original_shock_end = true,

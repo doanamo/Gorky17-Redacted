@@ -61,6 +61,9 @@ pub fn dialogue_box_draw(this: DialogueMode);
 /// dialogue_box_draw's call of ground_disc_draw for the ring under the speaker.
 pub const SPEAKER_RING: crate::Caller = crate::Caller(0x0045_9fc5);
 
+/// dialogue_draw's call of draw_text for the speaker's name (x + 70, over the portrait's right edge).
+pub const SPEAKER_NAME: crate::Caller = crate::Caller(0x0045_9cad);
+
 /// A scriptlet's `DIALOG_DISPLAY(n)` (cdecl, the page): `dialogue_show_page` on the scriptlet's dialogue.
 #[game_function(0x0045_b440, untyped, sure)]
 pub fn dialogue_page_show();

@@ -9,5 +9,6 @@ pub mod widescreen;
 pub mod span_patch;
 pub mod walk_corners;
 pub mod party_level;
+pub mod speaker_name;
 pub mod speaker_ring;
 pub mod texts;

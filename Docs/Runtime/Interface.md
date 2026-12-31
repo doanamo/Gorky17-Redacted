@@ -130,6 +130,14 @@
   it. Check: `--level 01_port` without `--skip-dialogues`, about 600 frames in (the ring under the speaker's feet with
   `--no-hide-speaker-ring`, none without).
 
+## The speaker's name beside the portrait
+- **Original:** `dialogue_draw` (`f_00459b40`) places everything from the box's left edge: the portrait (86 wide) at 0,
+  the name at 70, over the portrait's edge, and the lines at 110, wrapped at 395. A line too long for the box goes on in
+  a next part, shown by an arrow at the box's right edge; a full line ends just before it, so the lines have no room to
+  move right.
+- **Port** (`speaker_name.rs`): only the name, told by its caller, is drawn further right. Check: `--level 01_port
+  --skip-dialogues --save-screens`, frames 500 to 600 (Sullivan's long lines with the arrow).
+
 ## The fade after a battle
 - **What the game does:** Close on the summary fades the battle to grey, loads the location (the grey battle stands
   still meanwhile), draws it once as it will be (its interface included, the summary gone), copies that frame and

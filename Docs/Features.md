@@ -156,6 +156,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Tooltip shadow**: a dark see-through box under every tooltip's text, so it reads over bright scenery. `item_tooltip.rs`. Off: `--no-tooltip-shadow`.
 - **Empty chests stay still**: a chest that is open and empty no longer pulses as if there were something left to take. `empty_chests.rs`. Off: `--no-steady-empty-chests`.
 - **No ring under the speaker**: the pulsing green ring on the ground under the character who speaks in a dialogue is gone; the original looks keep it. `speaker_ring.rs`. Off: `--no-hide-speaker-ring`.
+- **Speaker's name beside the portrait**: in a dialogue the name starts clear of the portrait instead of over its edge. `speaker_name.rs`. Off: `--no-speaker-name-beside-portrait`.
 - **Turn marks** on the portraits in battles: greyed whenever a hero is out of moves (the original's inventory only when the hero has also acted), and the inventory's bars over a hero who has acted on the battle panel too. `portrait.rs`. Off: `--no-turn-marks`.
 - **Click cancels a target mode** without the panel acting on it. `aim.rs`. Off: `--no-click-cancels-aim`.
 - **Space hides the whole interface** but the cursor: with the panel go the hero's brackets, the arrows on usable spots, the walk target's ring, battle squares, frames and arrows, unit info and cards, tooltips, state labels, damage and turn texts. `bare_screen.rs`. Off: `--no-space-hides-interface`.

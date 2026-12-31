@@ -652,7 +652,12 @@ pub fn install() {
         canvas::draw_menu_char::replace(text_edges::draw_char),
         canvas::glyph_blit::replace(fonts::blit),
         canvas::canvas_fill_rect::replace(crate::render::pictures::fill_rect),
-        canvas::draw_text::replace(item_badges::text),
+        canvas::draw_text::replace(|font, x, y, text, colour, shadow| {
+            match crate::game::speaker_name::draw(font, x, y, text, colour, shadow) {
+                Flow::RunOriginal => item_badges::text(font, x, y, text, colour, shadow),
+                done => done,
+            }
+        }),
         canvas::sprite_font_draw::replace(fonts::sprite_letter),
         canvas::menu_font_new::replace(text_edges::font_new),
         // Drawn after the panel: a hole in the scaled panel's layer where they draw (widescreen.rs).

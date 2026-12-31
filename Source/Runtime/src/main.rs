@@ -524,6 +524,9 @@ pub struct State {
     /// --no-hide-speaker-ring: the pulsing green ring under the character who speaks in a
     /// dialogue is drawn, as in the original (speaker_ring.rs).
     pub speaker_ring: bool,
+    /// --no-speaker-name-beside-portrait: the speaker's name in a dialogue starts over the
+    /// portrait, as in the original (speaker_name.rs).
+    pub original_speaker_name: bool,
     /// --no-steady-empty-chests: a chest open and empty pulses while a hero is near, as in the
     /// original (empty_chests.rs).
     pub pulsing_empty_chests: bool,
@@ -1526,6 +1529,7 @@ fn game() {
         original_chests: !on("--keep-chest-ammo"),
         pulsing_empty_chests: !on("--steady-empty-chests"),
         speaker_ring: !on("--hide-speaker-ring"),
+        original_speaker_name: !on("--speaker-name-beside-portrait"),
         layered_fades: !on("--whole-fades"),
         original_party_items: !on("--items-to-leader"),
         click_cancels_aim: on("--click-cancels-aim"),
