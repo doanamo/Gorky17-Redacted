@@ -56,6 +56,7 @@ use crate::render::zoom::View;
 use crate::platform::mac::cursor::Frame;
 
 mod apart;
+mod behind;
 mod dust;
 mod effect_lights;
 mod embers;
@@ -355,6 +356,8 @@ struct Target {
     /// The pixel fonts' letters and the portraits taken out of this twin, which the window draws
     /// again in their replacement fonts and upscaled (fonts.rs, pictures.rs).
     letters: crate::render::fonts::Shown,
+    /// The screen (CURRENT_SCREEN) `letters` were noted on.
+    noted_on: u32,
 }
 
 /// The original hardware look's sharp 2D. The game draws its interface, texts and scenery itself,
@@ -518,7 +521,7 @@ enum Drawn {
 /// The game's current screen (`program::CURRENT_SCREEN`): 1 a location (battles too), 3 the
 /// main menu (and the in-game menu).
 use bridge::world::WorldObject;
-use bridge::program::{CURRENT_SCREEN, SCREEN_INVENTORY, SCREEN_LOCATION as LOCATION_SCREEN, SCREEN_MENU as MENU_SCREEN};
+use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION as LOCATION_SCREEN, SCREEN_MENU as MENU_SCREEN};
 
 /// How far (in game pixels) a filter reads around a pixel: bilinear 1, Catmull-Rom 2; MetalFX
 /// doesn't say, so a safe 4.
@@ -962,9 +965,8 @@ pub struct Renderer {
     /// The pictures handed to the window, copies of the front twin, each with the frame it last
     /// held: reused once the window's queue is done with that frame (display.rs, `Metal`).
     shown: Vec<(Texture, u64)>,
-    /// The last wide location frame handed to the window, for behind the inventory
-    /// (`behind_inventory`).
-    behind: Option<crate::platform::mac::display::Behind>,
+    /// The location drawn behind the inventory (renderer/behind.rs).
+    behind: behind::Location,
     /// The frames handed to the window so far, and the copies made for them (`--log-bridge`).
     frames: u64,
     shown_made: u64,
@@ -1487,7 +1489,7 @@ impl Renderer {
             paint_scratch: PaintScratch::default(),
             studied: std::collections::HashSet::new(),
             shown: Vec::new(),
-            behind: None,
+            behind: Default::default(),
             frames: 0,
             shown_made: 0,
             shrunk_color,
@@ -1586,7 +1588,7 @@ impl Renderer {
         if new {
             let (w, h) = (self.size.0 as usize, self.size.1 as usize);
             let color = twin_texture(&self.device, w, h).expect("Direct3D on Metal: no texture for a render target");
-            self.targets.push(Target { surface: target.surface, color, covered: false, crisp: None, newer: false, lagging: false, marked: vec![false; cols() * H], unread: false, painted: vec![0; cols() * H], drawn: vec![true; cols() * H], pending: Vec::new(), interface: false, painted_shift: [0.0; 2], letters: Default::default() });
+            self.targets.push(Target { surface: target.surface, color, covered: false, crisp: None, newer: false, lagging: false, marked: vec![false; cols() * H], unread: false, painted: vec![0; cols() * H], drawn: vec![true; cols() * H], pending: Vec::new(), interface: false, painted_shift: [0.0; 2], letters: Default::default(), noted_on: CURRENT_SCREEN.get() });
         }
         let index = self.target_index(target.surface).expect("target");
         // What comes from guest memory, and what waits to be laid over the scene, needs one sample.
@@ -3305,6 +3307,7 @@ impl Renderer {
             t.painted_shift = [f32::NAN; 2];
             t.letters.clear();
         }
+        self.behind = Default::default();
         self.whole_paints.clear();
         self.upscale_key.clear();
         // Guest memory's depths are another drawing's too: the next Z-buffer Lock paints all.
@@ -4216,6 +4219,7 @@ impl Renderer {
             // Unlock. Left noted, it went to the next pass's twin.
             let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);
             self.targets[i].letters.take_all(drawn, crate::render::pictures::take(false, cols(), H));
+            self.targets[i].noted_on = CURRENT_SCREEN.get();
         }
         let unread = index.is_some_and(|i| self.targets[i].unread);
         if index.is_none() && !is_depth {
@@ -4454,6 +4458,7 @@ impl Renderer {
             if let Some(i) = self.target_index(surface.surface) {
                 let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);
                 self.targets[i].letters.take_all(drawn, crate::render::pictures::take(false, cols(), H));
+                self.targets[i].noted_on = CURRENT_SCREEN.get();
             }
             // --check-interface-lock: nothing noted was written, so any pixel written is a
             // drawing the window doesn't have.
@@ -4471,7 +4476,14 @@ impl Renderer {
             // twin gets (fonts.rs, pictures.rs).
             let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);
             let portraits = crate::render::portraits::take_drawn(surface.pitch, cols(), H);
+            // Another screen than the one the interface was noted on draws all of its picture: none of
+            // the notes is part of it. Told by the pixels written alone, letters of the stats popup
+            // half under the inventory's right edge stayed.
+            if self.targets[i].noted_on != CURRENT_SCREEN.get() {
+                self.targets[i].letters.clear();
+            }
             self.targets[i].letters.unlock(drawn, portraits, &before, &mut after, cols(), (crate::game::widescreen::active() as usize).min(cols()));
+            self.targets[i].noted_on = CURRENT_SCREEN.get();
             if self.draw_fade(surface, depth) {
                 self.recycle([before, after]);
                 return;
@@ -4741,7 +4753,6 @@ impl Renderer {
             self.end_pass();
         }
         let i = self.target_index(front.surface).expect("front twin");
-        let behind = self.behind_inventory();
         let (shown, frame) = self.copy_for_window(i);
         self.log_timing();
         // The frame uses the first `active()` of the twin's columns (widescreen.rs).
@@ -4750,43 +4761,23 @@ impl Renderer {
         self.interface_on = false;
         self.saved_interface = interface.as_ref().filter(|_| crate::game::menus::comparison_shots::keep_shown_layers()).cloned();
         // The letters the twin shows drawn again (fonts.rs); those drawn into no twin are dropped.
-        let letters = std::sync::Arc::new(self.targets[i].letters.clone());
+        let mut letters = self.targets[i].letters.clone();
+        // The location behind the inventory, and the border between them.
+        let behind = self.behind.frame.take();
+        if behind.is_some() {
+            letters.pictures.extend(crate::game::widescreen::behind_inventory::border());
+        } else {
+            // The inventory is closed: its twin goes.
+            self.behind = Default::default();
+        }
+        let letters = std::sync::Arc::new(letters);
         crate::render::fonts::drop_drawn();
         crate::render::portraits::drop_drawn();
         crate::render::pictures::drop_drawn();
         self.saved_letters = Some(letters.clone());
-        self.keep_location(&shown, frame, columns);
         crate::platform::mac::display::submit_texture(shown, frame, columns, interface, letters, behind);
         self.follow_window(front, back, depth);
         self.follow_power(front, back, depth);
-    }
-
-    /// The location's last frame for the window to draw behind this one, the inventory's
-    /// (widescreen.rs, `LOCATION_BEHIND`). Out of `shown` from here on, so no frame is copied
-    /// over it while the inventory is open.
-    fn behind_inventory(&mut self) -> Option<crate::platform::mac::display::Behind> {
-        use crate::game::widescreen;
-        if !widescreen::enabled() || CURRENT_SCREEN.get() == LOCATION_SCREEN {
-            return None;
-        }
-        if CURRENT_SCREEN.get() != SCREEN_INVENTORY {
-            self.behind = None;
-        }
-        let behind = self.behind.clone()?;
-        self.shown.retain(|(t, _)| *t != behind.texture.0);
-        Some(behind)
-    }
-
-    /// Keeps the frame just copied for the window (`behind_inventory`) if it is a wide one of the
-    /// location without its interface (drawn by the window, render/pictures.rs).
-    fn keep_location(&mut self, shown: &Texture, frame: u64, columns: crate::platform::mac::display::Columns) {
-        use crate::game::widescreen;
-        if !widescreen::enabled() || CURRENT_SCREEN.get() != LOCATION_SCREEN {
-            return;
-        }
-        let bare = widescreen::LOCATION_BEHIND.load(std::sync::atomic::Ordering::Relaxed) && crate::render::pictures::interface_enabled();
-        self.behind = (bare && columns.width > widescreen::NARROW as usize)
-            .then(|| crate::platform::mac::display::Behind { texture: crate::platform::mac::display::SharedTexture(shown.clone()), frame, columns });
     }
 
     /// Target `i`'s picture copied into a texture for the window, which the game's queue signals
@@ -4797,7 +4788,7 @@ impl Renderer {
         let (w, h) = (source.width(), source.height());
         // A copy the window no longer reads (all its frames done), or a new one: the game never
         // waits for the window. At most 4 are kept; a dropped one lives on while the window's
-        // command buffers still hold it.
+        // command buffers still hold it. (8 with the location behind the inventory: two a frame.)
         let metal = crate::platform::mac::display::metal().expect("Metal");
         // SAFETY: reading a shared event's value.
         let done = unsafe { metal.done.signaledValue() };
@@ -4806,7 +4797,7 @@ impl Renderer {
             Some(i) => self.shown.swap_remove(i).0,
             None => {
                 self.shown_made += 1;
-                if self.shown.len() >= 4 {
+                if self.shown.len() >= if self.behind.target.is_some() { 8 } else { 4 } {
                     self.shown.remove(0);
                 }
                 texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, self.copy_usage(), MTLStorageMode::Private).expect("Direct3D on Metal: no texture")
@@ -5097,7 +5088,6 @@ impl Renderer {
         next.frames = self.frames;
         next.shown_made = self.shown_made;
         next.shown = std::mem::take(&mut self.shown);
-        next.behind = self.behind.take();
         next.timing = std::mem::replace(&mut self.timing, (Vec::new(), None, std::time::Duration::ZERO));
         next.exact_depth = self.exact_depth.take();
         *self = next;
@@ -5141,6 +5131,7 @@ impl Renderer {
         self.bloom.resized();
         self.effect_lights.resized();
         self.targets.clear();
+        self.behind = Default::default();
         self.size = wanted;
         crate::render::fonts::drop_drawn();
         crate::render::portraits::drop_drawn();

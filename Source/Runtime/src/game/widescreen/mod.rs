@@ -34,6 +34,7 @@
 //! `--widescreen-width WIDTH` (for tests): that width in a window too (even, 640 to 960);
 //! `--widescreen-surfaces WIDTH`: surfaces that wide, frames 640 (a window on a wide display).
 
+pub mod behind_inventory;
 pub mod wide_menu;
 
 use bridge::battle::{
@@ -52,7 +53,7 @@ use bridge::input::{MOUSE_X, MOUSE_Y};
 use bridge::interface::MOUSE_SPRITES;
 use bridge::location::{LOADING_ANIMATION, LOADING_COUNTER, LOADING_FRAMES, LOADING_FRAME_TABLE, LOADING_SPRITES, LOCATION_FRAME_FROM_DRAW_SCREEN, PANORAMA_HEIGHT, PANORAMA_ON};
 use bridge::panel::{PANEL_SPRITES, PANEL_X, PANEL_Y, STATS_OPEN, STATS_PLACES, STATS_POPUP, StatsPopup, WEAPON_SKILLS, WEAPON_SKILLS_OPEN};
-use bridge::program::{CURRENT_SCREEN, SCREEN_LOCATION, SCREEN_MENU};
+use bridge::program::{CURRENT_SCREEN, SCREEN_INVENTORY, SCREEN_LOCATION, SCREEN_MENU};
 use bridge::renderer::{
     CANVAS_PIXELS, HARDWARE_ZOOM, LOCKED_HEIGHT, LOCKED_PITCH, LOCKED_PIXELS, LOCKED_WIDTH, PROJECTION_HEIGHT, PROJECTION_WIDTH, Pixels, RENDER_DEVICE,
     VIEW_CENTRE_FACTOR, VIEW_CENTRE_X, VIEW_SCALE_FACTOR, VIEW_SCALE_FACTOR_FLAGGED, VIEW_SCALE_FLAG, VIEW_SCALE_X,
@@ -168,10 +169,15 @@ fn location_width() -> u32 {
 }
 
 /// The base zoom wanted now: the fit for the location's map, 1.0 elsewhere and while the window
-/// shows the original's look.
+/// shows the original's look. The inventory leaves the location's as it is.
 fn wanted_base() -> f32 {
-    if !enabled() || CURRENT_SCREEN.get() != SCREEN_LOCATION {
+    if !enabled() {
         return 1.0;
+    }
+    match CURRENT_SCREEN.get() {
+        SCREEN_LOCATION => {}
+        SCREEN_INVENTORY => return base(),
+        _ => return 1.0,
     }
     fit_scale(location_width(), CAMERA.map_width().get())
 }
@@ -1309,10 +1315,6 @@ fn level_up_shift(x: f32, start: f32, target: f32, w: f32) -> f32 {
     let drawn = if span > 0.0 { centred + (x - target).max(0.0) * (gone - centred) / span } else { centred };
     drawn - x
 }
-
-/// The location's last picture, without its interface, stays beside the inventory's 640 frame
-/// (render/renderer.rs, `behind_inventory`); `--no-location-behind-inventory`: black bars.
-pub static LOCATION_BEHIND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// `--no-centred-level-up`: the level-up screen as on a 640 screen (it shows at x 700 before it
 /// slides in and stops left of the middle).

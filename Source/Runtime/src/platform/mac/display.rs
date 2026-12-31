@@ -180,8 +180,8 @@ pub struct SharedTexture(pub Retained<ProtocolObject<dyn MTLTexture>>);
 unsafe impl Send for SharedTexture {}
 
 /// An earlier, wider frame of the Direct3D path the window draws behind a narrower one, where
-/// black bars would be: the location's behind the inventory (render/renderer.rs,
-/// `behind_inventory`). Its texture, frame number and columns, as `Frame::Texture`'s.
+/// black bars would be: the location's behind the inventory
+/// (render/renderer/behind.rs). Its texture, frame number and columns, as `Frame::Texture`'s.
 #[derive(Clone)]
 pub struct Behind {
     pub texture: SharedTexture,

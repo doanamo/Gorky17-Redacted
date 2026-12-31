@@ -30,6 +30,9 @@ impl Level {
 /// (`background_sprite_draw`, `background_sprite_draw_depths`).
 #[game_struct]
 pub struct BackgroundSprite {
+    /// Counts up to BACKGROUND_SPRITE_PERIOD: then its next frame shows.
+    #[at(0x2d8)]
+    counted: u32,
     /// Not 0 while it is not drawn, neither its colours nor its depths.
     #[at(0x2dc)]
     hidden: u8,
@@ -48,7 +51,13 @@ pub struct BackgroundSprite {
     /// Points at the frame it shows.
     #[at(0x2f0)]
     frame: Option<Var<u32>>,
+    /// Points at what each tick adds to `counted`.
+    #[at(0x2f4)]
+    rate: Option<Var<u32>>,
 }
+
+/// How far a background sprite's `counted` goes until its next frame shows.
+pub const BACKGROUND_SPRITE_PERIOD: Var<u32> = Var::at(0x0051_c7bc);
 
 /// Not 0 while the cutscene letterbox is on (PANORAMA_ON; location_mode_draw draws its bars).
 pub const PANORAMA_ON: Var<u32> = Var::at(0x0064_eb14);
@@ -162,6 +171,10 @@ pub fn location_mode_scene_draw();
 /// location_frame's end, in a scene of its own while 0x651cb4 is set: f_0045aad0, then the current mode's vtable +0x14.
 #[game_function(0x0045_ac90, cdecl, guess)]
 pub fn location_mode_overlay_draw();
+
+/// A looping background sprite's tick (vtable +0x24 of the .ba class 0x50b6f8; the .aba's, which can also stop and run backwards, is f_004b41f0): counts to its next frame, wrapping round, and runs its script's handlers for a frame and for the end of a round.
+#[game_function(0x004b_3c50, untyped, sure)]
+pub fn background_sprite_update();
 
 /// A background sprite's depths (vtable +0x3c of the .ba and .aba classes 0x50b6f8, 0x50b7bc: animated scenery drawn on the CPU, unless hidden, its frame modulo the count of the .spz set +0x2e4 at pos_x, pos_y +0x2e8 through draw_sprite_frame_at, overwriting the scenery's depths in its opaque pixels); location_frame's depth pass calls it for each enabled object. Every other class's slot is empty; hooked (sprite_depths.rs).
 #[game_function(0x004b_3ff0, thiscall, sure, hook = replace)]

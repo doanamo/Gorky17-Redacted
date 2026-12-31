@@ -285,6 +285,26 @@ impl DirectDraw {
         ((s.width, s.height) == (crate::game::widescreen::width(), crate::platform::mac::display::HEIGHT as u32)).then_some(crate::render::renderer::Mem { surface: addr, pixels: s.pixels, pitch: s.pitch })
     }
 
+    /// The back surface's memory for the location drawn behind the inventory (render/renderer/behind.rs).
+    fn back(&mut self) -> Option<crate::render::renderer::Mem> {
+        let back = self.surfaces.iter().find(|s| s.caps & DDSCAPS_BACKBUFFER != 0)?.addr;
+        self.mem(back)
+    }
+
+    /// The location is drawn next, for behind the inventory; false when it can't be.
+    pub fn begin_behind(&mut self) -> bool {
+        let (Some(back), Some(r)) = (self.back(), self.metal.as_mut()) else { return false };
+        r.begin_behind(back);
+        true
+    }
+
+    /// The location for behind the inventory is drawn.
+    pub fn end_behind(&mut self) {
+        if let (Some(back), Some(r)) = (self.back(), self.metal.as_mut()) {
+            r.end_behind(back);
+        }
+    }
+
     /// Back from drawing without Metal (the original's look in the window): the twins of the
     /// screen surfaces set up again from guest memory (render/renderer.rs, `forget_painted`).
     pub fn forget_painted(&mut self) {

@@ -122,7 +122,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Centred battle summary**. `widescreen.rs`. Off: `--no-centred-battle-summary`.
 - **Centred victory text**. `widescreen.rs`. Off: `--no-centred-victory-text`.
 - **Level-up screen** slides in to the middle. `widescreen.rs`. Off: `--no-centred-level-up`.
-- **Location behind the inventory**: the location's last picture, without the battle panel, stays beside the inventory instead of black bars. Needs the upscaled interface. `widescreen.rs`, `renderer.rs`. Off: `--no-location-behind-inventory`.
+- **Location behind the inventory**: the location, without the battle panel, goes on beside the inventory instead of black bars, its light, scenery and standing characters moving, with a metal border between. Needs the upscaled interface. `behind_inventory.rs`. Off: `--no-location-behind-inventory`.
 
 ## Videos and music
 - **Video layer**: cinematics and start-up videos at their own shape, as wide as the screen, upscaled by MetalFX from the game's own lines, the dark scenes' dither weave removed, deblocked, denoised with their fine detail kept, with fine grain, the streaks in their last rows left out. `display.rs`. Off: `--no-enhanced-videos` (`--video-filter`, `--no-video-remove-dither`, `--video-deblock`, `--video-lookahead`, `--video-nlmeans`, `--video-detail`, `--video-grain`).

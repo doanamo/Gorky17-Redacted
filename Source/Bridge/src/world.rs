@@ -79,6 +79,10 @@ impl WorldObject {
     pub fn as_background_sprite(self) -> Option<crate::location::BackgroundSprite> {
         self.is_background_sprite().then(|| crate::location::BackgroundSprite(self.0))
     }
+    /// The object as a background sprite that loops (.ba), when it is one.
+    pub fn as_looping_sprite(self) -> Option<crate::location::BackgroundSprite> {
+        self.as_background_sprite().filter(|_| self.has_entry(0x24, crate::location::background_sprite_update::FUNCTION))
+    }
     /// The object as an item, when it is one (asks its `is_item` method: other objects have
     /// something else where an item keeps its fields).
     pub fn as_item(self) -> Option<Item> {

@@ -78,7 +78,7 @@ pub fn install() {
         program::win_main::entry(win_main_started),
         program::screen_update::replace(|| {
             scroll_pan::tick();
-            crate::render::original_look::tick(program::screen_update::original);
+            widescreen::behind_inventory::tick(|| crate::render::original_look::tick(program::screen_update::original));
             Flow::Done(())
         }),
         panel::scroll_widget_update::replace(scroll_pan::widget_update),

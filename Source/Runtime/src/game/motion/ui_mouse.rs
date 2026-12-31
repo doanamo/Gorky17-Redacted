@@ -26,6 +26,20 @@ pub fn drawing() -> bool {
     DRAWING.load(Ordering::Relaxed)
 }
 
+/// Runs `draw` with the current screen's moment between ticks and frame width set up for it.
+fn between_ticks(draw: impl FnOnce()) {
+    crate::game::motion::frame_time::before_draw();
+    crate::game::motion::camera::before_draw();
+    // The frame's width (widescreen.rs).
+    crate::game::widescreen::before_draw();
+    DRAWING.store(true, Ordering::Relaxed);
+    draw();
+    DRAWING.store(false, Ordering::Relaxed);
+    crate::game::widescreen::after_draw();
+    crate::game::motion::camera::after_draw();
+    crate::game::motion::frame_time::after_draw();
+}
+
 /// Hook on `draw_screen` (f_00405e10): the drawing with the newest mouse position and the
 /// features between ticks around it.
 pub fn draw_screen() -> Flow {
@@ -51,16 +65,9 @@ pub fn draw_screen() -> Flow {
     // Everything between ticks at the time of the refresh (frame_time.rs), then the camera
     // (camera.rs), which shares this hook.
     for _ in 0..if s.study_draw_twice { 2 } else { 1 } {
-        crate::game::motion::frame_time::before_draw();
-        crate::game::motion::camera::before_draw();
-        // The frame's width (widescreen.rs).
-        crate::game::widescreen::before_draw();
-        DRAWING.store(true, Ordering::Relaxed);
-        game_draw_screen::original();
-        DRAWING.store(false, Ordering::Relaxed);
-        crate::game::widescreen::after_draw();
-        crate::game::motion::camera::after_draw();
-        crate::game::motion::frame_time::after_draw();
+        // The location behind the inventory first (behind_inventory.rs).
+        crate::game::widescreen::behind_inventory::draw(|location| between_ticks(location));
+        between_ticks(|| crate::game::widescreen::behind_inventory::keep_camera(game_draw_screen::original));
     }
     // F2's and F3's pictures of the frame just shown (comparison_shots.rs).
     crate::game::menus::comparison_shots::after_draw();

@@ -123,16 +123,24 @@ scenery past what 4:3 shows; the interface keeps its 4:3 layout, scaled or centr
   it ends centred and starts fully off the right edge. No test group covers it; input `WideLevelUp.txt`.
 
 ## The inventory over the location
-- **The inventory's frame stays 640,** so its mouse and drawing are the original's; the window draws the location's last
-  frame behind it (`display::Behind`). Its interface is not in it only because the window draws that itself
-  (`render/pictures.rs`): with the interface painted into the frame (`--no-gpu-interface`, no upscaled interface) the
-  bars stay black.
-- **The picture is a still,** kept from the copies handed to the window, which are otherwise reused.
-- **A 640 frame leaves the surface's other columns unwritten,** so a wide frame's letters and pictures there never count
-  as drawn over: `Shown::unlock` drops what lies past the frame, or the stats popup stays over the inventory.
+- **The original** neither ticks nor draws the location while the inventory (screen 2) is open.
+- **The inventory's frame stays 640,** so its mouse and drawing are the original's. Before it, each frame, the game draws
+  the location once more as wide as the screen, and the window shows that behind the 640 frame (`behind_inventory.rs`,
+  `display::Behind`). Both go into the back surface, so each has a twin and a picture in memory of its own
+  (`renderer/behind.rs`): a twin is painted by comparing it with the memory that goes with it.
+- **No interface in it,** only because the window draws that itself (`render/pictures.rs`): with the interface painted
+  into the frame (`--no-gpu-interface`, no upscaled interface) the bars stay black.
+- **What moves:** clock-driven effects by themselves; of the location's tick only looping scenery's frames (.ba, without
+  its scripts' handlers) and the own tick of characters with nothing queued. The whole tick would run scripts, the
+  party's following, enemies and the battle. Idle animations' rand calls are no part of a battle replay's.
+- **The location's zoom and camera are left alone:** `draw_screen` gives the camera its scale back after the inventory
+  with its place clamped, for a 640 view, which moved it on a map zoomed to fit (seen after closing too).
+- **Notes of another screen are dropped** at its first Unlock (`Target::noted_on`), whatever pixels it writes: by pixels
+  alone, letters of the stats popup half under the inventory's right edge stayed, with the neural upscaler on.
 - **Check:** `INPUT=Source/Verify/Inputs/WideStatsInventory.txt Source/Verify/Repro/ReproBattle.sh --background
   --deterministic --widescreen-width 854 --no-wide-menu --metal --metal-scale 2 --save-screens DIR --screens-from 290
-  --screens-every 50 --quit-after-frames 520`: frame 400's `_shown` has the location at both sides and no popup.
+  --screens-every 50 --quit-after-frames 520`: frames 350 and 400's `_shown` have the location at both sides and no
+  popup. `--log-camera` prints what each tick animates, and the camera, the same before and after.
 
 ## Drawing over the panel layer
 - **The layer hides later draws** (tooltips, the quick-save toast, cursor text, software cursor) that go into the frame:

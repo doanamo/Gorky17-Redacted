@@ -209,7 +209,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "location-behind-inventory",
         default: "true",
         kind: Kind::Switch,
-        description: "Shows the location beside the inventory, without the battle panel. Off: black bars. Needs the upscaled interface.",
+        description: "Shows the location beside the inventory, still moving, with a border between. Off: black bars. Needs the upscaled interface.",
     },
     Setting {
         section: "Picture",

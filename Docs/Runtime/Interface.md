@@ -585,8 +585,8 @@
   whole picture from such a copy, so its Lock drops the twin's letters and pictures: nothing in memory tells that they
   were drawn over, and the two flipped twins keep different ones. Any other read Unlock drops each letter and picture of
   the pass most of whose rectangle the game wrote (fonts.rs, `Shown::unlock`; they have no pixels of their own to
-  compare): the inventory, drawn with ordinary Locks over the location's last frame, otherwise showed that frame's
-  panel, HP and the hero's brackets over it.
+  compare), and all of them on another screen than the pass's: the inventory, drawn with ordinary Locks over the
+  location's last frame, otherwise showed that frame's panel, HP and the hero's brackets over it.
 - **Checking:** `--check-interface-lock` reads both pictures all the same (the panel's filled first) and reports any
   pixel written into them: a drawing not noted, which the window would leave out. `CompareGpuInterface.sh` runs battle
   and wide cases with it and compares their `_shown` pictures with reference pictures its `--save` kept from a build
