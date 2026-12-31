@@ -36,8 +36,10 @@ THROWABLES = [int(i) for i in re.search(r"THROWABLES: \[u32; \d+\] = \[([^]]+)\]
 DIFFICULTIES = [dict(name=m[0], battles=float(m[1]), healing=float(m[2]), most=float(m[3]), least=float(m[4])) for m in re.findall(
     r'Difficulty \{ name: "(\w+)", battles: ([\d.]+), healing: ([\d.]+), most: ([\d.]+), least: ([\d.]+) \}', RUST)]
 SPARE_RUST = open(os.path.join(ROOT, "Source/Runtime/src/game/items/spare_ammo.rs"), encoding="utf-8").read()
-SPARES = {int(m[0]): int(m[1]) / 100 for m in re.findall(r'\((\d+), "ca_\w+\.s", (\d+)\)', SPARE_RUST)}
-MOST_ROUNDS, MOST_ROWS, ROWS_SHOWN = (int(re.search(name + r": \w+ = (\d+)", SPARE_RUST)[1]) for name in ("MOST_ROUNDS", "MOST_ROWS", "ROWS_SHOWN"))
+# Per ammo id: the chance, the fewest and the most rounds.
+SPARES = {int(m[0]): (int(m[1]) / 100, int(m[2]), int(m[3]))
+          for m in re.findall(r'\((\d+), "ca_\w+\.s", (\d+), (\d+), (\d+)\)', SPARE_RUST)}
+MOST_ROWS, ROWS_SHOWN = (int(re.search(name + r": \w+ = (\d+)", SPARE_RUST)[1]) for name in ("MOST_ROWS", "ROWS_SHOWN"))
 CAMPAIGNS = 40
 BATTLE = {1: 225, 2: 225, 3: 350, 4: 400, 5: 400}
 # Shares of the enemies' health: dealt with ammo and throwables, healed.
@@ -175,9 +177,9 @@ def spares(party, held, luck):
     luck.shuffle(dry)
     room, given = min(max(ROWS_SHOWN - len(held), 0), MOST_ROWS), {}
     for ammo in dry:
-        left = MOST_ROUNDS - sum(given.values())
-        if len(given) < room and left and luck.random() < SPARES[ammo]:
-            given[ammo] = min(luck.choice((1, 2)), left)
+        chance, fewest, most = SPARES[ammo]
+        if len(given) < room and luck.random() < chance:
+            given[ammo] = luck.randint(fewest, most)
     return given
 
 

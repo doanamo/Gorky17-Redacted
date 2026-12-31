@@ -1,13 +1,13 @@
-//! spare_ammo.rs: a chest may hold a round or two for a gun the party has run dry, though the
+//! spare_ammo.rs: a chest may hold a few rounds for a gun the party has run dry, though the
 //! original puts none of its ammo there, so that a weapon is seldom out of use for long.
 //! Part of the dynamic loot (dynamic_loot.rs), on every difficulty; `--no-spare-ammo` turns it off.
 //!
 //! **The roll:** when a chest is first looked into, each gun with less than a round for every
-//! one of its sort (at most 1 for a single gun) whose ammo the chest doesn't hold may get 1 or 2
-//! rounds in a row of their own. The better the gun, the rarer (`SPARES`); the rare heavy
-//! weapons get none. A chest gives at most `MOST_ROUNDS` in all, however many guns are dry, and at
-//! most as many rows as the window has room for (`MOST_ROWS`, `ROWS_SHOWN`). The chest's own
-//! items don't pay for it, so the odds keep it small (`LootBalance.py`, which reads these lines).
+//! one of its sort (at most 1 for a single gun) whose ammo the chest doesn't hold may get a few
+//! rounds in a row of their own. The better the gun, the rarer and the fewer (`SPARES`); the rare
+//! heavy weapons get none. However many guns are dry, a chest adds at most `MOST_ROWS` sorts of
+//! ammo, fewer if the window has no room for the rows (`ROWS_SHOWN`). The chest's own items don't
+//! pay for it (`LootBalance.py`, which reads these lines, shows what it adds up to).
 //!
 //! **Its luck** comes from the chest's name and what the party has, not from the game's random
 //! numbers: loading a save and opening the chest again finds the same, and a battle's box takes
@@ -22,16 +22,14 @@
 use bridge::script::{script_preprocess_file, script_text};
 use bridge::{Flow, GameStr};
 
-/// The ammo a chest may add: its item id, the script that makes it, and the chance in percent.
-const SPARES: [(u32, &str, u32); 4] = [
-    (79, "ca_pistolammo.s", 60),
-    (99, "ca_riffleammo.s", 50),
-    (1033, "ca_chaingun_ammo.s", 40),
-    (1034, "ca_shotgun_ammo.s", 40),
+/// The ammo a chest may add: its item id, the script that makes it, the chance in percent, and the
+/// fewest and most rounds.
+const SPARES: [(u32, &str, u32, u32, u32); 4] = [
+    (79, "ca_pistolammo.s", 60, 2, 4),
+    (99, "ca_riffleammo.s", 50, 2, 3),
+    (1033, "ca_chaingun_ammo.s", 40, 1, 3),
+    (1034, "ca_shotgun_ammo.s", 40, 1, 3),
 ];
-
-/// The most rounds a chest adds.
-const MOST_ROUNDS: u32 = 3;
 
 /// The most rows it adds.
 const MOST_ROWS: usize = 2;
@@ -97,15 +95,13 @@ pub fn roll(chest: &str, guns: &[Gun], held: &[u32], worth: f32) -> Vec<Spare> {
         dry.swap(i, luck.below(i as u32 + 1) as usize);
     }
     let room = ROWS_SHOWN.saturating_sub(held.len()).min(MOST_ROWS);
-    let mut left = MOST_ROUNDS;
     let mut spares = Vec::new();
-    for &(ammo, script, chance) in dry {
-        if spares.len() == room || left == 0 {
+    for &(ammo, script, chance, fewest, most) in dry {
+        if spares.len() == room {
             break;
         }
         if luck.below(100) < chance {
-            let rounds = (1 + luck.below(2)).min(left);
-            left -= rounds;
+            let rounds = fewest + luck.below(most - fewest + 1);
             spares.push(Spare { ammo, script, rounds });
         }
     }
@@ -170,9 +166,19 @@ mod tests {
 
     #[test]
     fn better_guns_get_spares_less_often() {
-        for (ammo, _, chance) in SPARES {
+        for (ammo, _, chance, ..) in SPARES {
             let share = share(&rolls(&[gun(ammo, 1, 0)], &[1, 2, 3]), ammo);
             assert!(share.abs_diff(chance as usize) <= 4, "{ammo}: {share}%");
+        }
+    }
+
+    #[test]
+    fn better_guns_get_fewer_rounds() {
+        for (ammo, amounts) in [(PISTOL, vec![2, 3, 4]), (RIFLE, vec![2, 3]), (UZI, vec![1, 2, 3]), (SHOTGUN, vec![1, 2, 3])] {
+            let mut seen: Vec<_> = rolls(&[gun(ammo, 1, 0)], &[]).iter().flatten().map(|s| s.rounds).collect();
+            seen.sort();
+            seen.dedup();
+            assert_eq!(seen, amounts, "{ammo}");
         }
     }
 
@@ -185,12 +191,11 @@ mod tests {
     }
 
     #[test]
-    fn many_dry_guns_share_a_few_rounds() {
+    fn many_dry_guns_share_a_few_rows() {
         let guns = [gun(PISTOL, 4, 0), gun(RIFLE, 3, 0), gun(UZI, 2, 0), gun(SHOTGUN, 1, 0)];
         for (held, rows) in [(vec![1, 2, 3], 2), (vec![1, 2, 3, 4], 1), (vec![1, 2, 3, 4, 5], 0)] {
             let rolls = rolls(&guns, &held);
             assert_eq!(rolls.iter().map(Vec::len).max(), Some(rows));
-            assert!(rolls.iter().all(|spares| spares.iter().map(|s| s.rounds).sum::<u32>() <= MOST_ROUNDS));
         }
     }
 

@@ -86,7 +86,7 @@ expect "safe, taken: stun gun, grenade, painkiller, and 8 shells in Sullivan's s
     "$(count safe_taken '01pch_.*owner=[Ss]ullivan'), $(count safe_taken 'su_am_shotgun .*count=8 ')" "3, 1"
 expect "spare: rows added" "$(count spare 'box01_psilos_itm_spare. .*owner= ')" 2
 expect "spare, loaded and taken: rifle and pistol rounds Sullivan has" \
-    "$(count spare_taken 'box01_psilos_itm_spare4 .*owner=[Ss]ullivan .*count=2 '), $(count spare_taken 'box01_psilos_itm_spare5 .*owner=[Ss]ullivan .*count=1 ')" "1, 1"
+    "$(count spare_taken 'box01_psilos_itm_spare4 .*owner=[Ss]ullivan .*count=3 '), $(count spare_taken 'box01_psilos_itm_spare5 .*owner=[Ss]ullivan .*count=3 ')" "1, 1"
 expect "dry: nothing added" "$(count dry 'box01_psilos_itm_spare')" 0
 expect "off: rifle rounds, tapes" "$(rounds off), $(count off '01st_atape.*owner= ')" "count=6, 6"
 expect "off: nothing printed" "$(grep -c 'gorky17: loot' "$out/off.txt" || true)" 0

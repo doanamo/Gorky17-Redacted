@@ -358,7 +358,7 @@ pub struct State {
     /// How generous the chests are, --loot-difficulty easy|normal|hard; None with
     /// --no-dynamic-loot: they hold what the original's do (dynamic_loot.rs).
     pub loot: Option<&'static game::items::dynamic_loot::Difficulty>,
-    /// Chests may add a round or two for a gun that ran dry (spare_ammo.rs; with `loot`);
+    /// Chests may add a few rounds for a gun that ran dry (spare_ammo.rs; with `loot`);
     /// --no-spare-ammo turns it off.
     pub spare_ammo: bool,
     /// --no-split-double-hits: Garcia's Short Attack and the Squeaker's attack deal their damage

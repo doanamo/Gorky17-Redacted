@@ -199,8 +199,9 @@
 - **A save sets a script's variables by name**; one the script doesn't declare is skipped, so saves load across builds
   that declare other rows.
 - **Spare ammo:** the original's chests hold a sort of ammo only where its makers put it, so a gun run dry can stay so
-  for many chests, whatever the party's need. `spare_ammo.rs` (its header has the rule) may add a round or two for such
-  guns, at random. The chest's own rows don't pay for them; low odds and a cap keep the total near the original's.
+  for many chests, whatever the party's need. `spare_ammo.rs` (its header has the rule) may add a few rounds for such
+  guns, at random, fewer for the better ones. The chest's own rows don't pay for them; the odds, and two sorts of ammo a
+  chest at most, keep the total near the original's.
 - **Other containers:** the chief's safe (`.are`) and the three battle boxes (`.obs_i`) have the same `itm_N`, `cnt_itm`
   and `funcID` and open the same window (`f_0045b350`, `f_00457340`), so they change too. The park battle's `01pr_box2`
   lists its first rifle ammo item twice and its second never: the original gives the first one's 6 rounds twice, and the
