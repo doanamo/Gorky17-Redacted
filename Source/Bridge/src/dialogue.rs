@@ -96,9 +96,16 @@ pub const SPEAKER_NAME: crate::Caller = crate::Caller(0x0045_9cad);
 #[game_function(0x0045_b400, cdecl, sure)]
 pub fn dialogue_start(section: GameStr, file: GameStr, name: GameStr, a: u32, b: u32);
 
+/// Draws the scriptlet's dialogue from now on (1), or not (0): `DIALOG_DISPLAY` does the first, the end of its wait the second.
+#[game_function(0x0045_b430, cdecl, sure)]
+pub fn dialogue_page_visible(visible: u32);
+
 /// A scriptlet's `DIALOG_DISPLAY(n)` (cdecl, the page): `dialogue_show_page` on the scriptlet's dialogue.
-#[game_function(0x0045_b440, untyped, sure)]
-pub fn dialogue_page_show();
+#[game_function(0x0045_b440, cdecl, sure)]
+pub fn dialogue_page_show(page: i32);
+
+/// The scriptlets' dialogue.
+pub const SCRIPTLET_DIALOGUE: DialogueMode = DialogueMode(crate::value::fixed(0x0064_ef40));
 
 /// The scriptlet's wait for its page, once a tick: `dialogue_tick` on the scriptlet's dialogue; true ends the wait.
 #[game_function(0x0045_b450, untyped, sure)]

@@ -3,10 +3,22 @@
 use bridge_macros::{game_function, game_struct};
 use crate::{GameStr, TextBuffer, Var};
 
+/// Thiscall on a script instance, (result, name id from `script_name_id`, arguments): runs its
+/// function of that name; the result is an 8-byte entry as an argument's.
+#[game_function(0x0044_acd0, thiscall, sure)]
+pub fn script_call(this: ScriptInstance, result: ScriptArg, name_id: u32, args: ScriptArgs) -> u32;
+
 /// Thiscall on a script instance, (name id from `script_name_id`): its variable of that name
 /// with `kind` 1, a pointer to its value (entry + 0x18), or 0.
 #[game_function(0x0044_b1f0, thiscall, sure)]
 pub fn script_variable(this: ScriptInstance, name_id: u32) -> u32;
+
+impl ScriptInstance {
+    /// Runs its function `name` with `args`, as the game does for `UseItem(item, hero)`.
+    pub fn run(self, name: GameStr, args: ScriptArgs) {
+        crate::value::with_stack_bytes(&[0; 8], |at| script_call(self, ScriptArg(at), script_name_id(name), args));
+    }
+}
 
 /// (file, found): appends a script file's lines to the script text (`script_text`), each
 /// `#include` or `#inherit` line replaced by that file's own lines, in place (recursively, so a

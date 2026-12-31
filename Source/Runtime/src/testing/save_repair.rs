@@ -25,6 +25,9 @@
 //! - `scriptlet NAME`: starts the game's scriptlet NAME (e.g. `city-macfadden_death_B`, `port-out bt`), as the
 //!   script command `StartScriptlet` does (its handler `f_004bf560` calls `start_scriptlet`
 //!   `f_00478e20`): a repro shortcut to a cutscene;
+//! - `run NAME FUNCTION [TEXT ...]`: runs FUNCTION of the script of the level's object NAME, with
+//!   text arguments: `run end_of_bridge UseItem decha Sullivan` is the plank used at its place in
+//!   the port (ReproRestoredLines.sh);
 //! - `delete NAME`: marks the level's object NAME deleted, as the scriptlet command DELETEOBJECT
 //!   does (MacFadden's death cutscene ends with it), and the location's tick then removes it
 //!   through `world_object_remove`: a repro shortcut to a hero's death (ReproMacFadden.sh) or to
@@ -77,6 +80,7 @@ pub enum Action {
     Ammo(String, String, u32),
     Replace(String, u32, u32),
     Scriptlet(String),
+    Run(String, String, Vec<String>),
     Delete(String),
     Leave(String),
     Join(String),
@@ -115,6 +119,7 @@ pub fn parse(text: &str) -> Option<(When, Vec<Action>)> {
             ["ammo", script, owner, count] => Some(Action::Ammo(script.to_string(), owner.to_string(), count.parse().ok()?)),
             ["replace", item, id, count] => Some(Action::Replace(item.to_string(), id.parse().ok()?, count.parse().ok()?)),
             ["scriptlet", name @ ..] if !name.is_empty() => Some(Action::Scriptlet(name.join(" "))),
+            ["run", name, function, args @ ..] => Some(Action::Run(name.to_string(), function.to_string(), args.iter().map(|a| a.to_string()).collect())),
             ["delete", name] => Some(Action::Delete(name.to_string())),
             ["leave", hero] => Some(Action::Leave(hero.to_string())),
             ["join", hero] => Some(Action::Join(hero.to_string())),
@@ -190,6 +195,19 @@ pub fn run(actions: &[Action]) {
                 let Some(text) = GameStr::lasting(name.as_bytes()) else { return };
                 start_scriptlet(text);
                 eprintln!("gorky17: repair: scriptlet {name} started");
+            }
+            Action::Run(name, function, texts) => {
+                let Some(script) = objects(100_000).find(|o| o.is_named(name.as_bytes())).and_then(|o| o.script().get()) else {
+                    eprintln!("gorky17: repair: {name}: no such object with a script");
+                    continue;
+                };
+                let (Some(function_name), Some(args)) = (GameStr::lasting(function.as_bytes()), ScriptArgs::allocate(texts.len() as u32 + 1)) else { return };
+                for (i, text) in texts.iter().enumerate() {
+                    let Some(text) = GameStr::lasting(text.as_bytes()) else { return };
+                    args.arg(i as u32).set_string(text);
+                }
+                script.run(function_name, args);
+                eprintln!("gorky17: repair: {name}: {function} run");
             }
             Action::Delete(name) | Action::Enable(name) => match objects(100_000).find(|o| o.is_named(name.as_bytes())) {
                 Some(object) if matches!(action, Action::Delete(_)) => {
