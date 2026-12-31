@@ -20,8 +20,6 @@ struct Mix {
 
 /// The game over's picture as drawn in the Lock being made.
 struct Still {
-    /// Guest memory with it, before anything was drawn over it.
-    memory: Vec<u16>,
     /// Its left edge in the frame and its width, in game pixels.
     x: i32,
     width: i32,
@@ -54,7 +52,7 @@ impl Renderer {
     /// the two for fades), into its `pictures` (which, and in what tint): guest memory gets
     /// the frame as the window shows it (`interface_into_memory`).
     pub fn next_lock_is_copy(&mut self, pictures: Vec<(usize, Tint)>) {
-        self.copy_next = true;
+        self.next_lock = LockFor::Copy;
         self.screen_copies.red = None;
         for &(i, _) in &pictures {
             self.screen_copies.pictures[i] = None;
@@ -64,12 +62,12 @@ impl Renderer {
 
     /// The next `lock` is a fade's frame (the game's `fade_draw`): it writes the whole picture
     /// from copies made earlier, `share` of picture `first` and the rest of the next, so nothing
-    /// the twin showed stays. Its letters and pictures go with it: those of an interface pass left
-    /// unread are in no memory the fade could write over, and the two flipped twins keep different
+    /// the twin showed stays. Its letters and pictures go with it: those of an interface noted
+    /// are in no memory the fade could write over, and the two flipped twins keep different
     /// ones (a battle's summary on one), which showed at full brightness over every other frame of
     /// the fade.
     pub fn next_lock_is_fade(&mut self, first: usize, share: f32) {
-        self.fade_next = true;
+        self.next_lock = LockFor::Fade;
         let known = self.screen_copies.pictures.get(first..first + 2).is_some_and(|p| p.iter().all(Option::is_some));
         self.screen_copies.fade = (known && self.full_colour_copies() && self.screen_copy_pipelines().is_some()).then_some((first, share));
     }
@@ -181,38 +179,38 @@ impl Renderer {
         true
     }
 
-    /// Whether the game over's picture is known in full colour.
-    pub fn has_still(&self) -> bool {
-        self.screen_copies.red.is_some() && self.full_colour_copies()
-    }
-
-    /// The game drew the game over's picture into the Lock being made, over all before it: guest
-    /// memory is `memory` now. The picture is `width` wide from column `x` on.
-    pub fn still_drawn(&mut self, memory: Vec<u16>, x: i32, width: i32) {
-        // In a pass left unread, all drawn is noted, and shown over what the twin has.
-        if !self.interface_blind() {
-            self.screen_copies.still = Some(Still { memory, x, width });
+    /// The game drew the game over's picture into the interface being noted, `width` wide from column
+    /// `x` on, over all before it.
+    pub fn still_drawn(&mut self, x: i32, width: i32) {
+        if self.is_noting() {
+            crate::render::fonts::drop_drawn();
+            crate::render::pictures::drop_drawn();
+            self.screen_copies.still = Some(Still { x, width });
         }
     }
 
-    /// The game over's picture, if the Lock ending now drew it, over the twin of `surface`: the
-    /// fade's last frame again, so nothing changes where the fade ends. Gives guest memory as it
-    /// was then: only what the game wrote after it is left to paint.
-    pub(super) fn draw_still(&mut self, surface: Mem, depth: Option<Mem>) -> Option<Vec<u16>> {
-        let still = self.screen_copies.still.take()?;
-        let (mix, _) = self.screen_copies.red.clone()?;
+    /// The game over's picture, if the Lock ending now drew it, over the twin of `surface`, under the
+    /// texts the game draws next in 3D: the fade's last frame again, so nothing changes where the fade
+    /// ends, or without one in full colour the game's own pixels. Whether it was drawn.
+    pub(super) fn draw_still(&mut self, surface: Mem, depth: Option<Mem>) -> bool {
+        let Some(still) = self.screen_copies.still.take() else { return false };
         // The location's 3D, still being drawn behind the picture, goes under it.
         self.lay_3d();
-        if !self.draw_mix(surface, depth, &mix, still.x, still.width) {
-            return None;
+        let mix = self.screen_copies.red.as_ref().filter(|_| self.full_colour_copies()).map(|(mix, _)| mix.clone());
+        match mix {
+            Some(mix) if self.draw_mix(surface, depth, &mix, still.x, still.width) => self.screen_copies.red = Some((mix, true)),
+            _ => {
+                let memory = self.read_pooled(surface);
+                self.paint_memory(surface, depth, &memory, None, [0.0; 2]);
+                self.recycle([memory]);
+            }
         }
-        self.screen_copies.red = Some((mix, true));
         // Memory holds the game's 16-bit picture, not the twin's: a Lock that reads it gets the
         // twin's first, and the next background is painted whole.
         if let Some(i) = self.target_index(surface.surface) {
             (self.targets[i].lagging, self.targets[i].unread) = (true, true);
         }
-        Some(still.memory)
+        true
     }
 
     /// At a Flip: the game over's picture goes once its screen is left.

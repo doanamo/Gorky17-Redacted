@@ -1622,39 +1622,3 @@ fragment float4 fragment_shrink_color(Plain in [[stage_in]], texture2d<float> co
     return sum / float((to.x - from.x) * (to.y - from.y));
 }
 
-// The game's interface over the GPU's picture (the Lock after the 3D, `Renderer::lock`): the
-// pixels the game wrote are blended over the twin, premultiplied (alpha 0xff: the game's
-// colour; less, with black: the carried item's shadow darkening the twin, `shadow_alpha`), with
-// the same filters as `filtered` but the taps that the game did not write counting as
-// transparent: the twin's own pixels, not guest memory's, show through at the edges.
-float4 overlay_tap(const device uint *pixels, int2 p) {
-    p = clamp(p, int2(0), int2(GAME_LAST, 479));
-    return unpack_unorm4x8_to_float(pixels[p.y * GAME_COLS + p.x]).zyxw;
-}
-fragment float4 fragment_paint_overlay(Plain in [[stage_in]], const device uint *pixels [[buffer(0)]],
-                                       constant Fit &f [[buffer(1)]]) {
-    float2 texel = game_position(in.position.xy, f);
-    uint2 n = game_pixel(texel);
-    if ((pixels[n.y * GAME_COLS + n.x] >> 24) == 0) discard_fragment();
-    if (f.smooth != 0.0) {
-        float2 t = texel - 0.5;
-        int2 i = int2(floor(t));
-        float2 g = t - floor(t);
-        float2 w[4] = { g * (-0.5 + g * (1.0 - 0.5 * g)), 1.0 + g * g * (-2.5 + 1.5 * g),
-                        g * (0.5 + g * (2.0 - 1.5 * g)), g * g * (-0.5 + 0.5 * g) };
-        float4 sum = 0.0;
-        for (int y = 0; y < 4; y++)
-            for (int x = 0; x < 4; x++)
-                sum += overlay_tap(pixels, i + int2(x - 1, y - 1)) * w[x].x * w[y].y;
-        return saturate(sum);
-    }
-    float2 d = fract(texel) - 0.5;
-    float range = 0.5 - 0.5 / f.prescale;
-    float2 t = floor(texel) + (d - clamp(d, -range, range)) * f.prescale;
-    int2 i = int2(floor(t));
-    float2 w = t - floor(t);
-    float4 top = mix(overlay_tap(pixels, i), overlay_tap(pixels, i + int2(1, 0)), w.x);
-    float4 bottom = mix(overlay_tap(pixels, i + int2(0, 1)), overlay_tap(pixels, i + int2(1, 1)), w.x);
-    return mix(top, bottom, w.y);
-}
-

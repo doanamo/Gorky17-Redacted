@@ -11,10 +11,12 @@
 //! twin here, as large as the picture's rectangle in the window (the Z-buffer one in 32-bit
 //! floats):
 //! - Direct3D's drawing goes into the twin only, which is then newer than guest memory.
-//! - `lock`: if the twin is newer, a GPU pass shrinks it to 640×480 (colour: the average of the
+//! - `lock` of the interface (`lock_noted`): nothing is read or written; what the game draws is noted
+//!   and the window draws it over the twin (render/pictures.rs).
+//! - Any other `lock` (`lock_read`): if the twin is newer, a GPU pass shrinks it to 640×480 (colour: the average of the
 //!   twin pixels a game pixel covers; depth: the one at its middle) into guest memory; then a
 //!   copy of the memory is kept.
-//! - `unlock`: the pixels that differ from the copy are what the game drew; only they are
+//! - Its `unlock`: the pixels that differ from the copy are what the game drew; only they are
 //!   painted into the twin, scaled as the window scales the software picture (sharp bilinear).
 //!   (Shrunk colours carry a mark, `MARK`, so even a write of the same colour counts; depths
 //!   use "mixed" pixels instead, `paint_depths`.)
@@ -35,7 +37,6 @@
 //! the order it was sent. The only waits are the reads back into guest memory.
 
 use bridge::windows::directx::*;
-use bridge::Flow;
 use bridge::windows::Buffer as GuestBuffer;
 use crate::platform::mac::display::HEIGHT;
 use objc2::rc::Retained;
@@ -81,44 +82,6 @@ const H: usize = HEIGHT;
 fn cols() -> usize {
     crate::game::widescreen::width() as usize
 }
-
-// sprite_shadow_draw (`f_0041bdb0`): the carried item's soft shadow (`shadow_alpha`).
-
-/// The rectangles (x0, y0, x1, y1) `sprite_shadow_draw` may darken since the interface Lock.
-static SHADOWS: std::sync::Mutex<Vec<[usize; 4]>> = std::sync::Mutex::new(Vec::new());
-
-/// sprite_shadow_draw is called (the sprite set; x, y, frame): notes the
-/// rectangle it may darken, the frame's own moved 3 rows down, so that only pixels there can be
-/// taken as shadow. Elsewhere a drawn colour that happens to equal such a darkening of the
-/// background in memory showed the GPU's picture through the interface (the level-up screen
-/// over fire). The original then runs; in the interface pass render/pictures.rs runs it and
-/// notes the shadow as a picture the window draws.
-pub fn shadow_drawn(sprites: bridge::sprites::SpriteSet, x: i32, y: i32, frame: u32) -> Flow {
-    let Some((size, _)) = sprites.frame(frame) else { return Flow::RunOriginal };
-    shadow_rect(x, y + 3, (size & 0x7fff) as i32, (size >> 16) as i32);
-    // In the interface pass, a picture the window draws (render/pictures.rs).
-    if crate::render::pictures::shadow(sprites, x, y, frame) { Flow::Done(()) } else { Flow::RunOriginal }
-}
-
-/// Notes `width` × `height` at `x`, `y` as a rectangle the game or the port may darken by
-/// `shadow_alpha`'s shifts (the carried item's shadow, the tooltip's box, pictures.rs `darken`).
-pub fn shadow_rect(x: i32, y: i32, width: i32, height: i32) {
-    let (x, y) = (x as i64, y as i64);
-    let clamp = |v: i64, max: usize| v.clamp(0, max as i64) as usize;
-    let r = [clamp(x, cols()), clamp(y, H), clamp(x + width as i64, cols()), clamp(y + height as i64, H)];
-    // Screens with no interface pass (the inventory) never clear them: each is kept once, and
-    // the oldest go past `MAX_SHADOWS`.
-    let mut noted = SHADOWS.lock().unwrap();
-    if r[0] < r[2] && r[1] < r[3] && !noted.contains(&r) {
-        if noted.len() >= MAX_SHADOWS {
-            noted.remove(0);
-        }
-        noted.push(r);
-    }
-}
-
-/// At most this many rectangles are kept between interface passes.
-const MAX_SHADOWS: usize = 1024;
 
 /// A vertex as our shader reads it (32 bytes): the game's vertex in any format is converted to
 /// this (ddraw.rs). Colours are Direct3D's 0xAARRGGBB.
@@ -316,13 +279,12 @@ struct Target {
     crisp: Option<Texture>,
     /// Drawn by the GPU since guest memory last got its picture.
     newer: bool,
-    /// The interface was painted over the picture without shrinking it first (`lock`, the
-    /// write-only Lock): guest memory lacks the GPU's drawing, so `sync` and a resize must
-    /// shrink this twin although `newer` is false.
+    /// Guest memory lacks the GPU's drawing although `newer` is false (an interface noted over it, a
+    /// background drawn as a plane), so `sync` and a resize must shrink this twin.
     lagging: bool,
     /// The guest pixels that still hold a shrunk colour (with `MARK`), not one the game wrote.
     marked: Vec<bool>,
-    /// The interface pass over it was left unread (`interface_blind`): memory still holds the
+    /// Its interface was noted, not drawn into memory (`lock_noted`), which still holds the
     /// background the game wrote, unmarked, so the next background Lock counts every pixel as
     /// written (`all_written`).
     unread: bool,
@@ -355,6 +317,26 @@ struct Target {
     letters: crate::render::fonts::Shown,
     /// The screen (CURRENT_SCREEN) `letters` were noted on.
     noted_on: u32,
+}
+
+/// What a Lock is for, told by its caller just before it (empty_locks.rs, screen_copies.rs).
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub enum LockFor {
+    /// Anything the game reads or writes itself.
+    #[default]
+    Other,
+    /// The interface over a 3D picture: the location's pass, the menu's save slots.
+    Interface,
+    /// A screen that is all interface, drawn whole: the inventory, the credits.
+    Screen,
+    /// More over whatever interface the frame has: the console.
+    Over,
+    /// The location's background before the 3D: the game writes the whole picture.
+    Background,
+    /// A fade's frame, a whole new picture (`next_lock_is_fade`).
+    Fade,
+    /// The picture read for a copy of the screen (`next_lock_is_copy`).
+    Copy,
 }
 
 /// The original hardware look's sharp 2D. The game draws its interface, texts and scenery itself,
@@ -560,9 +542,8 @@ const RECUT_ALONG: f32 = 2.5;
 const PLANE_SPRITES_KEPT: usize = 1024;
 
 /// What guest memory's picture is filled with while the background is drawn as a plane
-/// (`plane_colours`): the interface's Lock flips it into `PLANE_FILL ^ MARK`, magenta (0xf81f),
-/// a colour the game's interface does not draw.
-const PLANE_FILL: u16 = 0xf81f ^ MARK;
+/// (`plane_colours`): magenta, a colour the game does not draw.
+const PLANE_FILL: u16 = 0xf81f;
 /// What the Z-buffer's memory is filled with in its Lock while the background's depths are drawn
 /// as a plane (`plane_depths`): the background sprites' depths are what differs from it (one of
 /// exactly this value would be missed).
@@ -813,7 +794,6 @@ pub struct Renderer {
     /// The background's depths upscaled and their edges cut along its upscaled colours
     /// (`make_background_map`): `depth_range_x`, `depth_range_y`, `recut_votes`, `recut_depths`, `recut_edges`.
     depth_upscale: [Retained<ProtocolObject<dyn MTLComputePipelineState>>; 5],
-    paint_overlay: Sampled,
     targets: Vec<Target>,
     depth: Texture,
     /// The depth twin has been filled from guest memory (or cleared) at least once.
@@ -825,7 +805,7 @@ pub struct Renderer {
     depth_mixed: Vec<bool>,
     /// The Z-buffer's `Lock` skipped its shrink: the next `Unlock` of it paints every depth.
     depth_repaint: bool,
-    /// A background Lock of a twin whose interface pass was left unread (`Target::unread`): the
+    /// A background Lock of a twin whose interface was noted (`Target::unread`): the
     /// game writes every pixel, also those it leaves as memory has them, so its Unlock counts
     /// each as written.
     all_written: bool,
@@ -915,10 +895,9 @@ pub struct Renderer {
     /// Picture buffers (`cols()` × 480) given back by `unlock`, for the next Lock's and Unlock's
     /// reads (`read_pooled`), so that a Lock costs no new 600 KB vectors (page faults, zeroing).
     pictures: Vec<Vec<u16>>,
-    /// The surfaces locked write-only (`lock`) until their Unlock: the game's writes are painted
-    /// over the twin as an overlay (`paint_pixels`), not over a shrunk copy of it. With each,
-    /// whether its picture is left unread (`interface_blind`).
-    overlay_locked: HashMap<u32, bool>,
+    /// The surface locked until its Unlock with what is drawn into it noted for the window
+    /// (`lock_noted`).
+    noting: Option<u32>,
     /// The location's whole background upscaled once (`background_map`).
     background_map: Option<BackgroundMap>,
     /// Adds the fine detail to it and to the background sprites (scenery_detail.rs); None: off.
@@ -931,23 +910,10 @@ pub struct Renderer {
     plane_scenery_last: Option<(u64, Buffer)>,
     /// The letters of the last frame shown, for `--save-screens` (fonts.rs).
     saved_letters: Option<std::sync::Arc<crate::render::fonts::Shown>>,
-    /// The next colour Lock is the location's interface pass (empty_locks.rs).
-    interface_next: bool,
-    /// The next `lock` is for a screen that is all interface (`next_lock_is_screen`).
-    screen_next: bool,
-    /// The next `lock` draws over the frame's interface (`next_lock_is_over`).
-    over_next: bool,
+    /// What the next `lock` is for (`next_lock_is`).
+    next_lock: LockFor,
     /// The layers of light made so far (`light_pass`), each with the last frame that showed it.
     light_layers: Vec<(Texture, u64)>,
-    /// The rectangles sprite_shadow_draw darkened in the interface Lock being painted
-    /// (`SHADOWS`, taken at its Unlock).
-    shadows: Vec<[usize; 4]>,
-    /// The next colour Lock is the location's background pass before the 3D (empty_locks.rs).
-    background_next: bool,
-    /// The next colour Lock writes a whole new picture (a fade's frame, `next_lock_is_fade`).
-    fade_next: bool,
-    /// The next colour Lock reads the picture for a copy of the screen (`next_lock_is_copy`).
-    copy_next: bool,
     /// The location's world drawn moved by a fraction of a pixel (game pixels; camera.rs, the
     /// camera between whole pixels): set before the location's drawing, off from its interface
     /// pass. `world_paused` while a draw pinned to the screen runs inside it.
@@ -1159,7 +1125,6 @@ pub struct Shaders {
     scorch: Sampled,
     plane_scenery: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
     depth_upscale: [Retained<ProtocolObject<dyn MTLComputePipelineState>>; 5],
-    paint_overlay: Sampled,
     paint_depth: Sampled,
     shrink: Pipeline,
     shrink_color: Pipeline,
@@ -1252,7 +1217,6 @@ impl Shaders {
         });
         let plane_sprite = over_twin("fragment_plane_sprite")?;
         let scorch = over_twin("fragment_scorch")?;
-        let paint_overlay = over_twin("fragment_paint_overlay")?;
         let plane_scenery = device
             .newComputePipelineStateWithFunction_error(&*function(&library, "plane_scenery")?)
             .map_err(|e| format!("no pipeline plane_scenery: {e}"))?;
@@ -1337,7 +1301,7 @@ impl Shaders {
                 pipelines.insert(key, Sampled::new(samples, |n| blend_pipeline(device, &library, n, plain, key))?);
             }
         }
-        Ok(Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_depth_edges, plane_sprite, scorch, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, carry, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light })
+        Ok(Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_depth_edges, plane_sprite, scorch, plane_scenery, depth_upscale, paint_depth, shrink, shrink_color, sixteen_bit, carry, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light })
     }
 }
 
@@ -1367,7 +1331,7 @@ impl Renderer {
     /// `asked`: whether affine, the multisampling and the filter (`Renderer::asked`).
     fn make(asked: (bool, u32, Filter), fixed_scale: Option<f32>, plain: bool, shaders: Shaders) -> Result<Renderer, String> {
         let (affine, _, filter) = asked;
-        let Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_depth_edges, plane_sprite, scorch, plane_scenery, depth_upscale, paint_overlay, paint_depth, shrink, shrink_color, sixteen_bit, carry, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light } = shaders;
+        let Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_depth_edges, plane_sprite, scorch, plane_scenery, depth_upscale, paint_depth, shrink, shrink_color, sixteen_bit, carry, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light } = shaders;
         let metal = crate::platform::mac::display::metal()?;
         let (device, queue) = (metal.device.clone(), metal.queue.clone());
         let size = match fixed_scale {
@@ -1404,7 +1368,6 @@ impl Renderer {
             plane_sprite_scalers: HashMap::new(),
             plane_scenery,
             depth_upscale,
-            paint_overlay,
             targets: Vec::new(),
             depth,
             depth_ready: false,
@@ -1462,7 +1425,7 @@ impl Renderer {
             pass: None,
             locked: HashMap::new(),
             pictures: Vec::new(),
-            overlay_locked: HashMap::new(),
+            noting: None,
             scenery_detail: match crate::state().scenery_detail {
                 s if s > 0.0 => SceneryDetail::new(&metal.device).map_err(|e| eprintln!("gorky17: warning: no scenery detail: {e}")).ok(),
                 _ => None,
@@ -1472,14 +1435,8 @@ impl Renderer {
             plane_versions: 0,
             plane_scenery_last: None,
             saved_letters: None,
-            interface_next: false,
-            screen_next: false,
-            over_next: false,
             light_layers: Vec::new(),
-            shadows: Vec::new(),
-            background_next: false,
-            fade_next: false,
-            copy_next: false,
+            next_lock: LockFor::Other,
             world_shift: None,
             world_paused: false,
             depth_shift: [0.0; 2],
@@ -1752,7 +1709,7 @@ impl Renderer {
         }
         if new {
             let all = read_surface(target.pixels, target.pitch);
-            self.paint_pixels(&encoder, index, &all, None, false, [0.0; 2]);
+            self.paint_pixels(&encoder, index, &all, None, [0.0; 2]);
         }
         if covers.depths {
             self.depth_ready = true;
@@ -2035,7 +1992,7 @@ impl Renderer {
     /// tooltip or a dragged item drawn over the background, then the background back), the
     /// fringe must go too, or a ghost of the old picture stays (the inventory's smear). A
     /// neighbour that still holds a shrunk colour is painted with the mark taken off.
-    fn paint_pixels(&mut self, encoder: &Encoder, index: usize, pixels: &[u16], before: Option<&[u16]>, overlay: bool, shift: [f32; 2]) -> usize {
+    fn paint_pixels(&mut self, encoder: &Encoder, index: usize, pixels: &[u16], before: Option<&[u16]>, shift: [f32; 2]) -> usize {
         // Only the rows between the first and the last changed one are compared and grown
         // (`all_written`: every row).
         let (y0, y1) = match before.filter(|_| !self.all_written) {
@@ -2048,22 +2005,20 @@ impl Renderer {
         // The work buffers are the renderer's, kept from one call to the next (a fresh 300 KB
         // to 1.2 MB each time was page faults and zeroing: 5% of the game thread).
         let mut s = std::mem::take(&mut self.paint_scratch);
-        let n = self.paint_pixels_with(&mut s, encoder, index, pixels, before, overlay, (y0, y1), shift);
+        let n = self.paint_pixels_with(&mut s, encoder, index, pixels, before, (y0, y1), shift);
         self.paint_scratch = s;
         n
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn paint_pixels_with(&mut self, s: &mut PaintScratch, encoder: &Encoder, index: usize, pixels: &[u16], before: Option<&[u16]>, overlay: bool, (y0, y1): (usize, usize), shift: [f32; 2]) -> usize {
+    fn paint_pixels_with(&mut self, s: &mut PaintScratch, encoder: &Encoder, index: usize, pixels: &[u16], before: Option<&[u16]>, (y0, y1): (usize, usize), shift: [f32; 2]) -> usize {
         let total = cols() * H;
         // `changed`: the game wrote the pixel; `needed`: and the twin doesn't show that colour
-        // already (painted with it and not drawn over since). An overlay reads only its rows
-        // y0..y1, so only those are cleared.
+        // already (painted with it and not drawn over since).
+        s.changed.clear();
         s.changed.resize(total, 0);
+        s.needed.clear();
         s.needed.resize(total, 0);
-        let used = if overlay { y0 * cols()..y1 * cols() } else { 0..total };
-        s.changed[used.clone()].fill(0);
-        s.needed[used].fill(0);
         let mut n = 0;
         // A twin painted with another world shift shows each colour somewhere else: every pixel
         // the game wrote is painted again. For the location's background that is all of them:
@@ -2076,7 +2031,7 @@ impl Renderer {
         // compared while the masks are made.
         let filter = self.paint_filter(index);
         let active = (crate::game::widescreen::active() as usize).min(cols());
-        let whole = !overlay && before.is_some() && (y0, y1) == (0, H) && self.repeat_paints;
+        let whole = before.is_some() && (y0, y1) == (0, H) && self.repeat_paints;
         let kept = self.whole_paints.iter().position(|w| w.index == index).filter(|&i| {
             let w = &self.whole_paints[i];
             whole && w.changed.len() == total && w.shift == shift && w.filter == filter && w.end == active
@@ -2158,9 +2113,7 @@ impl Renderer {
             self.repeat_paint(encoder, index, k, &s.changed, shift);
             return n;
         }
-        // An overlay (the write-only Lock) paints only what the game wrote: the neighbours' own
-        // colours in guest memory are the background's, not the GPU's picture.
-        let painted: &[u8] = if overlay || before.is_none() {
+        let painted: &[u8] = if before.is_none() {
             &s.needed
         } else {
             grow_into(&s.needed, reach(filter), (y0, y1), &mut s.across, &mut s.painted);
@@ -2174,24 +2127,15 @@ impl Renderer {
         // (clipped to the surface, not the screen), and the location stays in those columns:
         // both showed as a thin light line at the menu's right edge.
         // One 0xAARRGGBB value per game pixel, written straight into the pass's values buffer
-        // (stale contents: one the GPU is done with): alpha 0xff where painted. An overlay's
-        // shader reads only the alpha of the pixels it doesn't paint, so those are 0 and only the
-        // changed rows are visited; the shadow's darkened pixels are black with less alpha.
-        // Its pass reads no row more than OVERLAY_REACH from them (its scissor and filter),
-        // so only those rows around them are cleared.
+        // (stale contents: one the GPU is done with): alpha 0xff where painted.
         let values = self.values_buffer(total * 4);
         // SAFETY: a buffer no command buffer uses (`values_buffer`), of `total` values.
         let out_all = unsafe { contents_mut::<u32>(&values, total) };
-        if overlay {
-            out_all[y0.saturating_sub(OVERLAY_REACH) * cols()..y0 * cols()].fill(0);
-            out_all[y1 * cols()..(y1 + OVERLAY_REACH).min(H) * cols()].fill(0);
-        }
-        let rows = if overlay { y0..y1 } else { 0..H };
         let end = active.min(cols());
         // MetalFX's picture (the background's paint): the colours the twin shows, black right of
         // the frame's width, compared row by row with the last one's (`upscale_key`), which they
         // replace. `same`: no row differs, so the cached upscale serves (`upscaled_key`).
-        let upscale = !overlay && filter == Filter::MetalFx;
+        let upscale = filter == Filter::MetalFx;
         let mut key = std::mem::take(&mut self.upscale_key);
         let mut same = upscale && key.len() == total;
         if upscale && key.len() != total {
@@ -2201,19 +2145,17 @@ impl Renderer {
         s.row.clear();
         s.row.resize(cols(), 0);
         let t = &mut self.targets[index];
-        for y in rows {
+        for y in 0..H {
             let o = y * cols();
             let (px, ch, pa) = (&pixels[o..o + cols()], &s.changed[o..o + cols()], &painted[o..o + cols()]);
             let (mk, pc, dr) = (&mut t.marked[o..o + cols()], &mut t.painted[o..o + cols()], &mut t.drawn[o..o + cols()]);
             let out = &mut out_all[o..o + cols()];
             // Per pixel: the colour the game sees (its own where it wrote, else the shrunk colour
             // with the mark taken off; a written pixel is no longer marked), its value (alpha
-            // 0xff where painted; an overlay leaves the others 0, its shader reads only their
-            // alpha) and the painted pixels' bookkeeping. One loop over slices of one length,
+            // 0xff where painted) and the painted pixels' bookkeeping. One loop over slices of one length,
             // its choices made with masks of 0 or all ones rather than branches or bool logic,
             // so that the compiler turns it into vector operations (`changed` and `painted` are
             // 0 or 1; zipped loops or bool logic stay scalar, several times slower).
-            let keep = if overlay { 0 } else { u32::MAX };
             {
                 let (px, ch, pa, mk, pc, dr, out) = (&px[..end], &ch[..end], &pa[..end], &mut mk[..end], &mut pc[..end], &mut dr[..end], &mut out[..end]);
                 let kr = &mut s.row[..end];
@@ -2227,22 +2169,8 @@ impl Renderer {
                     let (a16, a32) = (0u16.wrapping_sub(a as u16), 0u32.wrapping_sub(a as u32));
                     pc[i] = (r & a16) | (pc[i] & !a16);
                     dr[i] = dr[i] as u8 & (1 ^ a) != 0;
-                    out[i] = ((0xff00_0000 | v) & a32) | (v & keep & !a32);
+                    out[i] = ((0xff00_0000 | v) & a32) | (v & !a32);
                     kr[i] = r;
-                }
-            }
-            if let (true, Some(b)) = (overlay, before) {
-                // The carried item's shadow, darkening what the twin shows (the GPU's picture,
-                // not guest memory's background): drawn over again at the next paint.
-                let b = &b[o..o + cols()];
-                for r in self.shadows.iter().filter(|r| (r[1]..r[3]).contains(&y)) {
-                    for x in r[0]..r[2].min(end) {
-                        let k = if pa[x] != 0 { shadow_alpha(b[x], px[x]) } else { 0 };
-                        if k != 0 {
-                            out[x] = k << 24;
-                            dr[x] = true;
-                        }
-                    }
                 }
             }
             for x in end..cols() {
@@ -2274,35 +2202,25 @@ impl Renderer {
         if shift != [0.0; 2] {
             bounds = [bounds[0].saturating_sub(1), bounds[1].saturating_sub(1), (bounds[2] + 1).min(cols()), (bounds[3] + 1).min(H)];
         }
-        // An overlay painting nothing inside the frame's width (its scissor would be empty,
-        // and the pass without one would read rows not written) has nothing to show.
-        if overlay && (bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) {
-            return n;
-        }
         self.scissor.set(Some(bounds));
-        if overlay {
-            self.encode_full(encoder, &self.paint_overlay, &values, &self.shifted_fit(shift), self.depth_state(8, false));
-            self.keep_values(&values);
+        self.encode_picture(encoder, &values, upscale, same, shift);
+        // A whole paint is kept for `repeat_paint`; the one it replaces, or any other, goes
+        // back for reuse (its vectors kept for the next, without new memory every frame).
+        let old = self.whole_paints.iter().position(|w| w.index == index).map(|i| self.whole_paints.swap_remove(i));
+        if let Some(o) = &old {
+            self.keep_values(&o.values);
+        }
+        if whole {
+            let (mut ch, mut nd, mut pa, mut co) = old.map(|o| (o.changed, o.needed, o.painted, o.colours)).unwrap_or_default();
+            for (to, from) in [(&mut ch, &s.changed[..]), (&mut nd, &s.needed[..]), (&mut pa, painted)] {
+                to.clear();
+                to.extend_from_slice(from);
+            }
+            std::mem::swap(&mut co, &mut s.colours);
+            let all_painted = (0..H).all(|y| pa[y * cols()..y * cols() + end].iter().all(|&a| a != 0));
+            self.whole_paints.push(WholePaint { index, changed: ch, needed: nd, painted: pa, colours: co, all_painted, values, shift, filter, end, bounds });
         } else {
-            self.encode_picture(encoder, &values, upscale, same, shift);
-            // A whole paint is kept for `repeat_paint`; the one it replaces, or any other, goes
-            // back for reuse (its vectors kept for the next, without new memory every frame).
-            let old = self.whole_paints.iter().position(|w| w.index == index).map(|i| self.whole_paints.swap_remove(i));
-            if let Some(o) = &old {
-                self.keep_values(&o.values);
-            }
-            if whole {
-                let (mut ch, mut nd, mut pa, mut co) = old.map(|o| (o.changed, o.needed, o.painted, o.colours)).unwrap_or_default();
-                for (to, from) in [(&mut ch, &s.changed[..]), (&mut nd, &s.needed[..]), (&mut pa, painted)] {
-                    to.clear();
-                    to.extend_from_slice(from);
-                }
-                std::mem::swap(&mut co, &mut s.colours);
-                let all_painted = (0..H).all(|y| pa[y * cols()..y * cols() + end].iter().all(|&a| a != 0));
-                self.whole_paints.push(WholePaint { index, changed: ch, needed: nd, painted: pa, colours: co, all_painted, values, shift, filter, end, bounds });
-            } else {
-                self.keep_values(&values);
-            }
+            self.keep_values(&values);
         }
         self.scissor.set(None);
         n
@@ -3734,14 +3652,9 @@ impl Renderer {
         entry.current = index;
     }
 
-    /// The next `lock` is the location's interface pass after the 3D (empty_locks.rs).
-    pub fn next_lock_is_interface(&mut self) {
-        self.interface_next = true;
-    }
-
-    /// The next `lock` is for a screen that is all interface, drawn whole (empty_locks.rs).
-    pub fn next_lock_is_screen(&mut self) {
-        self.screen_next = true;
+    /// What the next `lock` is for (empty_locks.rs).
+    pub fn next_lock_is(&mut self, what: LockFor) {
+        self.next_lock = what;
     }
 
     /// The menu draws no interface this frame: what the last one's window drew over it goes.
@@ -3750,17 +3663,6 @@ impl Renderer {
             t.letters.clear();
             (t.unread, t.noted) = (false, false);
         }
-    }
-
-    /// The next `lock` draws over the frame's interface (empty_locks.rs).
-    pub fn next_lock_is_over(&mut self) {
-        self.over_next = true;
-    }
-
-    /// The next `lock` is the location's background pass before the 3D: it writes the whole
-    /// picture, so a twin that only lags behind memory (`Target::lagging`) needs no shrink.
-    pub fn next_lock_is_background(&mut self) {
-        self.background_next = true;
     }
 
     /// Whether `m` is locked now (between its Lock and Unlock).
@@ -3869,8 +3771,7 @@ impl Renderer {
     /// background_plane.rs, instead of the game's blit of the background's colours: draws the
     /// map (`background_map`) into the render target's twin (`target`, its Z-buffer `depth`),
     /// as seen in `view` inside `clip` (`plane_params`). Guest memory, which then holds no
-    /// background, is filled with `PLANE_FILL`: the interface's Lock, which flips `MARK` in what
-    /// it finds, always finds the same.
+    /// background, is filled with `PLANE_FILL`.
     pub fn plane_colours(&mut self, target: Mem, depth: Option<Mem>, view: View, clip: [i32; 4]) -> bool {
         let Some(index) = self.target_index(target.surface) else { return false };
         let Some((map, finer, there)) = self.map_textures() else { return false };
@@ -4285,146 +4186,127 @@ impl Renderer {
         Some(BackgroundMap { key, size, twins: self.size, texture, scale, finer, is_finer, there: None, depths, fine_depths, fine_edges })
     }
 
-    /// Lock of a surface: if it has a twin (or is the Z-buffer) that the GPU drew into since,
-    /// guest memory gets the shrunk picture first; then its memory is kept, for `unlock`.
+    /// Lock of a surface. The Z-buffer and a screen are kept as guest memory holds them, for `unlock`;
+    /// an interface is noted instead (`lock_noted`).
     pub fn lock(&mut self, surface: Mem, depth: Option<Mem>) {
-        let interface = std::mem::take(&mut self.interface_next);
-        let screen = std::mem::take(&mut self.screen_next);
-        let over = std::mem::take(&mut self.over_next);
-        let background = std::mem::take(&mut self.background_next);
-        let fade = std::mem::take(&mut self.fade_next);
-        let copy = std::mem::take(&mut self.copy_next);
-        if interface {
+        let what = std::mem::take(&mut self.next_lock);
+        if depth.is_some_and(|d| d.surface == surface.surface) {
+            return self.lock_depths(surface);
+        }
+        if what == LockFor::Interface {
             // The interface over the world stays where the game puts it.
             self.world_shift = None;
         }
-        let cut_short = self.overlay_locked.remove(&surface.surface) == Some(true);
-        let is_depth = depth.is_some_and(|d| d.surface == surface.surface);
-        if is_depth {
-            self.depth_cache_current = None;
+        if self.noting == Some(surface.surface) {
+            // A Lock inside a noted one (the game copies the screen for a fade while it still holds the
+            // interface pass's): what the pass has drawn so far is the twin's now, as at its own
+            // Unlock. Left, it went to the next pass's twin.
+            self.noting = None;
+            self.take_noted(surface);
         }
-        // A screen that is all interface (the inventory, the credits) is noted as the interface pass
-        // is, over a black twin.
-        let screen = screen && !is_depth && !crate::state().original_interface_lock && crate::state().study_lock_fill.is_none() && crate::render::pictures::interface_enabled();
-        if screen && self.target_index(surface.surface).is_none() {
+        let interface = matches!(what, LockFor::Interface | LockFor::Screen | LockFor::Over) && crate::render::pictures::interface_enabled();
+        if !(interface && self.lock_noted(surface, depth, what)) {
+            self.lock_read(surface, what);
+        }
+    }
+
+    /// A Lock whose drawing is noted for the window (render/pictures.rs, fonts.rs): memory is
+    /// neither read nor changed, but for --check-interface-lock, which compares it at the Unlock.
+    /// False if the picture has to be read after all: the GPU drew nothing the interface could lie over.
+    fn lock_noted(&mut self, surface: Mem, depth: Option<Mem>, what: LockFor) -> bool {
+        if what == LockFor::Screen && self.target_index(surface.surface).is_none() {
             let _ = self.encoder(surface, depth);
         }
-        let index = self.target_index(surface.surface);
-        if over && index.is_some_and(|i| self.targets[i].unread) && !self.locked.contains_key(&surface.surface) && crate::render::pictures::interface_enabled() {
-            // More of an interface left unread: noted after what is, and nothing else changes.
-            self.overlay_locked.insert(surface.surface, true);
-            let picture = if crate::state().check_interface_lock { self.read_pooled(surface) } else { Vec::new() };
-            self.locked.insert(surface.surface, picture);
-            return;
-        }
-        // Over a picture without a noted interface, it is the interface.
-        let interface = interface || over && !is_depth && crate::render::pictures::interface_enabled();
-        if let Some(i) = index.filter(|_| !is_depth) {
-            self.targets[i].noted = false;
-        }
-        if let (Some(i), true) = (index, cut_short) {
-            // A Lock inside an interface pass left unread (the game copies the screen for a
-            // fade while it still holds the pass's Lock): this Lock's Unlock ends the pass as a
-            // read one, so what the pass has drawn so far becomes the twin's now, as at its own
-            // Unlock. Left noted, it went to the next pass's twin.
-            let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);
-            self.targets[i].letters.take_all(drawn, crate::render::pictures::take(false, cols(), H));
-            self.targets[i].noted_on = CURRENT_SCREEN.get();
-        }
-        let unread = index.is_some_and(|i| self.targets[i].unread);
-        if index.is_none() && !is_depth {
-            return;
-        }
-        if !is_depth && !interface {
-            // Another write into a twin after the interface pass (a Lock: the console, a fade).
-            }
-        if let (Some(i), false, true) = (index, is_depth, fade) {
-            self.targets[i].letters.clear();
-        }
-        let drew = index.is_some_and(|i| self.targets[i].newer);
-        let lagging = index.is_some_and(|i| self.targets[i].lagging);
-        // A Lock of a twin the GPU drew into gets the picture first, and so does one of a twin
-        // that lags behind memory (an interface painted over it without a read-back). But for the
-        // background's Lock of a lagging twin: the game writes every pixel (memory `MARK`ed by
-        // the interface's Lock, or `all_written`), so each is painted, also where the GPU drew after the interface pass (the
-        // toast's text, quick_save.rs). Read back there, the twin counted as the interface's and
-        // the background was painted with the sharp filter while a toast showed, each frame
-        // waiting for the GPU.
-        // Nor is a twin read back that a fade's frame is drawn over whole (`draw_fade`).
-        let color_newer = if background && lagging || fade && self.fade_known() { false } else { drew || lagging };
-        // The location's interface pass after the 3D: the game only writes over the picture
-        // (the lock study), so it is not shrunk into memory; memory keeps the background it
-        // wrote before the 3D, with `MARK` flipped so that any write counts, and the Unlock
-        // paints the written pixels over the twin (`paint_pixels`, overlay).
-        let overlay = interface && drew && !is_depth && !crate::state().original_interface_lock && crate::state().study_lock_fill.is_none();
-        if self.log {
-            eprintln!("bridge: lock {:#x}{} newer {} depth_newer {}", surface.surface, if is_depth { " (Z)" } else { "" }, color_newer, self.depth_newer);
-        }
-        let skip_depth_shrink = !crate::state().original_depth_lock;
-        // With the interface's sprites on the GPU, all the pass draws is noted as pictures and
-        // letters (render/pictures.rs, fonts.rs): its picture is not read (`interface_blind`), but
-        // for --check-interface-lock, which compares it at the Unlock. Memory is left as it is:
-        // the next background Lock of this twin counts every pixel as written (`all_written`).
-        let blind = screen || overlay && crate::render::pictures::interface_enabled();
-        self.all_written = background && lagging && index.is_some_and(|i| self.targets[i].unread);
-        if overlay || screen {
-            let i = index.expect("colour Lock");
-            if screen {
+        let Some(i) = self.target_index(surface.surface) else { return false };
+        // More of an interface already noted goes after what is, and nothing else changes.
+        let more = what == LockFor::Over && self.targets[i].unread && !self.is_locked(surface);
+        if !more {
+            if what == LockFor::Screen {
                 self.blacken(i);
-            }
-            SHADOWS.lock().unwrap().clear();
-            if !blind {
-                xor_picture(surface.pixels, surface.pitch, MARK);
+            } else if !self.targets[i].newer {
+                return false;
             }
             let t = &mut self.targets[i];
-            t.marked.fill(!blind);
-            t.unread = blind;
-            t.interface = true;
-            t.newer = false;
-            t.lagging = true;
-            // The interface is drawn afresh over the new 3D picture, its letters with it.
+            t.marked.fill(false);
             t.letters.clear();
-            self.overlay_locked.insert(surface.surface, blind);
-        } else if color_newer || (is_depth && self.depth_newer) {
-            if is_depth && skip_depth_shrink {
-                // The game writes every depth at this Lock (the lock study: all 307,200 at every
-                // Z-buffer Lock), so nothing is read back: every depth is painted at the Unlock
-                // (`depth_repaint`, and all blocks mixed), also where memory happens to equal it.
-                self.depth_mixed.fill(true);
-                self.depth_newer = false;
-                self.depth_repaint = true;
-            } else {
-                // Shrink the locked twin's colour (or any twin, for the Z-buffer) and the depths
-                // (a colour Lock leaves the depths to the next Z-buffer Lock unless the original
-                // way is asked for).
-                let color = index.or(if self.targets.is_empty() { None } else { Some(0) });
-                self.shrink_into_memory(color.map(|i| (i, if is_depth { None } else { Some(surface) })), depth.filter(|_| !skip_depth_shrink || is_depth));
-                if let (Some(fill), false, Some(_)) = (crate::state().study_lock_fill, is_depth, index) {
-                    write_picture(surface.pixels, surface.pitch, &vec![fill; cols() * H]);
-                    self.studied.insert(surface.surface);
-                }
+            (t.unread, t.interface, t.lagging) = (true, true, true);
+            (t.newer, t.noted) = (false, false);
+        }
+        if self.log {
+            eprintln!("bridge: lock {:#x} noted ({what:?})", surface.surface);
+        }
+        self.noting = Some(surface.surface);
+        let picture = if crate::state().check_interface_lock { self.read_pooled(surface) } else { Vec::new() };
+        self.locked.insert(surface.surface, picture);
+        true
+    }
+
+    /// A Lock whose picture the game may read: if the GPU drew into the twin since, guest memory gets
+    /// the shrunk picture first.
+    fn lock_read(&mut self, surface: Mem, what: LockFor) {
+        let Some(i) = self.target_index(surface.surface) else { return };
+        self.targets[i].noted = false;
+        if what == LockFor::Fade {
+            self.targets[i].letters.clear();
+        }
+        let (unread, lagging) = (self.targets[i].unread, self.targets[i].lagging);
+        let shrink = match what {
+            // The game writes every pixel, so each is painted, also where the GPU drew after the
+            // interface (the toast's text, quick_save.rs). Read back there, the twin counted as the
+            // interface's and the background was painted with the sharp filter while a toast showed,
+            // each frame waiting for the GPU.
+            LockFor::Background if lagging => false,
+            // Drawn over whole (`draw_fade`).
+            LockFor::Fade if self.fade_known() => false,
+            _ => self.targets[i].newer || lagging,
+        };
+        self.all_written = what == LockFor::Background && lagging && unread;
+        if self.log {
+            eprintln!("bridge: lock {:#x} newer {shrink} depth_newer {}", surface.surface, self.depth_newer);
+        }
+        if shrink {
+            // The depths are left to the next Z-buffer Lock.
+            self.shrink_into_memory(Some((i, Some(surface))), None);
+            if let Some(fill) = crate::state().study_lock_fill {
+                write_picture(surface.pixels, surface.pitch, &vec![fill; cols() * H]);
+                self.studied.insert(surface.surface);
             }
         }
-        if let (Some(i), false, true) = (index, is_depth, copy) {
+        if what == LockFor::Copy {
             self.interface_into_memory(i, surface, unread);
             self.keep_screen_copy(i);
         }
-        if let Some(exact) = self.exact_depth.as_ref().filter(|_| is_depth) {
-            write_picture(surface.pixels, surface.pitch, exact);
+        let picture = self.read_pooled(surface);
+        self.locked.insert(surface.surface, picture);
+    }
+
+    /// The Z-buffer's Lock. The game writes every depth at it (the lock study: all 307,200 each time),
+    /// so nothing is read back: every depth is painted at the Unlock (`depth_repaint`, and all blocks
+    /// mixed), also where memory happens to equal it. With `--no-skip-depth-lock` the shrunk depths
+    /// are read.
+    fn lock_depths(&mut self, surface: Mem) {
+        self.depth_cache_current = None;
+        if self.log {
+            eprintln!("bridge: lock {:#x} (Z) newer {}", surface.surface, self.depth_newer);
         }
-        if let (Some(fill), true) = (crate::state().study_depth_fill, is_depth && self.exact_depth.is_none()) {
+        if self.depth_newer {
+            if crate::state().original_depth_lock {
+                self.shrink_into_memory((!self.targets.is_empty()).then_some((0, None)), Some(surface));
+            } else {
+                self.depth_mixed.fill(true);
+                self.depth_newer = false;
+                self.depth_repaint = true;
+            }
+        }
+        if let Some(exact) = self.exact_depth.as_ref() {
+            write_picture(surface.pixels, surface.pitch, exact);
+        } else if let Some(fill) = crate::state().study_depth_fill {
             write_picture(surface.pixels, surface.pitch, &vec![fill; cols() * H]);
             self.studied.insert(surface.surface);
         }
-        // The Z-buffer's all-depths repaint doesn't compare with the picture at the Lock: it
-        // isn't read (an empty one), unless a log or study looks at it.
-        let picture = if (blind && !crate::state().check_interface_lock) || (is_depth && self.depth_repaint && !self.log && !self.studied.contains(&surface.surface)) {
-            let mut p = self.pictures.pop().unwrap_or_default();
-            p.clear();
-            p
-        } else {
-            self.read_pooled(surface)
-        };
+        // The repaint compares with nothing: an empty picture, unless a log or study looks at it.
+        let unread = self.depth_repaint && !self.log && !self.studied.contains(&surface.surface);
+        let picture = if unread { Vec::new() } else { self.read_pooled(surface) };
         self.locked.insert(surface.surface, picture);
     }
 
@@ -4465,7 +4347,7 @@ impl Renderer {
     }
 
     /// Unlock's two pictures back into `pictures` (a few are kept: Locks nest at most two deep).
-    fn recycle(&mut self, pictures: [Vec<u16>; 2]) {
+    fn recycle(&mut self, pictures: impl IntoIterator<Item = Vec<u16>>) {
         for p in pictures {
             if self.pictures.len() < 4 {
                 self.pictures.push(p);
@@ -4531,10 +4413,10 @@ impl Renderer {
         }
     }
 
-    /// Whether an interface pass has a twin locked and is drawn without its picture
-    /// being read (`lock`): the game's own drawing into memory can be left out.
-    pub fn interface_blind(&self) -> bool {
-        self.overlay_locked.values().any(|&blind| blind)
+    /// Whether a picture is locked whose drawing is noted for the window (`lock_noted`): the game's
+    /// own drawing into memory can be left out.
+    pub fn is_noting(&self) -> bool {
+        self.noting.is_some()
     }
 
     /// Unlock of a surface that isn't a screen (a texture): uploaded again when next used, into
@@ -4558,99 +4440,109 @@ impl Renderer {
         if let Some(t) = self.textures.get_mut(&surface.surface) {
             t.stale = true;
         }
-        let locked = self.overlay_locked.remove(&surface.surface);
-        let (overlay, blind) = (locked.is_some(), locked == Some(true));
-        self.shadows.clear();
-        if overlay {
-            std::mem::swap(&mut self.shadows, &mut *SHADOWS.lock().unwrap());
-        }
         let Some(before) = self.locked.remove(&surface.surface) else { return };
-        if blind {
-            // Nothing is read: the pass's pictures and letters are all the window's.
-            if let Some(i) = self.target_index(surface.surface) {
-                let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);
-                self.targets[i].letters.take_all(drawn, crate::render::pictures::take(false, cols(), H));
-                let t = &mut self.targets[i];
-                t.noted_on = CURRENT_SCREEN.get();
-                (t.noted, t.light_open) = (!t.letters.is_empty(), false);
-            }
-            // --check-interface-lock: nothing noted was written, so any pixel written is a
-            // drawing the window doesn't have.
-            let after = if before.is_empty() { Vec::new() } else { self.read_pooled(surface) };
-            if !after.is_empty() {
-                report_left(self.frames, "interface pass", &before, &after, cols());
-            }
-            self.recycle([before, after]);
-            return;
+        if self.noting == Some(surface.surface) {
+            return self.unlock_noted(surface, depth, before);
         }
         let mut after = self.read_pooled(surface);
-        let is_depth = depth.is_some_and(|d| d.surface == surface.surface);
-        if let (Some(i), false) = (self.target_index(surface.surface), is_depth) {
-            // Another screen than the one the interface was noted on draws all of its picture: none of
-            // the notes is part of it. Told by the pixels written alone, letters of the stats popup
-            // half under the inventory's right edge stayed.
-            if self.targets[i].noted_on != CURRENT_SCREEN.get() {
-                self.targets[i].letters.clear();
-            }
-            self.targets[i].letters.unlock(&before, &after, cols(), (crate::game::widescreen::active() as usize).min(cols()));
-            self.targets[i].noted_on = CURRENT_SCREEN.get();
-            if self.draw_fade(surface, depth) {
-                self.recycle([before, after]);
-                return;
-            }
-            if let Some(still) = self.draw_still(surface, depth) {
-                self.unlock_with(surface, target, depth, overlay, &still, &after);
-                self.recycle([before, after]);
-                return;
-            }
+        if self.studied.remove(&surface.surface) {
+            study(self.frames, surface.surface, &before, &after);
         }
-        let squeeze = crate::render::screen_copies::take_squeeze().filter(|s| !is_depth && self.squeeze_ready(s, &mut after));
-        self.unlock_with(surface, target, depth, overlay, &before, &after);
-        if let Some(s) = squeeze {
-            self.draw_squeeze(surface, depth, &s);
+        if self.log {
+            let changed = after.iter().zip(&before).filter(|(a, b)| a != b).count();
+            let rows = after.chunks_exact(cols()).zip(before.chunks_exact(cols())).filter(|(a, b)| a != b).count();
+            eprintln!("bridge: unlock {:#x} changed {changed} rows {rows}", surface.surface);
+        }
+        if depth.is_some_and(|d| d.surface == surface.surface) {
+            self.unlock_depths(surface, target, &before, &after);
+        } else {
+            self.unlock_read(surface, target, depth, &before, &mut after);
         }
         self.recycle([before, after]);
     }
 
-    /// `unlock` with guest memory as it was at the Lock (`before`) and is now (`after`).
-    fn unlock_with(&mut self, surface: Mem, target: Mem, depth: Option<Mem>, overlay: bool, before: &[u16], after: &[u16]) {
-        if self.studied.remove(&surface.surface) {
-            study(self.frames, surface.surface, before, after);
+    /// The Unlock after `lock_noted`: nothing is read, the pictures and letters drawn are the window's.
+    fn unlock_noted(&mut self, surface: Mem, depth: Option<Mem>, before: Vec<u16>) {
+        self.noting = None;
+        let still = self.draw_still(surface, depth);
+        self.take_noted(surface);
+        // --check-interface-lock: any pixel written is a drawing the window doesn't have, but for the
+        // game over's picture, which the twin gets.
+        if !before.is_empty() && !still {
+            let after = self.read_pooled(surface);
+            report_left(self.frames, "interface pass", &before, &after, cols());
+            self.recycle([after]);
         }
-        if self.log {
-            let changed = after.iter().zip(before).filter(|(a, b)| a != b).count();
-            let rows = after.chunks_exact(cols()).zip(before.chunks_exact(cols())).filter(|(a, b)| a != b).count();
-            eprintln!("bridge: unlock {:#x} changed {changed} rows {rows}", surface.surface);
+        self.recycle([before]);
+    }
+
+    /// The pictures and letters noted since the Lock of `surface` go to its twin, for the window.
+    fn take_noted(&mut self, surface: Mem) {
+        let Some(i) = self.target_index(surface.surface) else { return };
+        let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);
+        let t = &mut self.targets[i];
+        t.letters.take_all(drawn, crate::render::pictures::take(false, cols(), H));
+        t.noted_on = CURRENT_SCREEN.get();
+        (t.noted, t.light_open) = (!t.letters.is_empty(), false);
+    }
+
+    /// The Unlock after `lock_read`: what the game changed is painted into the twin, or a
+    /// transition drawn in full colour in its place (renderer/screen_copies.rs).
+    fn unlock_read(&mut self, surface: Mem, target: Mem, depth: Option<Mem>, before: &[u16], after: &mut [u16]) {
+        let Some(i) = self.target_index(surface.surface) else { return };
+        let t = &mut self.targets[i];
+        // Another screen than the one the interface was noted on draws all of its picture: none of
+        // the notes is part of it. Told by the pixels written alone, letters of the stats popup
+        // half under the inventory's right edge stayed.
+        if t.noted_on != CURRENT_SCREEN.get() {
+            t.letters.clear();
         }
-        // A Z-buffer Lock that skipped its shrink has memory holding last frame's depths, so
-        // "unchanged" says nothing about the twin: paint every depth.
-        let repaint = depth.is_some_and(|d| d.surface == surface.surface) && std::mem::take(&mut self.depth_repaint);
-        if after == before && !repaint && !self.all_written {
+        t.letters.unlock(before, after, cols(), (crate::game::widescreen::active() as usize).min(cols()));
+        t.noted_on = CURRENT_SCREEN.get();
+        if self.draw_fade(surface, depth) {
             return;
         }
-        // An empty picture at the Lock (not read, `lock`): every pixel counts as changed.
-        let before = Some(before).filter(|b| b.len() == after.len());
-        // The world's shift applies to the render target's picture and depths; another surface
-        // (the zoom's) is moved by its stretch.
-        let shift = self.world().unwrap_or([0.0; 2]);
-        if depth.is_some_and(|d| d.surface == surface.surface) {
-            // No colours: a background still to come goes on covering them.
-            let undrawn = self.pass.as_ref().is_some_and(|p| p.surface == target.surface && p.undrawn);
-            let encoder = self.open_pass(target, depth, Covers { colours: undrawn, depths: false });
-            self.paint_depths(&encoder, after, before, repaint, shift);
-            if repaint {
-                self.depth_cache_current = Some(surface.surface);
-            }
-        } else if self.target_index(surface.surface).is_some() {
-            self.lay_3d();
-            let encoder = self.encoder(surface, depth);
-            let index = self.target_index(surface.surface).expect("target");
-            let shift = if surface.surface == target.surface && !overlay { shift } else { [0.0; 2] };
-            let needed = self.paint_pixels(&encoder, index, after, before, overlay, shift);
+        let squeeze = crate::render::screen_copies::take_squeeze().filter(|s| self.squeeze_ready(s, after));
+        if *after != *before || self.all_written {
+            // The world's shift applies to the render target's picture; another surface (the
+            // zoom's) is moved by its stretch.
+            let shift = if surface.surface == target.surface { self.world().unwrap_or([0.0; 2]) } else { [0.0; 2] };
+            self.paint_memory(surface, depth, after, Some(before), shift);
             self.all_written = false;
-            if self.log {
-                eprintln!("bridge: painted {needed} pixels the twin did not show yet");
-            }
+        }
+        if let Some(s) = squeeze {
+            self.draw_squeeze(surface, depth, &s);
+        }
+    }
+
+    /// Paints `after`, guest memory's picture of `surface`, into its twin where it differs from
+    /// `before` (all of it if None).
+    fn paint_memory(&mut self, surface: Mem, depth: Option<Mem>, after: &[u16], before: Option<&[u16]>, shift: [f32; 2]) {
+        self.lay_3d();
+        let encoder = self.encoder(surface, depth);
+        let Some(index) = self.target_index(surface.surface) else { return };
+        let needed = self.paint_pixels(&encoder, index, after, before, shift);
+        if self.log {
+            eprintln!("bridge: painted {needed} pixels the twin did not show yet");
+        }
+    }
+
+    /// The Z-buffer's Unlock: the depths the game changed go into the twin. After a Lock that skipped
+    /// its shrink memory held last frame's depths, so "unchanged" says nothing: every depth.
+    fn unlock_depths(&mut self, surface: Mem, target: Mem, before: &[u16], after: &[u16]) {
+        let repaint = std::mem::take(&mut self.depth_repaint);
+        if after == before && !repaint {
+            return;
+        }
+        // An empty picture at the Lock (not read): every pixel counts as changed.
+        let before = Some(before).filter(|b| b.len() == after.len());
+        let shift = self.world().unwrap_or([0.0; 2]);
+        // No colours: a background still to come goes on covering them.
+        let undrawn = self.pass.as_ref().is_some_and(|p| p.surface == target.surface && p.undrawn);
+        let encoder = self.open_pass(target, Some(surface), Covers { colours: undrawn, depths: false });
+        self.paint_depths(&encoder, after, before, repaint, shift);
+        if repaint {
+            self.depth_cache_current = Some(surface.surface);
         }
     }
 
@@ -5277,29 +5169,6 @@ impl Renderer {
     }
 }
 
-/// The carried item's soft shadow (`sprite_shadow_draw`, `f_0041bdb0`) reads the pixels under
-/// the item and darkens each channel to ½, ⅝ or ¾ (shifts and masks of RGB 565; the port's
-/// tooltip box, pictures.rs `darken`, to ⅜ the same way). In the write-only
-/// interface Lock memory holds the background without the 3D picture, so its result is not what
-/// the screen should show: such a pixel is drawn as black of this alpha (255 × (1 − factor))
-/// over the twin instead, darkening the GPU's picture as much. 0: `after` is no such darkening of
-/// `before` (a colour the game drew). Asked only inside the rectangles the shadow was drawn in
-/// (`shadow_drawn`); a colour drawn there over it that happens to equal one counts as shadow.
-pub(crate) fn shadow_alpha(before: u16, after: u16) -> u32 {
-    let half = (before >> 1) & 0x7bef;
-    if after == half {
-        128
-    } else if after == half + ((before >> 3) & 0x18e3) {
-        96
-    } else if after == half + ((before >> 2) & 0x39e7) {
-        64
-    } else if after == ((before >> 2) & 0x39e7) + ((before >> 3) & 0x18e3) {
-        160
-    } else {
-        0
-    }
-}
-
 /// The twins' size: the window's picture rectangle (at least 640×480, at most 8 times it), or
 /// 640×480 times a fixed scale; then lowered by the render scale (render/scale.rs: the window
 /// upscales the twins to the rectangle, display.rs).
@@ -5738,11 +5607,6 @@ unsafe fn contents_mut<'a, T: Copy>(buffer: &'a Buffer, n: usize) -> &'a mut [T]
     unsafe { std::slice::from_raw_parts_mut(buffer.contents().as_ptr().cast::<T>(), n) }
 }
 
-/// The interface pass's filter and scissor read no game row more than this many rows above or
-/// below the rows it paints (`paint_pixels_with`): the scissor reaches one game pixel past them
-/// (and a fraction of another), the bicubic filter's taps two more.
-const OVERLAY_REACH: usize = 4;
-
 /// A finished shrink's colours (a 640×480 BGRA 8 texture shared with the CPU) as the game's
 /// RGB 565, each value with its lowest red, green and blue bits flipped (MARK), so that any
 /// write by the game shows at Unlock, even of the very colour the shrink gave: a
@@ -5776,7 +5640,6 @@ fn write_picture(pixels: u32, pitch: u32, picture: &[u16]) {
     }
 }
 
-/// Flips `mask` in every pixel of the 640×480 16-bit picture in guest memory at `pixels`.
 /// Guest memory's picture at `pixels` all `value`.
 pub fn fill_picture(pixels: u32, pitch: u32, value: u16) {
     let cols = cols().min(pitch as usize / 2);
@@ -5787,21 +5650,6 @@ pub fn fill_picture(pixels: u32, pitch: u32, value: u16) {
         dst.with_mut(|d| {
             for (b, v) in d.as_chunks_mut::<2>().0.iter_mut().zip(&row) {
                 *b = v.to_le_bytes();
-            }
-        });
-    }
-}
-
-fn xor_picture(pixels: u32, pitch: u32, mask: u16) {
-    for y in 0..H {
-        // The surface's rows (made by ddraw.rs, pitch >= 2 × width).
-        let Some(row) = GuestBuffer::at(pixels + y as u32 * pitch, 2 * cols() as u32) else { return };
-        // Byte by byte (the low byte first), which the compiler turns into vector operations.
-        let [lo, hi] = mask.to_le_bytes();
-        row.with_mut(|row| {
-            for p in row.chunks_exact_mut(2) {
-                p[0] ^= lo;
-                p[1] ^= hi;
             }
         });
     }

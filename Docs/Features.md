@@ -234,5 +234,4 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 - **Empty locks skipped and the menu border not drawn** (with Metal). `empty_locks.rs`. Off: `--no-skip-empty-locks`, `--no-skip-menu-border`.
 - **Unlock paints only changed pixels**. `render/renderer.rs`. Off: `--no-paint-changes-only`.
 - **Depth lock without a read-back**. `render/renderer.rs`. Off: `--no-skip-depth-lock`.
-- **Interface lock without a read-back**. `render/renderer.rs`. Off: `--no-skip-interface-lock`.
 - **Quick enemy planning**: an enemy plans its move in a few milliseconds, so the enemies' turn no longer stutters as each one plans; the plans are the same. `enemy_ai.rs`. Off: `--no-plan-cache`.

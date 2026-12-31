@@ -486,8 +486,8 @@
 
 ## The interface drawn on the GPU
 - **What** (`render/pictures.rs`): with Direct3D and the port's look the
-  interface's Locks and a wide frame's scaled panel are left unread (renderer.rs, `interface_blind`; but for the game
-  over screen's still, `Widescreen.md`). Told apart by where they are taken (`empty_locks.rs`): the location's interface
+  interface's Locks and a wide frame's scaled panel are left unread (renderer.rs, `lock_noted`; the game over
+  screen's picture goes into the twin, `Widescreen.md`). Told apart by where they are taken (`empty_locks.rs`): the location's interface
   pass (dialogues, popups and the battle's panel are drawn in it) and the load and save menus' slot lie over a 3D
   picture; the inventory and the credits are all interface, over a black twin; the console goes over whatever its
   screen has noted. All the game draws into them is noted
@@ -531,7 +531,7 @@
   (`Shown::lights`): the same picture as drawing over them, as both ways of blending can be done in any grouping. A
   change between the two, or more interface, starts another layer. Any other blending goes into the twin, under the
   notes; the game has none there.
-- **Memory is left as it is** at the interface Lock (nothing flipped with `MARK`): the twin is left lagging and marked
+- **Memory is left as it is** at the interface Lock: the twin is left lagging and marked
   unread (`Target::unread`), and the next background Lock of it, where the game blits its own background
   (`--no-upscale-whole-map`, `--filter sharp`), counts and paints every pixel (`all_written`), as the Z-buffer's skipped
   Lock does. Counted only where memory differed, a background pixel the game wrote unchanged kept the last frame's 3D

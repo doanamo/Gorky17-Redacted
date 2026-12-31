@@ -60,7 +60,7 @@ fn fades(width: usize, height: usize) -> bool {
 
 /// On: Direct3D on Metal draws the port's look, with `upscale-portraits` or the model's portraits.
 fn enabled() -> bool {
-    (crate::state().upscale_portraits || crate::render::upscale_model::draws(Kind::Portraits)) && crate::state().direct3d && !crate::render::original_look::live()
+    (crate::state().upscale_portraits || crate::render::upscale_model::draws(Kind::Portraits)) && crate::render::original_look::port_drawn()
 }
 
 /// Whether `set` is a portrait set.

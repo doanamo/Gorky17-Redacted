@@ -1652,8 +1652,8 @@ pub fn game_over_place(picture: i32, frame: i32) -> (i32, i32) {
 }
 
 /// True while the game over screen shows its picture. The game copies it over the whole frame in
-/// the interface pass and draws the texts over it in 3D, so the pass has to be read then
-/// (render/pictures.rs, `interface_enabled`): a picture the window draws would cover the texts.
+/// the interface pass and draws the texts over it in 3D, so it goes into the twin, not to the window
+/// (renderer/screen_copies.rs, `draw_still`).
 pub fn game_over_still() -> bool {
     CURRENT_MODE.get() == Some(GAME_OVER_MODE) && GAME_OVER_SCREEN.wait().get() == GAME_OVER_STILL && GAME_OVER_SCREEN.picture().get().is_some()
 }
@@ -1672,7 +1672,7 @@ pub fn game_over_picture(this: TextCanvas, x: i32, y: i32, picture: ScreenPictur
     if let Flow::RunOriginal = game_over_frame(this, x, y, picture) {
         bridge::canvas::screen_rect_draw::original(this, x, y, picture);
     }
-    crate::render::screen_copies::still_drawn(this, picture);
+    crate::render::screen_copies::still_drawn(picture);
     if let (Some(sprites), false) = (MOUSE_SPRITES.get(), ORIGINAL_GAME_OVER_CURSOR.load(Ordering::Relaxed)) {
         draw_sprite_frame(sprites, MOUSE_X.get(), MOUSE_Y.get(), POINTER_FRAME, None);
     }

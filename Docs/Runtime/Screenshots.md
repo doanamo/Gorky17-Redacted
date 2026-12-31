@@ -130,8 +130,8 @@
   extra width off and, zoomed in, the characters stood apart from the scenery; with the width alone set, the characters
   stood half the extra width right of the scenery everywhere. Its frames are shown from the back buffer without swapping
   (the GPU's pictures swap only with Metal, so a swap without them left the port's frames going to the other surface's
-  twin). Back to the port's look, the twins are set up as after an interface pass painted over them without a read-back
-  (`forget_painted`: memory `MARK`ed, so every pixel the game writes is painted; left as they were, the first background
+  twin). Back to the port's look, the twins are set up as after an interface that was noted
+  (`forget_painted`: the next background Lock paints every pixel; left as they were, the first background
   Lock read the twin back and the location's background was painted with the sharp filter instead of MetalFX until a
   cut), the running mean the characters' light goes by starts over from what is in view (it stood still meanwhile), and
   the original's picture stays whole for 60 ms before it fades. The Software Renderer is made ready without

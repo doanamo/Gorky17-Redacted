@@ -29,7 +29,7 @@ const DRAWN_SIDE: usize = drawing::SIDE * SCALE;
 /// On: Direct3D on Metal draws the port's look, not `--no-detailed-status-icons`.
 fn enabled() -> bool {
     let s = crate::state();
-    s.detailed_status_icons && s.direct3d && !crate::render::original_look::live()
+    s.detailed_status_icons && crate::render::original_look::port_drawn()
 }
 
 /// At the launch: the drawings are made while the menu loads, so that the first card shown doesn't wait for them.

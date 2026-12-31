@@ -115,7 +115,7 @@ fn glyph(font: u8, face: &FontRef<'static>, char: char) -> ab_glyph::GlyphId {
 
 /// On: Direct3D on Metal draws the port's look, not `--no-smooth-fonts`.
 pub fn enabled() -> bool {
-    !crate::state().original_fonts && crate::state().direct3d && !crate::render::original_look::live()
+    !crate::state().original_fonts && crate::render::original_look::port_drawn()
 }
 
 /// What a pixel font's letters measure, in game pixels from the top of a letter's cell: where
@@ -360,12 +360,9 @@ static DRAWN: Mutex<Vec<Drawn>> = Mutex::new(Vec::new());
 const MAX_DRAWN: usize = 8192;
 
 /// Hook on `glyph_blit` (f_00434d10): a letter drawn into a picture left unread (render/pictures.rs) is
-/// noted (`Drawn`) when its font has a replacement with the character; the game draws the others.
+/// noted (`Drawn`) when its font has a replacement with the character, else as a picture (`own_glyph`).
 pub fn blit(this: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Flow {
-    if !enabled() {
-        return Flow::RunOriginal;
-    }
-    let Some(drawn) = note(this, x, y, glyph, colour) else {
+    let Some(drawn) = enabled().then(|| note(this, x, y, glyph, colour)).flatten() else {
         return if own_glyph(this, x, y, glyph, colour) { Flow::Done(()) } else { Flow::RunOriginal };
     };
     let mut all = if drawn.panel { PANEL_DRAWN.lock().unwrap() } else { DRAWN.lock().unwrap() };
@@ -380,7 +377,7 @@ pub fn blit(this: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> Flow
 /// far, by their bitmap: width, height, transparent value and pixels.
 static GLYPHS: std::sync::LazyLock<Mutex<HashMap<(i32, i32, u8, Vec<u8>), std::sync::Arc<crate::platform::mac::cursor::Frame>>>> = std::sync::LazyLock::new(Default::default);
 
-/// A letter of a font without a replacement (the panel's small digits) drawn into a picture left
+/// A letter of a font without a replacement (the panel's small digits; all with `--no-smooth-fonts`) drawn into a picture left
 /// unread: a picture the window draws in its colour (render/pictures.rs), its bitmap made once.
 /// Whether it took the call.
 fn own_glyph(canvas: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> bool {

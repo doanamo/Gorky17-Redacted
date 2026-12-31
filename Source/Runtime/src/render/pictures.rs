@@ -1,8 +1,8 @@
 //! The interface drawn on the GPU (Direct3D on Metal), whether upscaled (`upscale-interface`) or as crisp
-//! blocks: what the game draws into
-//! the interface's Locks (renderer.rs `interface_blind`: the location's pass over the 3D picture, the
-//! inventory, the credits, the load and save menus' slot, the console) or into a wide frame's scaled panel (fonts.rs `panel_unread`) is noted, not written, and
-//! neither picture is read. The window draws the notes over the frame in the game's order, each
+//! blocks: what the game draws into the interface's Locks (renderer.rs `lock_noted`: the location's
+//! pass over the 3D picture, the inventory, the credits, the load and save menus' slot, the console)
+//! or into a wide frame's scaled panel (fonts.rs `panel_unread`) is noted, not written, and neither
+//! picture is read. The window draws the notes over the frame in the game's order, each
 //! frame upscaled by MetalFX once for each size drawn, where the game could only magnify its
 //! pixels every frame again.
 //!
@@ -31,16 +31,15 @@ use std::sync::{Arc, LazyLock, Mutex};
 use crate::platform::mac::cursor::{Frame, guest_frame};
 use crate::render::upscale_model::Kind;
 
-/// On: Direct3D on Metal drawing the port's look, but not while the game over screen paints its still under its texts (`game_over_still`).
+/// On: Direct3D on Metal draws the port's look (`original_look::port_drawn`), with no study of the game's own Locks (`--study-lock-fill`).
 pub(crate) fn interface_enabled() -> bool {
-    let s = crate::state();
-    s.direct3d && !crate::render::original_look::live() && !crate::game::widescreen::game_over_still()
+    crate::render::original_look::port_drawn() && crate::state().study_lock_fill.is_none()
 }
 
 /// Whether the picture drawn into now, the scaled panel's own (`panel`) or an interface Lock's,
 /// is left unread: what is drawn into it is only noted.
 pub fn unread(panel: bool) -> bool {
-    if panel { crate::render::fonts::panel_unread() } else { crate::state().ddraw.metal.as_ref().is_some_and(|r| r.interface_blind()) }
+    if panel { crate::render::fonts::panel_unread() } else { crate::state().ddraw.metal.as_ref().is_some_and(|r| r.is_noting()) }
 }
 
 /// Where drawing into `start`'s picture (`pitch` bytes a row) is noted: whether it is the scaled
@@ -339,7 +338,7 @@ pub fn capture<R>(draw: impl FnOnce() -> R) -> (R, Vec<(Arc<Frame>, [i32; 4])>) 
 /// the captions and the cursor: a sprite drawn into an unread picture is noted, not drawn.
 /// Whether it took the call.
 pub fn draw_interface(set: SpriteSet, x: i32, y: i32, frame: u32, part: Option<Rect>) -> bool {
-    if !interface_enabled() || !own_pictures() {
+    if !own_pictures() {
         return false;
     }
     let Some(f) = guest_frame(set, frame) else { return false };
@@ -396,15 +395,12 @@ pub fn fill(x: i32, y: i32, width: i32, height: i32, colour: u16) {
 
 /// `width` × `height` at `x`, `y` of the sprites' target, within their clip, darkened to 3/8 of
 /// its brightness: a black fill at 5/8 alpha the window draws when `own_pictures`, else each 565
-/// pixel darkened by shifts and masks as the carried item's soft shadow is: over the 3D picture
-/// the interface's layer takes such pixels as black with that alpha (renderer.rs `shadow_rect`,
-/// `shadow_alpha`), not as colours.
+/// pixel darkened by shifts and masks as the carried item's soft shadow is.
 pub fn darken(x: i32, y: i32, width: i32, height: i32) {
     if own_pictures() {
         note(None, [0, 0, width.max(0), height.max(0)], (x, y), [0.0, 0.0, 0.0, 0.625]);
         return;
     }
-    crate::render::renderer::shadow_rect(x, y, width, height);
     let (left, top) = (x.max(SPRITE_CLIP.left().get()), y.max(SPRITE_CLIP.top().get()));
     let (right, bottom) = ((x + width - 1).min(SPRITE_CLIP.right().get()), (y + height - 1).min(SPRITE_CLIP.bottom().get()));
     for py in top..=bottom {
@@ -416,7 +412,7 @@ pub fn darken(x: i32, y: i32, width: i32, height: i32) {
     }
 }
 
-/// A 565 colour at 3/8 of its brightness in each channel (renderer.rs `shadow_alpha`'s darkest).
+/// A 565 colour at 3/8 of its brightness in each channel.
 fn darkened(c: u16) -> u16 {
     ((c >> 2) & 0x39e7) + ((c >> 3) & 0x18e3)
 }
@@ -455,18 +451,14 @@ pub fn copy(canvas: bridge::canvas::TextCanvas, (x, y): (i32, i32), from: bridge
     note_in(to, canvas.pitch().get(), clip, Some(plain(&frame)), part, (x + canvas.origin_x().get(), y + canvas.origin_y().get()), [1.0; 4])
 }
 
-/// Part of the hook on `sprite_shadow_draw` (f_0041bdb0): a sprite's soft shadow drawn into an
-/// unread picture (the panel's weapon icon, a carried item) is noted as a picture of its own,
-/// black with each pixel's darkening as alpha (`shadow_look`), 3 rows below the frame. It
-/// darkens the sprites drawn before it, which the window draws, so the window draws it too, in
-/// its place among them. Whether it took the call.
-pub fn shadow(set: SpriteSet, x: i32, y: i32, frame: u32) -> bool {
-    if !interface_enabled() || !own_pictures() {
-        return false;
-    }
-    let Some(look) = shadow_look(set, frame) else { return false };
+/// Hook on `sprite_shadow_draw` (f_0041bdb0): a sprite's soft shadow drawn into an unread picture
+/// (the panel's weapon icon, a carried item) is noted as a picture of its own, black with each
+/// pixel's darkening as alpha (`shadow_look`), 3 rows below the frame. It darkens the sprites
+/// drawn before it, which the window draws, so the window draws it too, in its place among them.
+pub fn shadow(set: SpriteSet, x: i32, y: i32, frame: u32) -> bridge::Flow {
+    let Some(look) = own_pictures().then(|| shadow_look(set, frame)).flatten() else { return bridge::Flow::RunOriginal };
     let part = [0, 0, look.frame.width as i32, look.frame.height as i32];
-    note(Some(look), part, (x, y + 3), [1.0; 4])
+    if note(Some(look), part, (x, y + 3), [1.0; 4]) { bridge::Flow::Done(()) } else { bridge::Flow::RunOriginal }
 }
 
 /// The soft shadows made so far, by the decoded frame casting them (kept alive here, so its
@@ -685,7 +677,6 @@ mod tests {
     fn darkening_keeps_each_channel_apart() {
         assert_eq!(darkened(0xffff), (10 << 11) | (22 << 5) | 10);
         assert_eq!(darkened(0x0821), 0);
-        assert_eq!(crate::render::renderer::shadow_alpha(0xffff, darkened(0xffff)), 160);
     }
 
     #[test]

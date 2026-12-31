@@ -20,10 +20,10 @@
 use std::cell::RefCell;
 
 use bridge::fades::{SQUEEZE_LEFT, SQUEEZE_RIGHT, SQUEEZE_STRETCH, copied_pixel};
-use bridge::canvas::{ScreenPicture, TextCanvas};
+use bridge::canvas::ScreenPicture;
 use bridge::{Flow, caller};
 
-use crate::game::widescreen::{HEIGHT, NARROW, frame_extra, game_over_place, width as surface_width};
+use crate::game::widescreen::{NARROW, frame_extra, game_over_place};
 
 /// What the game makes of a picture of its copy buffer.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -107,18 +107,13 @@ pub fn filled(picture: u32, colour: u32) -> Flow<u32> {
     Flow::RunOriginal
 }
 
-/// The game over's picture is drawn into the locked screen (`canvas`), over all drawn before.
-pub fn still_drawn(canvas: TextCanvas, picture: ScreenPicture) {
-    let Some(r) = crate::state().ddraw.metal.as_mut().filter(|r| r.has_still()) else { return };
-    let (Some(pixels), stride) = (canvas.pixels().get(), canvas.pitch().get() as usize / 2) else { return };
-    let (width, frame) = (picture.width().get(), (NARROW + frame_extra()) as i32);
-    let (columns, rows) = (surface_width() as usize, HEIGHT as usize);
-    if width <= 0 || stride < columns {
-        return;
+/// The game over's picture is drawn into the locked screen, over all drawn before.
+pub fn still_drawn(picture: ScreenPicture) {
+    let Some(r) = crate::state().ddraw.metal.as_mut() else { return };
+    let width = picture.width().get();
+    if width > 0 {
+        r.still_drawn(game_over_place(width, (NARROW + frame_extra()) as i32).0, width);
     }
-    // The locked screen, `stride` pixels a row.
-    let memory = pixels.with_slice(rows * stride, |s| s.chunks_exact(stride).flat_map(|row| &row[..columns]).copied().collect());
-    r.still_drawn(memory, game_over_place(width, frame).0, width);
 }
 
 /// Hook on `screen_copy_free`: the transition is over.

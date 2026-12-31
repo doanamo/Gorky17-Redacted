@@ -144,9 +144,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   in one pass, over as many draws as the last one lasted (counted per sprite and sprite set, so the deterministic runs
   stay the same): a frame later than the game's, which a looping animation never shows. Their depths are still written,
   and the Z-buffer's Unlock paints only those over the plane's depths. The picture's memory is filled with one colour
-  (`PLANE_FILL`), which the interface's Lock flips `MARK` in: flipping what memory happened to hold left pixels plain
-  every other frame, so an interface pixel left out for a frame and drawn again the same was missed (with a `MARK` flip
-  at the hook and none back, the whole panel was). Memory holds no background then; every Lock that needs the picture
+  (`PLANE_FILL`). Memory holds no background then; every Lock that needs the picture
   reads the twin back (it is marked as lagging). The scenery's depths for the shadow pass are made on the GPU from the
   depth map and the sprites' painted depths (`plane_scenery`), and the shadows' feet calibration reads them from the
   map's CPU copy (`scenery_depth`), both at the map point each game pixel's middle shows. The depths' hook leaves
@@ -478,25 +476,15 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
 - **Measured** (`StudyLockReads.sh`: fill memory with two colours, compare): at every Z-buffer Lock the game writes all
   depths; colour Locks only write, except the carried item's soft shadow (`sprite_shadow_draw` `f_0041bdb0`, seen in the
   battle item list run), which darkens the pixels under the item to ½, ⅝ or ¾ per channel by reading them.
-- **So** Z-buffer Locks and the location's interface pass don't read back, and the interface pass paints over the twin
-  (with the interface on the GPU it isn't read at all and paints nothing: "The interface drawn on the GPU" in
-  `Runtime/Interface.md`). Nor does the location's background pass, which writes the whole picture, read back a twin the
+- **So** Z-buffer Locks don't read back, and the interface's are neither read nor painted (the window draws the
+  interface: "The interface drawn on the GPU" in `Runtime/Interface.md`). Nor does the location's background pass, which writes the whole picture, read back a twin the
   interface pass left behind memory, also when the GPU drew into it after that pass (the toast, quick_save.rs; texts
   during a dialogue): read back, the twin counted as the interface's, so the background was painted with the sharp
   filter instead of MetalFX while the toast showed, each frame waiting for the GPU (with `--filter sharp` the pictures
   differ only by the read-back's 16-bit rounding). A Z-buffer Lock doesn't even read memory: its Unlock paints every
   depth. The game doesn't write the Z-buffer between that Unlock and the shadow pass (`shadow_texture_upload`
   `f_0040d150`), so the pass takes the depths the Unlock painted without reading them again (pictures the same as
-  reading them, battle and walk). Inside the rectangles `sprite_shadow_draw` was called for in that Lock (hooked: its
-  frame moved 3 rows down, the only pixels it writes) and those the port darkens itself (the tooltip's box,
-  `pictures::darken`), a written pixel that is exactly such a darkening of what memory held is painted as black with
-  alpha over the twin, darkening the GPU's picture (`shadow_alpha`). Painted as a
-  colour, it showed the background without the 3D and the GPU's shadows: bright pixels under the item over characters
-  and in dark places. Tested everywhere, any interface colour that happened to equal such a darkening of memory's
-  background (often dark over dark) let the GPU's picture through: specks in the level-up screen over fire. A colour
-  drawn over the shadow's rectangle that happens to equal one is still taken as shadow. Check: carry an item over the
-  party and compare the strip under it with `--no-skip-interface-lock` (`CompareBmp.py`); the level-up screen over a
-  bright 3D background shows no specks.
+  reading them, battle and walk).
 - **A GPU draw inside a colour Lock is painted over:** the Unlock paints every pixel memory changed since the Lock, and
   memory there came from the twin read back with the last frame's draw, then the game drew its screen over it. The game
   makes no such draw, but the inventory screen calls `tooltip_draw` with the render target locked, so the port's toast

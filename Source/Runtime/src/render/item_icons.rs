@@ -35,7 +35,7 @@ pub const SHADOW_DOWN: i32 = 3;
 
 /// On: Direct3D on Metal draws the port's look, with `detailed-item-icons` or the model's icons.
 fn enabled() -> bool {
-    (crate::state().detailed_item_icons || crate::render::upscale_model::draws(Kind::ItemIcons)) && crate::state().direct3d && !crate::render::original_look::live()
+    (crate::state().detailed_item_icons || crate::render::upscale_model::draws(Kind::ItemIcons)) && crate::render::original_look::port_drawn()
 }
 
 /// Whether frames of these sizes (width, height) are an item's: no other two-frame set the game

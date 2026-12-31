@@ -619,7 +619,7 @@ pub fn install() {
             Flow::Done(())
         }),
         heroes::draw_portrait::replace(portrait::draw),
-        sprites::sprite_shadow_draw::replace(render::renderer::shadow_drawn),
+        sprites::sprite_shadow_draw::replace(render::pictures::shadow),
         bridge::effects::character_hit_blood::replace(blood::hit),
         bridge::effects::particle_hit_init::replace(blood::init),
         bridge::effects::particles_draw::replace(blood::draw),

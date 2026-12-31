@@ -34,8 +34,8 @@
 //!                      refresh the frame waits for (game/motion/frame_time.rs)
 //!   --video-lookahead <n>  video pictures denoised together before and after each (0-6, default 3)
 //!   --no-span-patch    the Software Renderer's span fault as the original has it (span_patch.rs)
-//!   --no-skip-empty-locks, --no-skip-menu-border, --no-paint-changes-only, --no-skip-depth-lock,
-//!   --no-skip-interface-lock  the original's extra work for the picture, for comparing (empty_locks.rs)
+//!   --no-skip-empty-locks, --no-skip-menu-border, --no-paint-changes-only, --no-skip-depth-lock
+//!                      the original's extra work for the picture, for comparing (empty_locks.rs)
 //!   --check-interface-lock  reports any pixel written into the interface pass or the scaled panel
 //!                      left unread: a drawing the window doesn't draw (render/renderer.rs)
 //!   --no-repeat-paint  an unchanged background painted anew each frame, for comparing (render/renderer.rs)
@@ -602,14 +602,9 @@ pub struct State {
     /// --no-fluid-blood: a hit's blood as the original's few large drops, not the liquid of render/blood.rs.
     pub original_blood: bool,
     /// --no-skip-depth-lock: a Z-buffer Lock after the GPU drew depths reads them back (a
-    /// shrink, the CPU waits for the GPU), as does a colour Lock; not painting every depth at
+    /// shrink, the CPU waits for the GPU), not painting every depth at
     /// the Unlock instead (the game writes all of them, render/renderer.rs `lock`).
     pub original_depth_lock: bool,
-    /// --no-skip-interface-lock: the location's interface pass after the 3D reads the GPU's
-    /// picture back (a shrink, the CPU waits) before the game draws over it, instead of the game
-    /// writing into the background it drew before and the written pixels going over the twin
-    /// (render/renderer.rs `lock`, overlay).
-    pub original_interface_lock: bool,
     /// --no-crisp-text: the 3D fonts' letters with the game's own alpha, magnified as it is,
     /// not with sharp edges (text_edges.rs).
     pub original_text_edges: bool,
@@ -1581,7 +1576,6 @@ fn game() {
         incubus_self_immunity: on("--incubus-self-immunity"),
         original_shock_end: !on("--fading-shock"),
         original_depth_lock: flag("--no-skip-depth-lock"),
-        original_interface_lock: flag("--no-skip-interface-lock"),
         check_interface_lock: flag("--check-interface-lock"),
         shadow_texture: if on("--soft-shadows") { setting("--shadow-texture", render::shadows::resolution::parse) } else { render::shadows::resolution::ORIGINAL },
         shadow_penumbra: if on("--real-shadows") || on("--soft-shadows") { setting("--shadow-penumbra", render::shadows::penumbra::parse) } else { 0.0 },

@@ -35,6 +35,8 @@ use bridge::renderer::{
     PROJECTION_HEIGHT, PROJECTION_WIDTH,
 };
 use bridge::{Flow, caller};
+
+use crate::render::renderer::LockFor;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// `--no-skip-empty-locks`: every lock as the game makes it.
@@ -63,9 +65,7 @@ pub fn lock(_pointer: u32, _pitch: u32, _first_flag: u32, _second_flag: u32) -> 
                 if let Some(r) = crate::state().ddraw.metal.as_mut() {
                     match nothing {
                         true => r.menu_without_interface(),
-                        // Read as before where the window doesn't draw the interface.
-                        false if crate::render::pictures::interface_enabled() => r.next_lock_is_interface(),
-                        false => {}
+                        false => r.next_lock_is(LockFor::Interface),
                     }
                 }
                 nothing
@@ -74,19 +74,19 @@ pub fn lock(_pointer: u32, _pitch: u32, _first_flag: u32, _second_flag: u32) -> 
             LOCK_FOR_CONSOLE => {
                 let hidden = CONSOLE.get().is_none_or(|console| console.showing().get() == 0);
                 if let (false, Some(r)) = (hidden, crate::state().ddraw.metal.as_mut()) {
-                    r.next_lock_is_over();
+                    r.next_lock_is(LockFor::Over);
                 }
                 hidden
             }
             LOCK_FOR_LOCATION_INTERFACE => {
                 if let Some(r) = crate::state().ddraw.metal.as_mut() {
-                    r.next_lock_is_interface();
+                    r.next_lock_is(LockFor::Interface);
                 }
                 false
             }
             LOCK_FOR_INVENTORY | LOCK_FOR_CREDITS => {
                 if let Some(r) = crate::state().ddraw.metal.as_mut() {
-                    r.next_lock_is_screen();
+                    r.next_lock_is(LockFor::Screen);
                 }
                 false
             }
@@ -94,7 +94,7 @@ pub fn lock(_pointer: u32, _pitch: u32, _first_flag: u32, _second_flag: u32) -> 
             LOCK_FOR_LOCATION_BACKGROUND if crate::render::background_plane::skip_colour_lock() => true,
             LOCK_FOR_LOCATION_BACKGROUND => {
                 if let Some(r) = crate::state().ddraw.metal.as_mut() {
-                    r.next_lock_is_background();
+                    r.next_lock_is(LockFor::Background);
                 }
                 false
             }

@@ -110,7 +110,7 @@ thread_local! {
 /// On: the interface drawn by the window from the port's look, not `--no-detailed-enemy-pictures`.
 fn enabled() -> bool {
     let s = crate::state();
-    s.detailed_enemy_pictures && s.direct3d && !crate::render::original_look::live() && !crate::render::original_look::drawing()
+    s.detailed_enemy_pictures && crate::render::original_look::port_drawn()
 }
 
 /// While the game draws a character for its picture: its draws go to `record`, and no shadow, light or

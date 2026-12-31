@@ -164,8 +164,8 @@ scenery past what 4:3 shows; the interface keeps its 4:3 layout, scaled or centr
   `WideTurn.txt` with `--victory 1135` or `--game-over 1135` at 854: "Enemy Turn" stays in the middle.
 - **Game over** copies the screen after a 90-tick wait, during which the width can change; the copy is drawn centred
   (in full colour: `Direct3D.md`, "Full colour", "The game over's picture").
-  The copy goes into the interface pass and the texts over it in 3D, so with the interface on the GPU that pass is read
-  while the copy is up (`game_over_still`); unread, the live battle shows behind the texts. The game draws no cursor in
+  The copy goes into the interface pass and the texts over it in 3D, so unlike the rest of the interface it goes into
+  the twin at that pass's Unlock (`draw_still`); drawn by the window, it would cover the texts. The game draws no cursor in
   this mode, though the mouse's height picks the answer; the port adds the pointer (`--no-game-over-cursor`).
 - **Gaps:** the opening's caption (a 640-wide picture) starts at x 0; the dialogue's x-100 layout is not seen.
 

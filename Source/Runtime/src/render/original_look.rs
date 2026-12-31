@@ -149,6 +149,12 @@ pub fn drawing() -> bool {
     DRAWING.load(Relaxed)
 }
 
+/// Whether what is drawn now is the port's look with Direct3D on Metal, also F3's picture of it while
+/// the window shows one of the original's (`live`).
+pub fn port_drawn() -> bool {
+    crate::state().direct3d && !drawing()
+}
+
 /// The port's additions to the interface laid out as the original's while `draw` runs, then put
 /// back: the menu items we add, the item list's and the bag's order, the bag's cells, the heal
 /// button's shutter. (The state's switches are still the port's here: each checks its own.)
