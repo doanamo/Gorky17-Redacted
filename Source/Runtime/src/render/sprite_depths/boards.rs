@@ -9,7 +9,8 @@
 //! the boards. Whole, they lie as high as the walkway around them, in the map's depths themselves
 //! (`mend`), as the sprite isn't drawn until they break. As they fall, a picture's depths (`Boards::at_picture`) are the
 //! map's own again where they are gone, and a piece below the walkway's edge is as deep as something hanging from it. The depth
-//! eases from the pieces to what is around them: the mist would show their outline in the game's coarse pixels.
+//! eases from the pieces to what is around them: the pictures fade into each other, and with hard edges the next one's pieces
+//! would stand in the mist as dark shapes before they are seen.
 
 use std::sync::{Arc, Mutex};
 

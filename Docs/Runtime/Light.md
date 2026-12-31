@@ -231,8 +231,8 @@ background".
   - **Whole**, the boards have the walkway's depth in the map itself (the game draws the sprite only once they break): what
     is wood in the first picture and differs from the last. Colour alone isn't enough: their shadow on the concrete goes with them.
   - **Falling**, a piece is as deep as something hanging from the walkway's edge, or as Ovitz has fallen by then, else it
-    hides his feet. The depth eases from the pieces to what is around them, as the mist would show their outline in the
-    game's coarse pixels. Loaded with the boards broken, the map keeps its own depths.
+    hides his feet. The depth eases from the pieces to what is around them: the pictures fade into each other, and with
+    hard edges the next one's pieces stood in the mist as dark shapes before they were seen. Loaded with the boards broken, the map keeps its own depths.
 - **Check:** a save at the bridge with `--log-shadow`: the walkers' `ground` lines keep `off the line` under 0.006 and `scenery
   line` stays near slope 1. The extending bridge and the train: `--level 03_museum_observator --repair-items
   "400;scriptlet 03m_kladka"` and `--level 05_laboratory --repair-items "400;scriptlet 05l_ciuchcia"`; `sprite depths`

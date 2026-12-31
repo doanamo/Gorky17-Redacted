@@ -128,8 +128,13 @@ pub fn sprites() -> impl Iterator<Item = BackgroundSprite> {
 /// True when a background sprite writes depths of its own this frame: then the Z-buffer's Lock
 /// stays, for it.
 fn sprites_have_depths() -> bool {
-    let boards = |s: BackgroundSprite| Some(crate::render::sprite_depths::boards::are(s.sprites().get()?, [s.x().get()?.get(), s.y().get()?.get()]));
-    sprites().any(|s| s.depth_sprites().get().is_some_and(|set| set.frame_count().get() > 0) || boards(s) == Some(true))
+    sprites().any(has_depths)
+}
+
+/// Whether a background sprite has depths of its own: its depths' set, or made for it (the port's boards).
+fn has_depths(sprite: BackgroundSprite) -> bool {
+    let boards = || Some(crate::render::sprite_depths::boards::are(sprite.sprites().get()?, [sprite.x().get()?.get(), sprite.y().get()?.get()]));
+    sprite.depth_sprites().get().is_some_and(|set| set.frame_count().get() > 0) || boards() == Some(true)
 }
 
 /// Hook on `lock_depths`: location_frame's depth pass, with the plane's depths drawn instead of
@@ -180,11 +185,10 @@ pub fn draw_depths(camera: Camera) -> Flow {
 
 /// The background sprites that write depths this frame, as they show; None if one can't be had.
 fn placed_sprites() -> Option<Vec<PlacedSprite>> {
-    let with_depths = sprites().filter_map(|s| Some((s, s.depth_sprites().get().filter(|set| set.frame_count().get() > 0)?)));
-    with_depths.filter(|(s, _)| s.hidden().get() == 0).map(|(sprite, depth_set)| {
+    sprites().filter(|s| has_depths(*s) && s.hidden().get() == 0).map(|sprite| {
         let (set, index) = (sprite.sprites().get()?, sprite.frame().get()?.get());
         let at = [sprite.x().get()?.get(), sprite.y().get()?.get()];
-        let depths = crate::render::sprite_depths::depths(Some(set), Some(depth_set), index, at)?;
+        let depths = crate::render::sprite_depths::depths(Some(set), sprite.depth_sprites().get(), index, at)?;
         let frame = crate::platform::mac::cursor::guest_frame(set, index)?;
         let key = crate::render::pictures::plain(&frame).key;
         let (key, wide) = sprite_colours(&frame, key, at).map_or((key, None), |(key, wide)| (key, Some(wide)));
