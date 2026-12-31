@@ -2,7 +2,7 @@
 """Idle animations the scripts register that the character's model does not have.
 
 `character_pick_animation` picks one of them by weight; a name the model lacks starts nothing, so the
-animation before goes on to its end: a walk on the spot (Runtime/Motion.md, "Idle animations a model lacks").
+animation before goes on to its end: a walk on the spot (Runtime/Motion.md, "Steps on the spot after a walk").
 
 Reads (read only) every dat/<location>/other.dat of the game folder (`archive`, GameContent.py). An
 `.ani` file is a count and that many clips: name (length first), first and last frame, speed, and its

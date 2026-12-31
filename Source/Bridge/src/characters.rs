@@ -42,7 +42,9 @@ pub struct Character {
     /// animation started clears it).
     #[at(0x30dc)]
     walk_playing: u8,
-    /// Non-zero while an `ACTION_PLAY` animation plays: `character_pick_animation` leaves it alone.
+    /// Non-zero while an `ACTION_PLAY` animation plays, or the idle one the queued step 0xf picks
+    /// after a walk or an attack: `character_pick_animation` leaves it alone. Cleared as an
+    /// animation ends, not as another one starts.
     #[at(0x30de)]
     action_playing: u8,
     /// Its walk's speed (world units a tick, but for a scale that is 1), set as its walking
@@ -446,7 +448,7 @@ pub const ANIMATION_PICK_RAND: crate::Caller = crate::Caller(0x0042_301e);
 
 /// Thiscall on a character (name, backwards, how many times, silent): plays an animation of its
 /// model by name on the body and the animated attachments (`animation_player_set`), blended in
-/// over 9 ticks unless `at_once`; `ACTION_PLAY` calls it; hooked (guard_stance.rs).
+/// over 9 ticks unless `at_once`; `ACTION_PLAY` calls it; hooked (guard_stance.rs, missing_idles.rs).
 #[game_function(0x0042_30c0, thiscall, sure, hook = replace)]
 pub fn character_play_animation(this: Character, name: GameStr, backwards: u32, times: u32, silent: u32);
 

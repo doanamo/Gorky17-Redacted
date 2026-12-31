@@ -150,12 +150,15 @@ pub fn install() {
             Flow::Done(())
         }),
         // A hero on guard crouches down and stands up (guard_stance.rs); an idle animation the
-        // model lacks gives way to one it has (missing_idles.rs).
+        // model lacks gives way to one it has, and a turn's steps end with it (missing_idles.rs).
         bridge::characters::character_pick_animation::replace(|this| match guard_stance::pick(this) {
             Flow::RunOriginal => crate::game::motion::missing_idles::pick(this),
             done => done,
         }),
-        bridge::characters::character_play_animation::replace(guard_stance::play),
+        bridge::characters::character_play_animation::replace(|this, name, backwards, times, silent| {
+            crate::game::motion::missing_idles::play(this);
+            guard_stance::play(this, name, backwards, times, silent)
+        }),
         bridge::characters::walk_to_point::replace(|x, y, angle| Flow::Done(party_level::party_walk(x, y, angle))),
         bridge::script::test_actor_map_change::replace(|args| {
             party_level::change_tested(args);

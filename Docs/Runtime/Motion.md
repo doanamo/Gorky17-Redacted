@@ -313,8 +313,10 @@ own pose blending already is. Player view and switches: `Features.md`.
 - **Checking:** a replay with a `defend` line and `--guard-transitions --log-animations`: a line per change of a
   character's animation, with its set, its frames and whether it blends.
 
-## Idle animations a model lacks
-`missing_idles.rs`; off with `--no-fix-missing-idles`.
+## Steps on the spot after a walk
+`missing_idles.rs`; off with `--no-fix-missing-idles`. The original has two reasons for them.
+
+**Idle animations a model lacks**
 - **Original:** once a walk, an attack or a hit is over, and whenever an idle animation ends, `character_pick_animation`
   picks one of the idle animations the character's script registers (`RegisterIdleAnimation`: set, name, weight). A name
   that is no clip of the model starts nothing: the animation before goes on to its last frame and stays there, and each
@@ -329,6 +331,20 @@ own pose blending already is. Player view and switches: `Features.md`.
   so it ends its round of steps and stays in the last; the heroes' sets for kneeling and picking up hold a pose this way.
 - **Checking:** a replay with a Jet Elmer and `--fix-missing-idles --log-animations`: no `chod` (its walk) goes on to its
   last frame, 763, after the arrival.
+
+**A turn after a walk or an attack**
+- **Original:** the end of a walk or an attack queues a step (0xf) that picks an idle animation and marks it to be left
+  alone (`action_playing`), so that the end of the queue doesn't pick another. A turn behind it (back to a quarter turn
+  after an attack) of more than 0.1 radians plays the stepping animation over it, but the mark goes only as an animation
+  ends: no idle animation is picked after the turn, and the steps go on to their last frame, however short the turn was.
+- **Whose:** everyone with a stepping animation. It shows the most where the script gives the walk for it: the Guard,
+  who walks for 39 ticks after a turn of 2, the Squeaker and the Schizo. (The Guard's model has a turn, `obrA`, that no
+  script names.)
+- **Port:** the mark is taken off as a turn starts its steps, so the turn's end picks an idle animation, as it does for a
+  turn alone. Nothing but that pick reads the mark, and the battle's timing stays.
+- **Checking:** a replay of `03__museum_guard` with `--log-animations`, which also names the queued steps: no `chod` of the
+  Guard's goes on to its last frame, 694, with no step left (`steps []`). The heroes' `stepping` and
+  `g_stepping` still do now and then: their scripts register them as idle animations in a battle, too.
 
 ## The motion blur
 `render/motion_blur.rs`, `render/renderer/motion_blur.rs`, `motion_blur.metal`; off with `--no-object-motion-blur`.

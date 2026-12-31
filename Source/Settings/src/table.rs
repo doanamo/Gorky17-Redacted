@@ -1308,7 +1308,7 @@ pub const SETTINGS: &[Setting] = &[
         name: "fix-missing-idles",
         default: "true",
         kind: Kind::Switch,
-        description: "Characters stand still once they have arrived. Off: as the original, some, most often Jet Elmer, take a few more steps on the spot.",
+        description: "Characters stand still once they have arrived. Off: as the original, some, most often Jet Elmer and the Guard, take a few more steps on the spot.",
     },
     Setting {
         section: "Fixes",

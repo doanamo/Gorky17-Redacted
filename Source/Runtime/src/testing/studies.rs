@@ -550,7 +550,8 @@ thread_local! {
 
 /// `--log-animations`: after a character's tick, a line when its body has changed to another
 /// animation or started it again: its animation set, the old one and the frame it was at, the new
-/// one's frames and whether it blends in (`blend`).
+/// one's frames, whether it blends in (`blend`), the character's queued steps from the one it is
+/// at (`steps_ahead`), the angle it has and the one it turns to.
 pub fn log_animation(this: Character) {
     if !crate::state().log_animations {
         return;
@@ -565,8 +566,11 @@ pub fn log_animation(this: Character) {
     let text = |a: Option<Animation>| a.map_or("none".into(), |a| String::from_utf8_lossy(&a.name().to_bytes()).into_owned());
     let frames = now.0.map_or((0, 0), |a| (a.first_frame().get(), a.last_frame().get()));
     let blend = if player.blending().get() == bridge::models::BLEND_INTO_NEW { "blend" } else { "at once" };
+    let angle = this.angle().get().map_or(0.0, |angle| angle.get());
+    let steps: Vec<String> = crate::game::motion::walk_ease::steps_ahead(this).take(8).map(|step| format!("{:#x}", step.kind().get())).collect();
+    let step = format!("steps [{}] angle {angle:.2} to {:.2}", steps.join(" "), this.turn_target().get());
     eprintln!(
-        "gorky17: animation: tick {} {} set {}: {} at {frame} of {last} -> {} {}-{} {blend}",
+        "gorky17: animation: tick {} {} set {}: {} at {frame} of {last} -> {} {}-{} {blend}, {step}",
         bridge::program::TICKS.get(),
         this.object().name_text(),
         this.animation_names().get(),

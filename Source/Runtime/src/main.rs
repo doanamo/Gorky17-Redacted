@@ -366,8 +366,9 @@ pub struct State {
     /// half at each).
     pub double_hits: bool,
     /// --no-fix-missing-idles: a character whose script names an idle animation its model lacks
-    /// goes on with the animation before, as the original (missing_idles.rs; Jet Elmer walks on
-    /// the spot where it has arrived).
+    /// goes on with the animation before, and the steps of a turn after a walk or an attack go on
+    /// to their end, as the original (missing_idles.rs; Jet Elmer and the Guard walk on the spot
+    /// where they have arrived).
     pub missing_idles: bool,
     /// --no-fix-claw-lift: a character held up by the Cutter Pill or the Hornet rises and falls
     /// on a fixed ramp of ticks, as the original, not with the claw (claw_lift.rs).
