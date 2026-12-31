@@ -1121,15 +1121,17 @@ static FADE: Mutex<Option<(FadePicture, f32)>> = Mutex::new(None);
 
 /// Draws `picture` over the next frame shown, `alpha` opaque: one of the original's looks in the
 /// middle 640 of a wide frame with black beside it, as the switch between the port's look and the
-/// original's fades (render/original_look.rs), or a whole frame over it all.
+/// original's fades (render/original_look.rs), over the wider frame behind a narrow one too
+/// (`Behind`), or a whole frame over it all.
 pub fn set_fade(picture: FadePicture, alpha: f32) {
     *FADE.lock().unwrap() = Some((picture, alpha));
 }
 
-/// The whole frame faded over the last one `submit_texture` handed over, for `save_shown`.
-static SHOWN_FADE: Mutex<Option<(SharedTexture, f32)>> = Mutex::new(None);
+/// The texture faded over the last one `submit_texture` handed over, for `save_shown`, with its frame
+/// number and columns as in `Fade` (not the Software Renderer's picture, which has no texture).
+static SHOWN_FADE: Mutex<Option<(SharedTexture, u64, Option<usize>, f32)>> = Mutex::new(None);
 
-/// Whether the last frame shown has a whole frame fading over it (`FadePicture::Frame`).
+/// Whether the last frame shown has a texture fading over it (`SHOWN_FADE`).
 pub fn shown_fade_waiting() -> bool {
     SHOWN_FADE.lock().unwrap().is_some()
 }
@@ -1163,7 +1165,8 @@ pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: 
     *SHOWN_LAYER.lock().unwrap() = layer.as_ref().map(|l| Layer { pixels: if crate::game::menus::comparison_shots::keep_shown_layers() { l.pixels.clone() } else { Vec::new() }, letters: l.letters.clone(), ..*l });
     let fade = FADE.lock().unwrap().take();
     *SHOWN_FADE.lock().unwrap() = match &fade {
-        Some((FadePicture::Frame(t), alpha)) => Some((SharedTexture(t.0.clone()), *alpha)),
+        Some((FadePicture::Frame(t), alpha)) => Some((SharedTexture(t.0.clone()), 0, None, *alpha)),
+        Some((FadePicture::Texture(t, n, of), alpha)) => Some((SharedTexture(t.0.clone()), *n, Some(*of), *alpha)),
         _ => None,
     };
     *FRAME.lock().unwrap() = Some((Frame::Texture(SharedTexture(texture), frame, columns, layer, interface, letters, behind), fade, dark(), holding()));
@@ -1231,11 +1234,11 @@ pub fn save_picture_window(path: &std::path::Path, picture: &[u16], width: usize
 /// PNG at `path`. `columns`: the frame's. `interface`: the frame's interface layer, if it
 /// has one. Drawn with a GPU side of its own on the calling thread.
 /// `letters`: the frame's letters drawn again (render/fonts.rs). The frame's panel layer, if it
-/// had one (`SHOWN_LAYER`), goes over it as in the window, with the frame fading over it
+/// had one (`SHOWN_LAYER`), goes over it as in the window, with the picture fading over it
 /// (`SHOWN_FADE`), and it is as dark (`set_dark`).
 pub fn save_shown(path: &std::path::Path, texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, interface: Option<&[u32]>, letters: Option<&Shown>, width: usize, height: usize) {
     let fade = SHOWN_FADE.lock().unwrap();
-    let fade = fade.as_ref().map(|(t, alpha)| (*alpha, Some((&*t.0, 0, None))));
+    let fade = fade.as_ref().map(|(t, n, of, alpha)| (*alpha, Some((&*t.0, *n, *of))));
     if let Err(e) = render_shown_with(texture, columns, interface, letters, shown_layer(), fade, dark(), width, height).and_then(|bgra| save_png_bgra(path, &bgra, width, height).map_err(|e| e.to_string())) {
         eprintln!("gorky17: warning: can't save {}: {e}", path.display());
     }
@@ -1896,10 +1899,15 @@ impl Gpu {
             // The picture over it all (`set_fade`): the original's in the middle 640 / the frame's
             // width, black beside it, or a whole frame. In the picture's rectangle again: the letters are drawn
             // over the whole target, and after them the fade stretched the original's picture
-            // across a full screen wider than 4:3.
+            // across a full screen wider than 4:3. The original's covers the wider frame behind too:
+            // over the inventory's 640 alone, the location beside it went black in one frame at the end.
             let (picture, of) = texture.map_or((&*self.fade_texture, Some(crate::game::widescreen::WIDEST as usize)), |(t, _, of)| (t, of));
             let narrow = crate::game::widescreen::NARROW as f32;
-            let (share, used) = of.map_or((1.0, 1.0), |of| (narrow / columns.width as f32, narrow / of as f32));
+            let ((x, y, w, h), across) = match &behind {
+                Some((b, place)) if of.is_some() => (*place, b.columns.width),
+                _ => ((x, y, w, h), columns.width),
+            };
+            let (share, used) = of.map_or((1.0, 1.0), |of| (narrow / across as f32, narrow / of as f32));
             let params = [alpha, share, (h as f32 / picture.height() as f32).floor().max(1.0), used];
             encoder.setViewport(MTLViewport { originX: x as f64, originY: y as f64, width: w as f64, height: h as f64, znear: 0.0, zfar: 1.0 });
             encoder.setRenderPipelineState(&self.fade);

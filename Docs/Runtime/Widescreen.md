@@ -135,6 +135,8 @@ scenery past what 4:3 shows; the interface keeps its 4:3 layout, scaled or centr
   party's following, enemies and the battle. Idle animations' rand calls are no part of a battle replay's.
 - **The location's zoom and camera are left alone:** `draw_screen` gives the camera its scale back after the inventory
   with its place clamped, for a 640 view, which moved it on a map zoomed to fit (seen after closing too).
+- **F1's fade** goes over the location behind too, black beside the original's 640 picture as on the location
+  (`display::set_fade`). `--save-screens`' `_shown` pictures have the fade to and from the hardware look.
 - **Notes of another screen are dropped** at its first Unlock (`Target::noted_on`), whatever pixels it writes: by pixels
   alone, letters of the stats popup half under the inventory's right edge stayed, with the neural upscaler on.
 - **Check:** `INPUT=Source/Verify/Inputs/WideStatsInventory.txt Source/Verify/Repro/ReproBattle.sh --background

@@ -9,7 +9,8 @@
 //! was not given. The game's *screen* number (`program::CURRENT_SCREEN`) says where it is: **3 is
 //! both the main menu and the in-game menu** (Escape: resume, load, save, options, exit), so the
 //! cursor is free there: the window can be moved, resized, left, and the menu's own entries are
-//! all inside it anyway. 0 is the start-up before the first menu. Everything else (the game, loading) holds it.
+//! all inside it anyway. 0 is the start-up before the first menu. **2 is the inventory**, where no edge
+//! scrolls anything: free too, over the location beside it. Everything else (the game, loading) holds it.
 //! Leaving the window with Cmd+Tab (or any focus change) releases it at once; so does Mission Control
 //! (`mission_control_showing`), which does not change the window's focus.
 //!
@@ -50,9 +51,14 @@ pub const INSET: f64 = 6.0;
 /// A rectangle in points: left, top, width, height.
 type Rect = (f64, f64, f64, f64);
 
+/// Whether the game's screen is a menu, or the start-up before the first.
+fn menu(screen: u32) -> bool {
+    screen == bridge::program::SCREEN_MENU || screen == START_SCREEN
+}
+
 /// Whether the game's screen is one where the cursor is held.
 pub fn holds_on_screen(screen: u32) -> bool {
-    screen != bridge::program::SCREEN_MENU && screen != START_SCREEN
+    !menu(screen) && screen != bridge::program::SCREEN_INVENTORY
 }
 
 /// Whether the cursor is being held now (the game wants it, the trap is on).
@@ -62,9 +68,9 @@ pub fn holding() -> bool {
 
 /// Flip (ddraw.rs, the game thread): the game's screen may have changed.
 pub fn game_frame() {
-    let holds = holds_on_screen(bridge::program::CURRENT_SCREEN.get());
-    WANTED.store(holds, Ordering::Relaxed);
-    crate::platform::mac::vsync::set_menu(!holds); // the menus (and the start-up) draw at most 60 a second
+    let screen = bridge::program::CURRENT_SCREEN.get();
+    WANTED.store(holds_on_screen(screen), Ordering::Relaxed);
+    crate::platform::mac::vsync::set_menu(menu(screen)); // the menus (and the start-up) draw at most 60 a second
 }
 
 /// The display the window is on refreshes at this rate (millihertz; None or 0: not known, 60 Hz).
@@ -265,7 +271,8 @@ mod tests {
         assert!(!holds_on_screen(3), "main menu and in-game menu");
         assert!(!holds_on_screen(0), "start-up");
         assert!(holds_on_screen(1), "the game");
-        assert!(holds_on_screen(2) && holds_on_screen(6), "loading");
+        assert!(!holds_on_screen(2), "the inventory");
+        assert!(holds_on_screen(6), "loading");
     }
 
     #[test]

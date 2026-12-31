@@ -37,7 +37,8 @@
 - **Platform:** winit has no confine mode on macOS and a window gets no mouse events once the mouse is outside, so the
   position is polled and warped back once per refresh; without `CGSetLocalEventsSuppressionInterval(0)` the Mac ignores
   the mouse briefly after each warp. On the very edge row the Mac shows its own arrow, hence the inset.
-- **Not held** in the main/Escape menu (one screen) or at start-up. Unverified: which screen the videos run under.
+- **Not held** in the main/Escape menu (one screen), at start-up, or in the inventory, where no edge scrolls: over the
+  location beside it the game's mouse is at the nearest edge of the 640 frame. Unverified: which screen the videos run under.
 
 ## The loading spinner
 - **The game drops the spinner before the loading is over:** `change_location` flips two black frames after it, then come
