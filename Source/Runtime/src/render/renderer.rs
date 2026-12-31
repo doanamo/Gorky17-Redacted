@@ -73,6 +73,7 @@ mod depth_of_field;
 mod materials;
 mod models;
 mod motion_blur;
+pub mod placed_sprites;
 pub mod smaa;
 pub use apart::{Apart, ApartDraw, ApartLight};
 
@@ -678,6 +679,8 @@ struct BackgroundMap {
     /// edges' soft form with the depth on the other side (the ground mist's scaling up).
     fine_depths: Option<Texture>,
     fine_edges: Option<Texture>,
+    /// The animated scenery's depths put into these and `depths`' texture (renderer/placed_sprites.rs).
+    placed: placed_sprites::Placed,
     /// How many of `finer`'s depths (partly.rs, `Part`) are copied into these two.
     taken: usize,
 }
@@ -722,6 +725,8 @@ struct PlaneDepths {
     clip: [i32; 4],
     /// The Z-buffer surface the objects may write into (its Lock was not skipped).
     locked: Option<u32>,
+    /// What the objects write in that Lock is in the map's depths already (renderer/placed_sprites.rs): its Unlock paints nothing.
+    placed: bool,
     /// The objects' depths (0..1, negative where none), cols() × 480, once painted.
     objects: Option<Buffer>,
     /// Bumped whenever the scenery's depths may differ (`scenery_values`' version).
@@ -784,6 +789,7 @@ pub struct Renderer {
     /// The background's depths upscaled and their edges cut along its upscaled colours
     /// (`make_background_map`).
     depth_upscale: Cutter,
+    place_sprite: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
     targets: Vec<Target>,
     depth: Texture,
     /// The depth twin has been filled from guest memory (or cleared) at least once.
@@ -1115,6 +1121,7 @@ pub struct Shaders {
     scorch: Sampled,
     plane_scenery: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
     depth_upscale: Cutter,
+    place_sprite: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
     paint_depth: Sampled,
     shrink: Pipeline,
     shrink_color: Pipeline,
@@ -1214,6 +1221,7 @@ impl Shaders {
             device.newComputePipelineStateWithFunction_error(&*function(&library, name)?).map_err(|e| format!("no pipeline {name}: {e}"))
         };
         let depth_upscale = Cutter::new(kernel)?;
+        let place_sprite = kernel("place_sprite")?;
         let paint_depth = sampled("vertex_full", "fragment_paint_depth", MTLColorWriteMask::None)?;
         let shrink = pipeline("vertex_full", "fragment_shrink", &[MTLPixelFormat::BGRA8Unorm, MTLPixelFormat::RG32Float], None, MTLColorWriteMask::All)?;
         let shrink_color = pipeline("vertex_full", "fragment_shrink_color", &[MTLPixelFormat::BGRA8Unorm], None, MTLColorWriteMask::All)?;
@@ -1291,7 +1299,7 @@ impl Shaders {
                 pipelines.insert(key, Sampled::new(samples, |n| blend_pipeline(device, &library, n, plain, key))?);
             }
         }
-        Ok(Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_depth_edges, plane_sprite, scorch, plane_scenery, depth_upscale, paint_depth, shrink, shrink_color, sixteen_bit, carry, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light })
+        Ok(Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_depth_edges, plane_sprite, scorch, plane_scenery, depth_upscale, place_sprite, paint_depth, shrink, shrink_color, sixteen_bit, carry, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light })
     }
 }
 
@@ -1321,7 +1329,7 @@ impl Renderer {
     /// `asked`: whether affine, the multisampling and the filter (`Renderer::asked`).
     fn make(asked: (bool, u32, Filter), fixed_scale: Option<f32>, plain: bool, shaders: Shaders) -> Result<Renderer, String> {
         let (affine, _, filter) = asked;
-        let Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_depth_edges, plane_sprite, scorch, plane_scenery, depth_upscale, paint_depth, shrink, shrink_color, sixteen_bit, carry, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light } = shaders;
+        let Shaders { samples, pipelines, library, clear_pipelines, paint, paint_upscaled, plane, plane_depth, plane_depth_edges, plane_sprite, scorch, plane_scenery, depth_upscale, place_sprite, paint_depth, shrink, shrink_color, sixteen_bit, carry, crisp, stretch, stretch_upscaled, shadow, shadow_light, shadow_light_low, outline, outline_added, light_upscale, apply_light } = shaders;
         let metal = crate::platform::mac::display::metal()?;
         let (device, queue) = (metal.device.clone(), metal.queue.clone());
         let size = match fixed_scale {
@@ -1358,6 +1366,7 @@ impl Renderer {
             plane_sprite_scalers: HashMap::new(),
             plane_scenery,
             depth_upscale,
+            place_sprite,
             targets: Vec::new(),
             depth,
             depth_ready: false,
@@ -3689,11 +3698,17 @@ impl Renderer {
             map.taken += parts.len();
             return;
         };
+        let (depths, edges) = (depths.clone(), edges.clone());
+        // A sprite there is taken out first, and put back over the new ones (`place_sprites`).
+        if map.placed.meets(parts.iter().map(|p| p.rect)) {
+            self.take_out_sprites();
+        }
+        let Some(map) = self.background_map.as_mut() else { return };
         let Some(commands) = self.queue.commandBuffer() else { return };
         let Some(blit) = commands.blitCommandEncoder() else { return };
         for part in &parts {
             let [x, y, width, height] = part.rect;
-            for (from, to) in [(&part.cut.depths, depths), (&part.cut.edges, edges)] {
+            for (from, to) in [(&part.cut.depths, &depths), (&part.cut.edges, &edges)] {
                 // SAFETY: the part's textures have its rectangle's size, which lies in the map's: they are as large as the model's picture
                 // (`make_background_map`), and have the same formats.
                 unsafe {
@@ -3833,11 +3848,13 @@ impl Renderer {
     /// map's depth picture into the depth twin as the blit would write it (nearest, the game's
     /// values), in `view` inside `clip`. `locked`: in the Z-buffer's Lock (the background
     /// sprites write their depths after it): its memory is filled with `PLANE_DEPTH_FILL`, so the
-    /// Unlock paints exactly theirs over the plane's, as they overwrite the blit's. Until the next
+    /// Unlock paints exactly theirs over the plane's, as they overwrite the blit's. Not when they could be put into the map's
+    /// (`sprites`: all that write any now, None if one can't be; renderer/placed_sprites.rs). Until the next
     /// frame's depths, the shadow pass and the CPU's readers take the scenery's depths from the
     /// map and those (`scenery_values`, `scenery_depth`), not from guest memory.
-    pub fn plane_depths(&mut self, target: Mem, depth: Mem, view: View, clip: [i32; 4], locked: bool) -> bool {
+    pub fn plane_depths(&mut self, target: Mem, depth: Mem, view: View, clip: [i32; 4], locked: bool, sprites: Option<&[placed_sprites::PlacedSprite]>) -> bool {
         self.take_finer_depths();
+        let placed = self.place_sprites(sprites.unwrap_or_default()) && sprites.is_some();
         let Some(map) = self.background_map.as_ref().and_then(|m| m.fine_depths.clone().or_else(|| m.depths.as_ref().map(|d| d.0.clone()))) else { return false };
         let Some(params) = self.plane_params(view, clip) else { return false };
         if locked {
@@ -3855,9 +3872,9 @@ impl Renderer {
         if self.depth_shift != shift {
             self.depth_shift = shift;
         }
-        let same = self.plane_depth_state.as_ref().is_some_and(|p| p.view == view && p.clip == clip && p.objects.is_none() && !locked);
+        let same = self.plane_depth_state.as_ref().is_some_and(|p| p.view == view && p.clip == clip && p.objects.is_none() && (!locked || placed));
         self.plane_versions += (!same) as u64;
-        self.plane_depth_state = Some(PlaneDepths { view, clip, locked: locked.then_some(depth.surface), objects: None, version: self.plane_versions, params });
+        self.plane_depth_state = Some(PlaneDepths { view, clip, locked: locked.then_some(depth.surface), placed, objects: None, version: self.plane_versions, params });
         // The background's colours follow (`plane_colours`), over the same pixels.
         let covered = self.plane_covers(&params);
         let encoder = self.open_pass(target, Some(depth), Covers { colours: covered, depths: covered });
@@ -4155,7 +4172,7 @@ impl Renderer {
         let game = depths.as_ref().map(|d| d.0.clone());
         let finer = if asked { finer::ask_map(scenery_pictures::map_name(), Source { picture: values.clone(), size, part: None }, game) } else { None };
         let depths = depths.map(|(game, d)| (game.depths.clone(), d));
-        Some(BackgroundMap { key, size, twins: self.size, texture, scale, finer, is_finer, there: None, depths, fine_depths, fine_edges, taken: 0 })
+        Some(BackgroundMap { key, size, twins: self.size, texture, scale, finer, is_finer, there: None, depths, fine_depths, fine_edges, placed: Default::default(), taken: 0 })
     }
 
     /// Lock of a surface. The Z-buffer and a screen are kept as guest memory holds them, for `unlock`;
@@ -4503,7 +4520,8 @@ impl Renderer {
     /// its shrink memory held last frame's depths, so "unchanged" says nothing: every depth.
     fn unlock_depths(&mut self, surface: Mem, target: Mem, before: &[u16], after: &[u16]) {
         let repaint = std::mem::take(&mut self.depth_repaint);
-        if after == before && !repaint {
+        let placed = self.plane_depth_state.as_mut().is_some_and(|p| p.locked == Some(surface.surface) && std::mem::take(&mut p.placed));
+        if (after == before || placed) && !repaint {
             return;
         }
         // An empty picture at the Lock (not read): every pixel counts as changed.

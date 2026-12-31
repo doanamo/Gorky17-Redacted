@@ -35,7 +35,9 @@ pub const SURFACE: u16 = 440;
 /// need the colours `RADIUS` further on: together a square (`SQUARE`), so one can be cut once those around it are there.
 const VOTES: usize = 6;
 const SIDES: usize = 2;
-const _: () = assert!(VOTES + SIDES + RADIUS <= SQUARE);
+/// How far from a depth that changes the cut may change, and how far around it looks (game pixels).
+pub const REACH: usize = VOTES + SIDES + RADIUS;
+const _: () = assert!(REACH <= SQUARE);
 
 /// The side of the rectangles the whole map is cut in (fine pixels): the votes of all of it at once would take more memory
 /// than all the results.

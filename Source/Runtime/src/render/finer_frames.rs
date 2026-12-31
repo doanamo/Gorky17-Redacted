@@ -43,6 +43,17 @@ pub struct Map<'a> {
     pub colours: &'a Arc<Vec<u32>>,
 }
 
+/// The finer picture of `sprite`'s frame `number`, once it shows more than the usual one.
+pub fn shown(sprite: (BackgroundSprite, SpriteSet), number: u32) -> Option<Texture> {
+    let all = ALL.lock().unwrap_or_else(|e| e.into_inner());
+    let f = all.get(&sprite)?;
+    let (since, kept) = f.whole?;
+    if finer::weight(since, kept) < 0.5 {
+        return None;
+    }
+    Some(f.asked.get(number as usize)?.as_ref()?.now()?.0.clone())
+}
+
 /// The finer pictures of `sprite`'s frames `numbers` (now and before), drawn with their corner at `at`, and their weight.
 /// `frame`: the size and the colours of a frame by its number (None: empty). `map_ready`: the map's own is shown there.
 pub fn textures(sprite: (BackgroundSprite, SpriteSet), numbers: [u32; 2], at: [i32; 2], map: Map, map_ready: bool, frame: impl Fn(u32) -> Option<((usize, usize), Arc<Vec<u32>>)>) -> Option<([Texture; 2], f32)> {

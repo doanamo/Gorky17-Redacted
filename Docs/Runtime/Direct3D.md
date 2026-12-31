@@ -142,8 +142,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   steps these animations far slower than the port draws (the port's water: a new picture every third frame of a
   deterministic run), so with `smooth-scenery-animation` each new picture fades in over the last one, premultiplied and
   in one pass, over as many draws as the last one lasted (counted per sprite and sprite set, so the deterministic runs
-  stay the same): a frame later than the game's, which a looping animation never shows. Their depths are still written,
-  and the Z-buffer's Unlock paints only those over the plane's depths. The picture's memory is filled with one colour
+  stay the same): a frame later than the game's, which a looping animation never shows. Their depths are still written into memory for the CPU's readers. The picture's memory is filled with one colour
   (`PLANE_FILL`). Memory holds no background then; every Lock that needs the picture
   reads the twin back (it is marked as lagging). The scenery's depths for the shadow pass are made on the GPU from the
   depth map and the sprites' painted depths (`plane_scenery`), and the shadows' feet calibration reads them from the
@@ -195,8 +194,17 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   the edge MetalFX drew (the observatory's telescope at frame 1200 of `--level 03_museum_observator`; the Trabant
   battle's boulders, and a battle tile beside a pipe ends along its own edge instead of the pipe's steps). The shadow
   pass tells characters from scenery by the same fine depths (`fine_scenery`: the fine map where the plane drew, the
-  game pixel's where a sprite wrote its own); its scenery depths, its feet calibration and the sprites' depths stay at
+  game pixel's where a sprite's own were painted); its scenery depths and its feet calibration stay at
   the game's resolution.
+- **The animated scenery's depths are cut the same way** (`renderer/placed_sprites.rs`): its frame's depths are laid over the
+  map's and its picture over the map's picture, and the map is cut again there, 16 game pixels beyond what changed. So
+  everything that reads the map's fine depths has its edges too; painted into the depth twin by the Unlock, they were
+  steps of a game pixel in the mist and the light (the observatory's bridge). What the frame covers is kept and put
+  back when the sprite goes or the queue's cut arrives there. A moving sprite's next picture cuts only where its depths differ
+  from the last one's: the laboratory's train, 705×385, would take the GPU several frames' time whole. The queue
+  cuts along the game's depths without sprites, so the renderer has a copy of its own to lay them on. The Unlock paints
+  a sprite's depths only if its picture can't be had. Check: `--dump-scenery-depths` (`…-sprite…-placed`), and `--log-bridge`
+  for the parts cut (`background sprites' depths`), with the moving bridge and train of `Light.md`, "Animated scenery".
 - **Fine detail** (`scenery_detail.rs`, `scenery-detail`): MetalFX sharpens edges but makes no texture, so from about 3×
   rough surfaces look soft. A noise in map coordinates is multiplied into the upscaled map once, after the depths are cut
   along its clean colours, and into the background sprites' frames at their map point, so the water doesn't stand out;
@@ -387,11 +395,9 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   `--level 01_port --skip-dialogues --save-screens DIR --screens-from 900 --screens-every 300 --quit-after-frames 1500 --metal-scale 3`
   against the same with `--no-upscale-whole-map`, `CompareBmp.py`; `--log-bridge` prints the map's upscale
   (`background map`) and shows only the interface's Lock in a battle without sprites.
-- **Limits:** a big map's upscale is held whole (`04_city` at 3×: about 180 MB, its fine depths 90 MB more). The
-  sprites' depths are not upscaled. A sprite's frame is upscaled on its own, so where its opaque edge meets the scenery
+- **Limits:** a big map's upscale is held whole (`04_city` at 3×: about 180 MB, its fine depths 90 MB more). A sprite's frame is upscaled on its own, so where its opaque edge meets the scenery
   the two are blended along the frame's upscaled outline rather than upscaled together (the port's water: no seam seen
-  at 3×). A sprite depth of exactly the fill's
-  value is not painted.
+  at 3×).
 
 ## Textures through MetalFX
 - **Measured:** characters' skins land near one texel per screen pixel at 3.5×; the logo, fonts, flare glow and some

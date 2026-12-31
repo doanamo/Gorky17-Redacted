@@ -92,9 +92,9 @@ Effect: `Features.md`; costs: `Performance.md`, "The shadow pass".
   a step or so. Where they lie within 1 unit of it (fading out to 2.5), the shadow falls on the characters' ground itself;
   walls, crates and lower floors keep their painted depth.
 - **On animated scenery** the shadows need its depths right: "Animated scenery" below.
-- **Scenery or character?** The twin's depth against the scenery's says it (`before_scenery`). Where a background sprite's
-  depths are the map's own (the floor around the observatory's bridge), the twin has the map's coarse depth and not the
-  upscaled one: either is scenery, or the steps in the floor get a body's lighter shadow, as rows of light dots.
+- **Scenery or character?** The twin's depth against the scenery's says it (`before_scenery`): so the
+  twin must have the very depths the shader looks up, the upscaled ones also under animated scenery, or the steps in a
+  floor get a body's lighter shadow, as rows of light dots.
 - **Second-depth mapping:** only faces turned away from the light go into the map, so bodies don't shade themselves from
   their own far side while heads, shoulders and other characters still cast.
 - **Casters out of the view:** the game draws a model only while its pose's box is in the view (`box_in_view`), but

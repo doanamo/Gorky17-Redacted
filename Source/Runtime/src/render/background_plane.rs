@@ -17,7 +17,7 @@
 //! frames are drawn over the plane upscaled as the map (`draw_sprites`). The depth Lock is
 //! skipped too unless a background sprite has depths of its own (.spz): then its blit is
 //! skipped, and the sprites' depths, written into memory filled with a value they are told apart
-//! from, are painted over the plane's at the Unlock.
+//! from, are painted over the plane's at the Unlock, unless they were put into the map's (renderer/placed_sprites.rs).
 //! The scenery's depths the shadow pass and its feet calibration read come from the map then
 //! (`Renderer::scenery_values`, `scenery_depth`). F1's original look, the Software Renderer,
 //! `--no-skip-empty-locks` and, while zoomed, `--no-sharp-zoom` keep the game's blits. So do the other filters and
@@ -38,6 +38,7 @@ use bridge::{Flow, GameStr};
 
 use crate::render::deband;
 use crate::render::full_colour::JpegTables;
+use crate::render::renderer::placed_sprites::PlacedSprite;
 use crate::render::renderer::{fill_picture, widen565, Mem, Renderer, PLANE_DEPTH_FILL};
 use crate::render::upscale_model::Kind;
 use crate::render::upscale_model::tiles::Source;
@@ -146,7 +147,7 @@ pub fn lock_depths(_pointer: u32, _pitch: u32, _flag: u32) -> Flow<bool> {
     if sprites_have_depths() {
         return Flow::RunOriginal;
     }
-    if renderer.plane_depths(t, z, f.view, f.clip, false) {
+    if renderer.plane_depths(t, z, f.view, f.clip, false, Some(&[])) {
         Flow::Done(false)
     } else {
         renderer.plane_off();
@@ -163,7 +164,7 @@ pub fn draw_depths(camera: Camera) -> Flow {
     if !renderer.is_locked(z) {
         return Flow::RunOriginal;
     }
-    if renderer.plane_depths(t, z, f.view, f.clip, true) {
+    if renderer.plane_depths(t, z, f.view, f.clip, true, placed_sprites().as_deref()) {
         if let Some(buffer) = camera.target().get().filter(|_| camera.drawing_zoomed().get()) {
             fill_picture(buffer.address(), camera.pitch().get(), PLANE_DEPTH_FILL);
         }
@@ -174,6 +175,20 @@ pub fn draw_depths(camera: Camera) -> Flow {
         renderer.plane_off();
         Flow::RunOriginal
     }
+}
+
+/// The background sprites that write depths this frame, as they show; None if one can't be had.
+fn placed_sprites() -> Option<Vec<PlacedSprite>> {
+    let with_depths = sprites().filter_map(|s| Some((s, s.depth_sprites().get().filter(|set| set.frame_count().get() > 0)?)));
+    with_depths.filter(|(s, _)| s.hidden().get() == 0).map(|(sprite, depth_set)| {
+        let (set, index) = (sprite.sprites().get()?, sprite.frame().get()?.get());
+        let at = [sprite.x().get()?.get(), sprite.y().get()?.get()];
+        let depths = crate::render::sprite_depths::depths(Some(set), depth_set, index, at)?;
+        let frame = crate::platform::mac::cursor::guest_frame(set, index)?;
+        let key = crate::render::pictures::plain(&frame).key;
+        let (key, wide) = sprite_colours(&frame, key, at).map_or((key, None), |(key, wide)| (key, Some(wide)));
+        Some(PlacedSprite { frame, key, at, wide, finer: crate::render::finer_frames::shown((sprite, set), index), depths })
+    }).collect()
 }
 
 /// empty_locks.rs, at location_frame's colour Lock: true when the Lock is skipped because the

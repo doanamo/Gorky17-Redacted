@@ -479,6 +479,20 @@ fragment float4 fragment_plane_sprite(Plain in [[stage_in]], constant PlaneSprit
     return o;
 }
 
+// The colours of a rectangle of the map, its corner at map point `from`, `scale` pixels to a map pixel, with a background sprite's
+// frame laid over them as `fragment_plane_sprite` does (renderer/placed_sprites.rs). `under`: a picture of the map from
+// `under_at` on, `under_size` large, of any resolution.
+struct PlaceSprite { float2 from; float2 under_at; float2 under_size; float2 at; float2 size; float scale; float unused; };
+kernel void place_sprite(texture2d<float> under [[texture(0)]], texture2d<float> colour [[texture(1)]], texture2d<float> shape [[texture(2)]],
+                         texture2d<float, access::write> out [[texture(3)]], constant PlaceSprite &p [[buffer(0)]], uint2 g [[thread_position_in_grid]]) {
+    constexpr sampler linear(filter::linear, address::clamp_to_edge);
+    float2 at = p.from + (float2(g) + 0.5) / p.scale;
+    float3 c = under.sample(linear, (at - p.under_at) / p.under_size).rgb;
+    float2 uv = (at - p.at) / p.size;
+    if (all(uv >= 0.0) && all(uv < 1.0)) c = mix(c, colour.sample(linear, uv).rgb, shape.sample(linear, uv).r);
+    out.write(float4(c, 1.0), g);
+}
+
 // The hardware zoom (ddraw.rs, Blt): the rectangle `rect` (x1, y1, x2, y2 in game pixels,
 // fractions allowed) of a 640x480 picture stretched over the whole twin, with the same filters
 // as the painting. The picture's pixels outside the rectangle repeat its edge (`stretch`).
@@ -954,12 +968,10 @@ static bool before_scenery(float2 g, float d, const device float *scenery, textu
     float zs = scenery[gp.y * GAME_COLS + gp.x];
     if (fine_scenery) {
         // The scenery's depth as the depth twin got it from the upscaled map (`fragment_plane_depth`,
-        // edges cut along the colours), unless a background sprite wrote its own here (the
+        // edges cut along the colours), unless a background sprite's own were painted here (the
         // scenery's game-pixel depth is then not the map's).
         float2 at = map_point(plane, g);
         if (all(g >= plane.clip_from) && all(g < plane.clip_to) && on_map(plane, at) && abs(zs - low_depth(low, plane, gp)) < 1e-6) {
-            // A sprite whose depths are the map's there (the floor around the observatory's bridge) wrote them as they are.
-            if (abs(d - zs) < 1e-6) return false;
             float2 scale = float2(fine.get_width(), fine.get_height()) / plane.map_size;
             zs = fine.read(min(uint2(max(at, 0.0) * scale), uint2(fine.get_width() - 1, fine.get_height() - 1))).r;
         }
