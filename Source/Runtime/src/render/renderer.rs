@@ -4156,6 +4156,14 @@ impl Renderer {
         self.committed("background map", &commands);
         // The depths as they are: 16-bit values the shaders read nearest, as the blit copies them;
         // and upscaled as the colours, guided by them (`recut_depths`), for the depth twin.
+        let depths = depths.map(|d| {
+            let since = std::time::Instant::now();
+            let moved = if scale > 1 { crate::render::scenery_hulls::moved(&d, values, w) } else { d };
+            if self.log {
+                eprintln!("bridge: the depths' surfaces moved to the painting's in {:.1?}", since.elapsed());
+            }
+            moved
+        });
         let depths = depths.and_then(|d| Some((std::sync::Arc::new(GameDepths::new(&self.device, &self.depth_upscale, size, &d)?), d)));
         let commands = self.queue.commandBuffer()?;
         let cut = depths.as_ref().filter(|_| scale > 1).and_then(|(game, _)| game.whole(&self.device, &commands, &output, scale));

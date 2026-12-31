@@ -161,6 +161,16 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   10 pixels below the metal, the bracket's holes much smaller), so at a high scale characters were cut by edges that
   weren't the scenery's. Picking among the 2×2 nearest game pixels by colour moves an edge by one game pixel at most:
   not enough.
+- **First the hull's edges are moved to the painting's** (`scenery_hulls.rs`), at the game's resolution and by up to 8 pixels. Such
+  a hull may be whole pixels off with its holes as well: the railing on the observatory's platform has its depth on the
+  bare floor beside the rail, and holes on the rail. Votes by colour can't mend that, as the floor beside the rail looks like the
+  floor through the holes. So surfaces are told apart by the way between them: a pixel belongs to the one whose middle is
+  nearest, an edge in the colours being a long way, and gaps of up to four pixels don't part a surface. What lies right behind a moved edge and
+  has its colour takes its depth.
+  - **Only on clear evidence:** the colours need an edge at the new place and hardly one at the old. Without that, struts and cables at
+    `01_port` went and walls frayed: among beams, planks and rubble there are edges everywhere.
+  - **Limits:** a thin post may lose a short piece where its colours are those behind it (the scaffold of `01_port`), and a moved edge may end in a step where
+    the evidence does (the far edge of the ground in `01__port_bulldozer`).
 - **The depths upscaled and cut again along the colours** (`scenery_depths.rs`; `recut_layers`, `recut_votes`, `recut_depths`,
   `recut_edges`): around each game pixel, within 8, the depths are sorted into up to four layers, one for each surface
   whatever its slope (`recut_layers`). With one layer a fine pixel takes the bilinear blend of its 2×2 nearest game pixels:
@@ -179,7 +189,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     blended, else that of the layer's game pixels nearest.
   - **Check after a change** with `--dump-scenery-depths FOLDER` (`depth_study.rs`: the edges drawn over the colours, the game's own
     beside them): the ladder of `01_port_silos` (its shaded edges as dark as what is behind them), the observatory's telescope
-    (a hull far off its picture, thin spokes and wires), and the quay and bushes of `01_port` (many surfaces close together), each with and without the neural upscaler.
+    (a hull far off its picture, thin spokes and wires) and its platform's railing, and the quay and bushes of `01_port` (many surfaces close together), each with and without the neural upscaler.
   - **Not the upscaler's model on the depths themselves** (not tried): what is wrong with them is where the edges lie, which only the colours
     tell; and a blend of two depths is a surface between them.
 - **The edges' soft form is kept beside the depths** (`fine_edges`): how much of what is around a fine pixel lies on

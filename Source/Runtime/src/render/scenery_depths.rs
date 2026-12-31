@@ -233,24 +233,24 @@ impl Room {
 
 /// For each depth, in rows of `w`, whether those within `RADIUS` differ by more than a surface: 255 or 0.
 fn near_edges(depths: &[u16], w: usize) -> Vec<u8> {
-    let (lowest, highest) = (around(depths, w, u16::min), around(depths, w, u16::max));
+    let (lowest, highest) = (around(depths, w, RADIUS, u16::min), around(depths, w, RADIUS, u16::max));
     lowest.into_iter().zip(highest).map(|(lo, hi)| if hi - lo > SURFACE { 255 } else { 0 }).collect()
 }
 
-/// What `pick` takes of the depths within `RADIUS` of each, across first, then down. Generic, not given a pointer to `pick`: so it is
+/// What `pick` takes of the depths within `radius` of each, across first, then down. Generic, not given a pointer to `pick`: so it is
 /// done many at a time.
-fn around(depths: &[u16], w: usize, pick: impl Fn(u16, u16) -> u16 + Copy) -> Vec<u16> {
+pub fn around(depths: &[u16], w: usize, radius: usize, pick: impl Fn(u16, u16) -> u16 + Copy) -> Vec<u16> {
     let h = depths.len() / w;
     let mut across = depths.to_vec();
     for (out, row) in across.chunks_exact_mut(w).zip(depths.chunks_exact(w)) {
-        for d in 1..=RADIUS.min(w - 1) {
+        for d in 1..=radius.min(w - 1) {
             out[d..].iter_mut().zip(row).for_each(|(o, v)| *o = pick(*o, *v));
             out.iter_mut().zip(&row[d..]).for_each(|(o, v)| *o = pick(*o, *v));
         }
     }
     let mut out = across.clone();
     for (y, out) in out.chunks_exact_mut(w).enumerate() {
-        for near in y.saturating_sub(RADIUS)..(y + RADIUS + 1).min(h) {
+        for near in y.saturating_sub(radius)..(y + radius + 1).min(h) {
             out.iter_mut().zip(&across[near * w..]).for_each(|(o, v)| *o = pick(*o, *v));
         }
     }
