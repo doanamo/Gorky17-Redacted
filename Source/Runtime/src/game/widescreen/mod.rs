@@ -1440,9 +1440,9 @@ fn draw_scaled(original: impl FnOnce()) {
     let row = |y: u32| room.bytes((y * pitch) as i32);
     // The rows that land in the frame: from 480 − 480 × pw / w down.
     let top = HEIGHT - HEIGHT * pw / w;
-    // Its letters and portraits drawn again over the layer (render/fonts.rs, portraits.rs). With
-    // the interface on the GPU that is all of it (render/pictures.rs): its picture is left unread,
-    // and filled only for --check-interface-lock to find anything written all the same.
+    // With Direct3D all of it is noted for the window (render/pictures.rs): its picture is left
+    // unread, and filled only for --check-interface-lock to find anything written all the same.
+    // The Software Renderer's goes to the window as a layer of pixels.
     let unread = crate::render::fonts::panel_begin(room, pitch);
     let check = crate::state().check_interface_lock;
     for y in (top..HEIGHT).filter(|_| !unread || check) {

@@ -36,7 +36,6 @@
 //!   --no-span-patch    the Software Renderer's span fault as the original has it (span_patch.rs)
 //!   --no-skip-empty-locks, --no-skip-menu-border, --no-paint-changes-only, --no-skip-depth-lock,
 //!   --no-skip-interface-lock  the original's extra work for the picture, for comparing (empty_locks.rs)
-//!   --no-gpu-interface  the interface painted sharp with the interface pass, for comparing (render/pictures.rs)
 //!   --check-interface-lock  reports any pixel written into the interface pass or the scaled panel
 //!                      left unread: a drawing the window doesn't draw (render/renderer.rs)
 //!   --no-repeat-paint  an unchanged background painted anew each frame, for comparing (render/renderer.rs)
@@ -620,9 +619,8 @@ pub struct State {
     /// --no-smooth-fonts: the pixel fonts' letters magnified as the game drew them, not drawn
     /// again in matching fonts at the window's resolution (render/fonts.rs).
     pub original_fonts: bool,
-    /// --no-upscale-interface: the interface painted with the sharp filter, not upscaled by
-    /// MetalFX (the screens that are all interface, renderer.rs, and the interface drawn on the
-    /// GPU, render/pictures.rs).
+    /// --no-upscale-interface: the interface drawn as crisp blocks, the game's pixels, not
+    /// upscaled by MetalFX (render/pictures.rs).
     pub upscale_interface: bool,
     /// --no-upscale-cursor: the Mac's cursor shows the game's cursor pixels enlarged sharply, not
     /// drawn anew (render/cursors.rs).
@@ -641,10 +639,6 @@ pub struct State {
     pub detailed_enemy_pictures: bool,
     /// --dump-enemy-pictures FOLDER: each such picture saved there as it is made.
     pub dump_enemy_pictures: Option<std::path::PathBuf>,
-    /// --no-gpu-interface: the interface's sprites (but the portraits) painted sharp with the
-    /// rest of the interface pass, the pass's picture read at its Unlock, not noted and drawn
-    /// again on the GPU from frames upscaled once with the pass left unread (render/pictures.rs).
-    pub gpu_interface: bool,
     /// --check-interface-lock: the interface pass and the scaled panel left unread are read all
     /// the same, and each pixel written into them (a drawing not noted, which the window doesn't
     /// draw) is reported with the pixels' count and rectangle (render/renderer.rs, widescreen.rs).
@@ -1588,7 +1582,6 @@ fn game() {
         original_shock_end: !on("--fading-shock"),
         original_depth_lock: flag("--no-skip-depth-lock"),
         original_interface_lock: flag("--no-skip-interface-lock"),
-        gpu_interface: !flag("--no-gpu-interface"),
         check_interface_lock: flag("--check-interface-lock"),
         shadow_texture: if on("--soft-shadows") { setting("--shadow-texture", render::shadows::resolution::parse) } else { render::shadows::resolution::ORIGINAL },
         shadow_penumbra: if on("--real-shadows") || on("--soft-shadows") { setting("--shadow-penumbra", render::shadows::penumbra::parse) } else { 0.0 },

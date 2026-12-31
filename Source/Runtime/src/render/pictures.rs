@@ -1,5 +1,5 @@
-//! The interface drawn again on the GPU (Direct3D on Metal, `upscale-interface`;
-//! `--no-gpu-interface` for the interface painted and upscaled whole): what the game draws into
+//! The interface drawn on the GPU (Direct3D on Metal), whether upscaled (`upscale-interface`) or as crisp
+//! blocks: what the game draws into
 //! the interface's Locks (renderer.rs `interface_blind`: the location's pass over the 3D picture, the
 //! inventory, the credits, the load and save menus' slot, the console) or into a wide frame's scaled panel (fonts.rs `panel_unread`) is noted, not written, and
 //! neither picture is read. The window draws the notes over the frame in the game's order, each
@@ -31,11 +31,10 @@ use std::sync::{Arc, LazyLock, Mutex};
 use crate::platform::mac::cursor::{Frame, guest_frame};
 use crate::render::upscale_model::Kind;
 
-/// On: the upscaled interface or the model's, Direct3D on Metal drawing the port's look, not `--no-gpu-interface`,
-/// nor while the game over screen paints its still under its texts (`game_over_still`).
+/// On: Direct3D on Metal drawing the port's look, but not while the game over screen paints its still under its texts (`game_over_still`).
 pub(crate) fn interface_enabled() -> bool {
     let s = crate::state();
-    (s.upscale_interface || crate::render::upscale_model::draws(Kind::Interface)) && s.gpu_interface && s.direct3d && !crate::render::original_look::live() && !crate::game::widescreen::game_over_still()
+    s.direct3d && !crate::render::original_look::live() && !crate::game::widescreen::game_over_still()
 }
 
 /// Whether the picture drawn into now, the scaled panel's own (`panel`) or an interface Lock's,

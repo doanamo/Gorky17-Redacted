@@ -7,8 +7,7 @@
 //! **Here** each frame of the inventory in full screen first draws the location once more, as wide
 //! as the screen, into a picture of its own (`draw`; render/renderer.rs, `begin_behind`), which the
 //! window shows behind the inventory's 640 frame (`display::Behind`) without the interface: that is
-//! only noted there (render/pictures.rs), so with an interface that is painted
-//! (`--no-gpu-interface`) the bars stay. The inventory itself is drawn as ever, and its mouse is
+//! only noted there (render/pictures.rs). The inventory itself is drawn as ever, and its mouse is
 //! its own.
 //!
 //! **What moves:** all that goes by the clock (light, mist, fire, dust). Of the location's tick only
@@ -63,7 +62,6 @@ pub fn draw(between_ticks: impl FnOnce(&dyn Fn())) {
     // The panel's layer and what else was noted belong to no frame shown.
     crate::platform::mac::display::clear_layer();
     crate::render::fonts::drop_drawn();
-    crate::render::portraits::drop_drawn();
     crate::render::pictures::drop_drawn();
 }
 

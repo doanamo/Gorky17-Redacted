@@ -124,7 +124,7 @@ impl Renderer {
         let Ok(Some(twin)) = self.twin_copy(surface) else { return };
         let (w, h) = ((twin.width() * width).div_ceil(cols()), twin.height());
         let columns = crate::platform::mac::display::Columns { width, of: cols() };
-        let made = crate::platform::mac::display::render_shown_with(&twin, columns, None, Some(&letters), layer, None, 0.0, w, h).and_then(|bgra| {
+        let made = crate::platform::mac::display::render_shown_with(&twin, columns, Some(&letters), layer, None, 0.0, w, h).and_then(|bgra| {
             let texels: Vec<u32> = bgra.chunks_exact(4).map(|p| u32::from_le_bytes([p[0], p[1], p[2], 0xff])).collect();
             let picture = shared_texture(&self.device, w, h, MTLTextureUsage::ShaderRead)?;
             replace(&picture, w, h, &texels);

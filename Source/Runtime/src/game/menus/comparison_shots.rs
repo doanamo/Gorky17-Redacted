@@ -63,7 +63,7 @@ pub fn key(code: KeyCode, pressed: bool, repeat: bool) -> bool {
 
 /// Before a frame is drawn (ui_mouse.rs): F1's switch of the look, and F2's and F3's keys taken
 /// up for this frame. A key pressed while the frame is drawn waits for the next one: the
-/// frame's interface and panel layers are kept for the pictures at its Flip
+/// frame's panel layer is kept for the pictures at its Flip
 /// (`keep_shown_layers`), which a key pressed after it would miss.
 pub fn before_draw() {
     if SINGLE_PRESSED.swap(false, Ordering::Relaxed) {
@@ -90,7 +90,7 @@ pub fn pending() -> bool {
     requested() || SINGLE.load(Ordering::Relaxed)
 }
 
-/// Whether the frame being flipped keeps its interface and panel layers for a picture of it
+/// Whether the frame being flipped keeps its panel layer's pixels for a picture of it
 /// (render/renderer.rs, display.rs): `--save-screens`, or F2 or F3 waiting.
 pub fn keep_shown_layers() -> bool {
     crate::state().save_screens.is_some() || pending()

@@ -1,8 +1,7 @@
 """Counts, per frame of a --log-bridge log, the writes into the twins (Direct3D draws, clears
-and Locks) made after the frame's last Unlock (the location's interface pass): a layer drawn
-over the finished picture (render scale, render/renderer.rs `interface_layer`) would sit over these
-instead of under them. Renderer::draw, clear, stretch and every other colour Lock drop the
-layer for the frame, so this counts the frames that show the twin's own copy of the interface.
+and Locks) made after the frame's last Unlock (the location's interface pass): the interface is
+drawn by the window over the finished twin, so what is drawn into it that late would lie under it
+(but for light, render/renderer.rs `light_pass`).
 (stretch writes no log line and is not counted here.)
 
 Usage: python3 -I Tools/Analysis/Scripts/CountDrawsAfterUnlock.py LOG

@@ -256,16 +256,12 @@
   font (status label, quick save) are lower case: that font has no capital letters (a test checks it). Only the English
   and Polish texts have been seen in their release.
 
-## Render scale and the interface layer
+## Render scale and the window's layers
 - **Render scale** (`render/scale.rs`): the twins (MetalFX, shadows, 3D) can be smaller than the window and are upscaled
   at the end. Costs: `Performance.md`, "Render scale".
-- **Interface layer** (with `--no-upscale-interface`): pixels the game writes in the interface pass are also drawn at
-  output size, so text stays sharp under a render scale; any later write into the twin that frame falls back to the
-  twin's copy to keep order. Unverified: a fade between locations. Compare: `CompareWideInterfaceLock.sh`.
 - **Layer textures are never rewritten while a recorded frame may still read them** (`display.rs`, `LayerTextures`): the
   window's command buffer for a Direct3D frame waits on the game's queue and can run after the next frame's layers are
-  uploaded. With one texture that frame showed the next frame's interface over its own picture, which held the interface
-  where it was a frame before: a carried item and its text left a faint trail at fast mouse moves, in full screen only.
+  uploaded. With one texture that frame showed the next frame's layer over its own picture, in full screen only.
   `--save-screens` composes each frame on the spot and never showed it; check on screen.
 
 ## Sharp edges for the 3D text
@@ -298,14 +294,11 @@
   (+1, +1, RGB 10,10,10) then the text, both through `glyph_blit` (`f_00434d10`), advancing by the width less 1;
   `<black>`-style tags switch colours. Separate from them: three digit and letter sprites in fonts.spr (`01_inv`,
   `02_HP`, `03_sejf`, drawn by `draw_sprite_frame`) and the 3D fonts (`3d_menu`, `3d_msg`, previous section).
-- **Method** (`render/fonts.rs`): the hook on `glyph_blit` notes each letter of a font with a replacement (cell, clip,
-  code, colour, the pixels it writes and what was under them), in the locked picture's pixels. At the twin's Unlock,
-  letters whose pixels still show their colour are taken out of the picture the twin is painted from (their pixels get
-  back what was under them), so neither the twin nor the interface layer has them; guest memory keeps them as drawn. A
-  letter something drew over stays a pixel letter. The twin keeps its letters until its next interface pass (drawn
-  afresh over each 3D frame), a colour clear, a fade's frame, a write over most of its pixels or the twins being made
-  anew; the frame shown carries them, and the window draws them in the order the game drew them among the pictures
-  (`pictures::next_order`; each run of letters between two pictures in one draw), over the interface and panel layers,
+- **Method** (`render/fonts.rs`): in a picture left unread ("The interface drawn on the GPU") the hook on `glyph_blit`
+  notes each letter of a font with a replacement (cell, clip, code, colour) instead of drawing it. The twin keeps its
+  letters until its next interface pass (drawn afresh over each 3D frame), a colour clear, a fade's frame, a write over
+  most of its pixels or the twins being made anew; the frame shown carries them, and the window draws them in the order
+  the game drew them among the pictures (`pictures::next_order`; each run of letters between two pictures in one draw),
   under the F1 fade, from an atlas rasterized by `ab_glyph` at the window's scale: the baseline on the pixel letter's,
   the size between those matching its capitals and its x-height, as wide as the pixel font runs (`width_ratio`: its
   advances over the replacement's for A-Z and a-z, Jura about 0.8 of its own width for the dialogue font, about 1 for
@@ -332,17 +325,10 @@
   every letter of every language's captions).
 - **Interfaces centred in a wide frame** (widescreen.rs, `Target::narrow`: the side popups, the inventory and the other
   640 screens) are drawn with LOCKED_PIXELS moved within the picture; letters are placed by the picture's own start
-  (`picture_start`), or they landed a shift to the left, failed the intact check and stayed pixel letters.
+  (`picture_start`), or they landed a shift to the left.
 - **The scaled panel** (widescreen.rs, `draw_scaled`: a wide frame's panel, drawn into a picture of its own and shown as
-  the window's panel layer): its letters are noted apart while the game draws it (`panel_begin`, `panel_end`), taken out
-  of that picture before it is scaled onto the frame and into the layer, and drawn by the window over the layer at its
-  scale, bottom edges together. `--save-screens`' `_shown` draws the last frame's layer too.
-- **Kept letters partly covered:** a later Lock that writes over part of a kept letter (a tooltip's icon over a stack
-  count's edge) leaves it drawn whole over what covers it; only one most of whose pixels are written again goes (erased,
-  covered or drawn anew), since the twin no longer has its pixel letter. A letter drawn again within 4 game pixels of a
-  kept one with the same font, character and colour has moved, and the kept one goes too: the credits scroll a pixel a
-  frame and redraw only their rows, so most of a kept letter's pixels lay under its moved copy and its edge showed below
-  it.
+  the window's panel layer): its letters are noted apart while the game draws it (`panel_begin`, `panel_end`) and drawn
+  by the window at the panel's scale, bottom edges together. `--save-screens`' `_shown` draws the last frame's layer too.
 - **The sprite fonts** (fonts.spr: `01_inv` small green letters and digits, `02_HP` thin teal digits ~25 px, `03_sejf`
   italic segment digits; each letter a rectangle of one frame with its advance and baseline row, drawn by
   `sprite_font_draw` `f_0047a6e0` through `draw_sprite_frame`): the hook notes the pixels the letter changed in its
@@ -353,8 +339,7 @@
   the top left, the side facing the light about 1.15 times the middle's brightness and the far side about 0.75, by the
   slope of the coverage blurred over a stroke's width; the atlas holds those shades, the letter's colour tints them).
   Its own shapes smoothed stayed blurred (linear filtering, a softened outline) or blocky (Scale2x colours), and Jura's
-  thin zero has a dot. The intact check compares each pixel with what the letter wrote there (a sprite letter writes its
-  shades, a text letter its colour). `03_sejf` keeps its look. Checking: `ReproBattle.sh --level-up 1150` at frame 1500.
+  thin zero has a dot. `03_sejf` keeps its look. Checking: `ReproBattle.sh --level-up 1150` at frame 1500.
 - **The captions** (`render/caption.rs`): "gdzieś w Rosji, 25 września 2008" under the opening cinematic and "gdzieś w
   Polsce, 14 sierpnia 2009" on arrival in the port are no text but pictures, frames 0 and 1 of `intro.spr` (each release
   has its own): 640×40 opaque black strips with teal typewriter letters (capitals 11 px on row 16's baseline, x-height
@@ -367,17 +352,16 @@
   `text_localization.txt` (`caption_russia`, `caption_poland`: our translations), the colour the brightest that at least
   16 of the picture's pixels have (the English release's letters have a dark glow whose colours are far more frequent,
   the Polish one's a few brighter stray pixels), darkened by the fade (the window's letters are drawn over the quad).
-  The port's go to this renderer, each with its cell of the strip as ink, so it is kept and dropped as a pixel letter
-  is; the cinematic's frames are pictures, not the Direct3D path's, so the video layer draws its letters itself
+  The port's go to this renderer as the game's letters do; the cinematic's frames are pictures, not the Direct3D path's, so the video layer draws its letters itself
   (display.rs, `draw_video`) where it draws the frame's rows under the video. Checking: a new game with
   `--widescreen-width 854 --no-wide-menu --metal-scale 3 --save-screens DIR --screens-from 300 --screens-every 300`
   (input: `100 move 320 222`, `200 click left`), its `_shown` picture; with `--skip-intro-videos` instead of
   `--skip-videos`, the `window_` pictures from 800 for the cinematic.
-- **Limits:** `03_sejf` is not replaced. Letters drawn into no twin stay pixel letters, and so does a code the release's
+- **Limits:** `03_sejf` is not replaced. Letters drawn into a picture that is read stay pixel letters, and so does a code the release's
   code page doesn't map (`Texts::character`). `--save-screens` shows them only in `_shown` pictures (`--metal-scale`).
   Checking:
   `INPUT=Source/Verify/Inputs/WideDialogueResize.txt Source/Verify/Repro/ReproBattle.sh --background --deterministic --quit-after-frames 770 --metal-scale 3 --save-screens DIR --screens-from 760`,
-  against `--no-smooth-fonts`' `_full`; add `--render-scale 960p` for the interface layer;
+  against `--no-smooth-fonts`' `_full`;
   `INPUT=Source/Verify/Inputs/InventoryBadges.txt` at frame 255 for the inventory, the stack counts and a tooltip,
   `InventoryCount.txt` at 340 for the count dialog.
 
@@ -385,9 +369,8 @@
 - **The window draws it**, on every screen, from pictures upscaled once ("The interface drawn on the GPU"): a
   whole-picture MetalFX over the 3D scene would upscale the shrunk 3D picture a second time (softer, and a second
   upscale a frame). A picture painted whole that is no interface (a loading picture) goes through MetalFX as the
-  background does (`paint_filter`). Where the pass is painted instead (`--no-gpu-interface`,
-  `--no-upscale-interface` without the neural upscaler's interface, the original look) it is sharp, and at a render scale its pixels also go to the window as a
-  layer at the window's resolution (`interface_layer`).
+  background does (`paint_filter`). Where the pass is
+  painted instead (the original look, the Software Renderer) it is sharp.
 - **The neural upscaler** (`neural-upscaled-interface`) makes every sprite of common's sprite.dat finer but the letters, the
   captions, and the cursors and status icons, which are drawn anew ("The cursor", "The status icons"): its picture takes MetalFX's place in the sprite's look. With `--no-upscale-interface` the window draws the interface all the same, as crisp blocks but for what the model has made. The menu's own background is left out, as the menu's 3D lies over it. Made apart, the panel's pieces still join without a seam.
 - **MetalFX unavailable:** sharp, as the other filters.
@@ -402,20 +385,9 @@
   the inventory's hero panel as well;
   the bars over a hero who has acted are another sprite (inventory.spr frame 3) drawn over the portrait in the same
   Lock.
-- **Method** (`render/portraits.rs`): as the letters (previous section): the hook notes each portrait with its cell's
-  pixels before and after, the twin's Unlock (or the scaled panel's end) takes it out of the picture the twin and the
-  layers get, and the window draws it again over the interface, in its place among the letters and pictures. In a
-  picture left unread a portrait is noted whole, as every sprite there (next section). Unlike a letter, which is kept or
-  dropped whole, a portrait keeps a mask: only the cell's pixels still showing what it left are drawn again, so the
-  bars, a tooltip or another portrait drawn over it stay on top; a later Lock's writes take their pixels out of the
-  mask. Letters and portraits are taken out together, the last drawn first (`strip_all`): a letter over a portrait must
-  give back the portrait's pixels before the portrait looks for them, or it leaves holes.
-- **A picture that hides all under it stays in the twin** (`hides_all`: the inventory's background, noted with the
-  neural upscaler on). What was under it is the frame before, so taken out it left that frame's location and tooltip in
-  the twin, which showed at the edges of whatever is drawn over the background and isn't noted: the tooltip's box, the
-  large item's shadow, the bars. For the same reason whether a kept letter was written over is told from guest memory,
-  before anything is taken out (`Shown::unlock`): from the picture after, an old tooltip's letters seemed untouched, and
-  showed through the new one's box.
+- **Method** (`render/portraits.rs`): the hook notes each portrait whole, as every sprite of the interface, with a look
+  of its own; the window draws it in its place among the letters and pictures, so the bars, a tooltip or another
+  portrait drawn after it lie on top.
 - **The upscale:** once per frame picture (by its pixels) and size drawn, MetalFX straight to the whole window pixels
   the portrait covers, drawn onto them one to one, on the window's queue (a fixed 4× resampled to the window's scale was
   visibly softer, most at 2×, where the mipmaps blend; MetalFX takes 8× as well); the transparent pixels take their
@@ -468,11 +440,7 @@
 - **The shadow** (`sprite_shadow_draw`, called by `fit_sprite_in_rect` after `draw_portrait` drew the icon) darkens the
   pixels beside the shape, 3 rows of the frame down to 3 below it: to 1/2 where the shape moved 1 right and down covers
   them, 5/8 for 2, 3/4 for 3. The window draws it from the large picture's shape, or it would show the icon's outline
-  beside another one; in a picture that is read it is noted and taken out as the icon is.
-- **An icon moved in the inventory** (dragged) leaves specks behind where its picture is read: the pixels of its old
-  place that happen to equal the new picture's count as not written over. The inventory draws its opaque 640×480
-  background first each time it draws, so that drops every portrait and icon kept or noted before it
-  (`portraits::covered`).
+  beside another one.
 - **Checking:** `InventoryBadges.txt` (frames 240 and 300, the item list at 1200), `InventoryDrag.txt` (340) and, at 854
   with `--no-wide-menu`, `WideInventoryBadges.txt`, with ReproBattle.sh, `--metal-scale 4 --save-screens`, against
   `--no-detailed-item-icons`; `--repair-items "180;weapon cw_axe.s Sullivan"` adds an item to look at.
@@ -517,7 +485,7 @@
   without fighting; any battle replay played to its end shows the summary, against `--no-detailed-enemy-pictures`.
 
 ## The interface drawn on the GPU
-- **What** (`render/pictures.rs`, with `upscale-interface`; `--no-gpu-interface` paints the interface pass sharp): the
+- **What** (`render/pictures.rs`): with Direct3D and the port's look the
   interface's Locks and a wide frame's scaled panel are left unread (renderer.rs, `interface_blind`; but for the game
   over screen's still, `Widescreen.md`). Told apart by where they are taken (`empty_locks.rs`): the location's interface
   pass (dialogues, popups and the battle's panel are drawn in it) and the load and save menus' slot lie over a 3D
@@ -573,14 +541,14 @@
   noted (`fonts::panel_unread`) and nothing filled, scaled onto the frame, copied or scanned. The window gets its
   pictures and letters and no layer pixels, and draws them at the panel's scale at the panel's place in the game's
   drawing order (`Layer::order`, taken after the popups it covers): over all the pass drew before it, the popups
-  included, and under the cursor and tooltips drawn after, with no holes. With `--no-gpu-interface` its picture is read
-  as "Drawing over the panel layer" in `Runtime/Widescreen.md` says.
+  included, and under the cursor and tooltips drawn after, with no holes. The Software Renderer's is pixels
+  ("Drawing over the panel layer" in `Runtime/Widescreen.md`).
 - **Saved pictures:** memory lacks the interface, so every picture kept of a frame is the window's drawing of it, made
   offscreen once (display.rs, `render_shown`): F2 and F3 at 2160 lines high in the frame's own aspect ratio (no black
   bars; the twin is upscaled as the window upscales it, so the detail is the twin's, the window's
   resolution), as wide as the frame was flipped (the active width is back at 640 when they are taken, after
   `draw_screen`), with the Mac's cursor drawn over it at the mouse point the frame was drawn with (the window shows it
-  over the frame, so the frame lacks it), and with the interface and panel layers that frame's Flip kept for them (the
+  over the frame, so the frame lacks it), and with the interface and the panel layer that frame's Flip kept for them (the
   keys are taken up before the frame is drawn: a key pressed after its Flip would find them gone); a battle replay's
   `picture.bmp` and a save's `N.wide.bmp` at the game's size (renderer.rs `shown_picture`: drawn at the whole multiple
   of the game's size nearest the twin's, blocks averaged), letters included. The save's 213×160 thumbnail is made from
@@ -588,7 +556,7 @@
   the game's every-third-pixel read of the screen: the game keeps it in a buffer of its own (0x55d3a0, rows of 426
   bytes) and its surfaces only point at their pixels (`surface_wrap` copies the pixel format, not the pixels), so the
   hook writes the buffer and makes both surfaces as the original does. The menu and a save then read it as the game's
-  own. With no GPU frame (the Software Renderer, the original look, `--no-gpu-interface`) memory holds the whole
+  own. With no GPU frame (the Software Renderer, the original look) memory holds the whole
   interface and the game's shrink runs. The game allows no save in battle, so a thumbnail reaches a save only out of
   battle.
 - **Screen copies and fades:** the game's copies of the screen (`screen_copy` and the two for fades) read a frame whose
@@ -598,8 +566,7 @@
   one's), so the copy holds the panel and the fade darkens it with the rest. A fade's frame (`fade_draw`) writes the
   whole picture from such a copy, so its Lock drops the twin's letters and pictures: nothing in memory tells that they
   were drawn over, and the two flipped twins keep different ones. Any other read Unlock drops each letter and picture of
-  the pass most of whose rectangle the game wrote (fonts.rs, `Shown::unlock`; they have no pixels of their own to
-  compare), and all of them on another screen than the pass's. The menu takes no Lock once no slot is shown, so there
+  the pass most of whose rectangle the game wrote (fonts.rs, `Shown::unlock`), and all of them on another screen than the pass's. The menu takes no Lock once no slot is shown, so there
   the skipped one drops them (`menu_without_interface`).
 - **Checking:** `--check-interface-lock` reads both pictures all the same (the panel's filled first) and reports any
   pixel written into them: a drawing not noted, which the window would leave out. `CompareGpuInterface.sh` runs battle

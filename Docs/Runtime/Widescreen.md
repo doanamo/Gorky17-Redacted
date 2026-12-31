@@ -128,8 +128,7 @@ scenery past what 4:3 shows; the interface keeps its 4:3 layout, scaled or centr
   the location once more as wide as the screen, and the window shows that behind the 640 frame (`behind_inventory.rs`,
   `display::Behind`). Both go into the back surface, so each has a twin and a picture in memory of its own
   (`renderer/behind.rs`): a twin is painted by comparing it with the memory that goes with it.
-- **No interface in it,** only because the window draws that itself (`render/pictures.rs`): with the interface painted
-  into the frame (`--no-gpu-interface`, no upscaled interface) the bars stay black.
+- **No interface in it,** as the window draws that itself (`render/pictures.rs`).
 - **What moves:** clock-driven effects by themselves; of the location's tick only looping scenery's frames (.ba, without
   its scripts' handlers) and the own tick of characters with nothing queued. The whole tick would run scripts, the
   party's following, enemies and the battle. Idle animations' rand calls are no part of a battle replay's.
@@ -146,7 +145,7 @@ scenery past what 4:3 shows; the interface keeps its 4:3 layout, scaled or centr
 
 ## Drawing over the panel layer
 - **The layer hides later draws** (tooltips, the quick-save toast, cursor text, software cursor) that go into the frame:
-  with `--check-interface-lock` or `--no-gpu-interface` it is cleared under the pixels they change, plus one for
+  with the Software Renderer (and `--check-interface-lock`) it is cleared under the pixels they change, plus one for
   smoothing, and so are the panel's sprites drawn again over it. With the interface pass unread they are pictures and
   letters, which the window draws over the layer: no hole. Input `WideTooltip.txt`.
 

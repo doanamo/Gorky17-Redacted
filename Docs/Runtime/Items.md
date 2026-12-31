@@ -95,8 +95,8 @@
   (`item_tooltip.rs`). The game's text has only `<yellow>` and `<cyan>` colour tags.
 - **Every tooltip** (items, the panel's buttons, the heal button) goes through `tooltip_draw`, so the port's box under
   the text is drawn there, before the letters: 3 pixels round the rows. It darkens to ⅜ of the brightness by the soft
-  shadow's shifts and masks (`pictures::darken`): a black fill at ⅝ alpha with the interface on the GPU, else the pixels
-  darkened in place, which over the 3D picture the interface layer takes as black of that alpha (`shadow_rect`,
+  shadow's shifts and masks (`pictures::darken`): a black fill at ⅝ alpha for the window, or in a picture that is read the pixels
+  darkened in place, which over the 3D picture the Unlock paints as black of that alpha (`shadow_rect`,
   `shadow_alpha`'s fourth step). The inventory screen draws it into its locked picture, which has no interface pass to
   clear the noted rectangles, so they are kept once each and capped.
 - **Not run:** a weapon without a level, the clamp at the right/bottom edges.
@@ -331,7 +331,7 @@
 - **Check:** `InventoryFastDrag.txt` with `--check-interface-lock --metal-scale 2 --save-screens` reports nothing, and at
   frames 326 to 332 `_shown` has no scraps at the tooltip's edges, with the neural upscaler too. The model's own
   pictures are drawn only without `--deterministic`.
-- **Where the picture is read** (`--no-gpu-interface`) only changed pixels are repainted: filtered output must repaint
+- **Where the picture is read** (the original look) only changed pixels are repainted: filtered output must repaint
   neighbours as far as the filter reads, or tooltip and drag fringes stay (`render/renderer.rs`).
   `Tools/Analysis/Scripts/CheckTwin.py` compares a saved twin (`frame_N_full.png`) with its game picture scaled by the
   sharp filter.

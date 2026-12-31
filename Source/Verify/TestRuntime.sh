@@ -1048,7 +1048,7 @@ group_direct3d() {
     expect "comparison shots: no bars" "$(python3 -I Tools/Analysis/Scripts/BlackFrom.py "$d"/BattleComparison/Screenshots/*_improved.png 5 2875 | awk '/RESULT/ { split($2, r, "="); split(r[2], v, ","); print (v[1] > 0 && v[2] > 0 ? "picture" : "bars") }')" "picture"
     expect "comparison shots: no trace but the toast" "$(python3 -I Tools/Analysis/Scripts/DiffBmp.py "$d/Screens/frame_001200_full.png" "$d/ComparisonScreens/frame_001200_full.png" /dev/null 0 2>&1 | grep -oE 'box [0-9]+,[0-9]+-[0-9]+,[0-9]+|RESULT' | awk -F'[,-]' '/RESULT/ { done = 1 } /box/ { if ($4 > 60) bad = 1 } END { print !done ? "not compared" : bad ? "elsewhere" : "only the toast" }')" "only the toast"
     # F2 and F3 in a wide frame without --save-screens (WideShots.txt; that option keeps the
-    # interface layer for its own pictures), with the Mac's cursor (`--hardware-cursor`; the
+    # panel layer for its own pictures), with the Mac's cursor (`--hardware-cursor`; the
     # window shows it over the frame): the port's pictures are the whole 854-wide frame filling
     # 3843x2160 (no bars: BlackFrom.py's column 5 and 3838 not black from the top), with the
     # interface (the panel's rows differ from those after Space hides it; the original's pictures

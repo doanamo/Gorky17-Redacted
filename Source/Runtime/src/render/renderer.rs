@@ -97,11 +97,7 @@ pub fn shadow_drawn(sprites: bridge::sprites::SpriteSet, x: i32, y: i32, frame: 
     let Some((size, _)) = sprites.frame(frame) else { return Flow::RunOriginal };
     shadow_rect(x, y + 3, (size & 0x7fff) as i32, (size >> 16) as i32);
     // In the interface pass, a picture the window draws (render/pictures.rs).
-    if crate::render::pictures::shadow(sprites, x, y, frame) {
-        return Flow::Done(());
-    }
-    // An item's icon's, drawn into a picture that is read (render/portraits.rs).
-    crate::render::portraits::draw_shadow(sprites, x, y, frame)
+    if crate::render::pictures::shadow(sprites, x, y, frame) { Flow::Done(()) } else { Flow::RunOriginal }
 }
 
 /// Notes `width` × `height` at `x`, `y` as a rectangle the game or the port may darken by
@@ -123,11 +119,6 @@ pub fn shadow_rect(x: i32, y: i32, width: i32, height: i32) {
 
 /// At most this many rectangles are kept between interface passes.
 const MAX_SHADOWS: usize = 1024;
-
-/// Pixel (x, y) lies in one of `shadows`' rectangles.
-fn shadowed(shadows: &[[usize; 4]], x: usize, y: usize) -> bool {
-    shadows.iter().any(|r| (r[0]..r[2]).contains(&x) && (r[1]..r[3]).contains(&y))
-}
 
 /// A vertex as our shader reads it (32 bytes): the game's vertex in any format is converted to
 /// this (ddraw.rs). Colours are Direct3D's 0xAARRGGBB.
@@ -360,8 +351,7 @@ struct Target {
     interface: bool,
     /// The world shift `painted` was painted with: another one paints every pixel again.
     painted_shift: [f32; 2],
-    /// The pixel fonts' letters and the portraits taken out of this twin, which the window draws
-    /// again in their replacement fonts and upscaled (fonts.rs, pictures.rs).
+    /// The interface over this twin, which the window draws (fonts.rs, pictures.rs).
     letters: crate::render::fonts::Shown,
     /// The screen (CURRENT_SCREEN) `letters` were noted on.
     noted_on: u32,
@@ -939,16 +929,6 @@ pub struct Renderer {
     plane_versions: u64,
     /// The scenery's depths the shadow pass got last (`scenery_values`), by what they were made from.
     plane_scenery_last: Option<(u64, Buffer)>,
-    /// With a render scale (the twins smaller than the window's picture): the pixels the game
-    /// wrote in the frame's interface pass (0xAARRGGBB, alpha 0xff where written), which the window
-    /// draws as a layer at its own resolution over the upscaled picture (display.rs). The twin
-    /// holds them too (upscaled with the rest), so a draw after them, a Lock or a fade stays
-    /// right without the layer.
-    interface_layer: Vec<u32>,
-    /// `interface_layer` holds this frame's interface and no draw has come after it.
-    interface_on: bool,
-    /// `--save-screens`: the layer of the frame just flipped (`save_twin`).
-    saved_interface: Option<Vec<u32>>,
     /// The letters of the last frame shown, for `--save-screens` (fonts.rs).
     saved_letters: Option<std::sync::Arc<crate::render::fonts::Shown>>,
     /// The next colour Lock is the location's interface pass (empty_locks.rs).
@@ -1491,9 +1471,6 @@ impl Renderer {
             plane_depth_state: None,
             plane_versions: 0,
             plane_scenery_last: None,
-            interface_layer: Vec::new(),
-            interface_on: false,
-            saved_interface: None,
             saved_letters: None,
             interface_next: false,
             screen_next: false,
@@ -2166,11 +2143,6 @@ impl Renderer {
                 n = total;
             }
         }
-        // The location's interface pass with a render scale: every pixel the game wrote also goes
-        // into the layer the window draws at its own resolution (those the twin shows already too).
-        if overlay && self.layer_wanted() {
-            self.fill_interface_layer(&s.changed, pixels, before.expect("an overlay has its Lock's picture"), (y0, y1));
-        }
         if n == 0 {
             // Only `marked` changes: the game wrote what the twin already shows.
             let marked = &mut self.targets[index].marked;
@@ -2401,7 +2373,7 @@ impl Renderer {
     /// other screen's picture (the inventory, the credits) is interface: MetalFX with
     /// `upscale-interface`, else the sharp filter, which shows pixel art as crisp blocks (or
     /// `--filter smooth`'s). The interface over the 3D scene is the sharp filter's: MetalFX of the
-    /// whole picture would upscale the 3D picture a second time. With `gpu-interface` the window
+    /// whole picture would upscale the 3D picture a second time. In the port's look the window
     /// draws all of the interface upscaled (render/pictures.rs) and its Locks paint nothing.
     fn paint_filter(&self, index: usize) -> Filter {
         let interface = if self.filter == Filter::MetalFx { Filter::Sharp } else { self.filter };
@@ -2657,7 +2629,6 @@ impl Renderer {
     /// columns past it are not shown). `wide`: puts the 8-bit colours of the source's row y,
     /// from column x, into its values where they are known (full_colour.rs).
     pub fn stretch(&mut self, source: Mem, rect: [f32; 4], bounds: [u32; 4], target: Mem, depth: Option<Mem>, width: u32, wide: impl Fn(usize, usize, &[u16], &mut [u32])) {
-        self.drop_interface_layer();
         // The world's shift (screen game pixels) moves the source rectangle the other way, in
         // its own pixels.
         let rect = match self.world() {
@@ -2992,7 +2963,6 @@ impl Renderer {
         if self.log {
             eprintln!("bridge: clear {:#x} flags {flags:#x}", target.surface);
         }
-        self.drop_interface_layer();
         let pipeline = match flags & 3 {
             0 => return,
             1 => 0,
@@ -3055,7 +3025,6 @@ impl Renderer {
         if self.log {
             eprintln!("bridge: draw {:#x}", target.surface);
         }
-        self.drop_interface_layer();
         self.note_for_mist(target, depth, kind, vertices, indices, states, texture, model);
         // The world's shift (camera.rs): every vertex moved by it, the coverage too, in copies
         // (moving the viewport instead would clip the right and bottom edges).
@@ -4368,8 +4337,7 @@ impl Renderer {
         }
         if !is_depth && !interface {
             // Another write into a twin after the interface pass (a Lock: the console, a fade).
-            self.drop_interface_layer();
-        }
+            }
         if let (Some(i), false, true) = (index, is_depth, fade) {
             self.targets[i].letters.clear();
         }
@@ -4477,7 +4445,7 @@ impl Renderer {
         if letters.is_empty() && layer.is_none() {
             return;
         }
-        let Some((picture, width)) = self.picture_as_shown(surface.surface, width, None, &letters, layer) else { return };
+        let Some((picture, width)) = self.picture_as_shown(surface.surface, width, &letters, layer) else { return };
         for (y, row) in picture.chunks_exact(width).enumerate() {
             // The surface's rows (made by ddraw.rs, pitch >= 2 × width).
             let Some(dst) = GuestBuffer::at(surface.pixels + y as u32 * surface.pitch, 2 * width as u32) else { return };
@@ -4618,17 +4586,13 @@ impl Renderer {
         let mut after = self.read_pooled(surface);
         let is_depth = depth.is_some_and(|d| d.surface == surface.surface);
         if let (Some(i), false) = (self.target_index(surface.surface), is_depth) {
-            // The pixel fonts' letters and the portraits drawn since go out of the picture the
-            // twin gets (fonts.rs, pictures.rs).
-            let drawn = crate::render::fonts::take_drawn(surface.pitch, cols(), H);
-            let portraits = crate::render::portraits::take_drawn(surface.pitch, cols(), H);
             // Another screen than the one the interface was noted on draws all of its picture: none of
             // the notes is part of it. Told by the pixels written alone, letters of the stats popup
             // half under the inventory's right edge stayed.
             if self.targets[i].noted_on != CURRENT_SCREEN.get() {
                 self.targets[i].letters.clear();
             }
-            self.targets[i].letters.unlock(drawn, portraits, &before, &mut after, cols(), (crate::game::widescreen::active() as usize).min(cols()));
+            self.targets[i].letters.unlock(&before, &after, cols(), (crate::game::widescreen::active() as usize).min(cols()));
             self.targets[i].noted_on = CURRENT_SCREEN.get();
             if self.draw_fade(surface, depth) {
                 self.recycle([before, after]);
@@ -4782,7 +4746,7 @@ impl Renderer {
             let columns = crate::platform::mac::display::Columns { width: (width as usize).min(cols()), of: cols() };
             let (w, h) = crate::game::menus::comparison_shots::size_for(crate::platform::mac::display::shown_behind().map_or(columns.width, |b| b.columns.width));
             // The Mac's cursor too, which the window shows over the frame, placed by the same fit.
-            let mut bgra = crate::platform::mac::display::render_shown(&copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), w, h).map_err(std::io::Error::other)?;
+            let mut bgra = crate::platform::mac::display::render_shown(&copy, columns, self.saved_letters.as_deref(), w, h).map_err(std::io::Error::other)?;
             let (x, y, _, fit_h) = crate::platform::mac::display::fit_picture(columns.width as u32, w as u32, h as u32);
             crate::platform::mac::cursor::draw_over_bgra(&mut bgra, w, h, (x as f64, y as f64), fit_h as f64 / H as f64);
             return crate::platform::mac::display::save_png_bgra(path, &bgra, w, h);
@@ -4803,7 +4767,7 @@ impl Renderer {
             let (width, height) = ((across as f32 * s).round() as usize, (H as f32 * s).round() as usize);
             if height != h || behind.is_some() || self.saved_letters.as_ref().is_some_and(|l| !l.is_empty()) || crate::platform::mac::display::shown_layer_waiting(columns.width) || crate::platform::mac::display::dark() > 0.0 || crate::platform::mac::display::shown_fade_waiting() {
                 let name = path.file_name().map_or(String::new(), |n| n.to_string_lossy().replacen("_full", "_shown", 1));
-                crate::platform::mac::display::save_shown(&path.with_file_name(name), &copy, columns, self.saved_interface.as_deref(), self.saved_letters.as_deref(), width, height);
+                crate::platform::mac::display::save_shown(&path.with_file_name(name), &copy, columns, self.saved_letters.as_deref(), width, height);
             }
         }
         crate::platform::mac::display::save_png_bgra(path, &bgra, w, h)
@@ -4831,18 +4795,18 @@ impl Renderer {
     /// nearest the twin's and each block of pixels averaged. For the pictures a save or a replay
     /// keeps (ddraw.rs, `shown_picture`); None if the twin can't be read or drawn.
     pub fn shown_picture(&mut self, surface: u32, width: usize) -> Option<(Vec<u16>, usize)> {
-        let (interface, letters) = (self.saved_interface.clone(), self.saved_letters.clone().unwrap_or_default());
-        self.picture_as_shown(surface, width, interface.as_deref(), &letters, crate::platform::mac::display::shown_layer())
+        let letters = self.saved_letters.clone().unwrap_or_default();
+        self.picture_as_shown(surface, width, &letters, crate::platform::mac::display::shown_layer())
     }
 
-    /// `shown_picture` of `surface`'s twin with the given interface layer, letters and pictures
+    /// `shown_picture` of `surface`'s twin with the given letters and pictures
     /// and panel layer over it.
-    fn picture_as_shown(&mut self, surface: u32, width: usize, interface: Option<&[u32]>, letters: &crate::render::fonts::Shown, layer: Option<crate::platform::mac::display::Layer>) -> Option<(Vec<u16>, usize)> {
+    fn picture_as_shown(&mut self, surface: u32, width: usize, letters: &crate::render::fonts::Shown, layer: Option<crate::platform::mac::display::Layer>) -> Option<(Vec<u16>, usize)> {
         let copy = self.twin_copy(surface).ok()??;
         let columns = crate::platform::mac::display::Columns { width: width.min(cols()), of: cols() };
         let k = (copy.height() as f32 / H as f32).round().max(1.0) as usize;
         let (w, h) = (columns.width * k, H * k);
-        let bgra = crate::platform::mac::display::render_shown_with(&copy, columns, interface, Some(letters), layer, None, 0.0, w, h)
+        let bgra = crate::platform::mac::display::render_shown_with(&copy, columns, Some(letters), layer, None, 0.0, w, h)
             .map_err(|e| eprintln!("gorky17: warning: the frame shown not drawn: {e}"))
             .ok()?;
         let n = (k * k) as u32;
@@ -4904,15 +4868,15 @@ impl Renderer {
         self.log_timing();
         // The frame uses the first `active()` of the twin's columns (widescreen.rs).
         let columns = crate::platform::mac::display::Columns { width: (crate::game::widescreen::active() as usize).min(cols()), of: cols() };
-        let interface = self.interface_on.then(|| std::mem::replace(&mut self.interface_layer, vec![0; cols() * H]));
-        self.interface_on = false;
-        self.saved_interface = interface.as_ref().filter(|_| crate::game::menus::comparison_shots::keep_shown_layers()).cloned();
         // The letters the twin shows drawn again (fonts.rs); those drawn into no twin are dropped.
         let mut letters = self.targets[i].letters.clone();
         for (texture, last) in &mut self.light_layers {
             if letters.lights.iter().any(|l| l.texture.0 == *texture) {
                 *last = frame;
             }
+        }
+        if self.targets.iter().all(|t| t.letters.lights.is_empty()) {
+            self.light_layers.clear(); // The window keeps the ones it still draws.
         }
         // The location behind the inventory, and the border between them.
         let behind = self.behind.frame.take();
@@ -4924,10 +4888,9 @@ impl Renderer {
         }
         let letters = std::sync::Arc::new(letters);
         crate::render::fonts::drop_drawn();
-        crate::render::portraits::drop_drawn();
         crate::render::pictures::drop_drawn();
         self.saved_letters = Some(letters.clone());
-        crate::platform::mac::display::submit_texture(shown, frame, columns, interface, letters, behind);
+        crate::platform::mac::display::submit_texture(shown, frame, columns, letters, behind);
         self.follow_window(front, back, depth);
         self.follow_power(front, back, depth);
     }
@@ -5304,7 +5267,6 @@ impl Renderer {
         self.behind = Default::default();
         self.size = wanted;
         crate::render::fonts::drop_drawn();
-        crate::render::portraits::drop_drawn();
         crate::render::pictures::drop_drawn();
         (self.drawn, self.spare) = (None, None);
         self.smaa.resized();
@@ -5312,41 +5274,6 @@ impl Renderer {
         self.depth_ready = false;
         self.depth_mixed.fill(false);
         eprintln!("gorky17: Direct3D on Metal: now {}x{}", wanted.0, wanted.1);
-    }
-
-    /// The twins are smaller than the window's picture (render scale): the interface goes to the
-    /// window as a layer at its own resolution as well (`interface_layer`).
-    fn layer_wanted(&self) -> bool {
-        (self.size.1 as u32) < output_height(self.fixed_scale)
-    }
-
-    /// Something is written into a twin after the interface pass (a draw, a clear, a stretch, a
-    /// Lock): the layer would lie over it, so this frame shows the twin's own copy of the
-    /// interface, in the right order.
-    fn drop_interface_layer(&mut self) {
-        if self.interface_on {
-            self.interface_on = false;
-            self.interface_layer.fill(0);
-        }
-    }
-
-    /// The game's writes of the interface pass (`changed`, over the rows `y0..y1`) into the layer,
-    /// but for the carried item's shadow (`shadow_alpha`: the twin shows it, darkened).
-    fn fill_interface_layer(&mut self, changed: &[u8], pixels: &[u16], before: &[u16], (y0, y1): (usize, usize)) {
-        let total = cols() * H;
-        if self.interface_layer.len() != total {
-            self.interface_layer = vec![0; total];
-        }
-        let end = (crate::game::widescreen::active() as usize).min(cols());
-        for y in y0..y1 {
-            let o = y * cols();
-            for (x, ((layer, &c), &p)) in self.interface_layer[o..o + end].iter_mut().zip(&changed[o..o + end]).zip(&pixels[o..o + end]).enumerate() {
-                if c != 0 && !(shadowed(&self.shadows, x, y) && shadow_alpha(before[o + x], p) != 0) {
-                    *layer = 0xff00_0000 | widen565(p);
-                }
-            }
-        }
-        self.interface_on = true;
     }
 }
 

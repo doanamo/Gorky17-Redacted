@@ -79,10 +79,8 @@ enum Frame {
     Picture(Vec<u16>, usize, Option<Layer>, Option<VideoPicture>, Option<Arc<Shown>>),
     /// The texture, its frame number (`ready` and `done` in `Metal`) and the game pixels it
     /// covers across, of which the frame shows the first `width` (widescreen.rs); the panel
-    /// layer; and the interface pass's pixels (`columns.of` × 480, 0xAARRGGBB, alpha where the
-    /// game wrote) drawn at the window's resolution over it (render scale, render/renderer.rs).
-    /// And the letters the window draws again over it all (render/fonts.rs), and the frame behind it.
-    Texture(SharedTexture, u64, Columns, Option<Layer>, Option<Vec<u32>>, Arc<Shown>, Option<Behind>),
+    /// layer; the interface the window draws over it (render/fonts.rs, `Shown`); and the frame behind it.
+    Texture(SharedTexture, u64, Columns, Option<Layer>, Arc<Shown>, Option<Behind>),
     /// The original hardware look's frame (render/original_look.rs): the texture, its frame number
     /// and columns, its pixels enlarged as the `Picture`'s are, not smoothed.
     Original(SharedTexture, u64, Columns),
@@ -96,16 +94,15 @@ enum Frame {
 /// which a second scaling to the screen would blur).
 #[derive(Clone)]
 pub struct Layer {
-    /// Its pixels (0xAARRGGBB, `width` × 480); none when it keeps none (with the interface's
-    /// sprites on the GPU all of the panel is pictures and letters): nothing to upload or draw
-    /// but `letters`.
+    /// Its pixels (0xAARRGGBB, `width` × 480), with the Software Renderer; none with Direct3D, where
+    /// all of the panel is in `letters`: nothing else to upload or draw.
     pub pixels: Vec<u32>,
     /// The picture's width (at most WIDEST).
     pub width: usize,
     /// The frame's width in game pixels the panel is scaled to.
     pub frame_width: usize,
-    /// The pixel fonts' letters taken out of the panel's picture (render/fonts.rs), in its
-    /// pixels, drawn again over the layer.
+    /// The letters and pictures the panel was drawn with (render/fonts.rs), in its picture's
+    /// pixels, drawn over the layer.
     pub letters: Arc<Shown>,
     /// Its place in the game's drawing order (`pictures::next_order`): the frame's letters and
     /// pictures drawn before it go under it, those after over it.
@@ -1157,12 +1154,11 @@ pub fn shown_layer_waiting(frame_width: usize) -> bool {
 
 /// `letters`: the pixel fonts' letters the window draws again (render/fonts.rs). `behind`: the
 /// frame drawn behind this one.
-pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: u64, columns: Columns, interface: Option<Vec<u32>>, letters: Arc<Shown>, behind: Option<Behind>) {
+pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: u64, columns: Columns, letters: Arc<Shown>, behind: Option<Behind>) {
     *LAST.lock().unwrap() = None;
     *SHOWN_BEHIND.lock().unwrap() = behind.clone();
     let layer = NEXT_LAYER.lock().unwrap().take();
-    // Its pixels only for a picture of the frame: --save-screens, F2, F3 (with the interface on
-    // the GPU it has none).
+    // Its pixels, if it has any, only for a picture of the frame: --save-screens, F2, F3.
     *SHOWN_LAYER.lock().unwrap() = layer.as_ref().map(|l| Layer { pixels: if crate::game::menus::comparison_shots::keep_shown_layers() { l.pixels.clone() } else { Vec::new() }, letters: l.letters.clone(), ..*l });
     let fade = FADE.lock().unwrap().take();
     *SHOWN_FADE.lock().unwrap() = match &fade {
@@ -1170,7 +1166,7 @@ pub fn submit_texture(texture: Retained<ProtocolObject<dyn MTLTexture>>, frame: 
         Some((FadePicture::Texture(t, n, of), alpha)) => Some((SharedTexture(t.0.clone()), *n, Some(*of), *alpha)),
         _ => None,
     };
-    *FRAME.lock().unwrap() = Some((Frame::Texture(SharedTexture(texture), frame, columns, layer, interface, letters, behind), fade, dark(), holding()));
+    *FRAME.lock().unwrap() = Some((Frame::Texture(SharedTexture(texture), frame, columns, layer, letters, behind), fade, dark(), holding()));
     wake_presenter();
 }
 
@@ -1223,7 +1219,7 @@ pub fn save_picture_window(path: &std::path::Path, picture: &[u16], width: usize
         let Some(gpu) = gpu else { return };
         gpu.upload_sized(picture, width);
         let (w, h) = VIDEO_WINDOW;
-        let result = gpu.render_offscreen_overlay(w, h, width, None, None, None, None, Some(shown), false, None, 0.0).and_then(|bgra| save_png_bgra(path, &bgra, w, h).map_err(|e| e.to_string()));
+        let result = gpu.render_offscreen_overlay(w, h, width, None, None, None, Some(shown), false, None, 0.0).and_then(|bgra| save_png_bgra(path, &bgra, w, h).map_err(|e| e.to_string()));
         if let Err(e) = result {
             eprintln!("gorky17: warning: can't save {}: {e}", path.display());
         }
@@ -1232,28 +1228,27 @@ pub fn save_picture_window(path: &std::path::Path, picture: &[u16], width: usize
 
 /// `--save-screens` of Direct3D's twins: `texture` (the twin, shared storage) drawn as the window
 /// would show it in a `width` × `height` picture (the final upscale, render/scale.rs), as a
-/// PNG at `path`. `columns`: the frame's. `interface`: the frame's interface layer, if it
-/// has one. Drawn with a GPU side of its own on the calling thread.
+/// PNG at `path`. `columns`: the frame's. Drawn with a GPU side of its own on the calling thread.
 /// `letters`: the frame's letters drawn again (render/fonts.rs). The frame's panel layer, if it
 /// had one (`SHOWN_LAYER`), goes over it as in the window, with the picture fading over it
 /// (`SHOWN_FADE`), and it is as dark (`set_dark`).
-pub fn save_shown(path: &std::path::Path, texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, interface: Option<&[u32]>, letters: Option<&Shown>, width: usize, height: usize) {
+pub fn save_shown(path: &std::path::Path, texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, letters: Option<&Shown>, width: usize, height: usize) {
     let fade = SHOWN_FADE.lock().unwrap();
     let fade = fade.as_ref().map(|(t, n, of, alpha)| (*alpha, Some((&*t.0, *n, *of))));
-    if let Err(e) = render_shown_with(texture, columns, interface, letters, shown_layer(), fade, dark(), width, height).and_then(|bgra| save_png_bgra(path, &bgra, width, height).map_err(|e| e.to_string())) {
+    if let Err(e) = render_shown_with(texture, columns, letters, shown_layer(), fade, dark(), width, height).and_then(|bgra| save_png_bgra(path, &bgra, width, height).map_err(|e| e.to_string())) {
         eprintln!("gorky17: warning: can't save {}: {e}", path.display());
     }
 }
 
 /// `save_shown`'s picture, BGRA 8.
-pub fn render_shown(texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, interface: Option<&[u32]>, letters: Option<&Shown>, width: usize, height: usize) -> Result<Vec<u8>, String> {
-    render_shown_with(texture, columns, interface, letters, shown_layer(), None, 0.0, width, height)
+pub fn render_shown(texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, letters: Option<&Shown>, width: usize, height: usize) -> Result<Vec<u8>, String> {
+    render_shown_with(texture, columns, letters, shown_layer(), None, 0.0, width, height)
 }
 
 /// `render_shown` with the panel layer `layer` instead of the last frame's, `fade` over it and
 /// darkened by `dark`.
 #[allow(clippy::too_many_arguments)]
-pub fn render_shown_with(texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, interface: Option<&[u32]>, letters: Option<&Shown>, layer: Option<Layer>, fade: Option<Fade>, dark: f32, width: usize, height: usize) -> Result<Vec<u8>, String> {
+pub fn render_shown_with(texture: &ProtocolObject<dyn MTLTexture>, columns: Columns, letters: Option<&Shown>, layer: Option<Layer>, fade: Option<Fade>, dark: f32, width: usize, height: usize) -> Result<Vec<u8>, String> {
     thread_local! {
         static GPU: Option<Gpu> = Gpu::new().map_err(|e| eprintln!("gorky17: warning: no shown pictures: {e}")).ok();
     }
@@ -1269,7 +1264,7 @@ pub fn render_shown_with(texture: &ProtocolObject<dyn MTLTexture>, columns: Colu
             l.width
         });
         *gpu.behind.borrow_mut() = shown_behind();
-        gpu.render_offscreen_overlay(width, height, columns.width, layer, None, Some((texture, columns.of)), interface, letters, false, fade, dark)
+        gpu.render_offscreen_overlay(width, height, columns.width, layer, None, Some((texture, columns.of)), letters, false, fade, dark)
     })
 }
 
@@ -1444,9 +1439,6 @@ pub struct Gpu {
     /// The panel layer (`fragment_layer`) and its 640 × 480 BGRA textures.
     layer: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     layer_textures: std::cell::RefCell<LayerTextures>,
-    /// The interface layer of a render-scaled frame (`fragment_layer` again): its WIDEST × 480
-    /// BGRA textures.
-    interface_textures: std::cell::RefCell<LayerTextures>,
     /// The video layer (`VideoPicture`): the picture itself (`fragment_video`) and the frame
     /// around it (`fragment_video_frame`).
     video: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
@@ -1559,13 +1551,10 @@ struct VideoUpscale {
     failed: bool,
 }
 
-/// The textures of one window layer (the panel's, the interface's). The CPU writes a layer at
+/// The textures of the panel's window layer. The CPU writes a layer at
 /// once (`replaceRegion`), but the command buffer that draws the last frame may not have run
 /// yet: a Direct3D frame's waits on the game's queue (`ready`), which can be more than a frame
-/// behind. Into the same texture, that frame showed the next frame's layer over its own picture,
-/// whose copy of the interface (painted into the twin) sat where it was a frame before: a
-/// carried item and its text left a faint trail behind them, at fast mouse moves, only in full
-/// screen (the interface layer needs a render scale). So each upload goes into a texture no
+/// behind. Into the same texture, that frame showed the next frame's layer over its own picture. So each upload goes into a texture no
 /// recorded command buffer still reads (`current`, then `used_by` the one that draws it).
 struct LayerTextures {
     /// Each texture with the last command buffer that reads it.
@@ -1733,8 +1722,7 @@ impl Gpu {
         let fade_texture = Self::texture(&device, MTLPixelFormat::B5G6R5Unorm, MTLTextureUsage::ShaderRead)?;
         let texture = Self::texture(&device, MTLPixelFormat::B5G6R5Unorm, MTLTextureUsage::ShaderRead)?;
         let layer_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
-        let interface_textures = std::cell::RefCell::new(LayerTextures::new(&device)?);
-        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, light, texture, layer, layer_textures, interface_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default(), fade, fade_texture, dark, text, atlas: Default::default(), layer_letters: Default::default(), behind: Default::default(), layer_empty: Default::default(), picture, portraits: Default::default() })
+        Ok(Gpu { device, queue, pipeline, smooth, upscale_filter, light, texture, layer, layer_textures, video, video_frame, upscale: Default::default(), overlay, overlay_texture: Default::default(), fade, fade_texture, dark, text, atlas: Default::default(), layer_letters: Default::default(), behind: Default::default(), layer_empty: Default::default(), picture, portraits: Default::default() })
     }
 
     /// A WIDEST × 480 texture in memory the CPU can also read and write (Apple GPUs share it).
@@ -1788,24 +1776,18 @@ impl Gpu {
         self.layer_textures.borrow_mut().upload(&self.device, pixels, width);
     }
 
-    /// Puts an interface layer (`columns.of` × 480, 0xAARRGGBB) into an interface texture.
-    pub fn upload_interface(&self, pixels: &[u32]) {
-        self.interface_textures.borrow_mut().upload(&self.device, pixels, pixels.len() / HEIGHT);
-    }
-
     /// Records drawing the texture into `target` (BGRA, any size; the picture where `fit` puts
     /// it, black around it) into a new command buffer, not yet committed. With `finished`: that
     /// texture (the Direct3D path's, frame n) instead, smoothly scaled, once the game's queue
     /// has signalled `ready` with n.
     /// `columns`: the frame's width in game pixels, of the texture's. `layer`: the panel layer
-    /// (`upload_layer`, that wide) goes over it. `interface`: the interface layer
-    /// (`upload_interface`) goes over the picture, under the panel layer.
+    /// (`upload_layer`, that wide) goes over it.
     /// `video`: a video picture the frame shows line-doubled, drawn as the video layer instead
     /// (`draw_video`; not with `--no-enhanced-videos`).
     /// `original`: `finished` is a frame of the original hardware look (`Frame::Original`).
     /// `letters`: the pixel fonts' letters drawn again over it all but the fade (`draw_letters`).
     #[allow(clippy::too_many_arguments)]
-    fn draw(&self, target: &ProtocolObject<dyn MTLTexture>, finished: Option<(&ProtocolObject<dyn MTLTexture>, u64)>, original: bool, columns: Columns, layer: Option<usize>, interface: bool, letters: Option<&Shown>, video: Option<&VideoPicture>, fade: Option<Fade>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
+    fn draw(&self, target: &ProtocolObject<dyn MTLTexture>, finished: Option<(&ProtocolObject<dyn MTLTexture>, u64)>, original: bool, columns: Columns, layer: Option<usize>, letters: Option<&Shown>, video: Option<&VideoPicture>, fade: Option<Fade>) -> Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
         if let (Some(video), None) = (video.filter(|_| !ORIGINAL_VIDEO_LINES.load(Ordering::Relaxed)), finished) {
             return self.draw_video(target, columns, video);
         }
@@ -1873,20 +1855,6 @@ impl Gpu {
             encoder.setFragmentTexture_atIndex(Some(finished.unwrap_or(&self.texture)), 0);
             encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), 8, 0);
             encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
-        }
-        if interface {
-            // The game's interface pixels at the screen's resolution: sharp bilinear from the
-            // whole number of screen pixels a game pixel covers, from the written pixels only.
-            let params = [prescale, 1.0, columns.width as f32, 0.0];
-            encoder.setRenderPipelineState(&self.layer);
-            let mut textures = self.interface_textures.borrow_mut();
-            textures.used_by(&commands);
-            // SAFETY: as below, with the interface texture.
-            unsafe {
-                encoder.setFragmentTexture_atIndex(Some(&textures.current()), 0);
-                encoder.setFragmentBytes_length_atIndex(std::ptr::NonNull::from(&params).cast(), 16, 0);
-                encoder.drawPrimitives_vertexStart_vertexCount(MTLPrimitiveType::Triangle, 0, 3);
-            }
         }
         // The frame's letters and pictures, the panel layer at its place among them.
         let frame_place = (x as f32, y as f32, h as f32 / HEIGHT as f32);
@@ -2516,20 +2484,17 @@ impl Gpu {
     }
 
     fn render_offscreen_full(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>) -> Result<Vec<u8>, String> {
-        self.render_offscreen_overlay(width, height, frame_width, layer, video, None, None, None, false, None, 0.0)
+        self.render_offscreen_overlay(width, height, frame_width, layer, video, None, None, false, None, 0.0)
     }
 
     /// The same, with the fps overlay's picture (`set_overlay`) over it if `overlay`; `twin`: a
     /// Direct3D twin (its texture and the game pixels it covers across) shown as the window
-    /// would, and `interface` the frame's interface layer over it (`save_shown`).
+    /// would (`save_shown`).
     #[allow(clippy::too_many_arguments)]
-    fn render_offscreen_overlay(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>, twin: Option<(&ProtocolObject<dyn MTLTexture>, usize)>, interface: Option<&[u32]>, letters: Option<&Shown>, overlay: bool, fade: Option<Fade>, dark: f32) -> Result<Vec<u8>, String> {
+    fn render_offscreen_overlay(&self, width: usize, height: usize, frame_width: usize, layer: Option<usize>, video: Option<&VideoPicture>, twin: Option<(&ProtocolObject<dyn MTLTexture>, usize)>, letters: Option<&Shown>, overlay: bool, fade: Option<Fade>, dark: f32) -> Result<Vec<u8>, String> {
         let columns = Columns { width: frame_width, of: twin.map_or(crate::game::widescreen::WIDEST as usize, |(_, of)| of) };
-        if let Some(pixels) = interface {
-            self.upload_interface(pixels);
-        }
         self.render_with(width, height, |target| {
-            let commands = self.draw(target, twin.map(|(t, _)| (t, 0)), false, columns, layer, interface.is_some(), letters, video, fade)?;
+            let commands = self.draw(target, twin.map(|(t, _)| (t, 0)), false, columns, layer, letters, video, fade)?;
             self.draw_dark(&commands, target, dark);
             if overlay {
                 self.draw_overlay_picture(&commands, target);
@@ -2732,15 +2697,14 @@ impl Presenter {
             Frame::Texture(.., behind) => behind.clone(),
             _ => None,
         };
-        let (finished, columns, layer, interface, video, letters) = match frame {
+        let (finished, columns, layer, video, letters) = match frame {
             Frame::Picture(picture, width, layer, video, shown) => {
                 self.gpu.upload_sized(&picture, width);
-                (None, Columns { width, of: crate::game::widescreen::WIDEST as usize }, layer, None, video, shown)
+                (None, Columns { width, of: crate::game::widescreen::WIDEST as usize }, layer, video, shown)
             }
-            Frame::Texture(t, n, columns, layer, interface, letters, _) => (Some((t.0, n)), columns, layer, interface, None, Some(letters)),
-            Frame::Original(t, n, columns) => (Some((t.0, n)), columns, None, None, None, None),
+            Frame::Texture(t, n, columns, layer, letters, _) => (Some((t.0, n)), columns, layer, None, Some(letters)),
+            Frame::Original(t, n, columns) => (Some((t.0, n)), columns, None, None, None),
         };
-        let interface = interface.map(|pixels| self.gpu.upload_interface(&pixels)).is_some();
         let fade = fade.map(|(picture, alpha)| match picture {
             FadePicture::Memory(picture) => {
                 self.gpu.upload_fade(&picture);
@@ -2779,7 +2743,7 @@ impl Presenter {
             }
             // SAFETY: the drawable's texture is valid for this frame.
             let target = unsafe { drawable.texture() };
-            let commands = self.gpu.draw(&target, finished.as_ref().map(|(t, n)| (&**t, *n)), original, columns, layer, interface, letters.as_deref(), video.as_ref(), fade.as_ref().map(|(alpha, t)| (*alpha, t.as_ref().map(|(t, n, of)| (&**t, *n, *of)))))?;
+            let commands = self.gpu.draw(&target, finished.as_ref().map(|(t, n)| (&**t, *n)), original, columns, layer, letters.as_deref(), video.as_ref(), fade.as_ref().map(|(alpha, t)| (*alpha, t.as_ref().map(|(t, n, of)| (&**t, *n, *of)))))?;
             self.gpu.draw_dark(&commands, &target, dark);
             self.gpu.draw_overlay(&commands, &target);
             commands.presentDrawable(ProtocolObject::from_ref(&*drawable));
@@ -2862,7 +2826,7 @@ impl Presenter {
         // SAFETY: the drawable's texture is valid for this frame.
         let target = unsafe { drawable.texture() };
         let columns = Columns { width: WIDTH, of: crate::game::widescreen::WIDEST as usize };
-        let Some(commands) = self.gpu.draw(&target, None, false, columns, None, false, shown.as_deref(), None, None) else { return };
+        let Some(commands) = self.gpu.draw(&target, None, false, columns, None, shown.as_deref(), None, None) else { return };
         self.gpu.draw_overlay(&commands, &target);
         commands.presentDrawable(ProtocolObject::from_ref(&*drawable));
         commands.commit();
@@ -2945,7 +2909,7 @@ mod tests {
         gpu.upload_sized(&vec![0x07e0u16; 854 * HEIGHT], 854); // green
         gpu.upload_fade(&vec![0xf800u16; WIDTH * HEIGHT]); // red
         let (w, h) = (854usize, 480usize);
-        let p = gpu.render_offscreen_overlay(w, h, 854, None, None, None, None, None, false, Some((0.5, None)), 0.0).expect("render");
+        let p = gpu.render_offscreen_overlay(w, h, 854, None, None, None, None, false, Some((0.5, None)), 0.0).expect("render");
         let rgb = |x: usize, y: usize| {
             let i = (y * w + x) * 4;
             (p[i + 2], p[i + 1], p[i])
@@ -2963,7 +2927,7 @@ mod tests {
         let gpu = Gpu::new().expect("Metal");
         gpu.upload_sized(&vec![0xffffu16; 854 * HEIGHT], 854);
         for (dark, value) in [(0.0, 255u8), (0.25, 191), (1.0, 0)] {
-            let p = gpu.render_offscreen_overlay(854, 480, 854, None, None, None, None, None, false, None, dark).expect("render");
+            let p = gpu.render_offscreen_overlay(854, 480, 854, None, None, None, None, false, None, dark).expect("render");
             assert!(p.chunks_exact(4).all(|c| c[..3].iter().all(|v| v.abs_diff(value) <= 1)), "dark {dark}: {:?}", &p[..4]);
         }
     }
@@ -2985,7 +2949,7 @@ mod tests {
         let pixel = |p: &[u8], w: usize, x: usize, y: usize| (p[(y * w + x) * 4 + 2], p[(y * w + x) * 4 + 1], p[(y * w + x) * 4]);
         // Alone, twice its size: 1600 x 1200.
         let columns = Columns { width: WIDTH, of: 960 };
-        let p = gpu.render_with(1600, 1200, |t| gpu.draw(t, Some((&*texture, 0)), true, columns, None, false, None, None, None)).expect("render");
+        let p = gpu.render_with(1600, 1200, |t| gpu.draw(t, Some((&*texture, 0)), true, columns, None, None, None, None)).expect("render");
         for (x, y) in [(0, 0), (1599, 0), (1599, 1199), (399, 200), (402, 200)] {
             assert_eq!(pixel(&p, 1600, x, y), (255, 0, 0), "red at {x},{y}");
         }
@@ -2995,13 +2959,13 @@ mod tests {
         // Over a green 854 frame at half opacity.
         gpu.upload_sized(&vec![0x07e0u16; 854 * HEIGHT], 854);
         let wide = Columns { width: 854, of: crate::game::widescreen::WIDEST as usize };
-        let p = gpu.render_with(854, 480, |t| gpu.draw(t, None, false, wide, None, false, None, None, Some((0.5, Some((&*texture, 0, Some(960))))))).expect("render");
+        let p = gpu.render_with(854, 480, |t| gpu.draw(t, None, false, wide, None, None, None, Some((0.5, Some((&*texture, 0, Some(960))))))).expect("render");
         for (x, middle) in [(50, false), (110, true), (744, true), (800, false)] {
             let (r, g, b) = pixel(&p, 854, x, 240);
             assert!(r.abs_diff(if middle { 128 } else { 0 }) <= 2 && g.abs_diff(128) <= 2 && b <= 2, "at {x}: {r} {g} {b}");
         }
         // As a whole frame (`FadePicture::Frame`): all of it across the frame, red for two thirds.
-        let p = gpu.render_with(854, 480, |t| gpu.draw(t, None, false, wide, None, false, None, None, Some((0.5, Some((&*texture, 0, None)))))).expect("render");
+        let p = gpu.render_with(854, 480, |t| gpu.draw(t, None, false, wide, None, None, None, Some((0.5, Some((&*texture, 0, None)))))).expect("render");
         for (x, red) in [(5, true), (560, true), (580, false), (850, false)] {
             let (r, g, b) = pixel(&p, 854, x, 240);
             let (full, none) = if red { (r, b) } else { (b, r) };
@@ -3104,7 +3068,7 @@ mod tests {
         let (pixels, ow, oh) = crate::testing::fps_overlay::rasterize(&["FPS 60".to_string()]);
         gpu.set_overlay(1, &pixels, ow, oh);
         let (w, h) = (1280usize, 960usize);
-        let p = gpu.render_offscreen_overlay(w, h, WIDTH, None, None, None, None, None, true, None, 0.0).expect("render");
+        let p = gpu.render_offscreen_overlay(w, h, WIDTH, None, None, None, None, true, None, 0.0).expect("render");
         let rgb = |x: usize, y: usize| {
             let i = (y * w + x) * 4;
             (p[i + 2], p[i + 1], p[i])

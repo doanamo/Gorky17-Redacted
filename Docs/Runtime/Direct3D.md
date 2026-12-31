@@ -490,7 +490,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   reading them, battle and walk). Inside the rectangles `sprite_shadow_draw` was called for in that Lock (hooked: its
   frame moved 3 rows down, the only pixels it writes) and those the port darkens itself (the tooltip's box,
   `pictures::darken`), a written pixel that is exactly such a darkening of what memory held is painted as black with
-  alpha over the twin, darkening the GPU's picture (`shadow_alpha`), and left out of the interface layer. Painted as a
+  alpha over the twin, darkening the GPU's picture (`shadow_alpha`). Painted as a
   colour, it showed the background without the 3D and the GPU's shadows: bright pixels under the item over characters
   and in dark places. Tested everywhere, any interface colour that happened to equal such a darkening of memory's
   background (often dark over dark) let the GPU's picture through: specks in the level-up screen over fire. A colour
