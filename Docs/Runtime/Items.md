@@ -148,6 +148,19 @@
   still be opened). `--no-steady-empty-chests` keeps the original. Checked with `StoreChest.txt`'s input
   (`--level 01_port_store`, Take All) and F3 shots after it: drawn solid, see-through with the switch.
 
+## Weapons lying in a location
+- **The original** draws an item on the ground from its 3D model (`meshFile`), placed by a point and one angle, round the
+  vertical (`item_draw`). Weapon models are made as they are held, so one lies as its place suits that: the Ion Rifle
+  in a hole in the factory's wall and the Decoy on the garage's car look right, the Shotgun on the port's walkway
+  (`01p_shotgun`) stood on its edge, its flat sides upright.
+- **A model's own turn and offset** (`Model::turned_x` to `turned_z`, `offset`) are applied before the item's place and
+  angle, the turn round z first, then the offset, in the model's units (× its `size` × `MODEL_SCALE` in the world). A
+  weapon's fit it to a hand, and the same model is drawn there.
+- **Port** (`lying_weapons.rs`): for the item's draw only, the Shotgun is rolled a quarter round its barrel (z) and moved
+  so that its lower side is at the walkway's height, where Ovitz's feet stand (48; the item's own z is 50).
+  `--no-lying-weapons` keeps the original. Seen with `--background --level 01_port --repair-items "300;run end_of_bridge
+  UseItem decha Sullivan"` and pictures from frame 500 to 700.
+
 ## Dynamic loot
 - **Aim:** the chests' amounts of ammo, throwables and healing follow what the party has, so a hoarder finds less and a
   party in need more; the same items stay in the same chests. `dynamic_loot.rs` (its header has the rule) changes a

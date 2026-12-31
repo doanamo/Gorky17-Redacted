@@ -79,6 +79,7 @@ The game ticks 30 times a second; these are drawn at the display's rate, blended
 ## Models
 - **Smooth models**: characters, barrels, oxygen cylinders and some animated scenery as curved surfaces (Loop subdivision), sharp edges rounded, colours shaded smoothly, textures undistorted, the barrel's label unbroken, Garcia's cement blocks kept square and his gun in shape, with soft edges, the Medusa's upper arms kept angular, the Judge's and the Hornet's spikes kept pointed, McFadden's bust flattened. `render/models/`. Off: `--no-smooth-models` (`--smooth-*`, `--no-smooth-shading`).
 - **Whole fades**: items pulsing near a hero and dying enemies' bodies, with the weapons in their hands, fade as one solid shape, without their hidden faces showing through and in the same light, mist and fire glow as before (Metal). `whole_fade.rs`. Off: `--no-whole-fades`.
+- **Shotgun lying flat**: the Shotgun Ovitz finds on the port's walkway lies on its side on the boards instead of standing on its edge; F1 keeps the original's. `lying_weapons.rs`. Off: `--no-lying-weapons`.
 
 ## Shadows
 - **Shadow maps** (default): characters shade themselves, each other and the scenery, sharp where they touch the ground and softer the higher above it what casts the shadow is, fainter in a cloud's shadow; the observatory's bridge casts one like theirs, on the ground and in the mist, and shadows stay whole on its open stairs. `render/shadows/map.rs`, `render/shadows/ramps.rs`. Off: `--no-real-shadows` (`--shadow-strength`, `--shadow-body`, `--shadow-penumbra`).

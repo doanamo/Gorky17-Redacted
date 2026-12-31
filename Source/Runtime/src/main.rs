@@ -540,6 +540,9 @@ pub struct State {
     /// --no-steady-empty-chests: a chest open and empty pulses while a hero is near, as in the
     /// original (empty_chests.rs).
     pub pulsing_empty_chests: bool,
+    /// The Shotgun on the port's walkway lies on its side (lying_weapons.rs;
+    /// --no-lying-weapons: on its edge, as in the original).
+    pub lying_weapons: bool,
     /// --no-whole-fades: a model drawn see-through (an item pulsing near a hero, a dying body)
     /// shows its faces through each other, as in the original (render/whole_fade.rs).
     pub layered_fades: bool,
@@ -1539,6 +1542,7 @@ fn game() {
         log_objects: value("--log-objects").and_then(|v| testing::studies::parse_range(&v)),
         original_chests: !on("--keep-chest-ammo"),
         pulsing_empty_chests: !on("--steady-empty-chests"),
+        lying_weapons: on("--lying-weapons"),
         speaker_ring: !on("--hide-speaker-ring"),
         original_speaker_name: !on("--speaker-name-beside-portrait"),
         original_idle_lines: !on("--idle-lines-in-turn"),

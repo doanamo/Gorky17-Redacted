@@ -604,6 +604,13 @@ pub const SETTINGS: &[Setting] = &[
         description: "Makes see-through models (items pulsing near a hero, dying enemies' bodies) fade as one solid shape. Off: as the original, their hidden faces show through the ones in front.",
     },
     Setting {
+        section: "Models",
+        name: "lying-weapons",
+        default: "true",
+        kind: Kind::Switch,
+        description: "The Shotgun on the port's walkway lies flat on its side. Off: as the original, it stands on its edge.",
+    },
+    Setting {
         section: "Shadows",
         name: "real-shadows",
         default: "true",

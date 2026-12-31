@@ -3,6 +3,7 @@
 
 use bridge_macros::{game_function, game_struct, vtable};
 use crate::{GameStr, Var};
+use crate::models::Model;
 use crate::sprites::SpriteSet;
 use crate::world::WorldObject;
 
@@ -19,6 +20,9 @@ pub struct Item {
     /// `item_draw` pulses its alpha then, when it is `visible`.
     #[at(0x2d4)]
     hero_near: u32,
+    /// Its model, as `item_draw` draws it on the ground.
+    #[at(0x2ec)]
+    model: Option<Model>,
     /// Where it is: points at a place number (`PLACE_BAG`, ...); 0 while held on the mouse.
     #[at(0x344)]
     place: Option<Var<u32>>,
@@ -362,7 +366,7 @@ pub fn item_owner_from_script();
 #[game_function(0x004a_dad0, thiscall, sure)]
 pub fn set_item_owner(this: Item, owner: GameStr);
 
-/// Draws an item lying on the ground (vtable +0x50 of class 0x50b540; only when its place +0x344 is 0): position through the pointers at +0x330/+0x334/+0x338, angle +0x340, scale +0x33c; while it is `visible` and a hero is near, its alpha pulses with the clock (|sin|); hooked (empty_chests.rs).
+/// Draws an item lying on the ground (vtable +0x50 of class 0x50b540; only when its place +0x344 is 0): position through the pointers at +0x330/+0x334/+0x338, angle +0x340, scale +0x33c; while it is `visible` and a hero is near, its alpha pulses with the clock (|sin|); hooked (empty_chests.rs, lying_weapons.rs).
 #[game_function(0x004a_db20, thiscall, sure, hook = replace)]
 pub fn item_draw(this: Item);
 

@@ -10,14 +10,16 @@
 //! exception jump over the hook, the item's tick sets the flag again within 10 ticks.
 //! `--no-steady-empty-chests` turns this off (the original).
 
+use super::lying_weapons;
 use bridge::Flow;
 use bridge::items::{Item, item_draw};
 
-/// Hook on `item_draw`: an open, empty chest drawn without the pulse.
+/// Hook on `item_draw`: an open, empty chest drawn without the pulse, a gun on its side.
 pub fn draw(item: Item) -> Flow {
     let near = item.hero_near().get();
     if crate::state().pulsing_empty_chests || near == 0 || !item.is_empty_open_chest() {
-        return Flow::RunOriginal;
+        lying_weapons::draw(item);
+        return Flow::Done(());
     }
     item.hero_near().set(0);
     item_draw::original(item);
