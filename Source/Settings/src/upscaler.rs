@@ -118,8 +118,8 @@ pub struct List {
     pub pictures: Vec<Picture>,
 }
 
-/// The settings the pictures' colours depend on.
-pub const COLOURS: [&str; 3] = ["full-colour", "deblock-scenery", "smooth-mcfadden-shirt"];
+/// The settings the pictures' colours depend on (the items' icons are made from the large pictures or the small ones).
+pub const COLOURS: [&str; 4] = ["full-colour", "deblock-scenery", "smooth-mcfadden-shirt", "detailed-item-icons"];
 
 /// What `List::of` says for the game in the folder `game`, `on` telling each setting's value: `COLOURS`, and the number of the way they are listed.
 pub fn made_from(game: &Path, on: impl Fn(&str) -> bool) -> String {

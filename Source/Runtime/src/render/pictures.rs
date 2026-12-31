@@ -30,11 +30,11 @@ use std::sync::{Arc, LazyLock, Mutex};
 use crate::platform::mac::cursor::{Frame, guest_frame};
 use crate::render::upscale_model::Kind;
 
-/// On: the upscaled interface, Direct3D on Metal drawing the port's look, not `--no-gpu-interface`,
+/// On: the upscaled interface or the model's, Direct3D on Metal drawing the port's look, not `--no-gpu-interface`,
 /// nor while the game over screen paints its still under its texts (`game_over_still`).
 pub(crate) fn interface_enabled() -> bool {
     let s = crate::state();
-    s.upscale_interface && s.gpu_interface && s.direct3d && !crate::render::original_look::live() && !crate::game::widescreen::game_over_still()
+    (s.upscale_interface || crate::render::upscale_model::draws(Kind::Interface)) && s.gpu_interface && s.direct3d && !crate::render::original_look::live() && !crate::game::widescreen::game_over_still()
 }
 
 /// Whether the picture drawn into now, the scaled panel's own (`panel`) or the location's
@@ -68,6 +68,9 @@ pub struct Look {
     pub detail: Option<Detail>,
     /// A portrait, an item's icon or a sprite of the interface: the model makes it finer still (upscale_model/finer.rs).
     pub by_model: Option<Kind>,
+    /// Its first pass is off: enlarged as the game's pixels, crisp blocks. Where the model makes it finer only its colours are,
+    /// until the model's are there: it gives no shape, and a stepped one would stay.
+    pub sharp: bool,
 }
 
 /// Colours and shape as `upscaler_input` makes them: BGRA 8 each.
@@ -103,12 +106,17 @@ impl Look {
         let alpha_key = |alpha: &Option<Vec<u8>>| alpha.as_ref().map_or(0, |a| a.iter().fold(0u64, |h, &v| (h ^ v as u64).wrapping_mul(0x100_0000_01b3)));
         let detail_key = detail.as_ref().map_or(0, |d| (frame_key(&d.frame, false) ^ alpha_key(&d.alpha)).rotate_left(1));
         let key = frame_key(&frame, fade) ^ alpha_key(&alpha) ^ detail_key;
-        Look { frame, key, fade, alpha, detail, by_model: None }
+        Look { frame, key, fade, alpha, detail, by_model: None, sharp: false }
     }
 
     /// The same look, made finer by the model as one of `kind`.
     pub fn by_model(self, kind: Kind) -> Look {
         Look { by_model: Some(kind), ..self }
+    }
+
+    /// The same look, its first pass on or off.
+    pub fn first_pass(self, on: bool) -> Look {
+        Look { sharp: !on, ..self }
     }
 
     /// What the model is given of a look drawn at `out` pixels: its size and its colours.
@@ -182,7 +190,7 @@ pub fn look(frame: &Arc<Frame>, make: impl FnOnce() -> Look) -> Arc<Look> {
 
 /// A frame's plain look: opaque where it has a pixel.
 pub fn plain(frame: &Arc<Frame>) -> Arc<Look> {
-    look(frame, || Look::new(frame.clone(), false, None, None))
+    look(frame, || Look::new(frame.clone(), false, None, None).first_pass(crate::state().upscale_interface))
 }
 
 /// The look of `set`'s `frame` (decoded `f`) if it is one of the interface's, or an item's large picture, and the model makes
@@ -201,7 +209,7 @@ pub fn interface(set: SpriteSet, frame: u32, f: &Arc<Frame>) -> Option<Arc<Look>
 
 /// A frame as it is, made finer as one of `kind`.
 pub fn whole_look(frame: &Arc<Frame>, kind: Kind) -> Look {
-    Look::new(frame.clone(), false, None, None).by_model(kind)
+    Look::new(frame.clone(), false, None, None).by_model(kind).first_pass(crate::state().upscale_interface)
 }
 
 /// Something the game or the port drew, as the window draws it again.
@@ -560,8 +568,8 @@ pub fn upscaler_input_coloured(frame: &Frame, fade: bool, alpha: Option<&[u8]>, 
 
 /// `upscaler_input`'s colours and shape (`width` × `height`) at `out` pixels, each the mean of
 /// what it covers, the colours weighted by the shape: a finer picture where the window has fewer
-/// pixels than it.
-pub fn reduced(colour: &[u8], shape: &[u8], (width, height): (usize, usize), out: (usize, usize)) -> (Vec<u8>, Vec<u8>) {
+/// pixels than it, or one enlarged as crisp blocks (`Look::sharp`).
+pub fn resized(colour: &[u8], shape: &[u8], (width, height): (usize, usize), out: (usize, usize)) -> (Vec<u8>, Vec<u8>) {
     // The pixels an output pixel covers along a side, each with its share.
     let spans = |from: usize, to: usize| -> Vec<Vec<(usize, f32)>> {
         let step = from as f32 / to as f32;
@@ -640,7 +648,7 @@ mod tests {
         // Red and transparent (its colour not counted), over two blues.
         let colour = [[0, 0, 255, 255], [0, 200, 0, 255], [100, 0, 0, 255], [200, 0, 0, 255]].concat();
         let shape = [[255; 4], [0, 0, 0, 255], [255; 4], [255; 4]].concat();
-        let (c, s) = reduced(&colour, &shape, (2, 2), (1, 2));
+        let (c, s) = resized(&colour, &shape, (2, 2), (1, 2));
         assert_eq!(c, [0, 0, 255, 255, 150, 0, 0, 255]);
         assert_eq!(s, [128, 128, 128, 255, 255, 255, 255, 255]);
     }

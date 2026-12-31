@@ -1997,7 +1997,7 @@ impl Gpu {
     /// A look's textures at `out` pixels (`Portraits`) from its frame or its finer one (`source`,
     /// averaged down first where it has more pixels: MetalFX only enlarges), made at its first drawing at that size: its colours and its shape,
     /// upscaled by MetalFX on the window's queue before the frame's command buffer (with
-    /// `--log-bridge` or `--log-frame-timing`, a line each).
+    /// `--log-bridge` or `--log-frame-timing`, a line each); with its first pass off as crisp blocks (`Look::sharp`).
     fn textures(&self, look: &crate::render::pictures::Look, out: (usize, usize)) -> Option<(Retained<ProtocolObject<dyn MTLTexture>>, Retained<ProtocolObject<dyn MTLTexture>>)> {
         let mut cache = self.portraits.borrow_mut();
         if let Some(made) = cache.textures.get(&(look.key, out.0, out.1)) {
@@ -2011,8 +2011,22 @@ impl Gpu {
         }
         let ((mut w, mut h), (mut colour, mut shape)) = look.source(out);
         if out.0 < w || out.1 < h {
-            (colour, shape) = crate::render::pictures::reduced(&colour, &shape, (w, h), out);
+            (colour, shape) = crate::render::pictures::resized(&colour, &shape, (w, h), out);
             (w, h) = out;
+        }
+        let blocks = (look.sharp && out != (w, h)).then(|| crate::render::pictures::resized(&colour, &shape, (w, h), out));
+        let upload = |bytes: &[u8], (w, h): (usize, usize), usage| {
+            let t = crate::render::renderer::shared_texture(&self.device, w, h, usage).ok()?;
+            let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
+            // SAFETY: the region is the whole texture, the bytes `h` rows of `w` × 4; no command
+            // buffer reads it yet.
+            unsafe { t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, std::ptr::NonNull::new(bytes.as_ptr() as *mut _).unwrap(), w * 4) };
+            Some(t)
+        };
+        let blocks = blocks.and_then(|(colour, shape)| upload(&colour, out, MTLTextureUsage::ShaderRead).zip(upload(&shape, out, MTLTextureUsage::ShaderRead)));
+        if blocks.is_some() && look.by_model.is_none() {
+            cache.textures.insert((look.key, out.0, out.1), blocks.clone());
+            return blocks;
         }
         // Drawn at the frame's own size, there is nothing to upscale.
         let scaler = cache.scalers.entry(((w, h), out)).or_insert_with(|| {
@@ -2023,15 +2037,7 @@ impl Gpu {
             made.map_err(|e| eprintln!("gorky17: warning: pictures {w}x{h} drawn at {}x{} without MetalFX: {e}", out.0, out.1)).ok()
         });
         let usage = scaler.as_ref().map_or(MTLTextureUsage::ShaderRead, |s| s.input_usage);
-        let upload = |bytes: &[u8]| {
-            let t = crate::render::renderer::shared_texture(&self.device, w, h, usage).ok()?;
-            let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
-            // SAFETY: the region is the whole texture, the bytes `h` rows of `w` × 4; no command
-            // buffer reads it yet.
-            unsafe { t.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, std::ptr::NonNull::new(bytes.as_ptr() as *mut _).unwrap(), w * 4) };
-            Some(t)
-        };
-        let made = upload(&colour).zip(upload(&shape)).map(|(colour, shape)| {
+        let made = upload(&colour, (w, h), usage).zip(upload(&shape, (w, h), usage)).map(|(colour, shape)| {
             let upscaled = scaler.as_ref().and_then(|scaler| {
                 let output = || crate::render::renderer::private_texture(&self.device, out.0, out.1, scaler.output_usage, false).ok();
                 let (colour_out, shape_out) = (output()?, output()?);
@@ -2046,6 +2052,11 @@ impl Gpu {
             });
             upscaled.unwrap_or((colour, shape))
         });
+        // The model gives no shape: MetalFX's stays.
+        let made = match blocks {
+            Some((colour, _)) => made.map(|(_, shape)| (colour, shape)),
+            None => made,
+        };
         cache.textures.insert((look.key, out.0, out.1), made.clone());
         made
     }

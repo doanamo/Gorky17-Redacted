@@ -1,5 +1,5 @@
 //! The items' icons drawn from their large pictures (Direct3D on Metal; `--no-detailed-item-icons`
-//! for the game's own). An item's sprite set in `icons\` has two frames: the large picture the
+//! for the game's own, which the model still makes finer: `neural-upscaled-item-icons`). An item's sprite set in `icons\` has two frames: the large picture the
 //! inventory's item box shows, and the small icon drawn everywhere else (the inventory's bag and
 //! hand slots, the battle panel's weapon slot, the item list, an item carried on the mouse). The
 //! window draws every sprite again at its own resolution (portraits.rs, pictures.rs); for an
@@ -33,9 +33,9 @@ const SHADOW: [(f32, u8); 3] = [(1.0, 128), (2.0, 96), (3.0, 64)];
 /// The rows the shadow's frame lies below the icon's (`pictures::shadow`).
 pub const SHADOW_DOWN: i32 = 3;
 
-/// On: Direct3D on Metal draws the port's look, not `--no-detailed-item-icons`.
+/// On: Direct3D on Metal draws the port's look, with `detailed-item-icons` or the model's icons.
 fn enabled() -> bool {
-    crate::state().detailed_item_icons && crate::state().direct3d && !crate::render::original_look::live()
+    (crate::state().detailed_item_icons || crate::render::upscale_model::draws(Kind::ItemIcons)) && crate::state().direct3d && !crate::render::original_look::live()
 }
 
 /// Whether frames of these sizes (width, height) are an item's: no other two-frame set the game
@@ -50,7 +50,7 @@ pub fn is_item(set: SpriteSet) -> bool {
     set.frame_count().get() == 2 && size(LARGE).zip(size(ICON)).is_some_and(|(large, icon)| item_sizes(large, icon))
 }
 
-/// Whether `set`'s `frame` is an item's icon the window draws from its large picture.
+/// Whether `set`'s `frame` is an item's icon the window draws.
 pub fn is_icon(set: SpriteSet, frame: u32) -> bool {
     enabled() && frame == ICON && is_item(set)
 }
@@ -70,14 +70,15 @@ pub fn look(set: SpriteSet, frame: u32, f: &Arc<Frame>) -> Option<Arc<Look>> {
 
 fn icon_look(f: &Arc<Frame>, large: Option<Frame>) -> Look {
     let detail = large.map(|frame| Detail { frame: Arc::new(frame), alpha: None, reduces: true, ready: None });
-    Look::new(f.clone(), false, None, detail).by_model(Kind::ItemIcons)
+    let first_pass = detail.is_some() || crate::state().upscale_interface;
+    Look::new(f.clone(), false, None, detail).by_model(Kind::ItemIcons).first_pass(first_pass)
 }
 
 /// The looks of an item's `frames`, all of its set's: the icon's and the large picture's. None for any other set's.
 pub fn looks_of(frames: &[Arc<Frame>]) -> Option<Vec<Look>> {
     let [large, icon] = frames else { return None };
     let size = |f: &Frame| (f.width, f.height);
-    item_sizes(size(large), size(icon)).then(|| vec![icon_look(icon, fit(icon, large)), crate::render::pictures::whole_look(large, Kind::ItemIcons)])
+    item_sizes(size(large), size(icon)).then(|| vec![icon_look(icon, detailed(icon, large)), crate::render::pictures::whole_look(large, Kind::ItemIcons)])
 }
 
 /// The shadow of `set`'s `frame` (decoded `f`) as the window draws it, for the look of the game's
@@ -90,9 +91,14 @@ pub fn shadow_detail(set: SpriteSet, frame: u32, f: &Frame) -> Option<Detail> {
     Some(Detail { frame: Arc::new(frame), alpha: Some(alpha), reduces: true, ready: None })
 }
 
-/// `set`'s large picture fitted into its icon's frame `icon`.
+/// `set`'s large picture fitted into its icon's frame `icon`. None with `--no-detailed-item-icons`.
 fn large(set: SpriteSet, icon: &Frame) -> Option<Frame> {
-    fit(icon, &*guest_frame(set, LARGE)?)
+    detailed(icon, &*guest_frame(set, LARGE)?)
+}
+
+/// What an icon is drawn from instead of its own frame: `large` fitted into it (`fit`), with `detailed-item-icons`.
+fn detailed(icon: &Frame, large: &Frame) -> Option<Frame> {
+    crate::state().detailed_item_icons.then(|| fit(icon, large)).flatten()
 }
 
 /// The bounds of a frame's drawn pixels: x0, y0, x1, y1 (the last two past them).

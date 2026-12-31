@@ -406,7 +406,7 @@ fn own_glyph(canvas: TextCanvas, x: i32, y: i32, glyph: Glyph, colour: u32) -> b
     let frame = GLYPHS.lock().unwrap().entry((w, h, key, bitmap)).or_insert_with_key(|(.., bitmap)| {
         std::sync::Arc::new(crate::platform::mac::cursor::Frame { width: w as usize, height: h as usize, pixels: bitmap.iter().map(|&b| (b != key).then_some(0xffff)).collect() })
     }).clone();
-    let look = crate::render::pictures::look(&frame, || crate::render::pictures::Look::new(frame.clone(), false, None, None));
+    let look = crate::render::pictures::plain(&frame);
     let clip = [canvas.left().get(), canvas.top().get(), canvas.right().get(), canvas.bottom().get()];
     let at = (x + canvas.origin_x().get(), y + canvas.origin_y().get());
     crate::render::pictures::note_in(pixels, canvas.pitch().get(), clip, Some(look), [0, 0, w, h], at, crate::render::pictures::tint_of(colour as u16))

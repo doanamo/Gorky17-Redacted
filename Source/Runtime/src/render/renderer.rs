@@ -3419,11 +3419,12 @@ impl Renderer {
         (copy, e.alpha, None)
     }
 
-    /// The model's picture of a surface's texture and its weight while that fades in, for a solid draw: asked for once the texture is
-    /// upscaled, one a frame, as its texels are read back.
+    /// The model's picture of a surface's texture and its weight while that fades in, for a solid draw: asked for once the texture has
+    /// stayed the same as long as `drawn_texture` waits, one a frame, as its texels are read back.
     fn finer_texture(&mut self, surface: u32) -> Option<(Texture, f32)> {
         let e = self.textures.get_mut(&surface)?;
-        if !crate::render::upscale_model::on(Kind::Textures) || e.alpha || e.is_finer || e.upscaled.is_none() || e.width.max(e.height) > every_picture::LARGEST_TEXTURE {
+        let changes = self.frames < e.changed_at + crate::render::textures::upscale::STABLE_FLIPS;
+        if self.plain || !crate::render::upscale_model::on(Kind::Textures) || e.alpha || e.is_finer || changes || e.width.max(e.height) > every_picture::LARGEST_TEXTURE {
             return None;
         }
         let Some(finer) = &e.finer else {
@@ -3441,9 +3442,8 @@ impl Renderer {
     /// The same for the main menu's background, logo and letters, which the game doesn't draw solid: asked for at the launch (from_launch.rs), so it is
     /// normally there at its first draw.
     fn menu_texture(&mut self, surface: u32) -> Option<(Texture, f32)> {
-        self.texture_upscaler.as_ref()?;
         let e = self.textures.get_mut(&surface)?;
-        if e.alpha || e.is_finer {
+        if self.plain || e.alpha || e.is_finer {
             return None;
         }
         if !std::mem::replace(&mut e.is_looked_up, true) {
@@ -3672,15 +3672,16 @@ impl Renderer {
     }
 
     /// Whether the location's background may be drawn as a plane (background_plane.rs): the
-    /// game's pixels go through MetalFX (the plane is its upscale; other filters keep the paint).
+    /// game's pixels go through MetalFX (the plane is its upscale), or the model makes it finer. Otherwise the other filters keep
+    /// the paint.
     pub fn plane_wanted(&self) -> bool {
-        self.filter == Filter::MetalFx && !self.no_metalfx
+        self.filter == Filter::MetalFx && !self.no_metalfx || crate::render::upscale_model::draws(Kind::Backgrounds)
     }
 
     /// background_plane.rs: the location's whole background (`size` map pixels, named by `key`)
     /// on the GPU, made now from `colours` (0xAARRGGBB, as drawn: background_plane.rs, `colours`)
     /// and `depths` (the game's 16-bit depths, the same size; None: none) if not there yet. False
-    /// if it can't be (no MetalFX).
+    /// if it can't be.
     pub fn background_map(&mut self, key: u64, size: (usize, usize), colours: impl FnOnce() -> std::sync::Arc<Vec<u32>>, depths: impl FnOnce() -> Option<Vec<u16>>) -> bool {
         if self.background_map.as_ref().is_none_or(|m| m.key != key || m.size != size || m.twins != self.size) {
             // The old one goes first: a big map's upscale is hundreds of megabytes.
@@ -3927,7 +3928,8 @@ impl Renderer {
     /// A background sprite's frame (`key`; `wide`, its colours as drawn when not its 565
     /// values: background_plane.rs) upscaled `scale` times, its colours and its shape
     /// (pictures.rs, `upscaler_input`), made the first time it is drawn at that scale; `at`, its
-    /// corner's map point, for the scenery's detail (scenery_detail.rs).
+    /// corner's map point, for the scenery's detail (scenery_detail.rs). The colours are `--filter`'s, as the map's
+    /// (`make_background_map`); the shape is MetalFX's.
     fn plane_sprite_textures(&mut self, frame: &Frame, key: u64, at: [i32; 2], wide: Option<&[u32]>, scale: usize) -> Option<(Texture, Texture)> {
         if let Some(made) = self.plane_sprite_looks.get(&(key, scale)) {
             return made.clone();
@@ -3979,6 +3981,13 @@ impl Renderer {
             Some(t)
         };
         let mut commands_made = None;
+        let plain = self.filter != Filter::MetalFx;
+        let blocks = (self.filter == Filter::Sharp && scale > 1).then(|| crate::render::pictures::resized(&colour, &shape, (w, h), (w * scale, h * scale)).0);
+        let blocks = blocks.and_then(|b| {
+            let t = shared_texture(device, w * scale, h * scale, MTLTextureUsage::ShaderRead).ok()?;
+            replace(&t, w * scale, h * scale, &b.as_chunks::<4>().0.iter().map(|p| u32::from_le_bytes(*p)).collect::<Vec<_>>());
+            Some(t)
+        });
         let made = upload(&colour).zip(upload(&shape)).map(|(colour, shape)| {
             let upscaled = scaler.as_ref().and_then(|scaler| {
                 let output = || private_texture(device, w * scale, h * scale, scaler.output_usage, false).ok();
@@ -3987,12 +3996,14 @@ impl Renderer {
                 scaler.encode_into(&commands, &colour, &colour_out);
                 scaler.encode_into(&commands, &shape, &shape_out);
                 // The map's own detail where the frame lies, so it doesn't stand out from it.
-                let detailed = self.scenery_detail.as_ref().and_then(|d| d.add(device, &commands, &colour, &colour_out, at, scale, crate::state().scenery_detail));
+                let detailed = self.scenery_detail.as_ref().filter(|_| !plain).and_then(|d| d.add(device, &commands, &colour, &colour_out, at, scale, crate::state().scenery_detail));
                 commands.commit();
                 commands_made = Some(commands);
-                Some((detailed.unwrap_or(colour_out), shape_out))
+                let colours = if plain { colour.clone() } else { detailed.unwrap_or(colour_out) };
+                Some((colours, shape_out))
             });
-            upscaled.unwrap_or((colour, shape))
+            let (colour, shape) = upscaled.unwrap_or((colour, shape));
+            (blocks.unwrap_or(colour), shape)
         });
         if let Some(commands) = commands_made {
             if self.log {
@@ -4089,10 +4100,12 @@ impl Renderer {
         let inside = (p.clip[0]..=p.clip[2]).contains(&gx) && (p.clip[1]..=p.clip[3]).contains(&gy) && at[0] >= -past && at[1] >= -past && at[0] <= w + past && at[1] <= h + past;
         if inside { cpu[at[1].clamp(0.0, h - 1.0) as usize * map.size.0 + at[0].clamp(0.0, w - 1.0) as usize] } else { u16::MAX }
     }
+
     /// The whole background `values` (`size`, see `background_map`) on the GPU, upscaled by
     /// MetalFX to about the twins' scale (the next whole number up, kept under `PLANE_LIMIT`
-    /// pixels a side), in a command buffer committed now, before the pass that samples it. None
-    /// if MetalFX can't.
+    /// pixels a side), in a command buffer committed now, before the pass that samples it. With another `--filter` the
+    /// colours show as that has them until the model's are there; the depths are cut along MetalFX's all the same, as they stay.
+    /// None if MetalFX can't and the model isn't wanted.
     fn make_background_map(&mut self, key: u64, size: (usize, usize), values: &std::sync::Arc<Vec<u32>>, depths: Option<Vec<u16>>) -> Option<BackgroundMap> {
         let (w, h) = size;
         let ratio = self.size.1 as f32 / H as f32;
@@ -4109,12 +4122,28 @@ impl Renderer {
         let input = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w, h, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
         replace(&input, w, h, values);
         let upscaler = Upscaler::new(&self.device, (w as u32, h as u32), ((w * scale) as u32, (h * scale) as u32))
-            .map_err(|e| eprintln!("gorky17: warning: the background drawn as before: {e}"))
-            .ok()?;
-        let source = private_texture(&self.device, w, h, upscaler.input_usage, false).ok()?;
+            .map_err(|e| eprintln!("gorky17: warning: the background drawn without MetalFX: {e}"))
+            .ok();
+        if upscaler.is_none() && !crate::render::upscale_model::draws(Kind::Backgrounds) {
+            return None;
+        }
+        // Another filter's look: crisp blocks, or the map as it is, which the plane samples smoothly.
+        let filtered = match self.filter {
+            _ if made => None,
+            Filter::MetalFx => None,
+            Filter::Smooth => Some(input.clone()),
+            Filter::Sharp => {
+                let picture = texture(&self.device, MTLPixelFormat::BGRA8Unorm, w * scale, h * scale, MTLTextureUsage::ShaderRead, MTLStorageMode::Shared).ok()?;
+                replace(&picture, w * scale, h * scale, &blocks(values, w, scale));
+                Some(picture)
+            }
+        };
+        let outside = outside.or_else(|| (upscaler.is_none() && !is_finer).then(|| blocks(values, w, scale)));
+        let usage = upscaler.as_ref().map_or((MTLTextureUsage::ShaderRead, MTLTextureUsage::ShaderRead), |u| (u.input_usage, u.output_usage));
+        let source = private_texture(&self.device, w, h, usage.0, false).ok()?;
         let output = match kept {
             Some(kept) => kept,
-            None => private_texture(&self.device, w * scale, h * scale, upscaler.output_usage, false).ok()?,
+            None => private_texture(&self.device, w * scale, h * scale, usage.1, false).ok()?,
         };
         let commands = self.queue.commandBuffer()?;
         let blit = commands.blitCommandEncoder()?;
@@ -4131,7 +4160,7 @@ impl Renderer {
                 unsafe { blit.copyFromTexture_toTexture(&picture, &output) };
                 blit.endEncoding();
             }
-            None => upscaler.encode_into(&commands, &source, &output),
+            None => upscaler.iter().for_each(|u| u.encode_into(&commands, &source, &output)),
         }
         // The depths as they are: 16-bit values the shaders read nearest, as the blit copies them;
         // and upscaled as the colours, guided by them (`recut_depths`), for the depth twin.
@@ -4148,8 +4177,8 @@ impl Renderer {
         };
         // After the depths, which follow the colours' own edges.
         let detail = crate::state().scenery_detail;
-        let detailed = self.scenery_detail.as_ref().filter(|_| !made).and_then(|d| d.add(&self.device, &commands, &source, &output, [0, 0], scale, detail));
-        let texture = detailed.unwrap_or(output);
+        let detailed = self.scenery_detail.as_ref().filter(|_| !made && filtered.is_none()).and_then(|d| d.add(&self.device, &commands, &source, &output, [0, 0], scale, detail));
+        let texture = filtered.or(detailed).unwrap_or(output);
         commands.commit();
         if self.log {
             eprintln!("bridge: background map {w}x{h} upscaled {scale}x for twins {}x{} ({:.1?} on the CPU)", self.size.0, self.size.1, started.elapsed());
@@ -5545,6 +5574,17 @@ fn replace(texture: &ProtocolObject<dyn MTLTexture>, w: usize, h: usize, texels:
     let region = MTLRegion { origin: MTLOrigin { x: 0, y: 0, z: 0 }, size: MTLSize { width: w, height: h, depth: 1 } };
     // SAFETY: `texels` holds w*h words, rows of w*4 bytes.
     unsafe { texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(region, 0, NonNull::new(texels.as_ptr() as *mut _).unwrap(), w * 4) };
+}
+
+/// A picture of rows of `w` texels, each a block of `scale` × `scale`.
+fn blocks(texels: &[u32], w: usize, scale: usize) -> Vec<u32> {
+    let mut out = Vec::with_capacity(texels.len() * scale * scale);
+    for row in texels.chunks_exact(w) {
+        let start = out.len();
+        out.extend(row.iter().flat_map(|&t| std::iter::repeat_n(t, scale)));
+        (1..scale).for_each(|_| out.extend_from_within(start..start + w * scale));
+    }
+    out
 }
 
 /// A GPU buffer holding a copy of `values` (the GPU reads the copy later, the caller's data

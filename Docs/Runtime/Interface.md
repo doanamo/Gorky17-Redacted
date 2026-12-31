@@ -386,13 +386,13 @@
 - **Over the 3D scene** a whole-picture MetalFX would upscale the shrunk 3D picture a second time (softer, and a second
   upscale a frame), so the window draws the interface pass and the wide frame's scaled panel itself, from pictures
   upscaled once ("The interface drawn on the GPU"). Where the pass is painted instead (`--no-gpu-interface`,
-  `--no-upscale-interface`, the original look) it is sharp, and at a render scale its pixels also go to the window as a
+  `--no-upscale-interface` without the neural upscaler's interface, the original look) it is sharp, and at a render scale its pixels also go to the window as a
   layer at the window's resolution (`interface_layer`).
 - **The neural upscaler** (`neural-upscaled-interface`) makes every sprite of common's sprite.dat finer but the letters, the
   captions, and the cursors and status icons, which are drawn anew ("The cursor", "The status icons"). Over the 3D scene its picture takes MetalFX's place in the sprite's look. On the other
   screens each whole sprite, the 640×480 background too, is noted, taken out and drawn again as a portrait is
   (`portraits::draw_interface`; "The portraits drawn again"); one drawn in part (a bar) stays in the picture MetalFX
-  upscales whole. The menu's own background is left out, as the menu's 3D lies over it. Made apart, the panel's pieces still join without a seam.
+  upscales whole. With `--no-upscale-interface` the window draws the interface all the same, as crisp blocks but for what the model has made. The menu's own background is left out, as the menu's 3D lies over it. Made apart, the panel's pieces still join without a seam.
 - **MetalFX unavailable:** sharp, as the other filters.
 
 ## The portraits drawn again

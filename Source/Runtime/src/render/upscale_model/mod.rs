@@ -105,6 +105,12 @@ pub fn game_ends() {
     queue::leave_last();
 }
 
+/// Whether the port draws pictures of this kind itself so that the model's can be shown, whatever the setting of their first pass
+/// says (`upscale-textures`, `upscale-interface` and the like): that only decides what shows until the model's is there.
+pub fn draws(kind: Kind) -> bool {
+    on(kind) && !crate::render::original_look::drawing()
+}
+
 /// Whether pictures of this kind are made finer.
 pub fn on(kind: Kind) -> bool {
     settings().is_some_and(|s| s.kinds.contains(&kind))

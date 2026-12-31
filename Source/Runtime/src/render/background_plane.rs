@@ -19,9 +19,9 @@
 //! skipped, and the sprites' depths, written into memory filled with a value they are told apart
 //! from, are painted over the plane's at the Unlock.
 //! The scenery's depths the shadow pass and its feet calibration read come from the map then
-//! (`Renderer::scenery_values`, `scenery_depth`). F1's original look, the Software Renderer, the
-//! other filters, `--no-skip-empty-locks` and, while zoomed, `--no-sharp-zoom` keep the game's
-//! blits; `--no-upscale-whole-map` keeps them everywhere.
+//! (`Renderer::scenery_values`, `scenery_depth`). F1's original look, the Software Renderer,
+//! `--no-skip-empty-locks` and, while zoomed, `--no-sharp-zoom` keep the game's blits. So do the other filters and
+//! `--no-upscale-whole-map`, unless the model makes the backgrounds finer (`neural-upscaled-backgrounds`): it needs the plane.
 
 use std::hash::{Hash, Hasher};
 
@@ -67,12 +67,12 @@ fn layout(camera: Camera, layer: Layer) -> Layout {
     }
 }
 
-/// The frame the plane draws now, and the renderer drawing it, if it may: the switch on, Direct3D
-/// on Metal with MetalFX, not drawing in the original's look, no row spans, a map (made now if
+/// The frame the plane draws now, and the renderer drawing it, if it may: the switch on or the model's backgrounds, Direct3D
+/// on Metal (`Renderer::plane_wanted`), not drawing in the original's look, no row spans, a map (made now if
 /// new).
 fn frame() -> Option<(Frame, &'static mut Renderer)> {
     let s = crate::state();
-    if !s.upscale_whole_map || crate::render::original_look::drawing() || crate::render::empty_locks::ORIGINAL_LOCKS.load(Ordering::Relaxed) {
+    if !(s.upscale_whole_map || crate::render::upscale_model::draws(Kind::Backgrounds)) || crate::render::original_look::drawing() || crate::render::empty_locks::ORIGINAL_LOCKS.load(Ordering::Relaxed) {
         return None;
     }
     let camera = CAMERA;

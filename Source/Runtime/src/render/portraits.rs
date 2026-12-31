@@ -73,9 +73,9 @@ fn fades(width: usize, height: usize) -> bool {
     ONE_FRAME.contains(&(width, height)) || (width, height) == HERO_FRAMES[1]
 }
 
-/// On: Direct3D on Metal draws the port's look, not `--no-upscale-portraits`.
+/// On: Direct3D on Metal draws the port's look, with `upscale-portraits` or the model's portraits.
 fn enabled() -> bool {
-    crate::state().upscale_portraits && crate::state().direct3d && !crate::render::original_look::live()
+    (crate::state().upscale_portraits || crate::render::upscale_model::draws(Kind::Portraits)) && crate::state().direct3d && !crate::render::original_look::live()
 }
 
 /// Whether `set` is a portrait set.
@@ -103,7 +103,7 @@ pub fn look(set: SpriteSet, frame: u32, f: &Arc<Frame>) -> Option<Arc<Look>> {
 
 fn portrait_look(f: &Arc<Frame>, detail: Option<Arc<Frame>>) -> Look {
     let detail = detail.map(|frame| Detail { frame, alpha: None, reduces: false, ready: None });
-    Look::new(f.clone(), fades(f.width, f.height), None, detail).by_model(Kind::Portraits)
+    Look::new(f.clone(), fades(f.width, f.height), None, detail).by_model(Kind::Portraits).first_pass(crate::state().upscale_portraits)
 }
 
 /// The looks of a portrait set's `frames`, all of them. None for any other set's.

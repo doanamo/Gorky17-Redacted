@@ -127,7 +127,7 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   have a .spz (`01_port`, `03_museum_observator`, `05_laboratory` one each), whose frame is the picture's modulo their
   count (`Light.md`, "Animated scenery": the port corrects them). Nothing else reads the Z-buffer during a
   frame.
-- **Port** (`background_plane.rs`, Direct3D on Metal with MetalFX): the renderer holds the whole map once per location
+- **Port** (`background_plane.rs`, Direct3D on Metal with MetalFX or the neural upscaler's backgrounds): the renderer holds the whole map once per location
   and twin size: the colours upscaled by MetalFX (the next whole scale up, at most 8192 pixels a side; a fraction such
   as 3.5× samples between its pixels), the depths as the game's 16-bit values (an R16 texture) and upscaled as the
   colours (`upscale_depths`, below). Both are drawn at the camera's position between pixels and at its zoom ("The zoom"
@@ -254,6 +254,11 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     the model's; once that is there the shaders mix it in over two seconds, and it replaces MetalFX's. One kept from an
     earlier game only has to be read: a map while its location loads, the others faded in quickly. The model gives colours
     only, so shapes, outlines and the depths' cut stay MetalFX's.
+    - **The first pass's settings don't matter to it** (`upscale_model::draws`): the model gets the original's pixels, and a kind it
+      makes is drawn by the port's own way (the plane, the window's pictures) even where the setting for that is off or `--filter` isn't MetalFX.
+      Those settings then only choose the colours shown until the model's are there: crisp blocks, or smooth for a map with
+      `--filter smooth`. Shapes and the depths' cut are MetalFX's even then, as they stay. `--no-detailed-item-icons` has the
+      model make the small icons finer instead of the large pictures, so the list of all pictures depends on it.
     - **Maps**, and **their animated scenery** (`finer_frames.rs`), each frame on the map's own tiles. An object's frames
       change over together, once all are there and the map under them is finer: one by one, the animation would flicker between
       the two looks. A map shows what is there of it while it grows (`partly.rs`): where all tiles that overlap at a spot are done, that part
@@ -346,7 +351,8 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
   - **Apple's low-latency scaler** (VideoToolbox, macOS 26) is softer than MetalFX, with stair-steps and halos.
 - **Kept the game's blits:** F1's original look and the Software Renderer (the original's way, on the CPU),
   `--no-skip-empty-locks`, the zoom with `--no-sharp-zoom`, the camera's row spans (`+0x40`, set by nothing seen), and
-  the sharp and smooth filters. `--no-upscale-whole-map` keeps them everywhere.
+  the sharp and smooth filters. `--no-upscale-whole-map` keeps them everywhere. The last two only without the neural
+  upscaler's backgrounds, which need the plane.
 - **Pictures:** the same as the blits' but for MetalFX's output depending a little on the whole picture (the whole map
   instead of the view, each sprite frame on its own; no pixel more than about 130 off in a channel at 3×); characters
   are cut by scenery along its upscaled edges. Checking:
