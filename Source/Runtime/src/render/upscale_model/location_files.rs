@@ -7,7 +7,7 @@
 //! - **The animated scenery** is each .ba and .aba file in its other.dat. That names the sprite set (`spriteFile`, a .spr beside the map); where
 //!   on the map it lies is in common's other.dat, `variables\<its name>.var` (`pos_x`, `pos_y`; one past the map's left or upper side the game
 //!   puts at 0: the city's `04c_ten_door`). One that the location's .lev deletes as it starts is not there (the laboratory's `36`).
-//!   The lift of `04_city_elevator` is moved by a script: its picture is made anew where it stops.
+//!   Where a scriptlet the .lev starts puts one somewhere (`ABA_POS`), it is there: the lift of `04_city_elevator`, once it has come down.
 //!
 //! Check: `Tools/Analysis/Scripts/UpscalerAssets.py` (the pictures of the shipped list come from here), and a game that asks for one that isn't
 //! in it says so (`Saves/Logs/UpscalerCache.txt`, "unlisted").
@@ -63,6 +63,16 @@ fn set_to(text: &str, name: &str) -> Option<String> {
     Some(value.trim().trim_end_matches(';').trim_end().trim_matches('"').to_string())
 }
 
+/// Where a scriptlet puts the animated scenery `object` at last: `ABA_POS("object",x,y)`.
+fn put_at(scriptlet: &str, object: &str) -> Option<[i32; 2]> {
+    scriptlet.lines().rev().find_map(|line| {
+        let values = line.trim().strip_prefix("ABA_POS(\"")?.strip_suffix(')')?;
+        let (name, at) = values.split_once("\",")?;
+        let (x, y) = at.split_once(',')?;
+        name.eq_ignore_ascii_case(object).then_some([x.trim().parse().ok()?, y.trim().parse().ok()?])
+    })
+}
+
 /// The map of `location` (first), then every frame of its animated scenery, those of an object as one set. None if there is no such location.
 pub fn pictures(location: &str) -> Option<Vec<(Kind, String, Source, u32)>> {
     let mut sprites = archive(location, "sprite.dat")?;
@@ -74,12 +84,17 @@ pub fn pictures(location: &str) -> Option<Vec<(Kind, String, Source, u32)>> {
     let names = objects.names();
     let level = names.iter().find(|n| n.ends_with(".lev")).and_then(|n| text(&mut objects, n)).unwrap_or_default();
     let deleted = super::routes::named(&level, "DeleteObject");
+    let started = super::routes::named(&level, "StartScriptlet");
+    let scriptlets: Vec<String> = started.iter().filter_map(|n| text(&mut common, &format!("scriptlets\\{n}.scr"))).collect();
     for object in names.into_iter().filter(|n| n.ends_with(".ba") || n.ends_with(".aba")) {
         let mut scenery = || {
             let own = object.rsplit_once('.').map(|n| n.0).filter(|own| !deleted.iter().any(|d| d == own))?;
             let set = set_to(&text(&mut objects, &object)?, "spriteFile")?.to_lowercase();
             let place = text(&mut common, &format!("variables\\{own}.var"))?;
-            let at = [set_to(&place, "pos_x")?.parse::<i32>().ok()?.max(0), set_to(&place, "pos_y")?.parse::<i32>().ok()?.max(0)];
+            let at = match scriptlets.iter().find_map(|s| put_at(s, own)) {
+                Some(at) => at,
+                None => [set_to(&place, "pos_x")?.parse::<i32>().ok()?.max(0), set_to(&place, "pos_y")?.parse::<i32>().ok()?.max(0)],
+            };
             Some((at, crate::platform::mac::cursor::file_frames(&sprites.read(&format!("{set}.spr")).ok()?)?))
         };
         let Some((at, frames)) = scenery() else { continue };
@@ -106,6 +121,12 @@ mod tests {
         // The second goes over the map's side.
         assert_eq!(pieces(&file), Some(((3, 2), vec![1, 2, 5, 3, 4, 7])));
         assert_eq!(pieces(&file[..70]), None);
+    }
+
+    #[test]
+    fn a_scriptlet_tells_where_scenery_stops() {
+        let scriptlet = "DELAY(1)\r\nABA_MOVE(\"winda\",289,578,2)\r\nABA_POS(\"winda\",289,578)\r\nFADE_IN";
+        assert_eq!((put_at(scriptlet, "winda"), put_at(scriptlet, "gate")), (Some([289, 578]), None));
     }
 
     #[test]

@@ -1169,7 +1169,7 @@ AnimatedScenery	frame-37x37-c7a295d90147e310	1	0	512		full-colour
 AnimatedScenery	frame-34x65-ca9aa0099d114b35	1	0	512		full-colour
 AnimatedScenery	frame-34x65-88beb8a7578c3238	1	0	512		full-colour
 Backgrounds	04_city_elevator-640x850-f1316fe075226ca7	4	0	512		full-colour deblock-scenery
-AnimatedScenery	frame-112x186-5137ba1759b8fd18	1	0	512		full-colour deblock-scenery
+AnimatedScenery	frame-112x186-dffada2033bad2b8	1	0	512		full-colour deblock-scenery
 Backgrounds	04_city_entrance-640x480-3d2cbd5b976a23c0	4	0	512		full-colour deblock-scenery
 AnimatedScenery	frame-36x35-258051f4c5733cbf	1	0	512		full-colour deblock-scenery
 AnimatedScenery	frame-36x35-e9194afa83953dd8	1	0	512		full-colour deblock-scenery
@@ -1565,7 +1565,7 @@ Backgrounds	04__city_streentotenenment-1640x480-87df902c900240b9	8	0	512		full-c
 Backgrounds	04__city_trapatthetruck-640x960-9ad7682e0dff389f	6	0	512		full-colour !deblock-scenery
 Backgrounds	04__elevator_messiah-1400x960-cb02f410fd8d94dc	12	0	512		full-colour !deblock-scenery
 Backgrounds	04_city_elevator-640x850-c7edad2e6acdbc2b	4	0	512		full-colour !deblock-scenery
-AnimatedScenery	frame-112x186-2d6d223351b6a21e	1	0	512		full-colour !deblock-scenery
+AnimatedScenery	frame-112x186-fa300371e67c1264	1	0	512		full-colour !deblock-scenery
 Backgrounds	04_city_entrance-640x480-b2c9a887be156652	4	0	512		full-colour !deblock-scenery
 AnimatedScenery	frame-36x35-eb5ccff50d728ddf	1	0	512		full-colour !deblock-scenery
 AnimatedScenery	frame-36x35-16bd6c285683f7c7	1	0	512		full-colour !deblock-scenery

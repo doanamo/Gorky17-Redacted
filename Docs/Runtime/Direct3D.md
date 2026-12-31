@@ -331,7 +331,8 @@ Software Renderer the alternative. Tests and repro scripts use the Software Rend
     (the slow integer DCT, the triangle filter for halved chroma). A piece of animated scenery is a `.ba` or `.aba` in its `other.dat`, which
     names the sprite set; its place is `pos_x`, `pos_y` in `variables\<its name>.var` of common's `other.dat`. Three are special: the city's
     `04c_ten_door` is at -44 there and at 0 in the game, the laboratory's `36` is deleted by its `.lev` as it starts, and the lift of
-    `04_city_elevator` is moved by a scriptlet, so its picture is made anew where it stops. All others, of both releases (English and Polish), are the
+    `04_city_elevator`, the only scenery the game moves about the map, is taken where its scriptlet leaves it (`ABA_POS`): it comes down the shaft once, as the party first arrives,
+    and finer pictures are asked for only of what stands still. All others, of both releases (English and Polish), are the
     same as from the locations loaded in the game.
   - **Whether the order was right** is told by `Saves/Logs/UpscalerCache.txt` (`history.rs`), which the player's own runs from a
     checkout or worktree write, and any other with `--log-upscaler-cache`. A line with columns parted by tabs for each picture kept (made ahead, or only
