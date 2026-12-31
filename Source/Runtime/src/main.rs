@@ -680,6 +680,9 @@ pub struct State {
     /// --no-refuse-empty-attacks: a click while aiming attacks the tile even when the hit would
     /// reach no enemy or obstacle, as in the original (empty_attack.rs).
     pub original_empty_attacks: bool,
+    /// The heroes' Time Bombs go off when damaged and shots pass over them (time_bombs.rs;
+    /// `--no-shoot-time-bombs`: they shrug off hits and end a line of fire, as in the original).
+    pub shoot_time_bombs: bool,
     /// --no-weaker-decoy: the Decoy as the original: a click on a tile it cannot be placed on uses
     /// it up for nothing (empty_attack.rs); it stands to the battle's end, luring each enemy until
     /// it walks beside it, an enemy with no free way to it counts every square alike (the pull is
@@ -1579,6 +1582,7 @@ fn game() {
         original_status_label: !on("--frozen-label"),
         original_unit_info: !on("--unit-cards"),
         original_empty_attacks: !on("--refuse-empty-attacks"),
+        shoot_time_bombs: on("--shoot-time-bombs"),
         original_decoy: !on("--weaker-decoy"),
         incubus_self_immunity: on("--incubus-self-immunity"),
         original_shock_end: !on("--fading-shock"),

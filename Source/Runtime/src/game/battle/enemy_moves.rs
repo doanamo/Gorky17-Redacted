@@ -29,7 +29,7 @@
 //!   could change the plans after it holds the turn until it is over (a barrier): an attack that
 //!   may kill, that hits anything but heroes (other enemies, barrels), or that brings a
 //!   counter-attack, an enemy that would end on the squares of an earlier attack still to play
-//!   (its hit area or its line of fire: a shot cannot pass a unit), and an enemy that acts
+//!   (its hit area or its line of fire: a shot passes no unit but a hero's Time Bomb), and an enemy that acts
 //!   twice, but the Incubus (its second plan's steps follow its first's in its queue). A plan that would be a barrier only for what its attack or an earlier one may do is
 //!   undone while other enemies are still to plan (its queued steps dropped, the enemy back on its square and not yet acted), and the
 //!   enemy is planned again after them (`enemy_turn_update` sees it as done meanwhile), once a
@@ -436,7 +436,7 @@ pub fn committed(unit: Unit, first: u32) {
     // An enemy that ends on the squares of an earlier attack still to play would stand there on
     // the grid before it has walked in: in the hit area it would be hit (the hit takes whoever
     // stands on the grid then), on the line between it would stop the shot (the impact lists its
-    // targets anew, along lines that end at the first unit, so a shot cannot pass a unit). It
+    // targets anew, along lines that end at the first unit but a hero's Time Bomb). It
     // stays on its first square until its queued steps move it, its walk waits for that attack
     // (`walk_wait`), and the turn waits for it.
     let ends = body(last, side);

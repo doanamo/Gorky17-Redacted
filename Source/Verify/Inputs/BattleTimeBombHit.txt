@@ -1,0 +1,28 @@
+# A shot at a Time Bomb (time_bombs.rs, a repro for --trace-game): as BattleTimeBomb.txt,
+# but Ovitz aims at the bomb itself (5,5), which goes off beside Sullivan and the spider.
+# Format: input.rs, parse_script (frames count from the last `wait`).
+50 move 320 287     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 267    # onto slot 1 (the quick slot is first, y 222) ("new game")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts
+wait turn           # the heroes' first turn: after the dialogue and the spider's arrival
+10 move 249 344     # 5,6
+20 click left       # Sullivan walks there
+wait ready
+10 move 125 445     # the attack box (the Time Bomb)
+20 click left       # attack mode
+60 move 279 294     # 5,5, beside him
+70 click left       # the bomb is placed
+wait ready
+10 move 345 445     # the second hero's portrait (Ovitz)
+20 click left
+60 move 337 317     # 6,5
+70 click left       # Ovitz walks there
+wait ready
+10 move 125 445     # the attack box (the pistol)
+20 click left       # attack mode
+60 move 279 294     # the bomb (5,5)
+70 click left

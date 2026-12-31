@@ -328,6 +328,32 @@ impl WorldObject {
     }
 }
 
+/// A Time Bomb a hero has placed (class 0x50e3c8, "TimeBomb%d" from `ft_time_bomb.ss`, kind 0x1c): built
+/// on the fighters' base and standing on the grid as a unit. The large bomb a battle's script puts
+/// down (0x50e4b4, `PutLargeTimeBomb`, a count of 6, kills everyone) is not one
+/// (`WorldObject::is_large_time_bomb`).
+#[game_struct]
+pub struct TimeBomb {
+    /// The deleted mark of every object (`WorldObject::deleted`): set when it has exploded.
+    #[at(0x60)]
+    deleted: u32,
+    /// The enemies' turn starts left before it explodes (drawn over it): 2 when placed.
+    /// `time_bomb_explode` takes one off and explodes at 0.
+    #[at(0x24af4)]
+    turns_left: i32,
+}
+
+impl WorldObject {
+    /// The object as a hero's Time Bomb, by its vtable's explode method (+0xe8).
+    pub fn as_time_bomb(self) -> Option<TimeBomb> {
+        self.has_entry(0xe8, time_bomb_explode::FUNCTION).then(|| TimeBomb(self.0))
+    }
+    /// The large time bomb of a battle's script (`03__museum_redcard`).
+    pub fn is_large_time_bomb(self) -> bool {
+        self.has_entry(0xe8, large_time_bomb_explode::FUNCTION)
+    }
+}
+
 /// The rings a Disturb has room for.
 pub const DISTURB_RINGS: u32 = 5;
 
@@ -619,6 +645,18 @@ pub fn disturb_update(rings: Disturb);
 /// (x, y) a tile -> the Decoy's rings (`Disturb`) at its centre, added to the location; the Decoy's throw calls it through f_0048d820 (the tile packed in a word), a callback of the attack code.
 #[game_function(0x004a_a970, untyped, guess)]
 pub fn disturb_create();
+
+/// Thiscall on a time bomb, the large one too (vtable +0xcc, where a fighter has `fighter_hit`), (damage, weapon, attacker, apply): nothing, returns 0: hits don't hurt it; hooked (time_bombs.rs: damage sets a hero's bomb off).
+#[game_function(0x004b_dcf0, thiscall, sure, hook = replace)]
+pub fn time_bomb_hit(this: crate::battle::Unit, damage: i32, weapon: Option<crate::items::Item>, attacker: Option<crate::battle::Unit>, apply: u32) -> u32;
+
+/// Fastcall (bomb), vtable +0xe8: takes one off `turns_left`; at 0, while a battle runs, a weapon made from `wp_timebomb_explode.s` hits its square with the bomb as the attacker, then the explosion's effect and sound, and it is off the grid and marked deleted. Called by `enemy_turn_update` for each bomb at the enemies' turn's start.
+#[game_function(0x004b_dd30, fastcall, sure)]
+pub fn time_bomb_explode(bomb: TimeBomb);
+
+/// Fastcall (bomb), vtable +0xe8 of the large time bomb: takes one off its count; at 0, while a battle runs, every fighter dies.
+#[game_function(0x004b_dfd0, untyped, sure)]
+pub fn large_time_bomb_explode();
 
 /// Draws a flat textured disc on the ground (cdecl: a point's three floats, three more floats, the size, the texture, 0): its model (loaded at the first call) with that texture, placed and scaled, in the colour set before the call. `walk_target_draw` and `dialogue_box_draw` draw their rings with it. Hooked (speaker_ring.rs).
 #[game_function(0x004c_7c30, cdecl, guess, hook = replace)]

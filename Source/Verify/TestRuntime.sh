@@ -16,6 +16,7 @@
 #   aim      a click on the battle panel while aiming cancels the aim, one that would hit no enemy or waste
 #            the Decoy does nothing, the damage preview under the crosshair, the Uzi's burst on a large enemy
 #   decoy    the Decoy lures for one enemies' turn
+#   bomb     shots over a Time Bomb and at one, which sets off another; the museum battle's large bomb left alone
 #   cards    the targets' cards during attacks, weapon levels past 10
 #   stun     a second stun resisted, a boss's stun cut short
 #   items    the item list panel in columns, a click on an item of the second column, ammo
@@ -78,7 +79,7 @@ while [ $# -gt 0 ]; do
 done
 [ ${#groups[@]} = 0 ] && groups=(smoke)
 [ -n "$game" ] || game="$(Tools/GameFolder.sh)" || exit 1  # the game the player chose (the setting game-folder)
-ALL_GROUPS="build start golden newgame save battle cursor aim decoy cards stun items direct3d rocket replay levelup hotel native recompiler launcher"
+ALL_GROUPS="build start golden newgame save battle cursor aim decoy bomb cards stun items direct3d rocket replay levelup hotel native recompiler launcher"
 for g in "${groups[@]}"; do
     case " smoke all merge $ALL_GROUPS " in *" $g "*) ;; *) echo "TestRuntime: unknown group '$g' (smoke, all, merge, $ALL_GROUPS)" >&2; exit 2 ;; esac
 done
@@ -822,6 +823,37 @@ group_aim() {
         "attack cards: 1 target(s) from 7,4 at 7,3"
 }
 
+group_bomb() {
+    local d="$out/bomb"; rm -rf "$d"; mkdir -p "$d"
+    bombs() { grep -E '^gorky17: (time bomb: |empty attack: |attack cards: [0-9])' "$1" | sed 's/^gorky17: //' | paste -sd'|' -; }
+    # time_bombs.rs: BattleTimeBomb.txt has Sullivan place a bomb at 5,5 and Ovitz shoot along the row
+    # from 6,5 at the spider behind it (2,5). With --no-shoot-time-bombs the line ends at the bomb: out of reach.
+    local items="turn;equip cw_time_bomb.s Sullivan;equip cw_pistol.s Ovitz;ammo ca_pistolammo.s Ovitz 20" v
+    for v in over over_original; do
+        use_new_game_save "$d/${v}_saves"
+        run "$d/$v.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleTimeBomb.txt --quit-after-script 60 --quit-after-frames 4000 \
+            --repair-items "$items" --saves "$d/${v}_saves" $([ "$v" = over_original ] && echo --no-shoot-time-bombs)
+    done
+    expect "bomb: a shot over it"                 "$(bombs "$d/over.txt")" "attack cards: 1 target(s) from 5,6 at 5,5|attack cards: 1 target(s) from 6,5 at 2,5"
+    expect "bomb: in the way as the original"     "$(bombs "$d/over_original.txt")" "attack cards: 1 target(s) from 5,6 at 5,5"
+    # BattleTimeBombChain.txt: Ovitz places a second at 6,6, Trantigne shoots the first from 5,0.
+    use_new_game_save "$d/chain_saves"
+    run "$d/chain.txt" --trace-game --deterministic --skip-intro-videos --input Source/Verify/Inputs/BattleTimeBombChain.txt --quit-after-script 200 --quit-after-frames 4000 \
+        --repair-items "turn;equip cw_time_bomb.s Sullivan;equip cw_time_bomb.s Ovitz;equip cw_pistol.s Trantigne;ammo ca_pistolammo.s Trantigne 20" --saves "$d/chain_saves"
+    expect "bomb: one shot sets off another"      "$(bombs "$d/chain.txt" | sed -E 's/hit for [0-9]+/hit/g')" \
+        "attack cards: 1 target(s) from 5,6 at 5,5|attack cards: 2 target(s) from 6,5 at 6,6|attack cards: 0 target(s) from 5,0 at 5,5|time bomb: TimeBomb1 hit, goes off in 4 ticks|time bomb: TimeBomb1 goes off|time bomb: TimeBomb2 hit, goes off in 4 ticks|time bomb: TimeBomb2 goes off"
+    # BattleScriptedBomb.txt: the large bomb of 03__museum_redcard takes a pistol shot (a line past it
+    # stays out of reach) and goes off in the sixth enemies' turn, which loses the battle. The enemies' attacks deal 1, so
+    # that the heroes live to see it.
+    printf '%s 1\n' wp_headnail.ss wp_jetelmer_long.ss wp_jetelmer_short.ss wp_paingod.ss > "$d/enemy_damage.txt"
+    mkdir -p "$d/large_saves"
+    run "$d/large.txt" --trace-game --deterministic --skip-videos --skip-dialogues --level 03__museum_redcard --input Source/Verify/Inputs/BattleScriptedBomb.txt \
+        --quit-after-script 900 --quit-after-frames 6500 --no-refuse-empty-attacks --enemy-damage "$d/enemy_damage.txt" \
+        --repair-items "turn;equip cw_pistol.s Ovitz;ammo ca_pistolammo.s Ovitz 20" --saves "$d/large_saves"
+    expect "bomb: the battle's own shrugs off a shot" "$(bombs "$d/large.txt" | tr '|' '\n' | grep -E 'time bomb|empty|from 5,7 at 5,[89]' | paste -sd'|' -)" "attack cards: 0 target(s) from 5,7 at 5,8"
+    expect "bomb: the battle's own keeps its count" "$(cat "$d"/large_saves/Replays/*/replay.txt | grep -E '^(turn [0-9]+ enemies|over)' | sed 's/ seed.*//' | tail -2 | paste -sd'|' -)" "turn 6 enemies|over defeat"
+}
+
 group_decoy() {
     local d="$out/decoy"; rm -rf "$d"; mkdir -p "$d"
     # enemy_ai.rs: the Decoy lures for one enemies' turn. BattleDecoyPull.txt places one at 8,16 in
@@ -1224,12 +1256,12 @@ if [ -n "$selected" ]; then
     rm -f "$out/save.done" "$out/build/Build.done"
     for g in smoke $ALL_GROUPS; do rm -f "$out/$g.log"; done
     # shellcheck disable=SC2016
-    for g in save build recompiler replay direct3d decoy hotel smoke levelup rocket items stun aim cards newgame start cursor battle golden native launcher; do
+    for g in save build recompiler replay direct3d decoy hotel smoke levelup rocket items stun aim bomb cards newgame start cursor battle golden native launcher; do
         if is_selected "$g"; then echo "$g"; fi
     done |
         xargs -P "${TEST_JOBS:-4}" -I{} bash -c '
             case "$1" in
-                battle|cursor|aim|decoy|cards|stun|items|direct3d|rocket|replay|levelup)
+                battle|cursor|aim|decoy|bomb|cards|stun|items|direct3d|rocket|replay|levelup)
                     case "$selected" in *" save "*)
                         until [ -e "$out/save.done" ]; do sleep 0.2; done
                         export NEW_GAME_SAVE="$PWD/$out/save/NewGameSaves" ;;

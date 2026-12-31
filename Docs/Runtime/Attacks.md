@@ -203,6 +203,22 @@
   percentages, so armour classes stop nothing. The item's numbers reach the item box and never the blast. Both weapons
   are attack kind 9, which skips the damage roll: weapon level, critical hits and rage change nothing. Whoever placed
   the bomb gets the credit for its hits. The target's side still counts (`fighter_take_hit`).
+- **On the grid** the placed bomb is a unit (class 0x50e3c8, built on the fighters' base, 1000 HP), so a line of fire ends at
+  it. Its hit method (vtable +0xcc) is empty and it refuses every state, so nothing but its count (2, drawn over it)
+  sets it off. Only its class's explode method (+0xe8) counts down, at each enemies' turn's start, and explodes at 0.
+- **The large bomb** of `03__museum_redcard` (the script's `PutLargeTimeBomb(5,8)`, the only call in the game) is a
+  class of its own (0x50e4b4) with the same empty hit method and a count of 6; at 0 it kills every fighter, which loses
+  the battle.
+- **Port, shot bombs** (`time_bombs.rs`): `weapon_reach` runs with the heroes' bombs off the grid when its lines end at
+  units, so shots pass over them (the enemies' planner asks it too) while a bomb's own square stays in reach. A hit
+  with damage sets a bomb off 4 ticks later through the game's own explode method, its count put to 1 first: the
+  blast, whose kills they are and the wait for the attacker stay the original's, and a bomb in the blast follows 4
+  ticks after. `ENEMY_MAIN_PHASE` is 0 meanwhile, as at the turn's start where the original's bombs explode: else a hero
+  hit could roll a counter-attack at the bomb. A state alone (gas grenade, Matches) never reaches the hit method. The
+  large bomb is told apart by its explode method and left alone. `--no-shoot-time-bombs` turns it off.
+- **Checking the shot bombs:** the `bomb` group: a pistol shot over a bomb at the spider (out of reach with the switch
+  off), one bomb shot and setting off another, and the museum battle, whose bomb shrugs off a shot and goes off in the
+  sixth enemies' turn. `gorky17: time bomb: …` lines name each bomb hit and going off.
 - **Port** (`bomb_damage.rs`): the item gets the blast's numbers, set on the objects where `hero_weapon_damage.rs`
   sets its own, as saves keep them; the blast is untouched. `--no-real-bomb-damage` sets the original's, also in a save made
   without it. All the game's Time Bombs are made as their location loads (the museum, the city, the laboratory).
@@ -267,8 +283,8 @@
   location's data copies it in. The petrol and vodka bottles only make a unit flammable, the gas grenade only poisons
   units; neither leaves anything on the ground.
 - **Port** (`empty_attack.rs`, after aim.rs in the `aim_mode_update` hook): a left click on a tile in reach whose area
-  tiles hold no enemy and no obstacle (attack_preview.rs's list without units away; heroes and the museum terminal don't
-  count) is cleared from `MOUSE_PRESSED` before the original runs, so the aim stays, and `battle_noammo` plays as
+  tiles hold no enemy and no obstacle (attack_preview.rs's list without units away; heroes, the museum terminal
+  and a time bomb the hit does nothing to don't count) is cleared from `MOUSE_PRESSED` before the original runs, so the aim stays, and `battle_noammo` plays as
   `attack_start` plays it (`sound_slot_play` at the interface's sound place, volume 1). A blast that reaches an enemy
   goes off with heroes in it too. A tile off the reach is left to the game (its message and the same sound). Classes 9,
   16 and 18 are left to the game, except a Decoy click on a tile in reach without room for it (no floor or a unit there,

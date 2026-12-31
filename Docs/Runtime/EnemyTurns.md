@@ -173,7 +173,7 @@
   it lands, so it would be hit (and frozen, say) before it has walked in, then slide there; and the impact lists its
   targets anew along lines that stop at the first unit ("One impact deals the damage" in `Runtime/Attacks.md`), so on the line
   it would stop the shot, a hit dealing nothing and a miss showing no text. No shot passes a unit, a hero's or an
-  enemy's. A plan is a barrier, holding the planning until it is over, when its attack may kill (health at most 1.2 ×
+  enemy's, but a hero's Time Bomb (`time_bombs.rs`). A plan is a barrier, holding the planning until it is over, when its attack may kill (health at most 1.2 ×
   the roll + 8, × 1.5 frozen: armour and defending left out), hits a unit that is not a hero (an enemy, a barrel,
   itself), brings a counter-attack, or the enemy acts again (but the Incubus, below). Such a plan (not an enemy's that
   acts again, nor one whose queue is not laid out as expected), including one that ends on an earlier attack's squares,

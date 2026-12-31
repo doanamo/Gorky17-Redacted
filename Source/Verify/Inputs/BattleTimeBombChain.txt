@@ -1,0 +1,39 @@
+# Time Bombs setting each other off (time_bombs.rs, --trace-game; TestRuntime.sh bomb): as
+# BattleTimeBomb.txt, but Ovitz has a bomb too and places it at 6,6, beside Sullivan's at 5,5. Trantigne (with a
+# pistol) steps to 5,0 and shoots down the column at the bomb on 5,5, whose blast sets off the other.
+# Format: input.rs, parse_script (frames count from the last `wait`).
+50 move 320 287     # main menu (with a save, "continue" is first): onto "load"
+60 click left
+100 move 320 267    # onto slot 1 (the quick slot is first, y 222) ("new game")
+110 click left      # loads it
+200 move 120 340    # south-west of the party
+210 click left
+270 click left      # the battle starts
+wait turn           # the heroes' first turn: after the dialogue and the spider's arrival
+10 move 249 344     # 5,6
+20 click left       # Sullivan walks there
+wait ready
+10 move 125 445     # the attack box (the Time Bomb)
+20 click left       # attack mode
+60 move 279 294     # 5,5, beside him
+70 click left       # the bomb is placed
+wait ready
+10 move 345 445     # the second hero's portrait (Ovitz)
+20 click left
+60 move 337 317     # 6,5
+70 click left       # Ovitz walks there
+wait ready
+10 move 125 445     # the attack box
+20 click left       # attack mode
+60 move 307 367     # 6,6, beside him
+70 click left       # the second bomb is placed
+wait ready
+10 move 395 445     # the third hero's portrait (Trantigne)
+20 click left
+60 move 399 94      # 5,0
+70 click left       # Trantigne walks there
+wait ready
+10 move 125 445     # the attack box
+20 click left       # attack mode
+60 move 279 294     # the bomb (5,5)
+70 click left

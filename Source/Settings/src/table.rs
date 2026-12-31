@@ -975,6 +975,13 @@ pub const SETTINGS: &[Setting] = &[
         description: "Attacks that strike twice (Garcia's two slashes, the Sphinx's two bites, the Squeaker's double strike) deal half their damage at each strike, with a number for each. Off: as the original, all of it at the first.",
     },
     Setting {
+        section: "Tweaks",
+        name: "shoot-time-bombs",
+        default: "true",
+        kind: Kind::Switch,
+        description: "Any damage sets off a Time Bomb you have placed, and shots, yours and the enemies', pass over it. Off: as the original, only its countdown sets it off, and it blocks shots.",
+    },
+    Setting {
         section: "AI",
         name: "soldier-best-shots",
         default: "true",

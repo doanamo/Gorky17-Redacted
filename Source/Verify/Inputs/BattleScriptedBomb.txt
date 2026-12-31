@@ -1,0 +1,39 @@
+# The large time bomb a battle's script puts down is not the heroes' (time_bombs.rs, --trace-game;
+# TestRuntime.sh bomb): --level 03__museum_redcard, whose bomb stands at 5,8 beside Ovitz (5,7), who has a
+# pistol from --repair-items as the turn starts. He aims past it at 5,9 (out of reach: it ends the line) and at
+# the bomb (nothing happens to it), then the heroes' turns are ended until it goes off (--enemy-damage low enough
+# for them to live that long).
+# Format: input.rs, parse_script (frames count from the last `wait`).
+wait turn
+10 move 345 445     # the second hero's portrait (Ovitz)
+20 click left
+60 move 125 445     # the attack box (the pistol)
+70 click left       # attack mode
+110 move 290 345    # 5,9, behind the bomb
+120 click left
+150 move 310 300    # the bomb (5,8)
+160 click left
+400 move 588 445    # End turn (the panel's right part)
+410 click left      # cancels the aim, if it still stands
+450 click left      # ends the turn
+470 move 600 60
+wait turn
+10 move 588 445     # End turn
+20 click left
+40 move 600 60
+wait turn
+10 move 588 445     # End turn
+20 click left
+40 move 600 60
+wait turn
+10 move 588 445     # End turn
+20 click left
+40 move 600 60
+wait turn
+10 move 588 445     # End turn
+20 click left
+40 move 600 60
+wait turn
+10 move 588 445     # End turn
+20 click left
+40 move 600 60

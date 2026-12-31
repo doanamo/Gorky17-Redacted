@@ -10,7 +10,8 @@
 //!
 //! **The check** runs after aim.rs's (a click on the battle panel cancels first): on a left click,
 //! when no enemy and no obstacle (a barrel, a crate) stands on any area tile (attack_preview.rs
-//! `covered`; heroes and the museum terminal, which the party protects, do not count), the press
+//! `covered`; heroes, the museum terminal, which the party protects, and a time bomb the hit does
+//! nothing to, time_bombs.rs, do not count), the press
 //! is cleared before the original runs, so it acts as without a click, and `battle_noammo`
 //! plays as `attack_start` plays it for a tile out of reach. A blast that reaches an enemy
 //! anywhere in it still goes off, heroes in it or not (the preview shows their cards). A tile off
@@ -22,7 +23,7 @@
 //! `--no-refuse-empty-attacks` turns off the empty and party-only checks, `--no-weaker-decoy` the
 //! Decoy's; each works without the other.
 
-use super::attack_preview;
+use super::{attack_preview, time_bombs};
 use crate::state;
 use bridge::battle::{BattleMode, GRID, Unit, tile_at};
 use bridge::heroes::ACTIVE_HERO;
@@ -45,10 +46,10 @@ fn decoy_room((x, y): (i32, i32)) -> bool {
     GRID.get().and_then(|g| g.cell(x, y)).is_some_and(|c| c.floor && c.unit.is_none())
 }
 
-/// Whether a hit is refused, from whether each unit it covers is the party's: when it covers
+/// Whether a hit is refused, from whether each unit it covers is no target: when it covers
 /// nothing else. One enemy or obstacle among them is enough, heroes hit with it or not.
-fn refused(mut ours: impl Iterator<Item = bool>) -> bool {
-    ours.all(|o| o)
+fn refused(mut spared: impl Iterator<Item = bool>) -> bool {
+    spared.all(|s| s)
 }
 
 /// Hook on `aim_mode_update`, after aim.rs: the original, without the click when it would hit
@@ -69,10 +70,11 @@ pub fn update(mode: BattleMode) -> Flow<u32> {
         return Flow::RunOriginal;
     }
     let units = attack_preview::covered(aim);
-    // Heroes and the museum terminal are the party's; anything else (an enemy, a barrel) is a target.
-    let ours = |u: &Unit| u.object().is_hero() || u.object().as_terminal().is_some();
+    // Heroes and the museum terminal are the party's, and a bomb the hit does nothing to is no
+    // target either (time_bombs.rs); anything else (an enemy, a barrel) is one.
+    let spared = |u: &Unit| u.object().is_hero() || u.object().as_terminal().is_some() || time_bombs::unharmed(*u, weapon);
     let no_room = decoy_checked && class == DECOY_CLASS && !decoy_room((x, y));
-    let no_target = empty_checked && !PLACED_CLASSES.contains(&class) && refused(units.iter().map(ours));
+    let no_target = empty_checked && !PLACED_CLASSES.contains(&class) && refused(units.iter().map(spared));
     if !no_room && !no_target {
         return Flow::RunOriginal;
     }
@@ -81,6 +83,8 @@ pub fn update(mode: BattleMode) -> Flow<u32> {
             "no room for the decoy"
         } else if units.is_empty() {
             "nothing to hit"
+        } else if units.iter().any(|&u| time_bombs::unharmed(u, weapon)) {
+            "only a time bomb it does nothing to"
         } else {
             "only the party to hit"
         };
